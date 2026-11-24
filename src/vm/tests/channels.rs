@@ -336,8 +336,9 @@ fn bounded_channel_try_send_atomic_no_overfill() {
 #[test]
 fn bounded_channel_inline_builder_full_send_faults_not_hang() {
     let src = "fn inner():\n\
-               \x20   spawn:\n\
-               \x20       print(\"inner ran\")\n\
+               \x20   parallel:\n\
+               \x20       spawn:\n\
+               \x20           print(\"inner ran\")\n\
                fn main():\n\
                \x20   t := Channel[int](1)\n\
                \x20   g := Channel[int]()\n\

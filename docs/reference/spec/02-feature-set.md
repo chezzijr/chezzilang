@@ -118,9 +118,9 @@ structured-concurrency nursery, `Channel[T]` (a send hands over the value by han
 `cap`), `Shared[T]`, and `Executor`. `chezzi run` uses the OS-thread engine, the only engine (size its
 worker pool with `--threads=N` / `CHEZZI_THREADS`, `0` = all cores). It is an **M:N work-stealing
 scheduler** with reduction-counting preemption, a dirty/blocking pool for opaque blocking natives, and
-an epoll/kqueue netpoller for non-blocking `std.net` TCP. Every function body and the module top level
-is an **implicit nursery** that joins at its `return`/end, so a bare `spawn` is legal anywhere (an
-explicit `parallel:` is an inner sub-nursery for earlier joins). Full design in
+an epoll/kqueue netpoller for non-blocking `std.net` TCP. A `spawn` directly in a `parallel:` block
+joins at the block's end. Any other `spawn` is a **daemon**, as with Go's `go f()`: nothing waits for
+it, and it dies when the main task ends. Full design in
 [`concurrency.md`](../concurrency/01-model.md).
 
 **Cancellation semantics.** A cancel (a sibling's fault, an `os.exit`, a scope teardown) arrives at

@@ -74,6 +74,16 @@ cancelled sleep stops its timer, which no longer keeps its sched alive until the
 default count (28 workers): each of the 2000 wakes (`complete_offload` -> `notify_waiters`) wakes
 every idle worker. The 0.2 s goal is not met at the default count; that wake storm is the next plan.
 
+`spawn` outside `parallel:` is a daemon, as Go's `go f()` (2026-11-24, plan
+`2026-11-23-spawn-detached-executor-std`, Part A). A `spawn` directly in a `parallel:` block joins
+at the block's end. Any other `spawn` starts on the run's daemon group: nothing waits for it, its
+fault ends the run, a parent's fault or cancel does not reach it, and `main`'s end kills it without
+running its `defer`s. `Executor` joins run before that. Under `chezzi test`, a test's daemons are
+cancelled at its end, a module-level or `before_all` daemon lives until the file's end, and a test
+daemon's fault or a deadlock errors that test alone. A daemon that returned gives its slot back, so
+a server that starts daemons forever holds memory for its peak of live ones. The implicit function
+join is gone. Grid: `tests/spawn_daemon_grid.rs`.
+
 The checker has a non-fatal warning channel (`Severity::Warning`, `"severity"` in `--errors=json`,
 `DiagnosticSeverity::WARNING` in the LSP). It has five rules:
 
@@ -103,9 +113,10 @@ workspace crates, the blocking-point table (`block::wait_steps`), the boundary-b
 first: the per-scope, per-sched and family judges, the lock-cycle and re-entry checks and the
 `is_deadlock` error field are gone), and phase 1, every wait parks (2026-11-20: the nested
 walks, native callees, drains, json defaults and hard-halt drains as frames; the block table down
-to two contexts; the builder nursery, `pool.rs` and `runner_cache.rs` deleted), and phase 2, a
-cancel is a wake (2026-11-23). Next in that model: the wake storm (one ready task wakes one worker),
-then phase 4 (`Executor` in `std`), each with its own plan.
+to two contexts; the builder nursery, `pool.rs` and `runner_cache.rs` deleted), phase 2, a
+cancel is a wake (2026-11-23), and `spawn` as a daemon (2026-11-24, phase 4 Part A). Next in that
+model: the wake storm (one ready task wakes one worker), then phase 4 Part B (`Executor` in `std`),
+each with its own plan.
 
 ## What is next
 

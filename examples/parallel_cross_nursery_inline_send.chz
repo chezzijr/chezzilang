@@ -14,8 +14,9 @@
 #
 # NOTE: `--parallel` is an accepted no-op alias — M:N is the only engine, so plain `run` succeeds too.
 fn inner():
-    spawn:
-        print("inner ran")
+    parallel:
+        spawn:
+            print("inner ran")
 
 fn main():
     t := Channel[int]()

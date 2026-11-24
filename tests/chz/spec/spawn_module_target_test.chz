@@ -24,14 +24,15 @@ test fn spawn_aliased_module_fn():
         spawn blib.bump(box, 7)
     assert box.get() == 7, "spawned aliased-module fn did not run: {box.get()}"
 
-# A bare `spawn` (no `parallel:` nursery) — the function's implicit nursery joins at its end, so the
-# write is visible to the caller.
-fn bare_spawner(box: Shared[int]):
-    spawn spawn_module_target_lib.bump(box, 9)
+# A bare `spawn` (no `parallel:` nursery) is a daemon, so the test waits on a channel for the write.
+fn bare_spawner(box: Shared[int], done: Channel[int]):
+    spawn spawn_module_target_lib.bump_then_signal(box, 9, done)
 
 test fn spawn_module_fn_without_nursery():
     box := Shared(0)
-    bare_spawner(box)
+    done := Channel[int]()
+    bare_spawner(box, done)
+    _ := done.recv()
     assert box.get() == 9, "bare-spawned module fn did not run: {box.get()}"
 
 # A NATIVE module's function. `io.write_file` is observable after the nursery joins; the `defer`

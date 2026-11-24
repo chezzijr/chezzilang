@@ -126,6 +126,16 @@ pub fn native_decl_op(name: &str) -> Option<Op> {
     }
 }
 
+/// Where a `spawn` site starts its task. The compiler decides it from the `parallel:` blocks open
+/// around the site in its own body (`compile_spawn`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SpawnWhere {
+    /// Directly in a `parallel:`: the block's end joins the task.
+    Nursery,
+    /// Anywhere else: nothing joins the task (Go's `go f()`).
+    Daemon,
+}
+
 /// A single VM instruction. Operands are inline (typed), so there is no separate constant pool —
 /// strings and numbers live in the op. Jump targets are absolute indices into the proto's `code`.
 #[derive(Debug, Clone)]
@@ -546,26 +556,26 @@ pub enum Op {
     /// parallels are each torn down in their own right. §2c1 — the cancel is SILENT; the
     /// `"{n} pending task(s) cancelled…"` line it used to write is deleted.
     ReclaimNursery,
-    /// `spawn f(args)` — stack `[callee, arg0, …]`; pops `argc + 1` and registers the task on the
-    /// innermost nursery. The task gets the parent's values by handle (M3.4, Go `go f(x)`). Mirrors
+    /// `spawn f(args)` — stack `[callee, arg0, …]`; pops `argc + 1` and starts the task where its
+    /// [`SpawnWhere`] says. The task gets the parent's values by handle (M3.4, Go `go f(x)`). Mirrors
     /// `DeferCall`.
     ///
     /// TICKET-235: the `ProtoId` is the site's entry thunk. The head is a callee and enters through
     /// the thunk only when `Vm::enters_frame` says the callee pushes no frame (a native fn value, a
     /// builtin, a ctor, a generator fn). `None` = the head is the receiverless wrapper closure,
     /// which always pushes its own.
-    SpawnCall(usize, Option<ProtoId>),
+    SpawnCall(usize, Option<ProtoId>, SpawnWhere),
     /// `spawn recv.name(args)` — stack `[recv, arg0, …]`; pops `argc + 1` and registers the task.
     /// The receiver and the args pass by handle (M3.4).
     ///
     /// TICKET-235: the head is a receiver and always enters through the site's entry thunk (the
     /// `ProtoId`), whose body is the `Op::CallMethod` the block form runs.
-    SpawnRecv(usize, ProtoId),
+    SpawnRecv(usize, ProtoId, SpawnWhere),
     /// `spawn:` block — snapshot each `CapEntry`'s value from the enclosing frame (like
     /// `MakeClosure`), build a zero-arg closure over `ProtoId` that holds the same captured cells
     /// (one binding, shared with the parent, M3.4), and register it as a `Call` task. (Form 2; the block was compiled to a
     /// synthetic zero-arg proto.)
-    SpawnBlock(ProtoId, Vec<CapEntry>),
+    SpawnBlock(ProtoId, Vec<CapEntry>, SpawnWhere),
     /// `wait:` — Chezzi's `select` (§6d). The N arm channel handles are on the operand stack
     /// (source order; arm 0 deepest). Poll source order: the first channel with a queued value (or a
     /// fired timer) wins → pop the N handles, push `?value`, and jump to that arm's body target. A
@@ -626,12 +636,6 @@ pub struct Proto {
     pub n_slots: usize,
     pub code: Vec<Op>,
     pub lines: Vec<Span>,
-    /// M-C implicit nurseries: `true` when this body (a function, or the module top level) contains a
-    /// bare `spawn` not already inside an explicit `parallel:`, so the compiler opened an implicit
-    /// nursery (`Op::EnterNursery`) at body entry. `do_return` joins it at the body's `return`/end
-    /// (vs. cancelling an *inner* escaped `parallel:`). `false` ⇒ zero-overhead, byte-identical to
-    /// pre-M-C bytecode.
-    pub has_implicit_nursery: bool,
     /// True if this proto is a generator body (its source fn uses `yield`). Calling it does not run
     /// the body — the VM allocates a suspendable `Obj::Generator` instead. Experimental, VM-only.
     pub is_generator: bool,

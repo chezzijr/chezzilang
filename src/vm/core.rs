@@ -1601,6 +1601,9 @@ pub struct ExecutorCore {
     /// Where this Executor sits in its creator's spawn tree: its jobs' listing entries follow the
     /// run's tasks, in Executor order ([`super::deadlock::TaskPath::job`]).
     pub(super) key: Vec<u64>,
+    /// This core is a daemon group ([`Vm::daemons`](super::Vm)), not a user's `Executor`: it has no
+    /// cap, no `Task` and no inherited cancel, and it is in no `exec_registry`.
+    pub(super) daemon: bool,
 }
 
 impl ExecutorCore {
@@ -1661,6 +1664,9 @@ impl std::fmt::Debug for ExecutorCore {
 /// bound: one small struct per `Executor` the program constructs) as `Vm.executors`, whose
 /// "reap only those alive at exit" snapshot has always been push-only too.
 pub type ExecRegistry = Arc<Mutex<Vec<Arc<ExecutorCore>>>>;
+
+/// A task's daemon group: the core its `spawn`s outside `parallel:` start on, built at the first one.
+pub type DaemonGroup = Arc<std::sync::OnceLock<Arc<ExecutorCore>>>;
 
 #[cfg(test)]
 mod tests {

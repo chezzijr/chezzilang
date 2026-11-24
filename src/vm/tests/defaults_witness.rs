@@ -1195,18 +1195,16 @@ fn nursery_deadlock_headline_has_a_real_position() {
     );
 }
 
-/// TICKET-048 — a bare `spawn` inside a fn body opens an IMPLICIT nursery with no keyword of its
-/// own; its deadlock headline must name a real position, not `line 1, col 1`. The listed site of
-/// main at an implicit join (no keyword) is open for Task 3 of plan 2026-11-17, so only the header
-/// and the two tasks' `recv`s are pinned.
+/// TICKET-048 — daemons from a fn body, with main parked too: the deadlock headline must name a real
+/// position, not `line 1, col 1`, and list main first, then each daemon at its `recv`.
 #[test]
-fn implicit_fn_nursery_deadlock_headline_names_the_body_start() {
+fn fn_daemon_deadlock_headline_names_a_real_position() {
     let dir = std::env::temp_dir().join(format!("chezzi_t048_implicit_fn_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let entry = dir.join("main.chz");
     std::fs::write(
         &entry,
-        "fn main():\n    a := Channel[int]()\n    spawn: a.recv()\n    spawn: a.recv()\nmain()\n",
+        "fn main():\n    a := Channel[int]()\n    spawn: a.recv()\n    spawn: a.recv()\n    a.recv()\nmain()\n",
     )
     .unwrap();
     let (_o, _e, res, _c) = run_file(&entry);
@@ -1228,20 +1226,22 @@ fn implicit_fn_nursery_deadlock_headline_names_the_body_start() {
         .filter(|t| t.wait == "recv() on an empty channel")
         .map(|t| t.span.line)
         .collect();
-    assert_eq!(recvs, [3, 4], "both tasks listed at their `recv`:\n{trace}");
+    assert_eq!(
+        recvs,
+        [5, 3, 4],
+        "main, then both daemons at their `recv`:\n{trace}"
+    );
 }
 
-/// TICKET-048 — a bare `spawn` at module top level opens an IMPLICIT nursery with no keyword of
-/// its own; its deadlock headline must name a real position, not `line 1, col 1`. As above, main's
-/// site at the implicit join is open for Task 3 of plan 2026-11-17.
+/// TICKET-048 — daemons from the module top level, with main parked too: as above.
 #[test]
-fn implicit_module_nursery_deadlock_headline_names_the_first_statement() {
+fn module_daemon_deadlock_headline_names_a_real_position() {
     let dir = std::env::temp_dir().join(format!("chezzi_t048_implicit_mod_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let entry = dir.join("main.chz");
     std::fs::write(
         &entry,
-        "# a comment line\n\na := Channel[int]()\nspawn: a.recv()\nspawn: a.recv()\n",
+        "# a comment line\n\na := Channel[int]()\nspawn: a.recv()\nspawn: a.recv()\na.recv()\n",
     )
     .unwrap();
     let (_o, _e, res, _c) = run_file(&entry);
@@ -1263,7 +1263,11 @@ fn implicit_module_nursery_deadlock_headline_names_the_first_statement() {
         .filter(|t| t.wait == "recv() on an empty channel")
         .map(|t| t.span.line)
         .collect();
-    assert_eq!(recvs, [4, 5], "both tasks listed at their `recv`:\n{trace}");
+    assert_eq!(
+        recvs,
+        [6, 4, 5],
+        "main, then both daemons at their `recv`:\n{trace}"
+    );
 }
 
 /// W7-51 — a cross-module default is still evaluated PER CALL (Chezzi's documented divergence from

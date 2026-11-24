@@ -17,8 +17,9 @@ fn sibling_send_wakes_receiver_in_a_deeper_nursery_at_eight_workers() {
             &path,
             "ch := Channel[int](0)\n\
              fn f():\n    \
-                 spawn:\n        \
-                     print(\"got {ch.recv()}\")\n\
+                 parallel:\n        \
+                     spawn:\n            \
+                         print(\"got {ch.recv()}\")\n\
              parallel:\n    \
                  spawn f()\n    \
                  spawn:\n        \

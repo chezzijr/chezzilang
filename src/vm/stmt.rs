@@ -122,7 +122,7 @@ impl Vm {
     /// that no task can make progress, so a `defer` that itself blocks would run inside a runtime
     /// that has already said so; Go's `fatal error: all goroutines are asleep - deadlock!` runs
     /// none, and parked siblings already run none (DEC-092). Each frame's escaped nurseries are
-    /// still aborted ([`Vm::escaped_floor`]): DEC-135 (W14-39) measured that skipping the abort
+    /// still aborted ([`Vm::level_floor`]): DEC-135 (W14-39) measured that skipping the abort
     /// orphans parked children and hangs the join at `CHEZZI_THREADS=1`. What the aborted
     /// nurseries' children ended with is not reported: the verdict's fault stands, and its cut
     /// tasks are in the run's listing. A drain trampoline met on the way ends its drain
@@ -131,7 +131,7 @@ impl Vm {
         self.cut_held_guards();
         while self.frames.len() > target_frame_len {
             let fi = self.frames.len() - 1;
-            let _ = self.drain_escaped_nursery(self.escaped_floor(fi));
+            let _ = self.drain_escaped_nursery(self.level_floor(fi));
             if self.frames[fi].proto == DRAIN_PROTO {
                 let _ = self.drop_drain_frame(fi);
             }
@@ -178,24 +178,10 @@ impl Vm {
         }
     }
 
-    /// The nurseries an unwind of frame `fi` reports as escaped, before the frame's `defer`s: those
-    /// above this count (innermost-first, so inner `parallel:` levels report before the frame's
-    /// implicit one). The module nursery is kept.
-    pub(super) fn escaped_floor(&self, fi: usize) -> usize {
-        let f = &self.frames[fi];
-        let floor = if f.is_toplevel && f.has_implicit_nursery {
-            f.nursery_len + 1 // preserve the module nursery
-        } else {
-            f.nursery_len
-        };
-        floor.min(self.eager_scheds.len())
-    }
-
-    /// TICKET-299: the nursery count below frame `fi`'s `parallel:` levels; its implicit nursery and
-    /// the module nursery sit at or below it.
+    /// TICKET-299: the nursery count below frame `fi`'s `parallel:` levels. An unwind reports the
+    /// nurseries above it as escaped, innermost-first, before the frame's `defer`s.
     pub(super) fn level_floor(&self, fi: usize) -> usize {
-        let f = &self.frames[fi];
-        (f.nursery_len + usize::from(f.has_implicit_nursery)).min(self.eager_scheds.len())
+        self.frames[fi].nursery_len.min(self.eager_scheds.len())
     }
 
     /// Drop the top frame of an unwind, after its `defer`s, with the `recover:` handlers it

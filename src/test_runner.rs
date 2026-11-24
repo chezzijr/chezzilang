@@ -905,11 +905,13 @@ fn invoke_all(
             filtered_out += 1;
             continue;
         }
+        if vm.file_ended() {
+            break;
+        }
         let start = Instant::now();
         let mark = vm.exec_registry_mark();
-        // TICKET-200 — `rank_end` before the reap: the reap takes the slots `rank_end` reads.
+        // TICKET-200 — the invoke is ranked before the reap: the reap takes the slots it reads.
         let ran = vm.invoke_test(*proto);
-        let ran = vm.rank_end(ran);
         // The test's trace is taken before the reap, whose joins may latch their own.
         let trace = vm.take_fault_trace();
         // Join this test's own detached executors (A2). A fault here upgrades a `Pass` only — a
@@ -951,6 +953,9 @@ fn invoke_all(
 
     // Suites: construct once, run lifecycle hooks around each test method.
     for suite in program.suites.iter() {
+        if vm.file_ended() {
+            break;
+        }
         run_suite(
             &mut vm,
             suite,
@@ -1078,6 +1083,10 @@ fn run_suite(
             *filtered_out += 1;
             continue;
         }
+        // A file daemon's fault ends the file; `after_all` still runs, as under `--fail-fast`.
+        if vm.file_ended() {
+            break;
+        }
         let start = Instant::now();
         let mark = vm.exec_registry_mark();
         let mut verdict = Verdict::Pass;
@@ -1094,12 +1103,8 @@ fn run_suite(
         }
         // The test method itself (only if before_each passed). This is the ONE place an `assert`
         // fault reads as FAIL; any other fault in the body is ERROR (via `verdict_from_fault`).
-        // TICKET-200 — ranked by `rank_end` before the reap, like a free test.
         if matches!(verdict, Verdict::Pass)
-            && let Err(e) = {
-                let ran = vm.invoke_suite_method(*proto, instance);
-                vm.rank_end(ran.map(|_| ()))
-            }
+            && let Err(e) = vm.invoke_suite_method(*proto, instance)
         {
             let site = fault_site(vm, &e, files, fallback);
             verdict = verdict_from_fault(e, site);
@@ -1184,10 +1189,7 @@ fn run_after_all(
     let result = vm.invoke_suite_method(p, instance);
     // A drain fault folds into this row only when the hook itself did not already fault — the hook's
     // own fault takes priority, same as the per-test policy: whichever failure says more wins.
-    let result = match result {
-        Ok(_) => vm.reap_executors_since(mark),
-        Err(e) => vm.rank_end(Err(e)),
-    };
+    let result = result.and_then(|_| vm.reap_executors_since(mark));
     let duration = start.elapsed();
     let captured = vm.take_out_bytes();
     let captured_stderr = vm.take_err_bytes();

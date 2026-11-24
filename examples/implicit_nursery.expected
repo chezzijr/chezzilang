@@ -1,8 +1,6 @@
-fanout body
-a ran
-b ran
-fanout returned 0
-inner ran
-after inner nursery
-outer ran
+start body
+start returned 0
+daemon ran
+joined ran
+after parallel
 done

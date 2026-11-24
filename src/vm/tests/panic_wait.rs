@@ -76,8 +76,8 @@ fn parallel_engine_runs_simple_program() {
     assert_eq!(run_capture(src).expect("parallel run"), expected);
 }
 
-/// M-C golden: implicit nurseries — bare `spawn` at function scope joins at the body's
-/// `return`/end; an inner `parallel:` joins earlier at its dedent. Byte-identical against the golden.
+/// Golden: a `spawn` outside `parallel:` is a daemon that only a channel waits for, and a `spawn` in
+/// `parallel:` joins at the block's end. Byte-identical against the golden.
 #[test]
 fn golden_implicit_nursery_chz_matches_expected() {
     let src = include_str!("../../../examples/implicit_nursery.chz");
@@ -453,13 +453,13 @@ fn vm_wait_in_loop_reparks_parallel() {
     assert_eq!(run_capture(src).expect("parallel repark loop"), "60\n");
 }
 
-/// A `wait` arm body containing a bare `spawn` (exercises `block_has_bare_spawn`'s recursion into
-/// wait arms — the body opens an implicit nursery that joins at function return). byte-identical against the golden.
+/// A `spawn` in a `wait` arm inside `parallel:` is lexically in the block, so the block joins it
+/// before the next line. Byte-identical against the golden.
 #[test]
-fn vm_wait_arm_bare_spawn() {
-    let src = "fn worker():\n    print(\"worker ran\")\nfn main():\n    a := Channel[int]()\n    a.send(1)\n    wait:\n        v := a.recv():\n            spawn worker()\n    print(\"after wait\")\nmain()\n";
+fn vm_wait_arm_spawn_joins_at_the_parallel_block() {
+    let src = "fn worker():\n    print(\"worker ran\")\nfn main():\n    a := Channel[int]()\n    a.send(1)\n    parallel:\n        wait:\n            v := a.recv():\n                spawn worker()\n    print(\"after wait\")\nmain()\n";
     let vm = run(src);
-    assert_eq!(vm, "after wait\nworker ran\n");
+    assert_eq!(vm, "worker ran\nafter wait\n");
 }
 
 /// §6d regression — a multi-arm `wait` whose arm body references an OUTER local inside a fused

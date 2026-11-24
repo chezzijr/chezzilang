@@ -1261,7 +1261,6 @@ fn fiber_roots_equal_vm_roots_after_swap() {
         }],
         defer_markers: Vec::new(),
         nursery_len: 0,
-        has_implicit_nursery: false,
         call_span: Span::RUNTIME,
         argc: 0,
         ret: RetAction::Push,

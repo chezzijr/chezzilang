@@ -1,29 +1,53 @@
 ## 8. Daemon / background tasks
 
-A "background" task is one spawned into a **longer-lived outer nursery**
-([§3](01-model.md#nursery-scoping-rules)). A task that must **outlive its scope** uses an explicit
-`Executor` — deliberately **not** "`spawn` without a nursery".
+A `spawn` that is not directly in a `parallel:` block ([§3](01-model.md#nursery-scoping-rules)) is a
+**daemon**, as with Go's `go f()`. Nothing waits for it:
 
-Both major structured-concurrency ecosystems **forbid truly-unscoped tasks**:
+```chezzi
+import std.time
 
-- **Java (Loom / `StructuredTaskScope`):** a subtask's lifetime must not exceed its scope; all subtask
-  threads are terminated at scope close. If a task **outlives** the scope, use a **separate executor /
-  work queue**.
-- **Elixir / BEAM:** `Task.async` (linked + awaited = the nursery analog) is separated from
-  `Task.start` / `Task.Supervisor.async_nolink` (unlinked, side-effect-only daemons) — and even those
-  daemons live under an explicit **supervision tree**.
+fn tick():
+    defer print("never printed")
+    time.sleep_ms(2000)
 
-So a daemon in Chezzi is attached to an explicitly-owned scope that is reaped at program exit; Go's
-float-free `go` is the model both ecosystems rejected. **The implicit / top-level scope JOINS, never
-cancels**: cancel-at-exit would mean a still-pending `spawn`'d task silently never runs.
+spawn tick()
+time.sleep_ms(50)
+print("main ends")      # the only line printed; rc=0
+```
 
-### The escape hatch: `Executor` — a separately-owned work queue
+- **The main task's end kills a daemon, and its `defer`s do not run** (Go). The main task is the
+  entry module's top level, so a `fn main()` that returns while the top level runs on ends nothing.
+  A daemon parked at that point is not a deadlock.
+- **At the main task's end, the `Executor` joins run first, then daemons die**, so a job can still
+  use a daemon while the exit waits for the job.
+- **A daemon's fault ends the run**, as a panicking goroutine ends a Go process.
+- **A parent's fault or cancel does not reach a daemon.** A `recover:` that catches the parent's
+  fault leaves the daemon running.
+- **A deadlock counts daemons.** When every task is blocked, daemons included, the run ends with
+  the deadlock report, which lists them.
+- **A daemon that returned keeps no memory.** The next daemon reuses its slot, so a server that
+  starts daemons forever holds slots only for its peak of live daemons.
 
-The sanctioned tool for "a task that **outlives its scope** / runs in the background" is a distinct,
-**explicitly-owned `Executor`**: a long-lived task pool / work queue you create, submit detached work
-to, and reap yourself (Java's "separate executor", Elixir's `Task.Supervisor`). It keeps `parallel:`
-pure (always structured, always joins) and confines all "outlives-its-scope" work to one
-visibly-owned place.
+#### Daemons under `chezzi test`
+
+- A test's daemons are cancelled at the end of that test and their `defer`s run, so a daemon a test
+  leaks cannot reach the next test. Go has no such end.
+- A daemon from a `*_test.chz` module top level or a suite's `before_all` lives until the end of the
+  file, so one server can serve every test.
+- A test daemon's fault errors that test only, and the file's daemons keep running. A fault while
+  `before_each` runs fails that hook (`before_each failed: ...`), so the test body does not run.
+  A fault while `after_each` runs errors the test (`after_each failed: ...`), and `after_each` and
+  its `Executor` jobs still run to their end.
+- A file daemon's fault ends the file: the running test errors and no later test starts.
+- A deadlock errors that test only. Its report lists the file's blocked daemons, and they keep
+  running. It also ends every blocked `Executor` job, a module-level one too.
+
+### `Executor`: a separately-owned work queue
+
+Use an **explicitly-owned `Executor`** when background work needs more than a daemon gives: a result
+(`Task.get`), a cap on running jobs, a `shutdown()` that waits, or a program exit that waits. It is a
+long-lived task pool / work queue you create, submit detached work to, and reap yourself (Java's
+"separate executor", Elixir's `Task.Supervisor`).
 
 ```chezzi
 import Executor from std.concurrency   # Executor (like Shared/RwShared/Atomic) is not a global builtin
@@ -52,10 +76,10 @@ fn main():
 - **`defer` is the lifetime knob.** Bind the owner's reaping to any scope with `defer ex.shutdown()` (a
   function, a `recover:` block, the module top level); `defer`'s all-exit-paths guarantee reaps it on
   fall-through, `?`, `break`/`continue`, return, or panic.
-- **Still no floating tasks.** Fire-and-forget work has a definite owner and a definite reap point.
+- **A job has an owner.** Unlike a daemon, it has a definite reap point.
   A job holds its captures by handle, as a `spawn` does ([§7](07-sendability.md#7-what-crosses-a-task-boundary)).
-- **Submitted work is unstructured *by design*.** Reach for `parallel:` first; use an `Executor` only
-  when a task must outlive the block that starts it. An `Executor` runs tasks and reaps them; it does
+- **Submitted work is unstructured *by design*.** Reach for `parallel:` first; use a daemon or an
+  `Executor` only when a task must outlive the block that starts it. An `Executor` runs tasks and reaps them; it does
   not restart them (no supervision policies).
 - **Usage shape that keeps you out of a race: read or assert after `shutdown()`, never between it and
   the `submit`** — in that window the job is already running.

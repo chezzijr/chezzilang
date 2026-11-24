@@ -47,6 +47,34 @@ impl SchedCore {
         out
     }
 
+    /// A test's verdict on a sched of its file: each task parked here joins the run's listing at
+    /// its wait and stays parked, to serve the next test ([`MnSched::on_deadlock`]).
+    pub(super) fn list_asleep(&self) {
+        let list = |f: &Fiber| {
+            if let Some((wait, span)) = f.park_site {
+                let frames = super::frames::raw_frames(&f.ctx.frames);
+                self.listing.list_parked(&f.ctx.task, wait, span, frames);
+            }
+        };
+        for entry in self.parked.values().flatten() {
+            match entry {
+                ParkedEntry::Sleep(_) => {}
+                ParkedEntry::Recv(f)
+                | ParkedEntry::Send(f)
+                | ParkedEntry::Guard(f)
+                | ParkedEntry::ExecJoin(f, ..) => list(f),
+                ParkedEntry::Wait(wp) => {
+                    if let Some(f) = wp.fiber.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+                        list(f);
+                    }
+                }
+            }
+        }
+        for (_, f) in &self.join_parked {
+            list(f);
+        }
+    }
+
     /// Step 2 of the run's verdict on this sched: each fiber [`SchedCore::take_asleep`] took ends
     /// `Deadlocked` with `err`, listed at its wait, its guards cut, no `defer` run
     /// ([`SchedCore::record_deadlocked`]). Latches `terminate` unless a demoted fiber is still
@@ -426,6 +454,7 @@ impl ReadyWorker {
             owns_side: true,
             module_objs: worker.module_objs,
             executors: worker.executors,
+            daemons: worker.daemons,
             // M19 Phase 3 — the intern cache holds the worker's own strings; they are this fiber's.
             str_intern: worker.str_intern,
             task: worker.task,

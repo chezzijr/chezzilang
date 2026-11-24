@@ -105,6 +105,8 @@ pub(super) struct FiberCtx {
     /// D2b — the fiber's `Executor` handles (GC roots). Per fiber: swapped by
     /// [`Vm::swap_ctx`] when `owns_side`. Empty for a context that does not own side state.
     pub(super) executors: Vec<GcRef>,
+    /// See [`Vm::daemons`]: the daemon group this task's `spawn`s join. Swapped under `owns_side`.
+    pub(super) daemons: super::DaemonGroup,
     /// M19 Phase 3 — the fiber's `ConstStr` intern cache (GC roots). Per fiber:
     /// swapped by [`Vm::swap_ctx`] when `owns_side`. Empty for a context that does not own side
     /// state (it aliases the shell's cache).
@@ -1104,6 +1106,15 @@ pub(super) struct SchedCore {
     /// TICKET-219 — task index of a handle job to what settles its handle when the job is dropped
     /// or cut. Read and written by [`SchedCore::job_event`] alone (inserted at the reserve).
     pub(super) job_settle: fxhash::FxHashMap<usize, JobSettle>,
+    /// A daemon group's slots whose daemon returned, as `(task index, scope id)`. The next daemon
+    /// takes one ([`MnSched::reserve_tail_slot`]), so a server that starts daemons forever holds
+    /// slots for its peak of live daemons. Always empty on any other sched.
+    pub(super) free_slots: Vec<(usize, usize)>,
+    /// What the daemons behind [`Self::free_slots`] printed, in the order they ended, until a
+    /// reader takes it ([`MnSched::take_slots`], [`MnSched::take_finished_streams`]).
+    pub(super) ended_out: Vec<u8>,
+    /// The stderr half of [`Self::ended_out`].
+    pub(super) ended_err: Vec<u8>,
     /// A deadlocked fiber of this sched is reported at its own blocking op. True for a detached
     /// sched (an `Executor`) alone: a nursery sched reports at the nursery.
     pub(super) leaf_site: bool,

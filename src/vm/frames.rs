@@ -270,7 +270,6 @@ impl Vm {
             deferred: Vec::new(),
             defer_markers: Vec::new(),
             nursery_len: self.eager_scheds.len(),
-            has_implicit_nursery: self.program.protos[proto].has_implicit_nursery,
             call_span: span,
             argc,
             ret,
@@ -799,8 +798,7 @@ impl Vm {
         // A genuine fault (not a B3.4 cancel / `std.os.exit`, both handled above) cancels-and-
         // reports each unwound frame's escaped nurseries — emitted PER FRAME: each `parallel:`
         // level runs its body `defer`s, then is aborted, innermost first (TICKET-299); then the
-        // frame's implicit nursery is aborted and its remaining `defer`s run. `unwind_on`
-        // does the interleaving; this covers BOTH the uncaught arm
+        // frame's remaining `defer`s run. `unwind_on` does the interleaving; this covers BOTH the uncaught arm
         // (no handler) and the frames discarded above a catching `recover:`.
         // TICKET-152 (W14-37): a FATAL deadlock drops its frames without running their
         // `defer`s, as Go's all-goroutines-asleep abort does (parked siblings already run
@@ -847,9 +845,8 @@ impl Vm {
     }
 
     /// Run the unwind `u` on from the top frame, frame by frame: leave each of the frame's
-    /// `parallel:` levels (its body `defer`s, then the abort, innermost first; TICKET-299), abort
-    /// the frame's implicit nursery ([`Vm::escaped_floor`]), run its remaining `defer`s, drop it. The dispatch loop runs a
-    /// frame's `defer`s as a drain ([`Vm::drain_then`], [`DrainCont::Unwind`] resumes here after
+    /// `parallel:` levels (its body `defer`s, then the abort, innermost first; TICKET-299), run its
+    /// remaining `defer`s, drop it. The dispatch loop runs a frame's `defer`s as a drain ([`Vm::drain_then`], [`DrainCont::Unwind`] resumes here after
     /// it); under a synchronous native caller they run on the Rust stack. At a fiber's outermost
     /// loop it parks at a fiber-owned nursery that is not done ([`FaultPark::Unwind`]) and
     /// [`Vm::resume_fault_unwind`] re-enters here at the same frame. A drain trampoline it meets (a
@@ -872,7 +869,7 @@ impl Vm {
                 continue;
             }
             // TICKET-299: a `parallel:` level of the frame runs its body `defer`s, then its abort,
-            // innermost first (`Vm::leave_level`); the frame's implicit nursery and `defer`s follow.
+            // innermost first (`Vm::leave_level`); the frame's `defer`s follow.
             if joins && self.eager_scheds.len() > self.level_floor(fi) {
                 let top = self.eager_scheds.len() - 1;
                 // A `defer` that will not run (a pending `os.exit`, a halt that cuts cleanup) stays
@@ -896,18 +893,6 @@ impl Vm {
                 let child = self.drain_escaped_nursery(top);
                 u.escaped_err = u.escaped_err.or(child);
                 continue;
-            }
-            if joins {
-                let floor = self.escaped_floor(fi);
-                // TICKET-287 — a fiber-owned escaped nursery that is not done stops the unwind
-                // BEFORE this frame's abort and `defer`s.
-                if park && let Some(origin) = self.park_abort_origin(floor) {
-                    self.join_suspend = Some(origin);
-                    self.fault_park = Some(FaultPark::Unwind(u));
-                    return Ok(());
-                }
-                let child = self.drain_escaped_nursery(floor);
-                u.escaped_err = u.escaped_err.or(child);
             }
             if self.drains_on_frames() && !self.frames[fi].deferred.is_empty() {
                 return self.drain_then(0, DrainCont::Unwind(Box::new(u)));

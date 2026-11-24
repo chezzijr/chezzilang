@@ -529,11 +529,8 @@ impl Checker {
                 self.pop_scope();
             }
             StmtKind::Spawn(target) => {
-                // M-C implicit nurseries: a bare `spawn` is legal anywhere in a function body and at
-                // the module top level — every function body (and the module top level) is an
-                // implicit nursery that joins at its `return`/end, so there is no longer a
-                // nursery-depth gate. The function-boundary rule (a task can't outlive the function
-                // that spawned it) is enforced at runtime by the per-function implicit nursery.
+                // A `spawn` is legal anywhere. Directly in a `parallel:` it joins at the block's
+                // end; anywhere else it is a daemon, as Go's `go f()` is (`compile_spawn` decides).
                 match target {
                     SpawnTarget::Call(e) => self.check_task_call("spawn", e),
                     SpawnTarget::Block(body) => {

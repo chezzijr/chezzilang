@@ -318,20 +318,20 @@ fn owner_src(kind: &str, ctx: &str) -> String {
     let body = owner_text(ctx);
     match kind {
         "main_body" => format!("parallel:\n{}", indent(&body, 4)),
-        "fn_in_main" => format!("fn owner():\n{}owner()\n", indent(&body, 4)),
+        "fn_in_main" => format!("fn owner():\n    parallel:\n{}owner()\n", indent(&body, 8)),
         "spawned_owner" => format!(
-            "fn owner():\n{}{}parallel:\n    spawn:\n        owner()\n    spawn:\n        \
+            "fn owner():\n    parallel:\n{}{}parallel:\n    spawn:\n        owner()\n    spawn:\n        \
              time.sleep_ms(300)\n        sink.send(1)\n        print(\"sibling sent\")\n",
-            indent(&body, 4),
-            indent("print(sink.recv())", 4),
+            indent(&body, 8),
+            indent("print(sink.recv())", 8),
         ),
         "fiber_nested" => format!(
             "parallel:\n    spawn:\n        parallel:\n{}",
             indent(&body, 12)
         ),
         "executor_job" => format!(
-            "fn owner_job() -> None:\n{}ex := Executor()\nt := ex.submit(owner_job)\nex.shutdown()\nmatch t.get():\n    ?_: pass\n    !e: panic(e.error())\n",
-            indent(&body, 4)
+            "fn owner_job() -> None:\n    parallel:\n{}ex := Executor()\nt := ex.submit(owner_job)\nex.shutdown()\nmatch t.get():\n    ?_: pass\n    !e: panic(e.error())\n",
+            indent(&body, 8)
         ),
         _ => unreachable!("owner kind {kind}"),
     }

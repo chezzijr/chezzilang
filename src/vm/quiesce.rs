@@ -189,8 +189,21 @@ pub(super) struct QuiesceState {
     job_fault_cv: std::sync::Condvar,
     /// TICKET-223 — the deadlock verdict, the third cause of a run-wide halt. Latched once by
     /// [`Self::decide`] under the party lock; read through `Vm::run_exit_err`; its report is taken
-    /// by `Vm::rank_end`. Reset only by [`Self::clear_exit`].
+    /// by `Vm::rank_end`. Reset only by [`Self::clear_verdict`].
     deadlock: Mutex<DeadlockCell>,
+    /// Main ended with daemons alive ([`RunHalt::MainEnded`]). Stored before main leaves the awake
+    /// count, so no verdict can latch on the daemons it leaves asleep ([`Self::latch_deadlock`]).
+    main_ended: AtomicBool,
+    /// `chezzi test`'s daemon groups, from the first test on (`Vm::open_test_daemons`); `None`
+    /// under `chezzi run`. THE owner of which group a daemon's fault belongs to
+    /// ([`Self::publish_daemon_fault`]).
+    pub(super) file_daemons: Mutex<Option<TestGroups>>,
+    /// The fault of the running test's daemon. It halts that test alone, so no party reads it as a
+    /// run halt: [`Self::run_halt`] stays `Running` and the file's daemons keep serving. Taken by
+    /// `Vm::rank_end`, through [`Self::take_job_fault`].
+    test_fault: Mutex<Option<(super::RuntimeError, Vec<super::TraceFrame>)>>,
+    /// A daemon outside every test faulted: the runner starts no further test in this file.
+    file_ended: AtomicBool,
     /// TICKET-211 — runner threads of this run inside `Vm::mn_worker_loop` right now, one per OS
     /// thread however deep its loops nest (`sched::RunnerCount`). Test-only.
     #[cfg(test)]
@@ -221,6 +234,31 @@ struct JobFaultCell {
     halting: bool,
 }
 
+/// A `chezzi test` file's daemon groups: the file's (module top level, `before_all`, `after_all`,
+/// a suite constructor) and the running test's.
+pub(super) struct TestGroups {
+    pub(super) file: super::DaemonGroup,
+    pub(super) test: Option<OpenTest>,
+}
+
+/// The running test: its daemon group, the `exec_registry` length at its start (the Executors
+/// from there on are its own) and whether it is ending: its `after_each` or its reap began, so no
+/// fault cuts the cleanup or the reap's joins. The fault still waits for the test's `rank_end`.
+pub(super) struct OpenTest {
+    pub(super) group: super::DaemonGroup,
+    pub(super) exec_mark: usize,
+    pub(super) ending: bool,
+}
+
+/// How far a published job fault halts ([`super::MnSched::publish_job_fault`]).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum FaultReach {
+    /// The whole run ([`super::Vm::halt_run`]).
+    Run,
+    /// The running test's parties ([`super::Vm::halt_test`]).
+    Test,
+}
+
 /// TICKET-219 — the kind of run-wide halt in force ([`QuiesceState::run_halt`]).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum RunHalt {
@@ -231,19 +269,23 @@ pub(super) enum RunHalt {
     Exit,
     /// TICKET-223 — a latched deadlock verdict: no `defer` runs (TICKET-152), no handle settles.
     Deadlock,
+    /// Main ended with daemons alive (Go): they die where they are. No `defer` runs, nothing
+    /// settles, nothing is reported, and the run's exit status stays main's.
+    MainEnded,
 }
 
 impl RunHalt {
-    /// Whether this halt settles the held job handles. An exit and a deadlock settle nothing.
+    /// Whether this halt settles the held job handles. An exit, a deadlock and main's end settle
+    /// nothing.
     pub(super) fn settles(self) -> bool {
-        !matches!(self, RunHalt::Exit | RunHalt::Deadlock)
+        !matches!(self, RunHalt::Exit | RunHalt::Deadlock | RunHalt::MainEnded)
     }
 
-    /// THE answer to which halts cut a `defer`: an exit (TICKET-213) and a latched verdict
-    /// (TICKET-152) stop a running `defer` and every queued one; a job fault waits for the cleanup.
-    /// `Vm::run_halt_due` and `Vm::has_next_deferred` read it.
+    /// THE answer to which halts cut a `defer`: an exit (TICKET-213), a latched verdict
+    /// (TICKET-152) and main's end stop a running `defer` and every queued one; a job fault waits
+    /// for the cleanup. `Vm::run_halt_due` and `Vm::has_next_deferred` read it.
     pub(super) fn cuts_cleanup(self) -> bool {
-        matches!(self, RunHalt::Exit | RunHalt::Deadlock)
+        matches!(self, RunHalt::Exit | RunHalt::Deadlock | RunHalt::MainEnded)
     }
 
     /// Does this halt end a nursery join's wait for its children? As in Go, nothing waits for a
@@ -251,7 +293,7 @@ impl RunHalt {
     /// verdict is not one: it ends the join's children itself, and they settle.
     pub(super) fn ends_join(self) -> bool {
         match self {
-            RunHalt::Fault | RunHalt::Exit => true,
+            RunHalt::Fault | RunHalt::Exit | RunHalt::MainEnded => true,
             RunHalt::Running | RunHalt::Deadlock => false,
         }
     }
@@ -272,9 +314,20 @@ impl QuiesceState {
         }
     }
 
-    /// The pending run-wide exit code, if any.
+    /// The code a party that reads the run-wide halt exits with, if any: an `os.exit`'s, or `0` for
+    /// a daemon after main's end. A daemon's code reaches no status: the driver reads main's own.
     pub(super) fn pending(&self) -> Option<i32> {
+        self.exit_code()
+            .or(self.main_ended.load(Ordering::SeqCst).then_some(0))
+    }
+
+    fn exit_code(&self) -> Option<i32> {
         *self.exit.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Main ended with daemons alive. The caller then runs `Vm::halt_run`.
+    pub(super) fn end_main(&self) {
+        self.main_ended.store(true, Ordering::SeqCst);
     }
 
     /// TICKET-270 — a fiber called `os.exit`. The host `request_exit` calls this BEFORE it publishes
@@ -343,14 +396,21 @@ impl QuiesceState {
     /// atomic is cleared with it to keep the mirror honest and to save the confirming lock.
     pub(super) fn clear_exit(&self) {
         *self.exit.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        self.clear_verdict();
+    }
+
+    /// Drop a latched deadlock verdict: a `chezzi test` test's verdict was that test's, so neither
+    /// the next test nor the file's end reads it.
+    pub(super) fn clear_verdict(&self) {
         self.deadlock
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .decided = false;
-        // The hint covers a pending job fault too, and this reset never clears that.
+        // The hint covers a pending exit and job fault too, and this reset clears neither.
         let mut g = self.job_fault.lock().unwrap_or_else(|e| e.into_inner());
         g.raised = g.fault.is_some();
-        self.run_halt_hint.store(g.raised, Ordering::Release);
+        self.run_halt_hint
+            .store(self.exit_code().is_some() || g.raised, Ordering::Release);
     }
 
     /// TICKET-208 — publish an `Executor` job's `--max-heap` abort: it ends the whole run. First
@@ -389,6 +449,91 @@ impl QuiesceState {
         self.job_fault_cv.notify_all();
     }
 
+    /// THE decision of which group a daemon's fault belongs to, and its publication, in one hold
+    /// of the groups' lock, so a test's reap either takes the fault or retires the group first.
+    /// The running test's daemon: that test alone. A file daemon, or any daemon of a `chezzi run`:
+    /// the run, and no further test starts. A daemon of a test already reaped (an `os.exit` joins
+    /// nothing) reports to nobody: `None`.
+    pub(super) fn publish_daemon_fault(
+        &self,
+        core: &Arc<super::ExecutorCore>,
+        err: &super::RuntimeError,
+        trace: &[super::TraceFrame],
+    ) -> Option<FaultReach> {
+        let groups = self.file_daemons.lock().unwrap_or_else(|e| e.into_inner());
+        let is = |g: &super::DaemonGroup| g.get().is_some_and(|c| Arc::ptr_eq(c, core));
+        let reach = match groups.as_ref() {
+            None => FaultReach::Run,
+            Some(g) if is(&g.file) => FaultReach::Run,
+            Some(g) if g.test.as_ref().is_some_and(|t| is(&t.group)) => FaultReach::Test,
+            Some(_) => return None,
+        };
+        match reach {
+            // Before the cell: a test that reads the fault also reads that the file ended. Only the
+            // cell's first writer halts the run ([`Self::request_job_fault`]).
+            FaultReach::Run => {
+                self.file_ended.store(true, Ordering::SeqCst);
+                if !self.request_job_fault(err.clone(), trace.to_vec()) {
+                    return None;
+                }
+            }
+            FaultReach::Test => {
+                self.test_fault
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .get_or_insert_with(|| (err.clone(), trace.to_vec()));
+            }
+        }
+        Some(reach)
+    }
+
+    /// Whether a file daemon's fault ended this test file.
+    pub(super) fn file_ended(&self) -> bool {
+        self.file_ended.load(Ordering::SeqCst)
+    }
+
+    /// What a test's fault halts: the running invoke's root sched and the `exec_registry` index the
+    /// test's Executors start at. `None` with no test open, or once the test is ending: then the
+    /// fault halts nothing and waits for the invoke's `rank_end`.
+    pub(super) fn test_parties(&self) -> Option<(Option<Arc<super::MnSched>>, usize)> {
+        let groups = self.file_daemons.lock().unwrap_or_else(|e| e.into_inner());
+        let test = groups.as_ref()?.test.as_ref()?;
+        if test.ending {
+            return None;
+        }
+        Some((self.host(), test.exec_mark))
+    }
+
+    /// The scheds a deadlock verdict lists and does not end while a test is open: the file's daemon
+    /// group. Every `Executor` job ends with the verdict. Empty with no test open: the verdict ends
+    /// every task of the run.
+    pub(super) fn file_scheds(&self) -> Vec<Arc<super::MnSched>> {
+        let groups = self.file_daemons.lock().unwrap_or_else(|e| e.into_inner());
+        groups
+            .as_ref()
+            .filter(|g| g.test.is_some())
+            .and_then(|g| g.file.get())
+            .and_then(|core| core.sched())
+            .into_iter()
+            .collect()
+    }
+
+    /// Whether a root fiber starting now belongs to a test whose fault is waiting: a fault that
+    /// landed between two invokes found no root to cut. The cell is read after the root is the
+    /// host, and the publisher reads the host after the cell, so one of the two sees the other.
+    pub(super) fn test_fault_due(&self) -> bool {
+        let groups = self.file_daemons.lock().unwrap_or_else(|e| e.into_inner());
+        groups
+            .as_ref()
+            .and_then(|g| g.test.as_ref())
+            .is_some_and(|t| !t.ending)
+            && self
+                .test_fault
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .is_some()
+    }
+
     /// The pending job fault, if any.
     pub(super) fn job_fault(&self) -> Option<(super::RuntimeError, Vec<super::TraceFrame>)> {
         self.job_fault
@@ -404,7 +549,7 @@ impl QuiesceState {
     /// not (TICKET-223). The report order is separate: `run_exit_err` and `rank_end` still put a
     /// job fault first (DEC-200).
     pub(super) fn run_halt(&self) -> RunHalt {
-        if self.pending().is_some() {
+        if self.exit_code().is_some() {
             RunHalt::Exit
         } else if self
             .deadlock
@@ -413,6 +558,8 @@ impl QuiesceState {
             .decided
         {
             RunHalt::Deadlock
+        } else if self.main_ended.load(Ordering::SeqCst) {
+            RunHalt::MainEnded
         } else if self
             .job_fault
             .lock()
@@ -432,10 +579,11 @@ impl QuiesceState {
 
     /// The deadlock verdict's latch ([`super::MnSched::on_deadlock`]): the run halts as
     /// `RunHalt::Deadlock`; returns the verdict's id. `None` when a verdict is latched already. It
-    /// never un-latches but at [`Self::clear_exit`] (a `chezzi test` test's own run).
+    /// never un-latches but at [`Self::clear_verdict`] (a `chezzi test` test's own run). After main's
+    /// end nothing latches: a daemon left asleep there is no deadlock.
     pub(super) fn latch_deadlock(&self) -> Option<u64> {
         let mut cell = self.deadlock.lock().unwrap_or_else(|e| e.into_inner());
-        if cell.decided {
+        if cell.decided || self.main_ended.load(Ordering::SeqCst) {
             return None;
         }
         cell.decided = true;
@@ -469,14 +617,21 @@ impl QuiesceState {
         }
     }
 
-    /// Take the job fault out of its cell. ONE caller, `Vm::rank_end`, which reports what it
-    /// takes; nothing else clears the cell, so a fault is never dropped unreported.
+    /// Take the job fault out of its cells, the run's first. ONE caller, `Vm::rank_end`, which
+    /// reports what it takes; nothing else clears them, so a fault is never dropped unreported.
     pub(super) fn take_job_fault(&self) -> Option<(super::RuntimeError, Vec<super::TraceFrame>)> {
-        self.job_fault
+        let run = self
+            .job_fault
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .fault
-            .take()
+            .take();
+        let test = self
+            .test_fault
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+        run.or(test)
     }
 
     /// Make `host` the run's root sched; returns the one it replaces, which the caller restores.

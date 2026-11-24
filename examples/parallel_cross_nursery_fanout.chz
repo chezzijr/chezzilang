@@ -6,13 +6,14 @@
 # task, helper workers exist, so the early-enlist of O MUST happen before any worker can run an inner
 # fiber to a park — else the global deadlock predicate fires before O is enlisted.
 fn inner(a: Channel[int], b: Channel[int], c: Channel[int]):
-    spawn:
-        a.send(1)
-        y := b.recv() else: panic("b closed")
-        print("I1 got {y}")
-    spawn:
-        z := c.recv() else: panic("c closed")
-        print("I2 got {z}")
+    parallel:
+        spawn:
+            a.send(1)
+            y := b.recv() else: panic("b closed")
+            print("I1 got {y}")
+        spawn:
+            z := c.recv() else: panic("c closed")
+            print("I2 got {z}")
 
 fn main():
     a := Channel[int]()

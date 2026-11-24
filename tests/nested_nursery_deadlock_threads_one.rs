@@ -1,4 +1,4 @@
-//! TICKET-095 — a deadlock nested under a spawned task's implicit nursery hangs forever at
+//! TICKET-095 — a deadlock in a nursery nested under a spawned task hangs forever at
 //! `CHEZZI_THREADS=1`, where every other worker count faults `deadlock: …` in ~11 ms.
 //! `Vm::op_enter_nursery` makes a nursery entered inside a spawned task LAZY at
 //! `worker_count() == 1`, so it runs as a SCOPE on the ENCLOSING sched instead of building its own —
@@ -22,9 +22,11 @@ fn nested_nursery_deadlock_faults_at_one_worker_like_every_other_count() {
         &path,
         "ch := Channel[int](0)\n\
          fn f():\n    \
-             spawn:\n        \
-                 print(ch.recv())\n\
-         spawn f()\n",
+             parallel:\n        \
+                 spawn:\n            \
+                     print(ch.recv())\n\
+         parallel:\n    \
+             spawn f()\n",
     )
     .expect("write nested-nursery deadlock fixture");
 
@@ -63,18 +65,18 @@ fn nested_nursery_deadlock_faults_at_one_worker_like_every_other_count() {
         !status.success(),
         "expected a nonzero exit for an undetected deadlock, got {status} (stderr: {stderr})"
     );
-    // One global check (plan 2026-11-17): main waits at the module's implicit join and `f` at its
+    // One global check (plan 2026-11-17): main waits at the module's `parallel:` join and `f` at its
     // own, so every task is asleep; the inner task is listed third, after main and `f` (pre-order;
-    // Go twin: fatal, all asleep). The sites of the two implicit joins are not pinned here.
+    // Go twin: fatal, all asleep). The sites of the two joins are not pinned here.
     assert!(
         status.code() == Some(1)
             && stderr.contains("deadlock: every task is blocked\n")
             && stderr.contains("task 3: recv() on an empty channel at ")
-            && stderr.contains("dd6.chz:4:15\n")
+            && stderr.contains("dd6.chz:5:19\n")
             && stderr.contains("(called at /")
-            && stderr.contains("dd6.chz:3:5)"),
-        "expected a `deadlock: …` fault listing the INNER nursery's task (its recv at dd6.chz:4:15, \
-         spawned at 3:5), like every other worker count, got: {stderr}"
+            && stderr.contains("dd6.chz:4:9)"),
+        "expected a `deadlock: …` fault listing the INNER nursery's task (its recv at dd6.chz:5:19, \
+         spawned at 4:9), like every other worker count, got: {stderr}"
     );
 
     let _ = std::fs::remove_dir_all(&dir);
@@ -89,8 +91,9 @@ fn recovered_nested_nursery_deadlock_is_fatal_at_one_worker() {
         &path,
         "ch := Channel[int](0)\n\
          fn f():\n    \
-             spawn:\n        \
-                 v := ch.recv()\n\
+             parallel:\n        \
+                 spawn:\n            \
+                     v := ch.recv()\n\
          r := recover:\n    \
              parallel:\n        \
                  spawn f()\n\

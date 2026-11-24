@@ -643,7 +643,7 @@ fn parallel_cross_nursery_independent_3level_runs_all() {
 /// the test keeps the program and its expected outcome.
 #[test]
 fn parallel_cross_nursery_late_spawn_into_middle_runs() {
-    let src = "fn inner():\n    spawn:\n        print(\"inner\")\nfn mid():\n    parallel:\n        spawn:\n            print(\"M1\")\n        inner()\n        spawn:\n            print(\"M2\")\nfn main():\n    parallel:\n        spawn:\n            print(\"O1\")\n        mid()\n    print(\"done\")\nmain()\n";
+    let src = "fn inner():\n    parallel:\n        spawn:\n            print(\"inner\")\nfn mid():\n    parallel:\n        spawn:\n            print(\"M1\")\n        inner()\n        spawn:\n            print(\"M2\")\nfn main():\n    parallel:\n        spawn:\n            print(\"O1\")\n        mid()\n    print(\"done\")\nmain()\n";
     let s = src.to_string();
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
@@ -670,7 +670,7 @@ fn parallel_cross_nursery_late_spawn_into_middle_runs() {
 /// `deadlock` fault. M:N-only, 30s watchdog. (Replaces the old 2+-enlisting-levels gate assertion.)
 #[test]
 fn parallel_cross_nursery_contended_never_panics() {
-    let src = "fn inner():\n    spawn:\n        print(\"i\")\nfn mid(cm: Channel[int]):\n    parallel:\n        spawn:\n            x := cm.recv()\n            print(\"M {x}\")\n        inner()\n        cm.send(2)\nfn main():\n    c := Channel[int]()\n    parallel:\n        spawn:\n            y := c.recv()\n            print(\"O {y}\")\n        mid(c)\n        c.send(1)\nmain()\n";
+    let src = "fn inner():\n    parallel:\n        spawn:\n            print(\"i\")\nfn mid(cm: Channel[int]):\n    parallel:\n        spawn:\n            x := cm.recv()\n            print(\"M {x}\")\n        inner()\n        cm.send(2)\nfn main():\n    c := Channel[int]()\n    parallel:\n        spawn:\n            y := c.recv()\n            print(\"O {y}\")\n        mid(c)\n        c.send(1)\nmain()\n";
     let s = src.to_string();
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
@@ -726,7 +726,7 @@ fn parallel_cross_nursery_late_spawn_parked_never_hangs() {
 /// 30s watchdog. (charges #1/#2 risk.)
 #[test]
 fn parallel_cross_nursery_genuine_nested_deadlock_still_faults() {
-    let src = "fn inner(dead: Channel[int]):\n    spawn:\n        v := dead.recv()\n        print(\"never {v}\")\nfn main():\n    dead := Channel[int]()\n    parallel:\n        spawn:\n            print(\"O ran\")\n        inner(dead)\n    print(\"done\")\nmain()\n";
+    let src = "fn inner(dead: Channel[int]):\n    parallel:\n        spawn:\n            v := dead.recv()\n            print(\"never {v}\")\nfn main():\n    dead := Channel[int]()\n    parallel:\n        spawn:\n            print(\"O ran\")\n        inner(dead)\n    print(\"done\")\nmain()\n";
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let _ = tx.send(run_capture(src));
@@ -734,13 +734,13 @@ fn parallel_cross_nursery_genuine_nested_deadlock_still_faults() {
     match rx.recv_timeout(std::time::Duration::from_secs(30)) {
         Ok(r) => {
             let err = r.expect_err("a genuine nested no-sender recv must still fault deadlock");
-            // Go twin: fatal, all asleep; main at its innermost real wait, `inner`'s implicit join
-            // (the `spawn` at line 2, owner 2026-11-17), then the task `inner` spawned at its `recv`.
+            // Go twin: fatal, all asleep; main at its innermost real wait, `inner`'s `parallel:`
+            // join (line 2), then the task `inner` spawned at its `recv`.
             assert_deadlock(
                 &err,
                 &[
                     ("waiting for a nursery join", 2),
-                    ("recv() on an empty channel", 3),
+                    ("recv() on an empty channel", 4),
                 ],
             );
         }
@@ -893,7 +893,7 @@ fn golden_parallel_cross_nursery_late_spawn_chz_matches_expected() {
 /// path does not LEAK or HANG on that task — `after` still prints, inside the 30 s watchdog.
 #[test]
 fn parallel_cross_nursery_late_spawn_escape_reclaims_the_late_task() {
-    let src = "fn inner():\n    spawn:\n        print(\"inner ran\")\nfn run():\n    parallel:\n        spawn:\n            print(\"O1 ran\")\n        inner()\n        spawn:\n            print(\"O2 ran\")\n        return\nfn main():\n    run()\n    print(\"after\")\nmain()\n";
+    let src = "fn inner():\n    parallel:\n        spawn:\n            print(\"inner ran\")\nfn run():\n    parallel:\n        spawn:\n            print(\"O1 ran\")\n        inner()\n        spawn:\n            print(\"O2 ran\")\n        return\nfn main():\n    run()\n    print(\"after\")\nmain()\n";
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let _ = tx.send(run_capture(src));

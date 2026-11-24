@@ -2,14 +2,16 @@
 
 Chezzi's concurrency takes **Go's memory model**: every task of a run allocates in one heap, a task
 gets the parent's values by handle, and a **first-class channel** hands over the value itself. The
-surface is the **goroutine feel** (`spawn`, cheap, no `async` colouring) wrapped in a
-**structured-concurrency nursery** (`parallel:`) so tasks can't leak. A data race is the program's
+surface is the **goroutine feel** (`spawn`, cheap, no `async` colouring) plus a
+**structured-concurrency nursery** (`parallel:`) that joins the tasks spawned directly in it. Any
+other `spawn` is a daemon, as with Go's `go f()`. A data race is the program's
 bug, as in Go, and the VM stays memory-safe under it ([§2](#data-races)). No container takes a lock
 per operation, so the single-threaded fast path pays no lock.
 
 The engine is a real OS-thread M:N work-stealing scheduler with reduction-counting preemption, a
-dirty/blocking pool, and an epoll/kqueue netpoller behind non-blocking `std.net`. Every function body
-and the module top level is an implicit nursery, so a bare `spawn` is legal anywhere. Scheduler internals:
+dirty/blocking pool, and an epoll/kqueue netpoller behind non-blocking `std.net`. `spawn` is legal
+anywhere; only a `spawn` directly in a `parallel:` block is joined
+([§3](#nursery-scoping-rules)). Scheduler internals:
 [`docs/design/concurrency-runtime.md`](../../design/concurrency-runtime.md).
 
 Chapters:
@@ -31,8 +33,8 @@ Chapters:
 
 - **Model:** one heap per run, collected with the world stopped. Tasks share values by handle (Go).
   A write that another task reads needs an order: a join, a `Channel` or a box.
-- **Surface:** `spawn` (a statement, goroutine-feel) inside a nursery that joins all children at
-  its end. No `async`/`await` colouring, no `WaitGroup`.
+- **Surface:** `spawn` (a statement, goroutine-feel). Directly in a `parallel:` block it joins at
+  the block's end; anywhere else it is a daemon. No `async`/`await` colouring, no `WaitGroup`.
 - **Primitives:** `Channel[T]` (the sync primitive: a queue that hands over each value by handle)
   and `Shared[T]` (a box whose writes run under its guard, Go's `sync.Mutex` around one value).
 - **Staging:** the surface, type system and semantics shipped first on a sequential executor; the
@@ -268,36 +270,35 @@ count what happened.
 ### Why a nursery, not a `WaitGroup`
 
 `WaitGroup` is manual (`Add`/`Done`/`Wait` — forget one and you leak or deadlock) and
-**unstructured** (a goroutine's lifetime isn't tied to any scope). The nursery *is* the join, and a
-task **cannot outlive its `parallel:` block**, so leaks are structurally impossible and a *fault* has
-an obvious home (the join surfaces it). A **returned `!e`** does not: the nursery discards it, exactly
+**unstructured** (a goroutine's lifetime isn't tied to any scope). The nursery *is* the join: a task
+spawned directly in a `parallel:` block **cannot outlive the block**, so the block cannot leak it,
+and a *fault* has an obvious home (the join surfaces it). A **returned `!e`** does not: the nursery discards it, exactly
 like Go. This is **structured concurrency**: Python `trio` / `asyncio.TaskGroup`, Kotlin
 `coroutineScope`, Swift `TaskGroup`, Java `StructuredTaskScope`.
 
 ### Nursery scoping rules
 
-- **`spawn` is legal anywhere in a function body or at the module top level.** Every function body
-  and the module top level is an *implicit nursery*; a bare `spawn` binds to it and joins at the
-  body's `return`/end (the module top level joins at program exit). An explicit `parallel:` is an
-  inner sub-nursery that joins earlier, at its dedent.
+- **A `spawn` directly in a `parallel:` block joins at the block's end**, also under an `if` or a
+  `for` in that block. A nested `parallel:` joins earlier, at its own dedent.
+- **Any other `spawn` is a daemon**, as with Go's `go f()`: nothing waits for it, and it dies when
+  the main task ends. The full rule is in [§8](08-executor.md#8-daemon--background-tasks).
 - **A task *starts* at its `spawn`, not at that join** — Go's `go f()` ([§4](#4-execution-semantics)).
   The join is a **completion** barrier and nothing more: it guarantees the task is *done* by the
-  dedent/`return`, never that it could not have started (and printed) earlier.
-- **Function-boundary rule (the safety invariant).** A `spawn` binds to a nursery **within its own
-  function** — it can **never** reach an enclosing function's or the module's nursery. A closure body
-  counts as a function body for this rule, so a `spawn` in a closure never reaches the enclosing
-  frame's nursery, even when the `spawn` sits inside a `recover:` nested in the closure. A task
-  spawned in `fn worker()` cannot outlive `worker`'s return:
+  dedent, never that it could not have started (and printed) earlier.
+- **"Directly" is lexical.** A helper called from the block, a closure, a `spawn:` body and a
+  `defer:` body are their own bodies, so a `spawn` in one of them is a daemon:
 
   ```chezzi
-  fn worker():
-      spawn helper()       # `worker` gets its OWN implicit nursery and joins helper at its
-                           # return. It does NOT reach main()'s.
-  ```
-  Java `StructuredTaskScope` and Elixir give the same guarantee.
+  fn helper():
+      spawn g()            # a daemon: `helper` has no `parallel:` of its own
 
-- **"Background" = an outer nursery.** A longer-lived task is one spawned into a *higher* `parallel:`
-  that spans the lifetime you want — not an unscoped task:
+  parallel:
+      helper()             # this block does not wait for g
+  print("after")           # g may still be running
+  ```
+
+- **A background task that must finish = an outer nursery.** Spawn it into a *higher* `parallel:`
+  that spans the lifetime you want:
 
   ```chezzi
   parallel:                        # app-lifetime nursery
@@ -309,7 +310,8 @@ like Go. This is **structured concurrency**: Python `trio` / `asyncio.TaskGroup`
       handle_requests()
   # outer dedent: logger joins here
   ```
-  For a task that must outlive its block, see [08-executor.md](08-executor.md#8-daemon--background-tasks).
+  For a task that must outlive its block, use a daemon or an `Executor`
+  ([08-executor.md](08-executor.md#8-daemon--background-tasks)).
 
 ---
 
@@ -319,11 +321,11 @@ like Go. This is **structured concurrency**: Python `trio` / `asyncio.TaskGroup`
 
 Two separate guarantees; do not conflate them:
 
-- **start** — a task starts **at its `spawn`**, running concurrently with the rest of the nursery
-  body. This is Go's `go f()`.
-- **completion** — the nursery's join (an explicit `parallel:`'s dedent, a function's `return`/end,
-  program exit for the module top level) waits until every task of that nursery has finished. It
-  guarantees the task is *done* by the barrier; it says nothing about when it *started*.
+- **start** — a task starts **at its `spawn`**, running concurrently with the code after it. This
+  is Go's `go f()`.
+- **completion** — a `parallel:` block's join at its dedent waits until every task of that block
+  has finished. It guarantees the task is *done* by the barrier; it says nothing about when it
+  *started*. A daemon has no join.
 
 How a `parallel:` block runs (`chezzi run`):
 
@@ -351,7 +353,8 @@ print("B")
 ```
 
 `chezzi run` prints `A SPAWNED B` — the same as the paired Go program (`go fmt.Println("SPAWNED")`,
-go1.26.5). The task runs *during* the sleep; it is not deferred to the end-of-main join.
+go1.26.5). The task is a daemon and runs *during* the sleep. Without the sleep, the main task could
+end first and kill it.
 
 Because a task is already running, a **live consumer can wait on a producer mid-flight**:
 
@@ -368,8 +371,11 @@ A concurrent task's stdout is a **private per-task buffer flushed at the join, i
 the **buffered** sink — every Rust test helper and every embedder. `chezzi run` **streams** instead:
 a `print` reaches the real fd at the moment it runs (line-atomic, never withheld), so on the real CLI
 a task's output interleaves with the parent's and with its siblings' in **completion** order.
+A daemon has no join: under the buffered sink, a daemon that returned hands over its output in the
+order the daemons ended.
 Cross-task print order is nondeterministic by contract; do not build a program (or a golden) on it.
-`examples/implicit_nursery.chz`'s header comment is the worked statement of this. A cancelled task's
+`examples/implicit_nursery.chz` shows a daemon and a `parallel:` join, and orders its output with a
+channel and the join, so it prints the same under every sink. A cancelled task's
 already-printed lines are kept, not retracted.
 
 **This covers `Executor` jobs exactly as it covers `spawn`ed tasks.** An `Executor`'s slots are
@@ -405,5 +411,5 @@ defers, innermost first, and joins no block: the run is ending, and a child that
 stall the halt. In a cancelled task that is already unwinding, a hard halt leaves each block
 the same way as any other exit.
 
-An uncaught fault propagating out of a function body cancels the implicit nursery's tasks
-(abnormal exit, not a join); the function's own defers run after that cancel.
+A fault that leaves a function cancels only the `parallel:` blocks it leaves. It does not reach a
+daemon that function started: if a `recover:` catches the fault, the daemon keeps running.

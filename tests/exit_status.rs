@@ -1270,15 +1270,16 @@ fn module_top_level_fault_is_delivered_twice_and_truncates_after_recover() {
     let entry = t.write(
         "main.chz",
         r#"import std.time
-spawn:
-    panic("boom")
-print("before recover")
-r := recover:
+parallel:
+    spawn:
+        panic("boom")
+    print("before recover")
+    r := recover:
+        time.sleep_ms(50)
+        1
+    print("r={r}")
     time.sleep_ms(50)
-    1
-print("r={r}")
-time.sleep_ms(50)
-print("THIS LINE NEVER PRINTS")
+    print("THIS LINE NEVER PRINTS")
 "#,
     );
     let (status, out) = run_capped(&entry, 20);
@@ -1309,13 +1310,14 @@ fn module_top_level_loop_back_edge_is_not_a_cancel_checkpoint() {
     let entry = t.write(
         "main.chz",
         r#"import std.time
-spawn:
-    time.sleep_ms(20)
-    panic("boom")
-i := 0
-while i < 20000000:
-    i = i + 1
-print("main loop finished i={i}")
+parallel:
+    spawn:
+        time.sleep_ms(20)
+        panic("boom")
+    i := 0
+    while i < 20000000:
+        i = i + 1
+    print("main loop finished i={i}")
 "#,
     );
     let (_status, out, elapsed) = run_capped_timed(&["run"], &entry, 30);

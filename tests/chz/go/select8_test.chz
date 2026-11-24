@@ -10,7 +10,8 @@
 
 ch := Channel[int](0)  # Go: var ch = make(chan int)
 
-# Go leaks the sender goroutine when main returns; a task here must end, so a trip latch stops it.
+# Go leaks the sender goroutine when main returns; here the test's end would cancel it, and a trip
+# latch stops it first.
 done := Channel[bool]()
 
 test fn main_():

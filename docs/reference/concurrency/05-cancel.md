@@ -106,7 +106,7 @@ points**, never at every instruction:
 
 - **loop back-edges**;
 - **blocking / park ops** (`recv`, `wait:`, a socket op, a blocking native like `sleep_ms`);
-- **a nursery join** (a `parallel:` dedent, a function's implicit-nursery join,
+- **a nursery join** (a `parallel:` dedent,
   `Executor.shutdown()` / `cancel()`). A cancelled owner never runs the code after its join —
   the join itself raises the cancel (asyncio never runs code after a cancelled `async with`). The
   join checks the cancel the owner holds from an ENCLOSING scope, never its own nursery's fault, and
@@ -403,8 +403,7 @@ ends. When it reaches 0 with tasks alive, every task is asleep and none can wake
 check that took it there ends the run: every task, at once, each at its own wait and its own site
 with its frames. None of them runs a `defer` or cancels a sibling, so the report does not depend on
 which task parked last. A task waiting at a join is listed too: `waiting for a nursery join` at the
-`parallel` keyword (an implicit join at a fn's or module's end is listed at main's innermost wait,
-with its frames), `waiting for an Executor join` at `shutdown()` or `t.get()`. The order is the
+`parallel` keyword, `waiting for an Executor join` at `shutdown()` or `t.get()`. The order is the
 spawn tree, pre-order: main is task 1, a task comes before the tasks it spawned, in the order its
 parent spawned them. The started jobs of every executor follow the run's own tasks, by the
 executor's place (where its creator made it), then in submission order; a job held behind the cap
@@ -427,7 +426,8 @@ The waits are `recv() on an empty channel`, `send() on a full channel`, `send() 
 channel`, `wait: on channels that are all empty`, `wait: on channels none of which can proceed`,
 `waiting for the Shared guard`, `waiting for the RwShared guard`, `waiting for an Executor join`,
 `waiting on a socket` and `waiting for a nursery join` (owner `vm/deadlock.rs`, `Wait::phrase`; the
-listing is `deadlock::Listing`). The error's position is task 1's site.
+listing is `deadlock::Listing`). The error's position is task 1's site. Under `chezzi test`, the
+test's own tasks come first and the file's parked daemons follow, so that site is the test's wait.
 
 `chezzi test` decides it per test: the test whose tasks are all asleep fails with the listing, its
 tasks are dropped (no `defer` runs), a `Shared`/`RwShared` guard one of them held is released `CUT`

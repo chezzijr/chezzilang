@@ -2226,9 +2226,9 @@ fn esc_brk_break_out_of_a_nursery_parks_at_thread_one() {
     );
 }
 
-/// TICKET-132 (`esc_impl.chz`): an escape above an IMPLICIT nursery (a bare `spawn:` plus a
-/// `parallel:` escaped by `return`) aborts it INLINE, same cycle as `esc_anc.chz`. 3/3 runs hang past
-/// a 15 s deadline at `CHEZZI_THREADS=1` (measured 2026-09-17).
+/// TICKET-132 (`esc_impl.chz`): an escape through an outer `parallel:` (its `spawn:` plus a nested
+/// `parallel:` escaped by `return`) aborts it INLINE, same cycle as `esc_anc.chz`. 3/3 runs hung past
+/// a 15 s deadline at `CHEZZI_THREADS=1` (measured 2026-09-17, on the implicit-join shape).
 const ESC_IMPL: &str = "fn burn(n: int) -> int:
     x := 0
     i := 0
@@ -2238,10 +2238,11 @@ const ESC_IMPL: &str = "fn burn(n: int) -> int:
     return x
 
 fn inner() -> int:
-    spawn: burn(10)
     parallel:
-        spawn: burn(2000000)
-        return 1
+        spawn: burn(10)
+        parallel:
+            spawn: burn(2000000)
+            return 1
     return 0
 
 fn outer() -> int:
@@ -2260,7 +2261,7 @@ main()
 ";
 
 #[test]
-fn esc_impl_escape_above_an_implicit_nursery_parks_at_thread_one() {
+fn esc_impl_escape_through_an_outer_parallel_parks_at_thread_one() {
     let dir = std::env::temp_dir().join(format!("chz-threads-132-impl-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("temp dir");
     let path = dir.join("esc_impl.chz");
@@ -2268,8 +2269,8 @@ fn esc_impl_escape_above_an_implicit_nursery_parks_at_thread_one() {
     let out = run_with_hang_deadline(&path, "1");
     let _ = std::fs::remove_dir_all(&dir);
     let out = out.expect(
-        "esc_impl.chz hung past its 15 s deadline at CHEZZI_THREADS=1 (TICKET-132): an escape above \
-         an implicit nursery aborts it INLINE",
+        "esc_impl.chz hung past its 15 s deadline at CHEZZI_THREADS=1 (TICKET-132): an escape through \
+         an outer `parallel:` aborts it INLINE",
     );
     assert!(
         out.status.success() && String::from_utf8_lossy(&out.stdout).contains("done"),

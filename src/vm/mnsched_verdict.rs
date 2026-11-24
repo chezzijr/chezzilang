@@ -12,10 +12,10 @@ impl MnSched {
         task_index: usize,
         scope_id: usize,
         outcome: TaskOutcome,
-    ) -> (bool, bool) {
+    ) -> (bool, Option<crate::vm::quiesce::FaultReach>) {
         let ended = self.finish_with(task_index, scope_id, outcome, None);
         // No party here runs `halt_run`, so no report may wait for one.
-        if ended.1 {
+        if ended.1 == Some(crate::vm::quiesce::FaultReach::Run) {
             self.quiesce.end_job_halt();
         }
         ended
@@ -30,9 +30,9 @@ impl MnSched {
     /// [`cancel`] its parked siblings need. It is computed here, not by the caller, because the
     /// W7-26r backlog verdict below can turn a `Done` into a hard-halt `Fault` — a caller-side
     /// `matches!` on the outcome it handed in would miss that and leave the scope's parked fibers
-    /// with nobody to wake them. Also returns whether it published a run-halting fault
-    /// ([`MnSched::publish_job_fault`], for the task's own abort or the scope's first backlog
-    /// verdict), so the caller runs [`Vm::halt_run`].
+    /// with nobody to wake them. Also returns how far a fault it published reaches
+    /// ([`MnSched::publish_job_fault`], for the task's own end or the scope's first backlog
+    /// verdict), so the caller runs [`Vm::halt_fault`].
     /// TICKET-297 — `trip` is the cancel flag the fiber ran under (`Vm::cancel`: its scope's flag,
     /// or an Executor job's own). An aborting outcome ([`TaskOutcome::aborts`]) trips it HERE, in
     /// the core-lock hold that stores the slot: THE one trip of a task's aborting end. A party that
@@ -46,7 +46,7 @@ impl MnSched {
         scope_id: usize,
         outcome: TaskOutcome,
         trip: Option<&AtomicBool>,
-    ) -> (bool, bool) {
+    ) -> (bool, Option<crate::vm::quiesce::FaultReach>) {
         let mut c = self.lock();
         c.leave_running();
         // A task the latched verdict cut in place cancels no sibling: the verdict ended every
@@ -55,7 +55,7 @@ impl MnSched {
         let verdict_end = matches!(&outcome, TaskOutcome::Fault { .. })
             && self.quiesce.run_halt() == RunHalt::Deadlock;
         let cut_end = verdict_end && c.cut_in_place();
-        let job_fault = self.publish_job_fault(&c, scope_id, &outcome);
+        let job_fault = self.publish_job_fault(&c, scope_id, &outcome, verdict_end);
         // The outcome the worker handed in, before the W7-26r conversion below: that conversion
         // trips the scope's own flag, for a backlog only.
         if let Some(flag) = trip
@@ -69,9 +69,11 @@ impl MnSched {
         // `Heap`, so `live_bytes` never counted them either: this is the accounting AND the
         // observation. Cheap: the summary is O(1) (buffered output capacities; a task keeps no
         // return value, W7-27) and the whole block is skipped when no cap is set.
+        let mut charge = 0;
         let (outcome, first_over) = if self.mem_cap != 0 {
+            charge = super::core::outcome_summary(&outcome);
             let s = &mut c.scopes[scope_id];
-            s.bytes += super::core::outcome_summary(&outcome);
+            s.bytes += charge;
             let (outcome, over) = super::core::halt_over_backlog(outcome, s.bytes, self.mem_cap);
             // The scope's bytes stay over the cap, so every later end converts too. Only the first
             // halts the run: a second publish would report the same abort as a second fault.
@@ -87,7 +89,11 @@ impl MnSched {
         } else {
             (outcome, false)
         };
-        let job_fault = job_fault || (first_over && self.publish_job_fault(&c, scope_id, &outcome));
+        let job_fault = job_fault.or_else(|| {
+            first_over
+                .then(|| self.publish_job_fault(&c, scope_id, &outcome, verdict_end))
+                .flatten()
+        });
         let aborts = outcome.aborts() && !cut_end;
         // A job the deadlock verdict ended: the verdict cut the sched (it latched `terminate`, or a
         // demoted fiber is left to settle), so a released held job would never run and its `None`
@@ -98,7 +104,7 @@ impl MnSched {
             // A hard abort is never a Task outcome (TICKET-289): the run halts instead. A fault
             // `publish_job_fault` published ends the run the same way.
             TaskOutcome::Fault { err, .. } | TaskOutcome::CancelledFault { err, .. }
-                if job_fault || executor_hard_halt(err) =>
+                if job_fault.is_some() || executor_hard_halt(err) =>
             {
                 JobSeal::Nothing
             }
@@ -111,7 +117,19 @@ impl MnSched {
             | TaskOutcome::Exit { .. }
             | TaskOutcome::Deadlocked { .. } => JobSeal::Cancel,
         };
-        c.slots[task_index] = Some(outcome);
+        match outcome {
+            // A daemon that returned has nothing left to report, so it keeps no slot. Any other
+            // end stays for the reader of the fault, the exit or the cancel.
+            TaskOutcome::Done(done) if self.daemon_core().is_some() && c.is_job_scope(scope_id) => {
+                c.free_daemon_slot(task_index, scope_id, done, charge);
+            }
+            kept @ (TaskOutcome::Done(_)
+            | TaskOutcome::Cancelled { .. }
+            | TaskOutcome::CancelledFault { .. }
+            | TaskOutcome::Exit { .. }
+            | TaskOutcome::Fault { .. }
+            | TaskOutcome::Deadlocked { .. }) => c.slots[task_index] = Some(kept),
+        }
         // The task's end wakes its joiners and the readers of its handle below: a token task keeps
         // the count awake until those wakes are made, so the end counts after them.
         c.awake.task_started(1);
@@ -159,31 +177,57 @@ impl MnSched {
         (aborts, job_fault)
     }
 
+    /// The daemon group this sched serves. `None` on a nursery's or an `Executor`'s sched.
+    fn daemon_core(&self) -> Option<Arc<ExecutorCore>> {
+        self.detached
+            .as_ref()
+            .and_then(std::sync::Weak::upgrade)
+            .filter(|core| core.daemon)
+    }
+
     /// TICKET-270 — THE publisher of the task ends that halt the run: an `Executor` job's
-    /// `--max-heap` abort (TICKET-289) or the root task's. A job's is never a Task outcome, so the
-    /// run halts and the Task seals nothing ([`JobSeal::Nothing`]). The root's halts the run so a
-    /// job blocked in place on the driver thread stops waiting. Every other job end stays in its Task: an
-    /// ordinary fault, a deadlock verdict and a `--timeout` cut (each party reads the deadline)
-    /// publish nothing. It stores the cell under `finish`'s core-lock hold, before the slot: a
+    /// `--max-heap` abort (TICKET-289), the root task's, and a daemon's fault (Go: a goroutine's
+    /// panic ends the process). A job's is never a Task outcome, so the run halts and the Task
+    /// seals nothing ([`JobSeal::Nothing`]). The root's halts the run so a job blocked in place on
+    /// the driver thread stops waiting. Every other end stays in its Task: an ordinary fault of an
+    /// `Executor` job, a deadlock verdict (`verdict_end`) and a `--timeout` cut (each party reads
+    /// the deadline) publish nothing. Only the first publish of a run-halting fault reaches
+    /// anything: a later end carrying a copy of it is the same abort. It stores the cell under `finish`'s core-lock hold, before the slot: a
     /// joiner that reads the halt takes this lock to read finished output
     /// (`take_finished_streams`), so it finds the job's slot filled, and `job_event` reads the cell
     /// before it releases a held job (DEC-219). An `os.exit` is not published here: the host
     /// `request_exit` stores its code at the call (W7-57, DEC-213). The caller runs
-    /// [`Vm::halt_run`] after `finish` returns: `halt_all_scheds` takes every core lock.
-    fn publish_job_fault(&self, c: &SchedCore, scope_id: usize, outcome: &TaskOutcome) -> bool {
+    /// [`Vm::halt_fault`] after `finish` returns: a halt takes other core locks. A daemon's fault
+    /// reaches what [`quiesce::QuiesceState::publish_daemon_fault`] decides.
+    fn publish_job_fault(
+        &self,
+        c: &SchedCore,
+        scope_id: usize,
+        outcome: &TaskOutcome,
+        verdict_end: bool,
+    ) -> Option<crate::vm::quiesce::FaultReach> {
         match outcome {
             TaskOutcome::Fault { err, trace, .. }
-                if (c.is_job_scope(scope_id) || (c.root && scope_id == 0))
-                    && err.is_over_memory =>
+                if c.is_job_scope(scope_id) || (c.root && scope_id == 0) =>
             {
-                self.quiesce.request_job_fault(err.clone(), trace.clone())
+                let daemon = self.daemon_core();
+                if !err.is_over_memory && (verdict_end || err.is_timed_out || daemon.is_none()) {
+                    return None;
+                }
+                match daemon {
+                    Some(core) => self.quiesce.publish_daemon_fault(&core, err, trace),
+                    None => self
+                        .quiesce
+                        .request_job_fault(err.clone(), trace.clone())
+                        .then_some(crate::vm::quiesce::FaultReach::Run),
+                }
             }
             TaskOutcome::Fault { .. }
             | TaskOutcome::Exit { .. }
             | TaskOutcome::Done(_)
             | TaskOutcome::Cancelled { .. }
             | TaskOutcome::CancelledFault { .. }
-            | TaskOutcome::Deadlocked { .. } => false,
+            | TaskOutcome::Deadlocked { .. } => None,
         }
     }
 
@@ -474,8 +518,17 @@ impl MnSched {
     #[must_use]
     pub(super) fn take_slots(&self) -> Vec<Option<TaskOutcome>> {
         let mut c = self.lock();
-        let slots = std::mem::take(&mut c.slots);
+        let mut slots = std::mem::take(&mut c.slots);
         self.hold_exit_output(slots.iter().flatten());
+        // The free indices named the slots just taken.
+        c.free_slots.clear();
+        if !c.ended_out.is_empty() || !c.ended_err.is_empty() {
+            let ended = WorkerResult {
+                out: std::mem::take(&mut c.ended_out),
+                stderr: std::mem::take(&mut c.ended_err),
+            };
+            slots.insert(0, Some(TaskOutcome::Done(ended)));
+        }
         slots
     }
 

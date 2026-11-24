@@ -573,11 +573,10 @@ impl Vm {
                     }
                     let (aborts, job_fault) =
                         sched.finish_with(task_index, scope_id, outcome, self.cancel.as_deref());
-                    if job_fault {
+                    if let Some(reach) = job_fault {
                         #[cfg(test)]
                         self.window_hook(JOB_HALT_WINDOW_ENV);
-                        self.halt_run();
-                        self.quiesce.end_job_halt();
+                        self.halt_fault(reach);
                     }
                     // TICKET-270 — this fiber called `os.exit`: its slot now holds its output, so a
                     // flush waiting in `take_finished_streams` may read it.
@@ -1358,11 +1357,45 @@ impl Vm {
     /// W7-57 — the teardown half of a run end, after its cell is stored: latch the hint, then halt
     /// every live sched. The hint goes first, so a party that returns from a call that held its
     /// thread (`Vm::return_halts`) while the scheds are being halted reads the halt. The host
-    /// `request_exit` and the `Disp::Finish` arm (a job fault, `MnSched::publish_job_fault`) both
-    /// run it.
+    /// `request_exit` and [`Vm::halt_fault`] both run it.
     pub(super) fn halt_run(&self) {
         self.quiesce.mark_run_halt();
         self.halt_all_scheds();
+    }
+
+    /// The teardown of a job fault `MnSched::publish_job_fault` published, as far as it reaches.
+    /// A run halt's publisher then lets the report be taken ([`QuiesceState::end_job_halt`]).
+    pub(super) fn halt_fault(&self, reach: super::quiesce::FaultReach) {
+        match reach {
+            super::quiesce::FaultReach::Run => {
+                self.halt_run();
+                self.quiesce.end_job_halt();
+            }
+            super::quiesce::FaultReach::Test => self.halt_test(),
+        }
+    }
+
+    /// A test daemon's fault: cut the test's running invoke and its Executors' jobs. The faulting
+    /// daemon's end already cancelled its own group, and the file's group is not touched.
+    fn halt_test(&self) {
+        use super::mnsched_verdict::{CancelTarget, cancel};
+        let Some((body, exec_mark)) = self.quiesce.test_parties() else {
+            return;
+        };
+        if let Some(root) = body {
+            cancel(&self.sched_registry, CancelTarget::Scope(&root, 0));
+        }
+        let jobs: Vec<_> = self
+            .exec_registry
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .skip(exec_mark)
+            .filter_map(|core| core.sched())
+            .collect();
+        for sched in jobs {
+            cancel(&self.sched_registry, CancelTarget::Scope(&sched, 0));
+        }
     }
 
     /// W7-56 — publish a freshly built `MnSched` on the run's registry (see [`Vm::sched_registry`]).

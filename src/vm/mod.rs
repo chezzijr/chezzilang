@@ -28,7 +28,7 @@ mod width;
 
 use crate::base::op;
 use core::{
-    AtomicCore, AtomicIntCore, Backing, ChannelCore, ExecRegistry, ExecutorCore,
+    AtomicCore, AtomicIntCore, Backing, ChannelCore, DaemonGroup, ExecRegistry, ExecutorCore,
     GUARD_DEMOTE_BUDGET, GuardKey, GuardMode, ListenerCore, ReaderCore, RwSharedCore, SharedCore,
     SocketCore, WriterCore,
 };
@@ -618,11 +618,6 @@ struct CallFrame {
     /// `do_return` truncates `eager_scheds` back to this length so the stale nursery (and its GC-rooted
     /// pending-task args) is reclaimed instead of leaking to program exit.
     nursery_len: usize,
-    /// M-C: this frame's proto opened an implicit nursery at body entry (it contains a bare `spawn`).
-    /// On exit, `do_return` JOINS that nursery (runs its tasks) rather than cancelling it; any *inner*
-    /// `parallel:` escaped by the same `return`/`?` is still cancelled. Copied from
-    /// [`op::Proto::has_implicit_nursery`] at frame push.
-    has_implicit_nursery: bool,
     /// Source span of the call site that pushed this frame (where the function was invoked). Used to
     /// build a runtime stack trace; not part of execution.
     call_span: Span,
@@ -1036,8 +1031,7 @@ pub struct Vm {
     /// run BEFORE the nursery is reclaimed, and only THEN the enclosing blocks' defers.
     nursery_defer_floors: Vec<LevelFloor>,
     /// TICKET-048 — parallel to [`Vm::eager_scheds`] (same length, pushed and popped in lockstep): the
-    /// source span of the construct that OPENED each nursery — the `parallel:` keyword, or the first
-    /// statement of an implicit nursery's block. Read when building the `DEADLOCK_MSG` fault so its
+    /// source span of the `parallel:` keyword that OPENED each nursery. Read when building the `DEADLOCK_MSG` fault so its
     /// headline names a real `path:line:col` instead of `Span::RUNTIME`.
     nursery_spans: Vec<Span>,
     /// Active `parallel:` nurseries (C4), innermost last: `EnterNursery` pushes, `JoinNursery` and
@@ -1052,6 +1046,10 @@ pub struct Vm {
     /// are GC roots (see [`Vm::collect`]) so an un-shut executor's queued work survives until the
     /// program-exit auto-drain (C5 / A2) reaps any executor never explicitly shut down.
     executors: Vec<GcRef>,
+    /// The daemon group of the running task: where a `spawn` outside `parallel:` starts its task.
+    /// Built at its first such `spawn`. `run_root` hands it to the root fiber and each task inherits
+    /// it ([`ReadyWorker::into_fiber`]).
+    daemons: DaemonGroup,
     /// Every `Executor` core created during this RUN, heap-independently — see [`ExecRegistry`].
     /// Shared (not copied) with every worker `Vm` by [`Vm::spawn_worker`], which is what lets the
     /// program-exit join reach an executor created inside a task (W7-5b). Per-run rather than

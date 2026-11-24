@@ -912,8 +912,10 @@ impl Vm {
                 Err(e)
             }
         };
-        // Main's end, after its last join (`Vm::run` started it). Every task has ended then,
-        // unless a hard halt (an exit, a job fault, a `--timeout`) or main's own fault (Go: a
+        // The `Executor` joins above ran first, so a job could still use a daemon.
+        self.end_daemons();
+        // Main's end, after its last join (`Vm::run` started it). Every task but a daemon has ended
+        // then, unless a hard halt (an exit, a job fault, a `--timeout`) or main's own fault (Go: a
         // panic in `main` exits with goroutines running) dropped tasks unfinished.
         self.quiesce.awake.task_ended();
         let halt = self.quiesce.run_halt();
@@ -924,6 +926,15 @@ impl Vm {
             "a run ended with tasks alive or awake"
         );
         r
+    }
+
+    /// Main ended: its daemons die where they are ([`RunHalt::MainEnded`]). A run that started none
+    /// keeps `Running`, so `finish_run`'s check that every task ended still covers it.
+    fn end_daemons(&self) {
+        if self.daemons.get().is_some() {
+            self.quiesce.end_main();
+            self.halt_run();
+        }
     }
 
     /// Like [`Vm::drain_live_executors`], but skips the first `from` registry entries. `from` is a

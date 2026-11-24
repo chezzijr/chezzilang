@@ -84,24 +84,7 @@ impl Compiler {
             fc.emit(Op::Return, e.span);
             return Ok(self.finish(fc));
         }
-        // M-C: if the body has a bare `spawn` (not inside an explicit `parallel:`), open an implicit
-        // nursery at entry. It is NOT joined here — `do_return` joins it at every `return`/`?`/end (a
-        // single join site), so we only emit the opening `EnterNursery` and flag the proto.
-        let implicit = block_has_bare_spawn(&decl.body);
-        if implicit {
-            fc.has_implicit_nursery = true;
-            // TICKET-048 — an implicit nursery has no keyword of its own, so it carries the span of
-            // the first statement of the block it covers; the deadlock headline renders this.
-            fc.emit(
-                Op::EnterNursery,
-                decl.body.first().map(|s| s.span).unwrap_or(Span::RUNTIME),
-            );
-            fc.nursery_scopes += 1;
-        }
         self.compile_block_scoped(&mut fc, &decl.body)?;
-        if implicit {
-            fc.nursery_scopes -= 1;
-        }
         // TICKET-184: the checker proved this end unreachable, so reaching it means the proof is
         // wrong — trap loudly instead of returning a silent `nil`. Fix `checker/flow.rs`, never this.
         let fall_off = self
@@ -118,7 +101,7 @@ impl Compiler {
             );
             fc.emit(Op::CallBuiltin(Builtin::Panic, 1), Span::RUNTIME);
         }
-        // Fall off the end → return Nil (do_return joins the implicit nursery); a `None!E` fn
+        // Fall off the end → return Nil; a `None!E` fn
         // returns `Ok(nil)` (TICKET-227).
         fc.emit(Op::Nil, Span::RUNTIME);
         if fall_off == Some(crate::checker::FallOff::OkNil) {
@@ -238,7 +221,6 @@ impl Compiler {
             n_slots: fc.max_slots,
             code,
             lines,
-            has_implicit_nursery: fc.has_implicit_nursery,
             is_generator: fc.is_generator,
             is_test: fc.is_test,
             decl_span: fc.decl_span,

@@ -1,7 +1,7 @@
 # tests/chz/spec/fiber_owned_nursery_escape_test.chz — TICKET-132: an escape out of a nursery
 # entered inside a spawned task. At CHEZZI_THREADS=1 that nursery is fiber-owned, so every escape
 # below reaches `abort_fiber_owned_nursery` (five aborts per run) while the family is still running.
-# `return`, `?`, `break`, `continue` and an escape above an implicit nursery must keep the return
+# `return`, `?`, `break`, `continue` and an escape through an outer `parallel:` must keep the return
 # value, the loop state and the defer order they have at every worker count.
 #
 # Each child parks on a channel nobody sends to, so only the escape's cancel ends it. At k == 0 the
@@ -53,12 +53,17 @@ fn loop_escape(log: Shared[str]) -> int:
     log.update(fn(s: str) -> str: s + "E")
     return n
 
-fn impl_escape(log: Shared[str]) -> int:
-    spawn: log.update(fn(s: str) -> str: s + "S")
+fn nested_escape(log: Shared[str]) -> int:
+    ran := Channel[int](1)
     ch := Channel[int]()
     parallel:
-        spawn: park(ch)
-        return 5
+        spawn:
+            log.update(fn(s: str) -> str: s + "S")
+            ran.send(1)
+        _ := ran.recv()
+        parallel:
+            spawn: park(ch)
+            return 5
     return 0
 
 test fn return_out_of_a_task_nursery_keeps_value_and_defer_order():
@@ -85,10 +90,10 @@ test fn break_and_continue_out_of_a_task_nursery_keep_loop_state():
     assert r.get() == 3, "r={r.get()}"
     assert log.get() == "L0E", "log={log.get()}"
 
-test fn escape_above_an_implicit_task_nursery_keeps_value():
+test fn escape_through_an_outer_task_nursery_keeps_value():
     log := Shared("")
     r := Shared(0)
     parallel:
-        spawn: r.set(impl_escape(log))
+        spawn: r.set(nested_escape(log))
     assert r.get() == 5, "r={r.get()}"
     assert log.get() == "S", "log={log.get()}"

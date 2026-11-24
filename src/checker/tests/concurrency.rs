@@ -8,14 +8,14 @@ use super::*;
 
 #[test]
 fn spawn_at_function_scope_ok() {
-    // M-C implicit nurseries: every function body is an implicit nursery, so a bare `spawn`
-    // (no enclosing `parallel:`) is legal anywhere in a function. It joins at the function's end.
+    // A bare `spawn` (no enclosing `parallel:`) is legal anywhere in a function. It is a daemon:
+    // nothing waits for it.
     ok("fn w():\n    print(1)\nfn main():\n    spawn w()\nmain()\n");
 }
 
 #[test]
 fn spawn_at_module_toplevel_ok() {
-    // M-C: the module top level is itself an implicit nursery (joins at program exit).
+    // A bare `spawn` at the module top level is a daemon too: it dies when `main` ends.
     ok("fn w():\n    print(1)\nspawn w()\n");
 }
 
@@ -446,10 +446,9 @@ fn task_local_binding_in_spawn_block_assignable() {
 
 #[test]
 fn spawn_in_plain_fn_ok() {
-    // M-C: a `spawn` in a function with no explicit `parallel:` is legal — the function body is an
-    // implicit nursery that joins at the function's end. The function-boundary rule still holds at
-    // runtime (the task binds to *this* function's nursery, never the caller's), enforced by the
-    // compiler/VM emitting a per-function implicit nursery.
+    // A `spawn` in a function with no explicit `parallel:` is legal, and it is a daemon even when
+    // the caller sits in a `parallel:`: "directly in `parallel:`" is lexical, so the caller's block
+    // does not join it.
     ok(
         "fn w():\n    spawn other()\nfn other():\n    print(1)\nfn main():\n    parallel:\n        w()\nmain()\n",
     );
@@ -1095,7 +1094,7 @@ fn imported_module_used_in_spawn_block_ok() {
 fn spawn_on_module_qualified_fn_ok() {
     entry_ok("import std.math\nfn main():\n    parallel:\n        spawn math.abs(-3)\nmain()\n");
     entry_ok("import std.math as m\nfn main():\n    parallel:\n        spawn m.abs(-3)\nmain()\n");
-    // …and without a `parallel:` nursery — the function's implicit nursery owns the task.
+    // …and without a `parallel:` nursery, where the task is a daemon.
     entry_ok("import std.math\nfn main():\n    spawn math.abs(-3)\nmain()\n");
 }
 

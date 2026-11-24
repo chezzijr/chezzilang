@@ -167,6 +167,7 @@ impl Vm {
             nursery_defer_floors: Vec::new(),
             nursery_spans: Vec::new(),
             executors: Vec::new(),
+            daemons: DaemonGroup::default(),
             exec_registry: Arc::new(Mutex::new(Vec::new())),
             sched_registry: Arc::new(Mutex::new(Vec::new())), // W7-56
             root_registry: RootRegistry::default(),           // M1.4
@@ -288,6 +289,7 @@ impl Vm {
         if ctx.owns_side {
             // D2b — the fiber's `Executor` handles: the GC roots of the executors it made.
             std::mem::swap(&mut self.executors, &mut ctx.executors);
+            std::mem::swap(&mut self.daemons, &mut ctx.daemons);
             // M19 Phase 3 — the fiber's intern cache travels with its fiber.
             std::mem::swap(&mut self.str_intern, &mut ctx.str_intern);
             // D6b — a mid-flight `connect` parked on writability swaps WITH its fiber (it owns the
@@ -819,6 +821,12 @@ impl Vm {
         }
         // This sched's workers run the run's Executor jobs too, while it lives.
         let prev_host = self.quiesce.set_host(Arc::downgrade(&sched));
+        if self.quiesce.test_fault_due() {
+            super::mnsched_verdict::cancel(
+                &self.sched_registry,
+                super::mnsched_verdict::CancelTarget::Flag(Some(&cancel)),
+            );
+        }
         let mut stack = Vec::with_capacity(1 + args.len());
         stack.push(Value::obj(cell));
         stack.extend(args);
@@ -826,6 +834,7 @@ impl Vm {
             stack,
             owns_side: true,
             module_objs: Arc::clone(&self.module_objs),
+            daemons: Arc::clone(&self.daemons),
             task: self.task.child(),
             root: Some(Box::new(RootPlan {
                 steps: steps.into(),
@@ -961,6 +970,14 @@ impl Vm {
                 }
                 r => r,
             },
+            RootStep::JoinDaemons(core) => match self.join_executor(&core, core.created_at) {
+                // The join parked: it re-runs on the resume, as the drain's does.
+                Err(_) if self.exec_join_suspend.is_some() => {
+                    plan.steps.push_front(RootStep::JoinDaemons(core));
+                    Ok(())
+                }
+                r => r,
+            },
             RootStep::Ret { mark, then } => {
                 let v = if self.stack.len() > mark {
                     self.stack[mark]
@@ -1005,15 +1022,18 @@ impl Vm {
             self.program.protos[proto].is_test,
             "invoke_test called on a non-test proto"
         );
+        self.open_test_daemons();
         self.run_invoke(proto, Vec::new())?;
         Ok(())
     }
 
     /// One `chezzi test` invoke: `proto` on `args`, as a root fiber of its own ([`Vm::run_root`]),
-    /// so a fault, a cut or a deadlock in one test ends only that fiber.
+    /// so a fault, a cut or a deadlock in one test ends only that fiber. Ranked ([`Vm::rank_end`])
+    /// before any reap, so a daemon or job fault that landed while it ran is this invoke's.
     fn run_invoke(&mut self, proto: ProtoId, args: Vec<Value>) -> Result<Value, RuntimeError> {
         self.reset_for_invoke();
-        self.run_root(vec![RootStep::Invoke(proto)], args)
+        let ran = self.run_root(vec![RootStep::Invoke(proto)], args);
+        self.rank_end(ran)
     }
 
     /// The per-invocation reset EVERY `chezzi test` entry point shares — [`Vm::invoke_test`],
@@ -1139,7 +1159,117 @@ impl Vm {
         proto: ProtoId,
         recv: Value,
     ) -> Result<Value, RuntimeError> {
+        // `before_all` and `after_all` frame the suite, outside every test: their daemons are the
+        // file's. Every other hook and method belongs to the test the next reap ends.
+        let frames_suite = self.program.suites.iter().any(|s| {
+            ["before_all", "after_all"]
+                .iter()
+                .any(|h| s.hooks.get(*h) == Some(&proto))
+        });
+        if !frames_suite {
+            self.open_test_daemons();
+        }
+        if self
+            .program
+            .suites
+            .iter()
+            .any(|s| s.hooks.get("after_each") == Some(&proto))
+        {
+            self.mark_test_ending();
+        }
         self.run_invoke(proto, vec![recv])
+    }
+
+    /// A test's `spawn`s outside `parallel:` start on a daemon group of its own, from its first
+    /// invoke to its reap ([`Vm::end_test_daemons`]). The file's group waits here, so a daemon from
+    /// the module's top level or `before_all` keeps serving every test.
+    fn open_test_daemons(&mut self) {
+        let exec_mark = self.exec_registry_mark();
+        let mut groups = self
+            .quiesce
+            .file_daemons
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let g = groups.get_or_insert_with(|| super::quiesce::TestGroups {
+            file: Arc::clone(&self.daemons),
+            test: None,
+        });
+        if g.test.is_none() {
+            self.daemons = DaemonGroup::default();
+            g.test = Some(super::quiesce::OpenTest {
+                group: Arc::clone(&self.daemons),
+                exec_mark,
+                ending: false,
+            });
+        }
+    }
+
+    /// THE end of a test's daemons: they are cancelled, so their `defer`s run and free what the
+    /// next test needs, then joined. An exit runs no `defer`, so it joins nothing. The group stays
+    /// the running test's through its join, so a fault landing there is still this test's.
+    fn end_test_daemons(&mut self) -> Result<(), RuntimeError> {
+        let file = {
+            let groups = self
+                .quiesce
+                .file_daemons
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            match groups.as_ref() {
+                Some(g) if g.test.is_some() => Arc::clone(&g.file),
+                Some(_) | None => return Ok(()),
+            }
+        };
+        let group = std::mem::replace(&mut self.daemons, file);
+        let r = self.join_test_daemons(&group);
+        if let Some(g) = self
+            .quiesce
+            .file_daemons
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_mut()
+        {
+            g.test = None;
+        }
+        r
+    }
+
+    /// [`Vm::end_test_daemons`]'s cancel and join of `group`.
+    fn join_test_daemons(&mut self, group: &DaemonGroup) -> Result<(), RuntimeError> {
+        let Some(core) = group.get().map(Arc::clone) else {
+            return Ok(());
+        };
+        let Some(sched) = core.sched() else {
+            return Ok(());
+        };
+        if self.quiesce.pending().is_some() {
+            return Ok(());
+        }
+        super::mnsched_verdict::cancel(
+            &self.sched_registry,
+            super::mnsched_verdict::CancelTarget::Scope(&sched, 0),
+        );
+        self.run_root(vec![RootStep::JoinDaemons(core)], Vec::new())
+            .map(|_| ())
+    }
+
+    /// The open test's cleanup began (`after_each` or the reap): a fault of its daemons no longer
+    /// cuts the running invoke ([`super::quiesce::OpenTest::ending`]).
+    fn mark_test_ending(&self) {
+        if let Some(test) = self
+            .quiesce
+            .file_daemons
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_mut()
+            .and_then(|g| g.test.as_mut())
+        {
+            test.ending = true;
+        }
+    }
+
+    /// Whether a file-level daemon's fault ended this test file: the runner starts no further test.
+    pub fn file_ended(&self) -> bool {
+        self.quiesce.file_ended()
     }
 
     /// `chezzi test` — construct a suite instance via its synthetic zero-arg `$new_<Suite>` thunk.
@@ -1244,6 +1374,8 @@ impl Vm {
     /// shut down), as the ordinary run's end does ([`Vm::finish_run`]). An `Err` is a job fault
     /// that landed after the last test: the caller reports it (TICKET-208, C2).
     pub fn reap_after_tests(&mut self) -> Result<(), RuntimeError> {
+        // The last test's verdict was reported with that test, and the file's daemons outlived it.
+        self.quiesce.clear_verdict();
         self.finish_run(Ok(()))
     }
 
@@ -1269,7 +1401,7 @@ impl Vm {
     /// Call it BEFORE any drain or reap: a drain takes the slots this reads. A job fault that
     /// outranks a latched verdict drops the verdict's listing, so the driver reports the job fault
     /// ([`Vm::report`]); `finish_run` still drains on the latched verdict.
-    pub fn rank_end(&mut self, r: Result<(), RuntimeError>) -> Result<(), RuntimeError> {
+    pub(super) fn rank_end<T>(&mut self, r: Result<T, RuntimeError>) -> Result<T, RuntimeError> {
         // The ONLY taker of the job-fault cell, and it reports what it takes — for an `Ok` run
         // too: a job can fault while a passing run reads no halt. Its teardown ends first: one
         // that lands later would cancel the reap that follows this report.
@@ -1292,9 +1424,11 @@ impl Vm {
     /// mark and is left alive for the tests that follow — draining from `0` instead would mark it
     /// `shut` after the first test, and the next test's `submit` on it would fault.
     pub fn reap_executors_since(&mut self, mark: usize) -> Result<(), RuntimeError> {
+        self.mark_test_ending();
         let r = self.drain_live_executors_from(mark);
+        let ended = self.end_test_daemons();
         // A job fault that lands during the reap is taken here, by the test that reaped.
-        self.rank_end(r)
+        self.rank_end(r.and(ended))
     }
 
     /// Build module `idx`'s runtime object and bind its imports; returns its top level and the
@@ -1440,6 +1574,8 @@ pub(super) enum RootStep {
     Invoke(ProtoId),
     /// the run's end: join every live Executor from this registry index
     Drain(usize),
+    /// a test's end: join its daemon group, already cancelled ([`Vm::end_test_daemons`])
+    JoinDaemons(Arc<ExecutorCore>),
     /// the frame the step before pushed returned: its value sits at stack index `mark`
     Ret { mark: usize, then: RootRet },
 }

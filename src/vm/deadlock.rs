@@ -10,7 +10,7 @@
 use super::{ProtoId, RuntimeError, TraceFrame};
 use crate::ast::Span;
 use std::collections::BTreeMap;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 /// What one blocked task waits on. THE owner of each wait's wording: the deadlock listing names a
 /// task's wait with [`Wait::phrase`], and a wait that cannot block at all faults with
@@ -196,12 +196,14 @@ impl TaskPath {
 
 /// One entry of the run's listing: the wait, its site, and the task's frames (innermost first).
 /// `reported` once a report took it ([`Listing::take`]); the entry stays, so the task is not
-/// reported twice.
+/// reported twice. A `parked` task is alive at its wait ([`Listing::list_parked`]): its entry leaves
+/// with the report, so a later verdict lists it again.
 struct Entry {
     wait: &'static str,
     span: Span,
     frames: Vec<(ProtoId, Span)>,
     reported: bool,
+    parked: bool,
 }
 
 /// THE deadlock listing of a run: one entry per task the verdict cut, added at the cut and keyed by
@@ -224,22 +226,47 @@ impl Listing {
         span: Span,
         frames: Vec<(ProtoId, Span)>,
     ) {
-        let key: Vec<Step> = task
-            .path
-            .iter()
-            .map(|&i| Step::Child(i))
-            .chain([Step::Own])
-            .collect();
         self.0
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .entry(key)
+            .entry(Self::key(task))
             .or_insert(Entry {
                 wait,
                 span,
                 frames,
                 reported: false,
+                parked: false,
             });
+    }
+
+    /// A task's place in the listing: its own entry sorts before its children's (pre-order).
+    fn key(task: &TaskPath) -> Vec<Step> {
+        task.path
+            .iter()
+            .map(|&i| Step::Child(i))
+            .chain([Step::Own])
+            .collect()
+    }
+
+    /// A task a test's verdict lists and leaves parked at its wait (a daemon of the file). The
+    /// entry is this verdict's: it replaces an earlier one.
+    pub(super) fn list_parked(
+        &self,
+        task: &TaskPath,
+        wait: &'static str,
+        span: Span,
+        frames: Vec<(ProtoId, Span)>,
+    ) {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).insert(
+            Self::key(task),
+            Entry {
+                wait,
+                span,
+                frames,
+                reported: false,
+                parked: true,
+            },
+        );
     }
 
     /// The fault of the task at `task`, cut on `wait` at `span` with `frames`, from the verdict's
@@ -257,16 +284,27 @@ impl Listing {
         base.at_site(span)
     }
 
-    /// Every entry no report took yet, in spawn-tree order; each is reported from now on.
+    /// Every entry no report took yet, in spawn-tree order; each is reported from now on. The tasks
+    /// the verdict ended come first, so the report's position is a test's own wait, and the
+    /// file's daemons it left parked follow. A parked task's entry leaves here, so the next
+    /// verdict that finds it lists it.
     fn take(&self) -> Vec<Taken> {
         let mut map = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        map.values_mut()
-            .filter(|e| !e.reported)
-            .map(|e| {
+        let (mut taken, mut parked) = (Vec::new(), Vec::new());
+        map.retain(|_, e| {
+            if !e.reported {
                 e.reported = true;
-                (e.wait, e.span, e.frames.clone())
-            })
-            .collect()
+                let row = (e.wait, e.span, e.frames.clone());
+                if e.parked {
+                    parked.push(row);
+                } else {
+                    taken.push(row);
+                }
+            }
+            !e.parked
+        });
+        taken.append(&mut parked);
+        taken
     }
 }
 
@@ -326,7 +364,9 @@ impl super::MnSched {
     /// wait: each is listed there (joins included), dropped without running a `defer`, and the
     /// guards it holds are cut ([`super::SchedCore::end_asleep`]). Nothing moves meanwhile:
     /// with no task awake, no wake can happen. Called by the park or end whose `-1` reached 0,
-    /// after it released its sched's lock.
+    /// after it released its sched's lock. With a `chezzi test` test open, the file's tasks
+    /// ([`super::quiesce::QuiesceState::file_scheds`]) are listed and stay parked for the next
+    /// test, and no end of the test's tasks wakes one.
     pub(super) fn on_deadlock(&self) {
         let mut scheds: Vec<std::sync::Arc<super::MnSched>> = {
             let mut g = self
@@ -357,15 +397,24 @@ impl super::MnSched {
         };
         drop(gate);
         super::DEADLOCKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let file = self.quiesce.file_scheds();
+        let of_file =
+            |s: *const super::MnSched| file.iter().any(|f| std::ptr::eq(Arc::as_ptr(f), s));
+        let (spared, ended): (Vec<&super::MnSched>, Vec<&super::MnSched>) = std::iter::once(self)
+            .chain(scheds.iter().map(|s| &**s))
+            .partition(|s| of_file(*s));
+        for s in spared {
+            s.lock().list_asleep();
+        }
+        for s in &ended {
+            s.lock().exec_joiners.retain(|(j, ..)| !of_file(j.as_ptr()));
+        }
         // Every sched's fibers leave their waits first, then each ends: an end (a job a fiber
         // joins) then wakes no fiber the verdict ends.
-        let mine = self.lock().take_asleep();
-        let taken: Vec<_> = scheds.iter().map(|s| s.lock().take_asleep()).collect();
+        let taken: Vec<_> = ended.iter().map(|s| s.lock().take_asleep()).collect();
         // The root sched ends last: main's end there lets the driver report the listing, so
         // every other task's entry must be in it first.
-        let mut ends: Vec<(&super::MnSched, _)> = std::iter::once((self, mine))
-            .chain(scheds.iter().map(|s| &**s).zip(taken))
-            .collect();
+        let mut ends: Vec<(&super::MnSched, _)> = ended.into_iter().zip(taken).collect();
         ends.sort_by_key(|(s, _)| s.lock().root);
         for (s, fibers) in ends {
             s.end_asleep(fibers, verdict);

@@ -1,7 +1,7 @@
 # golden: unordered (concurrent prints; tests/examples_golden.rs compares the sorted line sets)
 # Cross-nursery circular wakeup — the case-A flat-scheduler fix (M:N / --parallel ONLY).
 #
-# `inner` spawns an implicit (nested) nursery; the OUTER `parallel:` spawns sibling O and then calls
+# `inner` opens a nested `parallel:` nursery; the OUTER `parallel:` spawns sibling O and then calls
 # inner(a, b). O recvs a → sends b; inner's spawned fiber sends a → recvs b. The cross-nursery
 # circular wait used to fault `deadlock` because the inner nursery's inline owner drained only its
 # own private queue and could never RUN the outer sibling O. With the M:N flat scheduler (one global
@@ -17,10 +17,11 @@
 #
 # NOTE: `--parallel` is an accepted no-op alias — M:N is the only engine, so plain `run` succeeds too.
 fn inner(a: Channel[int], b: Channel[int]):
-    spawn:
-        a.send(1)
-        y := b.recv() else: panic("b closed")
-        print("I got {y}")
+    parallel:
+        spawn:
+            a.send(1)
+            y := b.recv() else: panic("b closed")
+            print("I got {y}")
 
 fn main():
     a := Channel[int]()
@@ -30,7 +31,7 @@ fn main():
             x := a.recv() else: panic("a closed")
             b.send(x)
             print("O got {x}")
-        inner(a, b)                  # inner's spawn → NESTED nursery, joins at fn return
+        inner(a, b)                  # inner's `parallel:` → NESTED nursery
 
     print("done")
 

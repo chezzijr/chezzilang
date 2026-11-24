@@ -45,13 +45,8 @@ pub(super) struct FnComp {
     /// by `break`/`continue` to know how many `ReclaimNursery`s to emit before jumping out of the loop.
     pub(super) nursery_scopes: usize,
     /// W14-4 -- one entry per open `parallel:` level, innermost last: the `defer_scopes` count when
-    /// the level was entered, before its body's `EnterDeferScope`. Implicit nurseries push nothing;
-    /// they open at `FnComp` entry, below every loop.
+    /// the level was entered, before its body's `EnterDeferScope`.
     pub(super) nursery_defer_marks: Vec<usize>,
-    /// M-C — this body opened an implicit nursery at entry (its `Op::EnterNursery` is the first body
-    /// op) because it contains a bare `spawn`. Stamped onto the [`Proto`] in `finish`; the VM's
-    /// `do_return` JOINS this nursery at the body's `return`/end.
-    pub(super) has_implicit_nursery: bool,
     /// Experimental — this proto is a generator body (its `Op::Yield`s suspend the generator).
     pub(super) is_generator: bool,
     /// This proto is a `test fn` body (free test or suite method). Stamped onto the [`Proto`] in
@@ -84,7 +79,6 @@ impl FnComp {
             defer_scopes: 0,
             nursery_scopes: 0,
             nursery_defer_marks: Vec::new(),
-            has_implicit_nursery: false,
             is_generator: false,
             is_test: false,
         }

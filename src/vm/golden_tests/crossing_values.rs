@@ -905,8 +905,8 @@ main()";
 #[test]
 fn parallel_block_defer_flushes_after_join_parity() {
     // A `defer` inside an explicit `parallel:` block flushes AFTER the block's children join at the
-    // dedent — same order as the implicit function-body nursery. Pre-fix the defer fired BEFORE the
-    // spawned child joined (block-defer/child-body/after); now: child-body/block-defer/after.
+    // dedent. Pre-fix the defer fired BEFORE the spawned child joined
+    // (block-defer/child-body/after); now: child-body/block-defer/after.
     let src = "\
 fn log(m: str): print(m)
 fn child(): log(\"child-body\")

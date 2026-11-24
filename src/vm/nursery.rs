@@ -8,6 +8,7 @@ use super::sched::SpawnHead;
 use super::sched::SpawnTarget;
 use super::sched::spawn_worker_thread;
 use super::*;
+use crate::base::op::SpawnWhere;
 
 /// Test-only: the halted joins that ran their family's fibers on their own stack although the
 /// joiner had handed its runner slot over ([`Vm::joiner_hands_over`]). Must stay 0.
@@ -104,23 +105,37 @@ impl Vm {
         }
     }
 
-    /// `spawn f(args)` / `spawn recv.m(args)` — pop `argc(+1)` operands and register the task on the
-    /// innermost nursery. The callee, the receiver and the args pass by handle (M3.4, Go `go f(x)`),
+    /// `spawn f(args)` / `spawn recv.m(args)` — pop `argc(+1)` operands and start the task where
+    /// `place` says. The callee, the receiver and the args pass by handle (M3.4, Go `go f(x)`),
     /// like `defer`.
     pub(super) fn do_spawn(
         &mut self,
         kind: SpawnHead,
         argc: usize,
+        place: SpawnWhere,
         span: Span,
     ) -> Result<(), RuntimeError> {
         self.sched_seed_point();
         let at = self.stack.len() - argc;
         let raw_args: Vec<Value> = self.stack.split_off(at);
         let head = self.pop();
-        if self.eager_scheds.is_empty() {
-            return Err(self.err("spawn must be inside a parallel: block".to_string(), span));
-        }
-        self.spawn_into(SpawnTarget::Nursery, kind, head, raw_args, span)
+        self.spawn_into(place.into(), kind, head, raw_args, span)
+    }
+
+    /// The sched of this task's daemon group, built at the group's first `spawn`. A daemon inherits
+    /// no cancel: a parent's fault or cancel does not reach it (Go).
+    fn daemon_sched(&mut self, span: Span) -> Arc<MnSched> {
+        let daemons = Arc::clone(&self.daemons);
+        let core = daemons.get_or_init(|| {
+            Arc::new(ExecutorCore {
+                daemon: true,
+                created_at: span,
+                ..Default::default()
+            })
+        });
+        let mut g = core.scope.lock().unwrap_or_else(|e| e.into_inner());
+        let scope = g.get_or_insert_with(|| self.new_detached_sched(span, Vec::new(), core));
+        Arc::clone(&scope.sched)
     }
 
     /// TICKET-235 — does calling `v` push a Chezzi frame that the task then runs in? True for a
@@ -183,57 +198,68 @@ impl Vm {
             args,
             span,
         };
-        match target {
-            SpawnTarget::Nursery => self.register_task(task, span),
+        let (sched, job) = match target {
+            SpawnTarget::Nursery => return self.register_task(task, span),
+            SpawnTarget::Daemon => (self.daemon_sched(span), None),
             SpawnTarget::Scope {
                 sched,
                 settle,
                 executor,
-            } => {
-                let rw = self.prepare_worker(task)?;
-                // A job's values are objects of the run's one heap, which `live_bytes` counts
-                // already, so the starter is charged no worker heap of its own.
-                let mut fiber = rw.into_fiber(0, 0);
-                // Reserve the slot and claim the runners it needs in ONE core-lock hold. A scope
-                // whose join already closed it takes no new task: that is what makes a submit
-                // racing a `shutdown()` either rejected or counted by that join.
-                let wids = {
-                    let mut c = sched.lock();
+            } => (sched, Some((settle, executor))),
+        };
+        let rw = self.prepare_worker(task)?;
+        // A task's values are objects of the run's one heap, which `live_bytes` counts already, so
+        // the starter is charged no worker heap of its own.
+        let mut fiber = rw.into_fiber(0, 0);
+        // Reserve the slot and claim the runners it needs in ONE core-lock hold. A scope whose join
+        // already closed it takes no new job: that is what makes a submit racing a `shutdown()`
+        // either rejected or counted by that join.
+        let (wids, executor) = {
+            let mut c = sched.lock();
+            let executor = match job {
+                Some((settle, executor)) => {
                     if !c.scopes.get(0).is_some_and(|s| s.body_open) {
                         drop(c);
                         return self.refuse_job(settle, super::EXEC_SHUT_MSG);
                     }
                     sched.reserve_job_slot(&mut c, &mut fiber, settle);
-                    sched.claim_runners(&mut c)
-                };
-                fiber.ctx.task = super::deadlock::TaskPath::job(&executor, fiber.task_index);
-                let runner = self.start_runners(&sched, wids);
-                if !runner {
-                    // No thread can run it: fill the slot so no join waits for it.
-                    {
-                        let mut c = sched.lock();
-                        c.running += 1;
-                        c.exec_active += 1;
-                    }
-                    sched.finish(
-                        fiber.task_index,
-                        fiber.scope_id,
-                        TaskOutcome::Cancelled {
-                            out: Vec::new(),
-                            stderr: Vec::new(),
-                        },
-                    );
-                    return Err(self.err(super::EXEC_NO_RUNNER_MSG.to_string(), span));
+                    Some(executor)
                 }
-                sched.submit_job(fiber);
-                // W7-26, the sampling half — charge what this Executor retains against the run's
-                // GC pacing counter, so a live cap gets sampled.
-                if self.heap.mem_cap() != 0 {
-                    self.heap.charge_bytes(sched.take_charge());
+                None => {
+                    sched.reserve_tail_slot(&mut c, &mut fiber);
+                    None
                 }
-                Ok(())
-            }
+            };
+            (sched.claim_runners(&mut c), executor)
+        };
+        if let Some(executor) = executor {
+            fiber.ctx.task = super::deadlock::TaskPath::job(&executor, fiber.task_index);
         }
+        let runner = self.start_runners(&sched, wids);
+        if !runner {
+            // No thread can run it: fill the slot so no join waits for it.
+            {
+                let mut c = sched.lock();
+                c.running += 1;
+                c.exec_active += 1;
+            }
+            sched.finish(
+                fiber.task_index,
+                fiber.scope_id,
+                TaskOutcome::Cancelled {
+                    out: Vec::new(),
+                    stderr: Vec::new(),
+                },
+            );
+            return Err(self.err(super::EXEC_NO_RUNNER_MSG.to_string(), span));
+        }
+        sched.submit_job(fiber);
+        // W7-26, the sampling half — charge what this sched retains against the run's GC pacing
+        // counter, so a live cap gets sampled.
+        if self.heap.mem_cap() != 0 {
+            self.heap.charge_bytes(sched.take_charge());
+        }
+        Ok(())
     }
 
     /// `spawn:` block — snapshot the captured bindings from the current frame (like `MakeClosure`),
@@ -245,6 +271,7 @@ impl Vm {
         &mut self,
         proto: ProtoId,
         entries: &[CapEntry],
+        place: SpawnWhere,
         span: Span,
     ) -> Result<(), RuntimeError> {
         let frame = self.frames.last().unwrap();
@@ -292,20 +319,17 @@ impl Vm {
             captured.push(v);
         }
         // Positional (lever #3): slot order matches the synthetic block proto's `capture_names`.
-        if self.eager_scheds.is_empty() {
-            return Err(self.err("spawn must be inside a parallel: block".to_string(), span));
-        }
         let h = self.heap.alloc(Obj::Closure {
             proto,
             captured: captured.into(),
             home,
         });
-        self.register_task(
-            PendingCall::Call {
-                callee: Value::obj(h),
-                args: Vec::new(),
-                span,
-            },
+        // The block's closure pushes its own frame, so it needs no entry thunk.
+        self.spawn_into(
+            place.into(),
+            SpawnHead::Callee(None),
+            Value::obj(h),
+            Vec::new(),
             span,
         )
     }
@@ -313,8 +337,8 @@ impl Vm {
     /// Register a spawned task on the innermost nursery: build the handler into a live [`Fiber`]
     /// and [`MnSched::inject`] it straight into the running sched — it runs concurrently with the
     /// rest of the body. The `task_index` is the scope's monotonic `next_index` (spawn order), so
-    /// Decision-F output stays deterministic. The checker guarantees a `parallel:` is open, but we
-    /// guard here anyway and return a runtime error instead of panicking.
+    /// Decision-F output stays deterministic. The compiler routes only a `spawn` inside a
+    /// `parallel:` here; a `Vm` that is no worker shell has no scope to take it.
     pub(super) fn register_task(
         &mut self,
         task: PendingCall,
@@ -323,7 +347,10 @@ impl Vm {
         // The innermost open nursery; every nursery
         // a worker shell enters has its scope (`Vm::op_enter_nursery`).
         let Some(Some(scope)) = self.eager_scheds.last() else {
-            return Err(self.err("spawn must be inside a parallel: block".to_string(), span));
+            return Err(self.err(
+                "internal error: a `parallel:` spawn found no open scope".to_string(),
+                span,
+            ));
         };
         // Inject a live fiber. Clone the sched Arc, drop the borrow so `prepare_worker` can take
         // `&mut self`; `inject_or_extend` assigns the real slot index under its lock (the `0`
@@ -531,13 +558,18 @@ impl Vm {
     }
 
     /// W14-4 -- a `return` escapes every `parallel:` level above the frame's own nurseries,
-    /// innermost-first ([`Vm::leave_level`]); then the rest of the return ([`Vm::return_join`]).
-    /// `err` is the fault in hand.
+    /// innermost-first ([`Vm::leave_level`]); then the frame's remaining defers. `err` is the
+    /// fault in hand.
     pub(super) fn return_levels(&mut self, err: Option<RuntimeError>) -> Result<(), RuntimeError> {
         if self.eager_scheds.len() > self.level_floor(self.frames.len() - 1) {
             return self.leave_level(LevelThen::Return { err });
         }
-        self.return_join(err)
+        // Each escaped level ran its body defers, then its cancel + wait, so the frame's defers run
+        // after the cancelled children unwound (Go cancel + `wg.Wait()`, asyncio `TaskGroup`). The
+        // frame is still current and the return value (if any) sits on the operand stack, rooted.
+        // No level is left above the frame's floor, so no park can follow the defers. The rest is
+        // `Vm::return_finish`.
+        self.drain_then(0, DrainCont::Return { err })
     }
 
     pub(super) fn join_nursery(&mut self) -> Result<(), RuntimeError> {
@@ -584,7 +616,7 @@ impl Vm {
             .filter(|_| self.pending_exit.is_none())
     }
 
-    /// The `Executor` `core`'s private [`MnSched`], with one open scope (scope 0) whose cancel
+    /// The private [`MnSched`] of `core` (an `Executor`, or a daemon group), with one open scope (scope 0) whose cancel
     /// parents are `ancestors`, registered with the run (TICKET-208). The one builder of a sched
     /// that is not a scope of an enclosing one.
     pub(super) fn new_detached_sched(
@@ -593,6 +625,10 @@ impl Vm {
         ancestors: Vec<Arc<AtomicBool>>,
         core: &Arc<ExecutorCore>,
     ) -> EagerScope {
+        debug_assert!(
+            !core.daemon || ancestors.is_empty(),
+            "a daemon group has no cancel parents"
+        );
         let cancel = Arc::clone(&core.cancel);
         let deadlock_err = self.nursery_deadlock_err(span);
         // An Executor claims wids 1..=n (TICKET-211). `MnSched::new` allocates the per-worker local queues up front (`locals: (0..nworkers)`), so the count must

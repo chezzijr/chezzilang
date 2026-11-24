@@ -128,6 +128,7 @@ impl Vm {
         let payload = super::gc_door::PayloadInFlight::new();
         let mut worker = self.spawn_worker();
         worker.task = self.task.child();
+        worker.daemons = Arc::clone(&self.daemons);
         Ok(ReadyWorker {
             worker,
             call: ReadyCall::Invoke { callee, args },
