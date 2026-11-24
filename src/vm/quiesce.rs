@@ -487,8 +487,11 @@ impl QuiesceState {
         Some(reach)
     }
 
-    /// Whether a file daemon's fault ended this test file.
+    /// Whether a file daemon's fault ended this test file. Read under `file_daemons`, which
+    /// [`Self::publish_daemon_fault`] holds across the latch and the fault, so a reader that sees
+    /// the latch finds the fault in its cell (or already taken).
     pub(super) fn file_ended(&self) -> bool {
+        let _publisher = self.file_daemons.lock().unwrap_or_else(|e| e.into_inner());
         self.file_ended.load(Ordering::SeqCst)
     }
 

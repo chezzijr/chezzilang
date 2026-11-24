@@ -80,7 +80,8 @@ at the block's end. Any other `spawn` starts on the run's daemon group: nothing 
 fault ends the run, a parent's fault or cancel does not reach it, and `main`'s end kills it without
 running its `defer`s. `Executor` joins run before that. Under `chezzi test`, a test's daemons are
 cancelled at its end, a module-level or `before_all` daemon lives until the file's end, and a test
-daemon's fault or a deadlock errors that test alone. A daemon that returned gives its slot back, so
+daemon's fault or a deadlock errors that test alone. A file daemon's fault ends the file, and the
+summary counts the tests it stopped (`N not run`). A daemon that returned gives its slot back, so
 a server that starts daemons forever holds memory for its peak of live ones. The implicit function
 join is gone. Grid: `tests/spawn_daemon_grid.rs`.
 

@@ -31,16 +31,22 @@ print("main ends")      # the only line printed; rc=0
 #### Daemons under `chezzi test`
 
 - A test's daemons are cancelled at the end of that test and their `defer`s run, so a daemon a test
-  leaks cannot reach the next test. Go has no such end.
+  leaks cannot reach the next test. Go has no such end. The exception is a deadlock, which runs no
+  `defer` (see the last item).
 - A daemon from a `*_test.chz` module top level or a suite's `before_all` lives until the end of the
   file, so one server can serve every test.
 - A test daemon's fault errors that test only, and the file's daemons keep running. A fault while
   `before_each` runs fails that hook (`before_each failed: ...`), so the test body does not run.
   A fault while `after_each` runs errors the test (`after_each failed: ...`), and `after_each` and
   its `Executor` jobs still run to their end.
-- A file daemon's fault ends the file: the running test errors and no later test starts.
+- A file daemon's fault ends the file: the running test errors and no later test starts. A test
+  that already failed keeps its verdict, and the fault gets its own `(file daemon)` row. The
+  summary counts the tests it stopped: `(2 not run: a file daemon faulted)`, and `--errors=json`
+  totals carry `not_run`. A run with such tests fails. A `--fail-fast` stop counts no `not run`.
 - A deadlock errors that test only. Its report lists the file's blocked daemons, and they keep
-  running. It also ends every blocked `Executor` job, a module-level one too.
+  running. It also ends every blocked `Executor` job, a module-level one too. As in `chezzi run`, no
+  `defer` runs: not the test body's, not a daemon's, not a job's (Go's `fatal error`; the rule is in
+  [05-cancel.md](05-cancel.md#6e-stdcancel--cooperative-cancellation--timeouts)).
 
 ### `Executor`: a separately-owned work queue
 

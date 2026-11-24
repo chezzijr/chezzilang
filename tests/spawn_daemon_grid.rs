@@ -459,6 +459,10 @@ macro_rules! server_file {
     };
 }
 
+/// A file whose module-level daemon faults in its first test, before a free test and a suite
+/// method could run.
+const NOT_RUN_FILE: &str = "trigger := Channel[int](1)\nnever := Channel[int](1)\n\nfn server():\n    _ := trigger.recv()\n    panic(\"server boom\")\n\nspawn server()\n\ntest fn a_triggers():\n    trigger.send(1)\n    _ := never.recv()\n\ntest fn b_not_run():\n    assert true, \"unreachable\"\n\nstruct S:\n    n: int = 0\n    test fn c_not_run(self):\n        assert true, \"unreachable\"\n";
+
 /// One `chezzi test` file whose daemon faults: its source, the lines the report must hold and the
 /// lines it must not. Test A parks forever, so only the fault can end it.
 fn test_fault_program(
@@ -620,6 +624,27 @@ fn test_fault_program(
             ],
             &["(executor job)"],
         ),
+        // The tests a file daemon's fault stopped are counted, free tests and suite methods alike.
+        "file_daemon_counts_not_run" => (
+            NOT_RUN_FILE,
+            &[
+                "ERROR a_triggers",
+                "server boom",
+                "1 test(s): 0 passed, 0 failed, 1 errored (2 not run: a file daemon faulted)",
+            ],
+            &["b_not_run", "c_not_run"],
+        ),
+        // A file daemon's fault that `after_each` takes on a failed test keeps its own row.
+        "after_each_keeps_file_daemon_fault" => (
+            "trigger := Channel[int](1)\nnever := Channel[int](1)\n\nfn server():\n    _ := trigger.recv()\n    panic(\"server boom\")\n\nspawn server()\n\nstruct S:\n    n: int = 0\n    test fn a(self):\n        assert false, \"plain failure\"\n    fn after_each(self):\n        trigger.send(1)\n        _ := never.recv()\n    test fn b(self):\n        assert true, \"x\"\n",
+            &[
+                "FAIL S::a",
+                "ERROR (file daemon)",
+                "server boom",
+                "(1 not run: a file daemon faulted)",
+            ],
+            &["PASS S::b"],
+        ),
         other => panic!("unknown test-fault program {other}"),
     }
 }
@@ -651,9 +676,82 @@ mod test_daemon_fault {
             after_each_failure_keeps_daemon_fault,
             after_each_jobs_run_through_daemon_fault,
             before_all_daemon_fault_reported_once,
+            file_daemon_counts_not_run,
+            after_each_keeps_file_daemon_fault,
         ]
         x [t1, t2, tdefault]
         => crate::test_fault_cell);
+}
+
+/// The JSON totals carry the count of tests a file daemon's fault stopped.
+#[test]
+fn json_totals_count_not_run() {
+    let got = exec(
+        &["test", "--errors=json"],
+        "fault_test.chz",
+        NOT_RUN_FILE,
+        "t2",
+    );
+    assert!(
+        got.code == Some(1)
+            && got.out.contains("\"errored\":1,")
+            && got.out.contains("\"not_run\":2,"),
+        "code={:?}\n{}{}",
+        got.code,
+        got.out,
+        got.err,
+    );
+}
+
+/// After a file daemon's fault, a test `-k` drops counts as filtered out even when no loop reached
+/// it.
+#[test]
+fn json_counts_filtered_after_file_end() {
+    let src = "trigger := Channel[int](1)\nnever := Channel[int](1)\n\nfn server():\n    _ := trigger.recv()\n    panic(\"server boom\")\n\nspawn server()\n\ntest fn t_a():\n    trigger.send(1)\n    _ := never.recv()\n\ntest fn t_b():\n    assert true, \"x\"\n\ntest fn other_c():\n    assert true, \"x\"\n\nstruct S:\n    n: int = 0\n    test fn other_d(self):\n        assert true, \"x\"\n    test fn t_e(self):\n        assert true, \"x\"\n";
+    let got = exec(
+        &["test", "--errors=json", "-k", "t_"],
+        "fault_test.chz",
+        src,
+        "t2",
+    );
+    assert!(
+        got.out.contains("\"filtered_out\":2,\"not_run\":2,"),
+        "code={:?}\n{}{}",
+        got.code,
+        got.out,
+        got.err,
+    );
+}
+
+/// The not-run count names a file daemon's fault, so it appears only beside that fault, and
+/// `--fail-fast`'s own stop is never counted as one. Test `a` fails on its own while the server's
+/// fault races it, so 40 runs cover both orders.
+#[test]
+fn not_run_only_with_its_fault() {
+    let src = "trigger := Channel[int](1)\n\nfn server():\n    _ := trigger.recv()\n    panic(\"server boom\")\n\nspawn server()\n\ntest fn a():\n    trigger.send(1)\n    assert false, \"plain failure\"\n\ntest fn b():\n    assert true, \"x\"\n\ntest fn c():\n    assert true, \"x\"\n";
+    for _ in 0..40 {
+        let fast = exec(&["test", "--fail-fast"], "fault_test.chz", src, "tdefault");
+        assert!(
+            !fast.out.contains("not run"),
+            "--fail-fast\n{}{}",
+            fast.out,
+            fast.err
+        );
+        let all = exec(&["test"], "fault_test.chz", src, "tdefault");
+        let report = format!("{}{}", all.out, all.err);
+        assert!(
+            !report.contains("not run") || report.contains("server boom"),
+            "not run without its fault\n{report}"
+        );
+    } // The same stop in suite methods: `--fail-fast` counts no `not run` there either.
+    let suites = "trigger := Channel[int](1)\nnever := Channel[int](1)\n\nfn server():\n    _ := trigger.recv()\n    panic(\"server boom\")\n\nspawn server()\n\nstruct S:\n    n: int = 0\n    test fn a(self):\n        trigger.send(1)\n        _ := never.recv()\n    test fn b(self):\n        assert true, \"x\"\n\nstruct T:\n    n: int = 0\n    test fn c(self):\n        assert true, \"x\"\n";
+    let fast = exec(&["test", "--fail-fast"], "fault_test.chz", suites, "t2");
+    assert!(
+        !fast.out.contains("not run"),
+        "--fail-fast in a suite\n{}{}",
+        fast.out,
+        fast.err
+    );
 }
 
 const CHURN_JOB: &str = "fn job(done: Channel[int]):\n    done.send(1)\n\n";

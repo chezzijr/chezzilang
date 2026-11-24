@@ -441,13 +441,16 @@ pub fn run_tests_opts(root: &Path, opts: RunOpts) -> TestReport {
     // Tests skipped by `--filter` (threaded up from the invoke sites — discovery of names happens
     // inside the compiled program, not before).
     let mut filtered_out = 0usize;
+    // Tests a file daemon's fault stopped before they started (`not_run`).
+    let mut not_run = 0usize;
     // One `chezzi test` invocation prints each distinct checker warning ONCE — see `run_file`.
     let mut seen_warnings: std::collections::HashSet<String> = std::collections::HashSet::new();
 
     for file in &files {
         match run_file(file, &opts, &mut seen_warnings) {
-            Ok((mut file_outcomes, skipped)) => {
+            Ok((mut file_outcomes, skipped, stopped)) => {
                 filtered_out += skipped;
+                not_run += stopped;
                 let hit_non_pass = file_outcomes
                     .iter()
                     .any(|o| !matches!(o.verdict, Verdict::Pass));
@@ -494,6 +497,7 @@ pub fn run_tests_opts(root: &Path, opts: RunOpts) -> TestReport {
         && over_memory == 0
         && timed_out == 0
         && file_errors == 0
+        && not_run == 0
         && !no_tests_discovered
         && !filter_no_match;
 
@@ -509,6 +513,7 @@ pub fn run_tests_opts(root: &Path, opts: RunOpts) -> TestReport {
             over_memory,
             timed_out,
             filtered_out,
+            not_run,
         );
         return TestReport {
             bytes: text.clone().into_bytes(),
@@ -564,6 +569,9 @@ pub fn run_tests_opts(root: &Path, opts: RunOpts) -> TestReport {
     }
     if file_errors > 0 {
         report.extend_from_slice(format!(", {file_errors} file error(s)").as_bytes());
+    }
+    if not_run > 0 {
+        report.extend_from_slice(format!(" ({not_run} not run: a file daemon faulted)").as_bytes());
     }
     if opts.filter.is_some() {
         report.extend_from_slice(format!(" ({filtered_out} filtered out)").as_bytes());
@@ -717,6 +725,7 @@ fn render_json(
     over_memory: usize,
     timed_out: usize,
     filtered_out: usize,
+    not_run: usize,
 ) -> String {
     let mut s = String::from("{\"tests\":[");
     for (i, o) in outcomes.iter().enumerate() {
@@ -770,7 +779,7 @@ fn render_json(
     s.push_str(&format!(
         "\"total\":{total},\"passed\":{passed},\"failed\":{failed},\"errored\":{errored},\
          \"over_memory\":{over_memory},\"timed_out\":{timed_out},\"filtered_out\":{filtered_out},\
-         \"file_errors\":{}}}}}\n",
+         \"not_run\":{not_run},\"file_errors\":{}}}}}\n",
         file_error_msgs.len()
     ));
     s
@@ -782,12 +791,13 @@ fn render_json(
 /// before faulting recoverably, which overflows the 8 MB main thread but not the 384 MB VM stack.
 /// This matches `chezzi run` (which also runs on [`crate::run::run_file_with_entry`]'s VM-stack
 /// thread), so a `test` verdict mirrors a `run`.
-/// Returns `(per-test outcomes, count filtered out by `--filter`)` or a whole-file [`FileError`].
+/// Returns `(per-test outcomes, count filtered out by `--filter`, count a file daemon's fault
+/// stopped)` or a whole-file [`FileError`].
 fn run_file(
     file: &Path,
     opts: &RunOpts,
     seen_warnings: &mut std::collections::HashSet<String>,
-) -> Result<(Vec<Outcome>, usize), FileError> {
+) -> Result<(Vec<Outcome>, usize, usize), FileError> {
     let graph = crate::resolver::build_graph(file).map_err(|e| FileError {
         rendered: e.to_string(),
         message: e.message.clone(),
@@ -866,7 +876,7 @@ fn invoke_all(
     program: Arc<Program>,
     file_label: String,
     opts: &RunOpts,
-) -> Result<(Vec<Outcome>, usize), FileError> {
+) -> Result<(Vec<Outcome>, usize, usize), FileError> {
     let mut vm = Vm::for_program(Arc::clone(&program));
     let files = program.file_table();
     // `--max-heap` cap (0 = off). Per-test reset of the over-memory latch is VM-side (in each invoke
@@ -898,6 +908,8 @@ fn invoke_all(
     let mut outcomes: Vec<Outcome> = Vec::new();
     let mut filtered_out = 0usize;
     let fallback = PathBuf::from(&file_label);
+    // `--fail-fast` stopped the file: the tests it skips are not a file daemon's `not_run`.
+    let mut fail_fast_stop = false;
 
     // Free tests, in declaration order.
     for (name, proto) in program.tests.iter() {
@@ -925,13 +937,14 @@ fn invoke_all(
                 verdict_from_fault(e, site)
             }
         };
-        match reaped {
-            Err(e) if matches!(verdict, Verdict::Pass) => {
-                let site = fault_site(&mut vm, &e, &files, &fallback);
-                verdict = verdict_from_fault(e, site);
-            }
-            Err(_) | Ok(()) => {}
-        }
+        let late = reap_fault(
+            &mut vm,
+            reaped,
+            &mut verdict,
+            &file_label,
+            &files,
+            &fallback,
+        );
         let duration = start.elapsed();
         let verdict = apply_timeout_overrun(verdict, duration, opts);
         let out = vm.take_out_bytes(); // stdout: discarded unless `--show-output` (kept reusable either way)
@@ -945,15 +958,16 @@ fn invoke_all(
             captured_out: if opts.show_output { out } else { Vec::new() },
             captured_err: if opts.show_output { err } else { Vec::new() },
         });
+        outcomes.extend(late);
         if opts.fail_fast && non_pass {
-            reap_after_tests_row(&mut vm, &mut outcomes, &file_label, &files, &fallback);
-            return Ok((outcomes, filtered_out));
+            fail_fast_stop = true;
+            break;
         }
     }
 
     // Suites: construct once, run lifecycle hooks around each test method.
     for suite in program.suites.iter() {
-        if vm.file_ended() {
+        if fail_fast_stop || vm.file_ended() {
             break;
         }
         run_suite(
@@ -968,12 +982,41 @@ fn invoke_all(
         );
         // `--fail-fast`: stop launching further suites once one produced a non-pass.
         if opts.fail_fast && outcomes.iter().any(|o| !matches!(o.verdict, Verdict::Pass)) {
+            fail_fast_stop = true;
             break;
         }
     }
 
+    // A file daemon's fault ended the file: the loops stopped early, so both counts come from the
+    // program's test list. Read before the last reap: a fault that set the latch is then in its
+    // cell, and the reap reports it.
+    let mut not_run = 0;
+    if vm.file_ended() && !fail_fast_stop {
+        let suite_tests = program.suites.iter().flat_map(|suite| {
+            suite
+                .tests
+                .iter()
+                .map(move |(tname, _)| suite_test_name(suite, tname))
+        });
+        let names: Vec<String> = program
+            .tests
+            .iter()
+            .map(|(name, _)| name.clone())
+            .chain(suite_tests)
+            .collect();
+        filtered_out = names.iter().filter(|n| filtered(opts, n)).count();
+        not_run = names
+            .iter()
+            .filter(|n| !filtered(opts, n) && !outcomes.iter().any(|o| o.name == **n))
+            .count();
+    }
     reap_after_tests_row(&mut vm, &mut outcomes, &file_label, &files, &fallback);
-    Ok((outcomes, filtered_out))
+    Ok((outcomes, filtered_out, not_run))
+}
+
+/// A suite test's name in the report: `Suite::method`.
+fn suite_test_name(suite: &crate::base::op::SuiteInfo, tname: &str) -> String {
+    format!("{}::{}", suite.name, tname)
 }
 
 /// The end-of-file reap. A fault the reap returns is reported as its own errored row,
@@ -986,15 +1029,80 @@ fn reap_after_tests_row(
     fallback: &Path,
 ) {
     if let Err(e) = vm.reap_after_tests() {
-        let site = fault_site(vm, &e, files, fallback);
-        outcomes.push(Outcome {
-            name: "(executor job)".to_string(),
-            file: file_label.to_string(),
-            verdict: verdict_from_fault(e, site),
-            duration: Duration::ZERO,
-            captured_out: Vec::new(),
-            captured_err: Vec::new(),
-        });
+        outcomes.push(fault_row(
+            vm,
+            "(executor job)",
+            e,
+            file_label,
+            files,
+            fallback,
+        ));
+    }
+}
+
+/// A test's reap result ([`Vm::reap_executors_since`]): its fault upgrades a `Pass`. A test that
+/// already failed keeps its own verdict, and a fault of its own jobs is dropped; a file daemon's
+/// fault that ended the file is returned as its own `(file daemon)` row instead, so it is shown.
+fn reap_fault(
+    vm: &mut Vm,
+    reaped: Result<(), crate::vm::RuntimeError>,
+    verdict: &mut Verdict,
+    file_label: &str,
+    files: &[(u32, PathBuf)],
+    fallback: &Path,
+) -> Option<Outcome> {
+    match reaped {
+        Err(e) if matches!(verdict, Verdict::Pass) => {
+            let site = fault_site(vm, &e, files, fallback);
+            *verdict = verdict_from_fault(e, site);
+            None
+        }
+        Err(e) => file_daemon_row(vm, e, file_label, files, fallback),
+        Ok(()) => None,
+    }
+}
+
+/// A fault that arrived after its test's verdict was set. A file daemon's fault that ended the file
+/// gets its own `(file daemon)` row, so it is shown; any other is dropped (the test keeps its own
+/// bucket).
+fn file_daemon_row(
+    vm: &mut Vm,
+    e: crate::vm::RuntimeError,
+    file_label: &str,
+    files: &[(u32, PathBuf)],
+    fallback: &Path,
+) -> Option<Outcome> {
+    if vm.file_ended() {
+        Some(fault_row(
+            vm,
+            "(file daemon)",
+            e,
+            file_label,
+            files,
+            fallback,
+        ))
+    } else {
+        None
+    }
+}
+
+/// An errored row for a fault no test owns.
+fn fault_row(
+    vm: &mut Vm,
+    label: &str,
+    e: crate::vm::RuntimeError,
+    file_label: &str,
+    files: &[(u32, PathBuf)],
+    fallback: &Path,
+) -> Outcome {
+    let site = fault_site(vm, &e, files, fallback);
+    Outcome {
+        name: label.to_string(),
+        file: file_label.to_string(),
+        verdict: verdict_from_fault(e, site),
+        duration: Duration::ZERO,
+        captured_out: Vec::new(),
+        captured_err: Vec::new(),
     }
 }
 
@@ -1025,7 +1133,7 @@ fn run_suite(
     let push_all_error =
         |out: &mut Vec<Outcome>, filtered_out: &mut usize, site: &FaultSite, msg: &str| {
             for (tname, _) in suite.tests.iter() {
-                let name = format!("{}::{}", suite.name, tname);
+                let name = suite_test_name(suite, tname);
                 if filtered(opts, &name) {
                     *filtered_out += 1;
                     continue;
@@ -1078,7 +1186,7 @@ fn run_suite(
     }
 
     for (tname, proto) in suite.tests.iter() {
-        let name = format!("{}::{}", suite.name, tname);
+        let name = suite_test_name(suite, tname);
         if filtered(opts, &name) {
             *filtered_out += 1;
             continue;
@@ -1112,26 +1220,24 @@ fn run_suite(
         // after_each? — ALWAYS runs (even on failure, like `defer`), so the invocation must NOT be
         // short-circuited. It does not mask the original failure; only if the test passed but
         // after_each itself faults does that become the test's (ERROR-class) failure.
+        // A failed test's `after_each` fault is dropped, except a file daemon's (`file_daemon_row`).
+        let mut late_after_each = None;
         if let Some(p) = hook("after_each") {
-            let ae = vm.invoke_suite_method(p, instance);
-            if matches!(verdict, Verdict::Pass)
-                && let Err(e) = ae
-            {
-                let site = fault_site(vm, &e, files, fallback);
-                verdict = Verdict::Error {
-                    site,
-                    msg: format!("after_each failed: {}", e.message),
-                };
+            match vm.invoke_suite_method(p, instance) {
+                Err(e) if matches!(verdict, Verdict::Pass) => {
+                    let site = fault_site(vm, &e, files, fallback);
+                    verdict = Verdict::Error {
+                        site,
+                        msg: format!("after_each failed: {}", e.message),
+                    };
+                }
+                Err(e) => late_after_each = file_daemon_row(vm, e, file, files, fallback),
+                Ok(_) => {}
             }
         }
-        // Join this test's own detached executors (A2), same policy as the free-test loop: a fault
-        // here upgrades a `Pass` only.
-        if let Err(e) = vm.reap_executors_since(mark)
-            && matches!(verdict, Verdict::Pass)
-        {
-            let site = fault_site(vm, &e, files, fallback);
-            verdict = verdict_from_fault(e, site);
-        }
+        // Join this test's own detached executors (A2), same policy as the free-test loop.
+        let reaped = vm.reap_executors_since(mark);
+        let late = reap_fault(vm, reaped, &mut verdict, file, files, fallback);
         // A reap whose fault this test does not report leaves its cut jobs in the run's listing:
         // drop them, so the next test's listing is its own.
         vm.take_listing();
@@ -1156,6 +1262,8 @@ fn run_suite(
                 Vec::new()
             },
         });
+        out.extend(late_after_each);
+        out.extend(late);
         // `--fail-fast`: skip the remaining methods of this suite (after_all still runs below).
         if opts.fail_fast && non_pass {
             break;
