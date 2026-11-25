@@ -381,7 +381,7 @@ fn check(k: &Kind, source: &str, threads: Option<&str>) -> Vec<String> {
     };
     let mut misses = Vec::new();
     let (code, out, err) = golden(k.name, source);
-    if (r.code, r.out.as_str(), r.err.as_str()) != (code, out, err) {
+    if r.code != code || !out_matches(out, &r.out) || r.err != err {
         misses.push(format!(
             "{name}: golden mismatch: rc={} stdout={:?} stderr={:?}; expected rc={code} stdout={out:?} stderr={err:?}",
             r.code, r.out, r.err
@@ -543,13 +543,18 @@ test fn waits():
         _ := ex.submit(fn(): print(line))
     ex.shutdown()
 ";
+    // The halt, then the failed test's output: the waiter's `defer` prints the map's length, then
+    // the jobs' printed `line`s.
+    const DEFER_HOOK_OUT: &str = "OVER-MEMORY waits (backlog_test.chz) test exceeded --max-heap (8000000 bytes)\n    1\n{x-lines}\n1 test(s): 0 passed, 0 failed, 0 errored, 1 over-memory\n";
     let misses: Vec<String> = THREADS
         .iter()
         .filter_map(|&t| {
             let name = format!("defer_join/T={}", t.unwrap_or("unset"));
             match run(env!("CARGO_BIN_EXE_chezzi"), SRC, "backlog_test.chz", t) {
                 None => Some(format!("{name}: hang (killed after 20 s)")),
-                Some(r) if (r.code, r.out.as_str(), r.err.as_str()) != (1, BACKLOG_OUT, "") => {
+                Some(r)
+                    if r.code != 1 || !out_matches(DEFER_HOOK_OUT, &r.out) || !r.err.is_empty() =>
+                {
                     Some(format!(
                         "{name}: rc={} stdout={:?} stderr={:?}",
                         r.code, r.out, r.err
@@ -593,16 +598,46 @@ fn print_goldens(bin: &str) {
     }
 }
 
-/// What every `backlog` and `main_heap` cell prints. Base printed it for `sleep`, `d_recv`, `d_send`, `d_wait`,
-/// `d_sleep` and `d_socket` at every worker count. In the other nine kinds base left the parked
-/// waiter unwoken: a false `deadlock` or a hang at T=1 or 2, so those rows are not base.
-const BACKLOG_OUT: &str = "OVER-MEMORY waits (backlog_test.chz) test exceeded --max-heap (8000000 bytes)\n\n1 test(s): 0 passed, 0 failed, 0 errored, 1 over-memory\n";
+/// What every `backlog` cell prints: the halt, then the failed test's output (the waiter's `defer`,
+/// then the jobs' printed `line`s, [`X_LINES`]). Base printed the halt and the summary for `sleep`,
+/// `d_recv`, `d_send`, `d_wait`, `d_sleep` and `d_socket` at every worker count. In the other nine
+/// kinds base left the parked waiter unwoken: a false `deadlock` or a hang at T=1 or 2, so those
+/// rows are not base. The output lines are not base: base hid a failed test's output.
+const BACKLOG_OUT: &str = "OVER-MEMORY waits (backlog_test.chz) test exceeded --max-heap (8000000 bytes)\n    defer ran\n{x-lines}\n1 test(s): 0 passed, 0 failed, 0 errored, 1 over-memory\n";
+
+/// What every `main_heap` cell prints: the halt, then the waiter's `defer` line.
+const MAIN_HEAP_OUT: &str = "OVER-MEMORY waits (backlog_test.chz) test exceeded --max-heap (8000000 bytes)\n    defer ran\n\n1 test(s): 0 passed, 0 failed, 0 errored, 1 over-memory\n";
+
+/// Where a golden holds the jobs' printed `line` (50,000 `x`, indented), one or more times. How
+/// many print before `--max-heap` trips depends on timing (158 to 162 measured), so the count is
+/// not pinned (owner, 2026-11-25).
+const X_LINES: &str = "{x-lines}";
+
+/// Does stdout `got` match golden `want`? A golden with [`X_LINES`] matches its text before and
+/// after the marker literally, and between them one or more lines of the jobs' `line`. Every other
+/// golden matches literally.
+fn out_matches(want: &str, got: &str) -> bool {
+    let Some((head, tail)) = want.split_once(X_LINES) else {
+        return got == want;
+    };
+    let Some(mid) = got.strip_prefix(head).and_then(|r| r.strip_suffix(tail)) else {
+        return false;
+    };
+    let line = format!("    {}\n", "x".repeat(50000));
+    !mid.is_empty()
+        && mid
+            .as_bytes()
+            .chunks(line.len())
+            .all(|c| c == line.as_bytes())
+}
 
 /// `(kind, source, exit code, stdout, stderr without the stats line)`, from the base binary
 /// (`615881a3`) at T=1, 2 and unset, which agreed. Not base: `exec_join/fault` and
 /// `d_exec_join/fault`, a base bug the owner chose to fix (2026-11-21), and the `backlog` rows
 /// [`BACKLOG_OUT`] names, and `d_nursery_join/job_exit`, where base hung (Go's `os.Exit` ends the
-/// run at once, with no output and no `defer`); a re-record from base must keep those rows.
+/// run at once, with no output and no `defer`); a re-record from base must keep those rows. Not
+/// base either: the failed test's output under the halt line of every `timeout`, `main_heap` and
+/// `backlog` row (`    defer ran`), which base hid; a re-record keeps it.
 const GOLDEN: &[(&str, &str, i32, &str, &str)] = &[
     ("sleep", "fault", 0, "defer ran\n!boom\n", ""),
     (
@@ -624,7 +659,7 @@ const GOLDEN: &[(&str, &str, i32, &str, &str)] = &[
         "sleep",
         "timeout",
         1,
-        "TIMED-OUT waits (main_test.chz) test exceeded --timeout (200ms)\n\n1 test(s): 0 passed, 0 failed, 0 errored, 1 timed out\n",
+        "TIMED-OUT waits (main_test.chz) test exceeded --timeout (200ms)\n    defer ran\n\n1 test(s): 0 passed, 0 failed, 0 errored, 1 timed out\n",
         "",
     ),
     ("recv", "fault", 0, "defer ran\n!boom\n", ""),
@@ -647,7 +682,7 @@ const GOLDEN: &[(&str, &str, i32, &str, &str)] = &[
         "recv",
         "timeout",
         1,
-        "TIMED-OUT waits (main_test.chz) test exceeded --timeout (200ms)\n\n1 test(s): 0 passed, 0 failed, 0 errored, 1 timed out\n",
+        "TIMED-OUT waits (main_test.chz) test exceeded --timeout (200ms)\n    defer ran\n\n1 test(s): 0 passed, 0 failed, 0 errored, 1 timed out\n",
         "",
     ),
     ("send", "fault", 0, "defer ran\n!boom\n", ""),
@@ -670,7 +705,7 @@ const GOLDEN: &[(&str, &str, i32, &str, &str)] = &[
         "send",
         "timeout",
         1,
-        "TIMED-OUT waits (main_test.chz) test exceeded --timeout (200ms)\n\n1 test(s): 0 passed, 0 failed, 0 errored, 1 timed out\n",
+        "TIMED-OUT waits (main_test.chz) test exceeded --timeout (200ms)\n    defer ran\n\n1 test(s): 0 passed, 0 failed, 0 errored, 1 timed out\n",
         "",
     ),
     ("wait", "fault", 0, "defer ran\n!boom\n", ""),
@@ -693,7 +728,7 @@ const GOLDEN: &[(&str, &str, i32, &str, &str)] = &[
         "wait",
         "timeout",
         1,
-        "TIMED-OUT waits (main_test.chz) test exceeded --timeout (200ms)\n\n1 test(s): 0 passed, 0 failed, 0 errored, 1 timed out\n",
+        "TIMED-OUT waits (main_test.chz) test exceeded --timeout (200ms)\n    defer ran\n\n1 test(s): 0 passed, 0 failed, 0 errored, 1 timed out\n",
         "",
     ),
     ("guard", "fault", 0, "defer ran\n!boom\n", ""),
@@ -716,7 +751,7 @@ const GOLDEN: &[(&str, &str, i32, &str, &str)] = &[
         "guard",
         "timeout",
         1,
-        "TIMED-OUT waits (main_test.chz) test exceeded --timeout (200ms)\n\n1 test(s): 0 passed, 0 failed, 0 errored, 1 timed out\n",
+        "TIMED-OUT waits (main_test.chz) test exceeded --timeout (200ms)\n    defer ran\n\n1 test(s): 0 passed, 0 failed, 0 errored, 1 timed out\n",
         "",
     ),
     // Not base: base left the nested Executor's job parked and ended in a deadlock (exit 1). The
@@ -741,7 +776,7 @@ const GOLDEN: &[(&str, &str, i32, &str, &str)] = &[
         "exec_join",
         "timeout",
         1,
-        "TIMED-OUT waits (main_test.chz) test exceeded --timeout (200ms)\n\n1 test(s): 0 passed, 0 failed, 0 errored, 1 timed out\n",
+        "TIMED-OUT waits (main_test.chz) test exceeded --timeout (200ms)\n    defer ran\n\n1 test(s): 0 passed, 0 failed, 0 errored, 1 timed out\n",
         "",
     ),
     ("nursery_join", "fault", 0, "defer ran\n!boom\n", ""),
@@ -764,7 +799,7 @@ const GOLDEN: &[(&str, &str, i32, &str, &str)] = &[
         "nursery_join",
         "timeout",
         1,
-        "TIMED-OUT waits (main_test.chz) test exceeded --timeout (200ms)\n\n1 test(s): 0 passed, 0 failed, 0 errored, 1 timed out\n",
+        "TIMED-OUT waits (main_test.chz) test exceeded --timeout (200ms)\n    defer ran\n\n1 test(s): 0 passed, 0 failed, 0 errored, 1 timed out\n",
         "",
     ),
     ("d_recv", "fault", 0, "defer ran\n!boom\n", ""),
@@ -787,7 +822,7 @@ const GOLDEN: &[(&str, &str, i32, &str, &str)] = &[
         "d_recv",
         "timeout",
         1,
-        "TIMED-OUT waits (main_test.chz) test exceeded --timeout (200ms)\n\n1 test(s): 0 passed, 0 failed, 0 errored, 1 timed out\n",
+        "TIMED-OUT waits (main_test.chz) test exceeded --timeout (200ms)\n    defer ran\n\n1 test(s): 0 passed, 0 failed, 0 errored, 1 timed out\n",
         "",
     ),
     ("d_send", "fault", 0, "defer ran\n!boom\n", ""),
@@ -810,7 +845,7 @@ const GOLDEN: &[(&str, &str, i32, &str, &str)] = &[
         "d_send",
         "timeout",
         1,
-        "TIMED-OUT waits (main_test.chz) test exceeded --timeout (200ms)\n\n1 test(s): 0 passed, 0 failed, 0 errored, 1 timed out\n",
+        "TIMED-OUT waits (main_test.chz) test exceeded --timeout (200ms)\n    defer ran\n\n1 test(s): 0 passed, 0 failed, 0 errored, 1 timed out\n",
         "",
     ),
     ("d_wait", "fault", 0, "defer ran\n!boom\n", ""),
@@ -833,7 +868,7 @@ const GOLDEN: &[(&str, &str, i32, &str, &str)] = &[
         "d_wait",
         "timeout",
         1,
-        "TIMED-OUT waits (main_test.chz) test exceeded --timeout (200ms)\n\n1 test(s): 0 passed, 0 failed, 0 errored, 1 timed out\n",
+        "TIMED-OUT waits (main_test.chz) test exceeded --timeout (200ms)\n    defer ran\n\n1 test(s): 0 passed, 0 failed, 0 errored, 1 timed out\n",
         "",
     ),
     ("d_sleep", "fault", 0, "defer ran\n!boom\n", ""),
@@ -856,7 +891,7 @@ const GOLDEN: &[(&str, &str, i32, &str, &str)] = &[
         "d_sleep",
         "timeout",
         1,
-        "TIMED-OUT waits (main_test.chz) test exceeded --timeout (200ms)\n\n1 test(s): 0 passed, 0 failed, 0 errored, 1 timed out\n",
+        "TIMED-OUT waits (main_test.chz) test exceeded --timeout (200ms)\n    defer ran\n\n1 test(s): 0 passed, 0 failed, 0 errored, 1 timed out\n",
         "",
     ),
     ("d_guard", "fault", 0, "defer ran\n!boom\n", ""),
@@ -879,7 +914,7 @@ const GOLDEN: &[(&str, &str, i32, &str, &str)] = &[
         "d_guard",
         "timeout",
         1,
-        "TIMED-OUT waits (main_test.chz) test exceeded --timeout (200ms)\n\n1 test(s): 0 passed, 0 failed, 0 errored, 1 timed out\n",
+        "TIMED-OUT waits (main_test.chz) test exceeded --timeout (200ms)\n    defer ran\n\n1 test(s): 0 passed, 0 failed, 0 errored, 1 timed out\n",
         "",
     ),
     // Not base, as `exec_join/fault`: base ended in the same deadlock (exit 1).
@@ -903,7 +938,7 @@ const GOLDEN: &[(&str, &str, i32, &str, &str)] = &[
         "d_exec_join",
         "timeout",
         1,
-        "TIMED-OUT waits (main_test.chz) test exceeded --timeout (200ms)\n\n1 test(s): 0 passed, 0 failed, 0 errored, 1 timed out\n",
+        "TIMED-OUT waits (main_test.chz) test exceeded --timeout (200ms)\n    defer ran\n\n1 test(s): 0 passed, 0 failed, 0 errored, 1 timed out\n",
         "",
     ),
     ("d_nursery_join", "fault", 0, "defer ran\n!boom\n", ""),
@@ -926,7 +961,7 @@ const GOLDEN: &[(&str, &str, i32, &str, &str)] = &[
         "d_nursery_join",
         "timeout",
         1,
-        "TIMED-OUT waits (main_test.chz) test exceeded --timeout (200ms)\n\n1 test(s): 0 passed, 0 failed, 0 errored, 1 timed out\n",
+        "TIMED-OUT waits (main_test.chz) test exceeded --timeout (200ms)\n    defer ran\n\n1 test(s): 0 passed, 0 failed, 0 errored, 1 timed out\n",
         "",
     ),
     ("d_socket", "fault", 0, "defer ran\n!boom\n", ""),
@@ -949,7 +984,7 @@ const GOLDEN: &[(&str, &str, i32, &str, &str)] = &[
         "d_socket",
         "timeout",
         1,
-        "TIMED-OUT waits (main_test.chz) test exceeded --timeout (200ms)\n\n1 test(s): 0 passed, 0 failed, 0 errored, 1 timed out\n",
+        "TIMED-OUT waits (main_test.chz) test exceeded --timeout (200ms)\n    defer ran\n\n1 test(s): 0 passed, 0 failed, 0 errored, 1 timed out\n",
         "",
     ),
     ("sleep", "backlog", 1, BACKLOG_OUT, ""),
@@ -982,19 +1017,19 @@ const GOLDEN: &[(&str, &str, i32, &str, &str)] = &[
     ("d_exec_join", "job_exit", 3, "", ""),
     ("d_nursery_join", "job_exit", 3, "", ""),
     ("d_socket", "job_exit", 3, "", ""),
-    ("sleep", "main_heap", 1, BACKLOG_OUT, ""),
-    ("recv", "main_heap", 1, BACKLOG_OUT, ""),
-    ("send", "main_heap", 1, BACKLOG_OUT, ""),
-    ("wait", "main_heap", 1, BACKLOG_OUT, ""),
-    ("guard", "main_heap", 1, BACKLOG_OUT, ""),
-    ("exec_join", "main_heap", 1, BACKLOG_OUT, ""),
-    ("nursery_join", "main_heap", 1, BACKLOG_OUT, ""),
-    ("d_recv", "main_heap", 1, BACKLOG_OUT, ""),
-    ("d_send", "main_heap", 1, BACKLOG_OUT, ""),
-    ("d_wait", "main_heap", 1, BACKLOG_OUT, ""),
-    ("d_sleep", "main_heap", 1, BACKLOG_OUT, ""),
-    ("d_guard", "main_heap", 1, BACKLOG_OUT, ""),
-    ("d_exec_join", "main_heap", 1, BACKLOG_OUT, ""),
-    ("d_nursery_join", "main_heap", 1, BACKLOG_OUT, ""),
-    ("d_socket", "main_heap", 1, BACKLOG_OUT, ""),
+    ("sleep", "main_heap", 1, MAIN_HEAP_OUT, ""),
+    ("recv", "main_heap", 1, MAIN_HEAP_OUT, ""),
+    ("send", "main_heap", 1, MAIN_HEAP_OUT, ""),
+    ("wait", "main_heap", 1, MAIN_HEAP_OUT, ""),
+    ("guard", "main_heap", 1, MAIN_HEAP_OUT, ""),
+    ("exec_join", "main_heap", 1, MAIN_HEAP_OUT, ""),
+    ("nursery_join", "main_heap", 1, MAIN_HEAP_OUT, ""),
+    ("d_recv", "main_heap", 1, MAIN_HEAP_OUT, ""),
+    ("d_send", "main_heap", 1, MAIN_HEAP_OUT, ""),
+    ("d_wait", "main_heap", 1, MAIN_HEAP_OUT, ""),
+    ("d_sleep", "main_heap", 1, MAIN_HEAP_OUT, ""),
+    ("d_guard", "main_heap", 1, MAIN_HEAP_OUT, ""),
+    ("d_exec_join", "main_heap", 1, MAIN_HEAP_OUT, ""),
+    ("d_nursery_join", "main_heap", 1, MAIN_HEAP_OUT, ""),
+    ("d_socket", "main_heap", 1, MAIN_HEAP_OUT, ""),
 ];

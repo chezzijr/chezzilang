@@ -85,6 +85,12 @@ summary counts the tests it stopped (`N not run`). A daemon that returned gives 
 a server that starts daemons forever holds memory for its peak of live ones. The implicit function
 join is gone. Grid: `tests/spawn_daemon_grid.rs`.
 
+`chezzi test` shows a failing test's captured stdout under its line and its stderr on fd 2 by
+default, as `cargo test`, `go test` and pytest do; `--show-output` adds passing tests (cargo's flag
+of the same name); shared setup output (module top level, a suite's fields, `before_all`) goes
+with the first test that runs after it, or on its own failure's row, as pytest. Owner: `kept_output`
+in `src/test_runner.rs` (2026-11-24, reverses `109bfb65`'s "keep default = discard").
+
 A `--timeout` join waits for the `Executor` jobs and test daemons it cancelled, so their `defer`s run
 before the next test starts, at every worker count (2026-11-25, plan
 `2026-11-25-timeout-executor-settle`). Before, the join freed the cancelled jobs unrun: at 1 worker

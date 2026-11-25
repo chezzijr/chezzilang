@@ -50,14 +50,15 @@ FLAGS:
     --timeout=N      (`test`) Hard-abort any test running longer than N ms — a wall-clock guard,
                      bucketed TIMED-OUT (0/omitted = off)
 
-`chezzi test` SELECTION + OUTPUT (all opt-in; default output is unchanged):
+`chezzi test` SELECTION + OUTPUT (all opt-in). A failing test's captured stdout is shown under its
+line and its stderr on fd 2:
     -k, --filter S   Run only tests whose name (`fn` or `Suite::method`) contains substring S; the
                      summary notes how many were filtered out. Zero matches = clear failure.
     --fail-fast      Stop at the first non-pass verdict (deterministic order: sorted files, then each
                      file's free tests, then each suite's methods, all in declaration order).
-    --show-output    Surface a FAILING test's captured stdout byte-exactly, indented under its line
-                     (default: discard). Its captured stderr goes to fd 2 instead, as one block per
-                     test.
+    --show-output    Also show a PASSING test's captured output (a failing test's is always shown,
+                     as in `cargo test`). Stdout is byte-exact, indented under the test's line; stderr
+                     goes to fd 2, as one block per test.
     --errors=json    Emit ONLY a JSON document ({tests:[{name,file,line?,status,message?,tasks?,duration_ms}],totals})
                      for CI/editors — suppresses the human PASS/FAIL lines (mirrors `check --errors=json`).
     -q, --quiet      Dots (`.`/`F`/`E`/`M`/`T`) per test + the summary only (no per-test lines).

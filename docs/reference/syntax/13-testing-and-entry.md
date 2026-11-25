@@ -54,6 +54,11 @@ field, mutated through `self`.
   recursively.
 - Each test runs in isolation (one failure does not stop the rest). The report is
   `PASS/FAIL name (file:line:col) msg` plus a summary; the exit code is non-zero if a test failed.
+  A test that does not pass (`FAIL`, `ERROR`, `TIMED-OUT`, `OVER-MEMORY`) shows its captured stdout
+  indented under its line and its stderr on fd 2, as `cargo test` does; `--show-output` also shows
+  a passing test's output. Output from shared setup (module top-level code, a suite's fields,
+  `before_all`) goes with the first test that runs after it, as pytest does; when that setup fails,
+  it goes on the failure's row (the file's `ERROR` line, or the suite's first `ERROR` row).
   A test cut by `--timeout` or `--max-heap` has its open `parallel:` tasks, its `Executor` jobs and
   its daemons stopped and joined before the next test starts, so their `defer`s run and a later test
   never sees them. A task inside a blocking host call delays the next test until that call returns.

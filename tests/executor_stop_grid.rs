@@ -408,10 +408,10 @@ fn executor_stop_grid() {
 
 /// A job parked in `recv()` inside a NESTED Executor's job, under an outer Executor join that
 /// `chezzi test --timeout` cuts: the test times out, and the outer join waits for the jobs it
-/// cancelled, so the nested job's `defer` runs before the test ends (its mark is pinned by
-/// `a_timeout_join_runs_the_cut_jobs_defers`). The golden hides that output: a timed-out test's
-/// output is not shown. A sibling job on a 5 s timer keeps the run from being a deadlock. The
-/// same at T=1, 2 and the default.
+/// cancelled, so the nested job's `defer` runs before the test ends: the failed test's output
+/// shows `inner defer` (its mark across tests is pinned by `a_timeout_join_runs_the_cut_jobs_defers`).
+/// A sibling job on a 5 s timer keeps the run from being a deadlock. The same at T=1, 2 and the
+/// default.
 #[test]
 fn outer_join_timeout_cuts_a_nested_executor_job() {
     const SRC: &str = r#"import std.time
@@ -436,8 +436,8 @@ test fn waits():
     ex.shutdown()
     print("after outer join")
 "#;
-    const GOLDEN: &str = "TIMED-OUT waits (main_test.chz) test exceeded --timeout (200ms)\n\n\
-                          1 test(s): 0 passed, 0 failed, 0 errored, 1 timed out\n";
+    const GOLDEN: &str = "TIMED-OUT waits (main_test.chz) test exceeded --timeout (200ms)\n    \
+                          inner defer\n\n1 test(s): 0 passed, 0 failed, 0 errored, 1 timed out\n";
     let mut misses = Vec::new();
     for t in ["1", "2", "0"] {
         let g = run_with(SRC, t, "main_test.chz", &["test", "--timeout=200"], &[]);

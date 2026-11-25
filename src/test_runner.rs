@@ -58,7 +58,7 @@ pub struct RunOpts {
     pub filter: Option<String>,
     /// `--fail-fast`: stop after the first non-pass verdict (in deterministic declaration order).
     pub fail_fast: bool,
-    /// `--show-output`: surface a failing test's captured stdout, indented under its line.
+    /// `--show-output`: also show a passing test's captured output ([`kept_output`]).
     pub show_output: bool,
     /// `--errors=json`: emit ONLY a JSON document (per-test results + totals), no human lines.
     pub json: bool,
@@ -172,10 +172,9 @@ struct Outcome {
     verdict: Verdict,
     /// Wall-clock time the invoke took (always measured — negligible; surfaced only under `-v`/json).
     duration: Duration,
-    /// The test's captured stdout — kept ONLY when `--show-output` is on (else empty, discarded).
+    /// The test's captured stdout, as [`kept_output`] keeps it (else empty).
     captured_out: Vec<u8>,
-    /// The test's captured stderr (`io.eprint`) — kept ONLY when `--show-output` is on, same policy
-    /// as `captured_out`.
+    /// The test's captured stderr (`io.eprint`), as [`kept_output`] keeps it (else empty).
     captured_err: Vec<u8>,
 }
 
@@ -461,7 +460,7 @@ pub fn run_tests_opts(root: &Path, opts: RunOpts) -> TestReport {
                 }
             }
             Err(fe) => {
-                file_error_msgs.push((file.display().to_string(), fe));
+                file_error_msgs.push((file.display().to_string(), *fe));
                 if opts.fail_fast {
                     break;
                 }
@@ -527,6 +526,7 @@ pub fn run_tests_opts(root: &Path, opts: RunOpts) -> TestReport {
     // File-level errors first (unchanged position + shape).
     for (file, fe) in &file_error_msgs {
         report.extend_from_slice(format!("ERROR {file}\n  {}\n", fe.rendered).as_bytes());
+        push_indented(&mut report, &fe.captured_out);
     }
 
     match opts.verbosity {
@@ -591,22 +591,15 @@ pub fn run_tests_opts(root: &Path, opts: RunOpts) -> TestReport {
     }
     report.push(b'\n');
 
-    // `--show-output`'s stderr half: one block per non-pass test with captured stderr, appended to
-    // fd 2 (never mixed into `report`/`bytes`, which stay the stdout document).
+    // The captured stderr the outcomes kept ([`kept_output`]): one block per test, appended to fd 2
+    // (never mixed into `report`/`bytes`, which stay the stdout document). A failed module init's
+    // stderr comes first, as its `ERROR <file>` line does.
     let mut stderr_bytes = Vec::new();
-    if opts.show_output {
-        for o in &outcomes {
-            if matches!(o.verdict, Verdict::Pass) || o.captured_err.is_empty() {
-                continue;
-            }
-            stderr_bytes.extend_from_slice(
-                format!("--- captured stderr: {} ({}) ---\n", o.name, o.file).as_bytes(),
-            );
-            stderr_bytes.extend_from_slice(&o.captured_err);
-            if !o.captured_err.ends_with(b"\n") {
-                stderr_bytes.push(b'\n');
-            }
-        }
+    for (file, fe) in &file_error_msgs {
+        push_stderr_block(&mut stderr_bytes, "(module init)", file, &fe.captured_err);
+    }
+    for o in &outcomes {
+        push_stderr_block(&mut stderr_bytes, &o.name, &o.file, &o.captured_err);
     }
 
     TestReport {
@@ -672,15 +665,32 @@ fn render_line(report: &mut Vec<u8>, o: &Outcome, opts: &RunOpts) {
         report.extend_from_slice(frame.as_bytes());
         report.push(b'\n');
     }
-    // `--show-output`: a failing test's captured stdout, indented, for debugging (pytest show-on-fail).
-    if opts.show_output && !matches!(o.verdict, Verdict::Pass) && !o.captured_out.is_empty() {
-        for line in o.captured_out.split_inclusive(|&b| b == b'\n') {
-            report.extend_from_slice(b"    ");
-            report.extend_from_slice(line);
-            if line.last() != Some(&b'\n') {
-                report.push(b'\n');
-            }
+    // The captured stdout the outcome kept ([`kept_output`]), indented under its line.
+    push_indented(report, &o.captured_out);
+}
+
+/// A row's captured stdout, each line indented 4 spaces under the row's line.
+fn push_indented(report: &mut Vec<u8>, out: &[u8]) {
+    for line in out.split_inclusive(|&b| b == b'\n') {
+        report.extend_from_slice(b"    ");
+        report.extend_from_slice(line);
+        if line.last() != Some(&b'\n') {
+            report.push(b'\n');
         }
+    }
+}
+
+/// A row's captured stderr as one `--- captured stderr: <name> (<file>) ---` block; nothing when
+/// it is empty.
+fn push_stderr_block(stderr_bytes: &mut Vec<u8>, name: &str, file: &str, err: &[u8]) {
+    if err.is_empty() {
+        return;
+    }
+    stderr_bytes
+        .extend_from_slice(format!("--- captured stderr: {name} ({file}) ---\n").as_bytes());
+    stderr_bytes.extend_from_slice(err);
+    if !err.ends_with(b"\n") {
+        stderr_bytes.push(b'\n');
     }
 }
 
@@ -692,6 +702,7 @@ fn render_line(report: &mut Vec<u8>, o: &Outcome, opts: &RunOpts) {
 /// before any test ran. Carries both renderings: `rendered` for the human `ERROR <file>` line,
 /// `message`/`file`/`line`/`col`/`help` for `--errors=json`'s `file_errors` array. `file`/`line`/`col`
 /// are `None` when the failure has no module coordinate (never a claimed-wrong one — DEC-048).
+/// `captured_out`/`captured_err`: what a failed module init printed (empty for every other failure).
 struct FileError {
     rendered: String,
     message: String,
@@ -699,6 +710,8 @@ struct FileError {
     line: Option<u32>,
     col: Option<u32>,
     help: Option<String>,
+    captured_out: Vec<u8>,
+    captured_err: Vec<u8>,
 }
 
 /// Build a [`FileError`] from the checker's first error. `path` is the module the error is anchored
@@ -711,6 +724,8 @@ fn file_error_from_check(e: &crate::checker::CheckError, path: Option<&Path>) ->
         line: Some(e.span.line),
         col: Some(e.span.col),
         help: e.help.clone(),
+        captured_out: Vec::new(),
+        captured_err: Vec::new(),
     }
 }
 
@@ -797,7 +812,7 @@ fn run_file(
     file: &Path,
     opts: &RunOpts,
     seen_warnings: &mut std::collections::HashSet<String>,
-) -> Result<(Vec<Outcome>, usize, usize), FileError> {
+) -> Result<(Vec<Outcome>, usize, usize), Box<FileError>> {
     let graph = crate::resolver::build_graph(file).map_err(|e| FileError {
         rendered: e.to_string(),
         message: e.message.clone(),
@@ -808,6 +823,8 @@ fn run_file(
         line: Some(e.span.line),
         col: Some(e.span.col),
         help: None,
+        captured_out: Vec::new(),
+        captured_err: Vec::new(),
     })?;
     let (res, warns) = crate::checker::check_graph_diags(&graph, None);
     // Advisory only — they go to stderr and change no test outcome, so a `--errors=json` run's
@@ -831,14 +848,18 @@ fn run_file(
         let first = errs
             .first()
             .map(|e| file_error_from_check(e, graph_path(&graph, e.span.file)));
-        return Err(first.unwrap_or(FileError {
-            rendered: "type error".into(),
-            message: "type error".into(),
-            file: None,
-            line: None,
-            col: None,
-            help: None,
-        }));
+        return Err(first
+            .unwrap_or(FileError {
+                rendered: "type error".into(),
+                message: "type error".into(),
+                file: None,
+                line: None,
+                col: None,
+                help: None,
+                captured_out: Vec::new(),
+                captured_err: Vec::new(),
+            })
+            .into());
     }
     let program = crate::compiler::compile_graph(&graph).map_err(|e| {
         let path = graph_path(&graph, e.span.file);
@@ -849,6 +870,8 @@ fn run_file(
             line: Some(e.span.line),
             col: Some(e.span.col),
             help: None,
+            captured_out: Vec::new(),
+            captured_err: Vec::new(),
         }
     })?;
     let program: Arc<Program> = Arc::new(program);
@@ -876,7 +899,7 @@ fn invoke_all(
     program: Arc<Program>,
     file_label: String,
     opts: &RunOpts,
-) -> Result<(Vec<Outcome>, usize, usize), FileError> {
+) -> Result<(Vec<Outcome>, usize, usize), Box<FileError>> {
     let mut vm = Vm::for_program(Arc::clone(&program));
     let files = program.file_table();
     // `--max-heap` cap (0 = off). Per-test reset of the over-memory latch is VM-side (in each invoke
@@ -902,8 +925,15 @@ fn invoke_all(
             line: path.map(|_| e.span.line),
             col: path.map(|_| e.span.col),
             help: None,
-        });
+            captured_out: vm.take_out_bytes(),
+            captured_err: vm.take_err_bytes(),
+        }
+        .into());
     }
+    // Output no row owns yet (module top-level code, then a suite's setup): the first test row
+    // that runs takes it ([`row_output`]), as pytest does.
+    let mut carried = (Vec::new(), Vec::new());
+    carry_output(&mut vm, &mut carried);
 
     let mut outcomes: Vec<Outcome> = Vec::new();
     let mut filtered_out = 0usize;
@@ -947,16 +977,16 @@ fn invoke_all(
         );
         let duration = start.elapsed();
         let verdict = apply_timeout_overrun(verdict, duration, opts);
-        let out = vm.take_out_bytes(); // stdout: discarded unless `--show-output` (kept reusable either way)
-        let err = vm.take_err_bytes();
+        let (out, err) = row_output(&mut vm, &mut carried);
+        let (captured_out, captured_err) = kept_output(opts, &verdict, out, err);
         let non_pass = !matches!(verdict, Verdict::Pass);
         outcomes.push(Outcome {
             name: name.clone(),
             file: file_label.clone(),
             verdict,
             duration,
-            captured_out: if opts.show_output { out } else { Vec::new() },
-            captured_err: if opts.show_output { err } else { Vec::new() },
+            captured_out,
+            captured_err,
         });
         outcomes.extend(late);
         if opts.fail_fast && non_pass {
@@ -970,6 +1000,9 @@ fn invoke_all(
         if fail_fast_stop || vm.file_ended() {
             break;
         }
+        // A suite that pushed no row drops its own setup output; what was carried from before it
+        // stays for the next test (a row that took `carried` left it empty, so the cut is a no-op).
+        let mark = (carried.0.len(), carried.1.len());
         run_suite(
             &mut vm,
             suite,
@@ -979,7 +1012,10 @@ fn invoke_all(
             &mut filtered_out,
             &files,
             &fallback,
+            &mut carried,
         );
+        carried.0.truncate(mark.0);
+        carried.1.truncate(mark.1);
         // `--fail-fast`: stop launching further suites once one produced a non-pass.
         if opts.fail_fast && outcomes.iter().any(|o| !matches!(o.verdict, Verdict::Pass)) {
             fail_fast_stop = true;
@@ -1012,6 +1048,19 @@ fn invoke_all(
     }
     reap_after_tests_row(&mut vm, &mut outcomes, &file_label, &files, &fallback);
     Ok((outcomes, filtered_out, not_run))
+}
+
+/// Append what the VM captured since the last drain to `carried`: output no row owns yet.
+fn carry_output(vm: &mut Vm, carried: &mut (Vec<u8>, Vec<u8>)) {
+    carried.0.extend(vm.take_out_bytes());
+    carried.1.extend(vm.take_err_bytes());
+}
+
+/// A test row's captures: the `carried` setup output (taken, so only the first row gets it), then
+/// the test's own.
+fn row_output(vm: &mut Vm, carried: &mut (Vec<u8>, Vec<u8>)) -> (Vec<u8>, Vec<u8>) {
+    carry_output(vm, carried);
+    std::mem::take(carried)
 }
 
 /// A suite test's name in the report: `Suite::method`.
@@ -1126,31 +1175,39 @@ fn run_suite(
     filtered_out: &mut usize,
     files: &[(u32, PathBuf)],
     fallback: &Path,
+    carried: &mut (Vec<u8>, Vec<u8>),
 ) {
     let hook = |name: &str| suite.hooks.get(name).copied();
     // A whole-suite setup failure (bad ctor / before_all) is reported as one ERROR per test method —
-    // but a `--filter`ed-out method is skipped (and counted), same as if it had run.
-    let push_all_error =
-        |out: &mut Vec<Outcome>, filtered_out: &mut usize, site: &FaultSite, msg: &str| {
-            for (tname, _) in suite.tests.iter() {
-                let name = suite_test_name(suite, tname);
-                if filtered(opts, &name) {
-                    *filtered_out += 1;
-                    continue;
-                }
-                out.push(Outcome {
-                    name,
-                    file: file.to_string(),
-                    verdict: Verdict::Error {
-                        site: site.clone(),
-                        msg: msg.to_string(),
-                    },
-                    duration: Duration::ZERO,
-                    captured_out: Vec::new(),
-                    captured_err: Vec::new(),
-                });
+    // but a `--filter`ed-out method is skipped (and counted), same as if it had run. The first row
+    // takes the `carried` output (the failed setup's own last), as pytest's first `ERROR at setup`.
+    let push_all_error = |out: &mut Vec<Outcome>,
+                          filtered_out: &mut usize,
+                          carried: &mut (Vec<u8>, Vec<u8>),
+                          site: &FaultSite,
+                          msg: &str| {
+        for (tname, _) in suite.tests.iter() {
+            let name = suite_test_name(suite, tname);
+            if filtered(opts, &name) {
+                *filtered_out += 1;
+                continue;
             }
-        };
+            let verdict = Verdict::Error {
+                site: site.clone(),
+                msg: msg.to_string(),
+            };
+            let (out_bytes, err_bytes) = std::mem::take(carried);
+            let (captured_out, captured_err) = kept_output(opts, &verdict, out_bytes, err_bytes);
+            out.push(Outcome {
+                name,
+                file: file.to_string(),
+                verdict,
+                duration: Duration::ZERO,
+                captured_out,
+                captured_err,
+            });
+        }
+    };
 
     // Construct the instance. A failure here fails every test in the suite (nothing can run). A
     // crashed constructor is setup failure → ERROR-class (the test never ran), whatever the fault.
@@ -1158,9 +1215,11 @@ fn run_suite(
         Ok(v) => v,
         Err(e) => {
             let site = fault_site(vm, &e, files, fallback);
+            carry_output(vm, carried);
             push_all_error(
                 out,
                 filtered_out,
+                carried,
                 &site,
                 &format!("suite construction failed: {}", e.message),
             );
@@ -1170,18 +1229,22 @@ fn run_suite(
 
     // before_all? — a failure fails the whole suite (no test method runs); after_all still runs.
     // A hook fault is setup failure → ERROR-class.
-    if let Some(p) = hook("before_all")
-        && let Err(e) = vm.invoke_suite_method(p, instance)
-    {
+    let before_all = match hook("before_all") {
+        Some(p) => vm.invoke_suite_method(p, instance).err(),
+        None => None,
+    };
+    // The suite's setup output (fields, before_all), drained before `after_all` prints its own.
+    carry_output(vm, carried);
+    if let Some(e) = before_all {
         let site = fault_site(vm, &e, files, fallback);
         push_all_error(
             out,
             filtered_out,
+            carried,
             &site,
             &format!("before_all failed: {}", e.message),
         );
         run_after_all(vm, suite, instance, file, out, opts, files, fallback);
-        let _ = vm.take_out_bytes();
         return;
     }
 
@@ -1243,24 +1306,16 @@ fn run_suite(
         vm.take_listing();
         let duration = start.elapsed();
         let verdict = apply_timeout_overrun(verdict, duration, opts);
-        let captured = vm.take_out_bytes();
-        let captured_stderr = vm.take_err_bytes();
+        let (out_bytes, err_bytes) = row_output(vm, carried);
+        let (captured_out, captured_err) = kept_output(opts, &verdict, out_bytes, err_bytes);
         let non_pass = !matches!(verdict, Verdict::Pass);
         out.push(Outcome {
             name,
             file: file.to_string(),
             verdict,
             duration,
-            captured_out: if opts.show_output {
-                captured
-            } else {
-                Vec::new()
-            },
-            captured_err: if opts.show_output {
-                captured_stderr
-            } else {
-                Vec::new()
-            },
+            captured_out,
+            captured_err,
         });
         out.extend(late_after_each);
         out.extend(late);
@@ -1303,25 +1358,35 @@ fn run_after_all(
     let captured_stderr = vm.take_err_bytes();
     if let Err(e) = result {
         let site = fault_site(vm, &e, files, fallback);
+        let verdict = Verdict::Error {
+            site,
+            msg: format!("after_all failed: {}", e.message),
+        };
+        let (captured_out, captured_err) = kept_output(opts, &verdict, captured, captured_stderr);
         out.push(Outcome {
             name: format!("{}::after_all", suite.name),
             file: file.to_string(),
-            verdict: Verdict::Error {
-                site,
-                msg: format!("after_all failed: {}", e.message),
-            },
+            verdict,
             duration,
-            captured_out: if opts.show_output {
-                captured
-            } else {
-                Vec::new()
-            },
-            captured_err: if opts.show_output {
-                captured_stderr
-            } else {
-                Vec::new()
-            },
+            captured_out,
+            captured_err,
         });
+    }
+}
+
+/// THE rule for a test's captured stdout and stderr: shown when the test did not pass, and for a
+/// passing test only under `--show-output` (cargo `test` / `--show-output`, go `test` / `-v`). What
+/// is not shown is dropped here, so the report prints whatever an outcome kept.
+fn kept_output(
+    opts: &RunOpts,
+    verdict: &Verdict,
+    out: Vec<u8>,
+    err: Vec<u8>,
+) -> (Vec<u8>, Vec<u8>) {
+    if opts.show_output || !matches!(verdict, Verdict::Pass) {
+        (out, err)
+    } else {
+        (Vec::new(), Vec::new())
     }
 }
 
