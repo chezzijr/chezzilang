@@ -177,6 +177,12 @@ const ALLOWED: &[(&str, &str, &str, &str)] = &[
         "a nursery join's wait; each call is in a door",
     ),
     (
+        "mnsched_verdict.rs",
+        "wait_for_family",
+        ".wait_for_family(",
+        "a nursery join's settle after a handover; each call is in a door",
+    ),
+    (
         "mnsched.rs",
         "join_tick",
         ".join_tick(",
