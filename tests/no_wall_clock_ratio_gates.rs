@@ -90,7 +90,7 @@ fn no_chz_test_divides_two_wall_clock_samples() {
 /// A name may join the list, but only deliberately, in the commit that adds the clock, with the
 /// reason in that commit message. A test converted to a counted measure must be DELETED from the
 /// list in the same commit that converts it.
-const CLOCK_READING_TESTS: [&str; 19] = [
+const CLOCK_READING_TESTS: [&str; 18] = [
     "a_chezzi_hang_python_survives_is_a_finding",
     "a_sleeping_nursery_task_is_cancelled_mid_flight_by_a_sibling_fault",
     "a_slow_but_healthy_job_at_the_exit_drain_is_untouched",
@@ -122,7 +122,6 @@ const CLOCK_READING_TESTS: [&str; 19] = [
     // both now read the clock in tests/support/child_rusage.rs, not in their own bodies -- same
     // precedent as many_idle_workers_do_not_thundering_herd_on_yield, never listed here.
     "ticket_016_bounded_update_guard_acquire_yields_instead_of_blocking",
-    "timeout_aborts_a_joiner_whose_job_has_no_checkpoint",
     "timeout_aborts_a_netpoller_parked_test",
     "timeout_aborts_a_sleeping_test_everywhere",
     "timer_fires_after_its_deadline",

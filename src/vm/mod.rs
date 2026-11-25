@@ -1106,10 +1106,10 @@ pub struct Vm {
     /// ([`core::BoxLock::park_key`]), consumed by `run_one_fiber` into `Disp::GuardPark`. The box
     /// method re-pushed its operands and rewound ([`Vm::take_update_guard`]).
     guard_suspend: Option<usize>,
-    /// The `Executor` join that parked the running fiber: the joined sched and the join's slack
-    /// ([`Vm::join_executor`]), consumed by `run_one_fiber` into `Disp::ExecJoinPark`. The
-    /// `shutdown` call re-pushed its receiver and rewound.
-    exec_join_suspend: Option<(Arc<MnSched>, usize)>,
+    /// The `Executor` join that parked the running fiber: the joined sched, the join's slack and
+    /// whether it settles past the deadline ([`Vm::join_executor`]), consumed by `run_one_fiber`
+    /// into `Disp::ExecJoinPark`. The `shutdown` call re-pushed its receiver and rewound.
+    exec_join_suspend: Option<(Arc<MnSched>, usize, bool)>,
     /// TICKET-208 — where and why the running fiber asked to park: the deadlock text the in-place
     /// path raises for the same op, and the op's span. Set beside `suspend` / `send_suspend` /
     /// `wait_suspend`, moved to [`Fiber::park_site`] by `run_one_fiber`.

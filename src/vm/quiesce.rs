@@ -288,6 +288,13 @@ impl RunHalt {
         matches!(self, RunHalt::Exit | RunHalt::Deadlock | RunHalt::MainEnded)
     }
 
+    /// Is this halt due for a party that is (`in_defer`) or is not inside a `defer`? Every halt that
+    /// cuts a `defer` is; a job fault waits for the `defer` to end. `Vm::run_halt_due` and the
+    /// park gap of a settling Executor join (`MnSched::park_exec_join`) read it.
+    pub(super) fn due(self, in_defer: bool) -> bool {
+        self.cuts_cleanup() || (self == RunHalt::Fault && !in_defer)
+    }
+
     /// Does this halt end a nursery join's wait for its children? As in Go, nothing waits for a
     /// task once the run is over: its workers leave, so a queued child may never run. A deadlock
     /// verdict is not one: it ends the join's children itself, and they settle.

@@ -407,10 +407,11 @@ fn executor_stop_grid() {
 }
 
 /// A job parked in `recv()` inside a NESTED Executor's job, under an outer Executor join that
-/// `chezzi test --timeout` cuts: the test times out, and no `defer` of the nested job prints (a
-/// `--timeout` cuts a `defer`). The join's cancel and the run deadline's drain both reach the
-/// nested job. A sibling job on a 5 s timer keeps the run from being a deadlock. Golden from the
-/// base binary (`615881a3`), the same at T=1, 2 and the default.
+/// `chezzi test --timeout` cuts: the test times out, and the outer join waits for the jobs it
+/// cancelled, so the nested job's `defer` runs before the test ends (its mark is pinned by
+/// `a_timeout_join_runs_the_cut_jobs_defers`). The golden hides that output: a timed-out test's
+/// output is not shown. A sibling job on a 5 s timer keeps the run from being a deadlock. The
+/// same at T=1, 2 and the default.
 #[test]
 fn outer_join_timeout_cuts_a_nested_executor_job() {
     const SRC: &str = r#"import std.time
@@ -448,4 +449,143 @@ test fn waits():
         }
     }
     judge(misses);
+}
+
+/// A `--timeout` join waits for the jobs it cancelled, so their `defer`s run before the test ends
+/// (`docs/reference/concurrency/05-cancel.md`). Rows: a job parked in a NESTED Executor's job (row
+/// 12's shape), a test daemon parked on a channel, and a job that loops with no wait (it must not
+/// hang the join). In the first two, test `a` times out and its cut job's `defer` sends a mark; test
+/// `b` reads it after 100 ms. Each row runs 10 times at T=1, 2 and the default.
+#[test]
+fn a_timeout_join_runs_the_cut_jobs_defers() {
+    const NESTED: &str = r#"import std.time
+import Executor from std.concurrency
+
+never := Channel[int](0)
+mark := Channel[int](1)
+
+fn park():
+    _ := never.recv()
+
+fn inner():
+    defer: mark.send(1)
+    ex2 := Executor()
+    _ := ex2.submit(fn(): park())
+    ex2.shutdown()
+
+test fn a():
+    ex := Executor()
+    _ := ex.submit(fn(): inner())
+    _ := ex.submit(fn(): time.timer(5000).recv())
+    ex.shutdown()
+
+test fn b():
+    _ := time.timer(100).recv()
+    assert mark.try_recv() != None, "the cut job's defer did not run"
+"#;
+    const DAEMON: &str = r#"import std.time
+
+never := Channel[int](0)
+mark := Channel[int](1)
+
+test fn a():
+    spawn:
+        defer: mark.send(1)
+        _ := never.recv()
+    _ := time.timer(5000).recv()
+
+test fn b():
+    _ := time.timer(100).recv()
+    assert mark.try_recv() != None, "the cut daemon's defer did not run"
+"#;
+    const BUSY: &str = r#"import Executor from std.concurrency
+
+fn spin():
+    n := 0
+    while true:
+        n += 1
+
+test fn a():
+    ex := Executor()
+    _ := ex.submit(fn(): spin())
+    ex.shutdown()
+"#;
+    const CUT_A: &str = "TIMED-OUT a (main_test.chz) test exceeded --timeout (200ms)\n";
+    let two = format!(
+        "{CUT_A}PASS b (main_test.chz)\n\n2 test(s): 1 passed, 0 failed, 0 errored, 1 timed out\n"
+    );
+    let one = format!("{CUT_A}\n1 test(s): 0 passed, 0 failed, 0 errored, 1 timed out\n");
+    let rows = [
+        ("nested", NESTED, &two),
+        ("daemon", DAEMON, &two),
+        ("busy", BUSY, &one),
+    ];
+    let misses = Mutex::new(Vec::new());
+    std::thread::scope(|s| {
+        for (name, src, golden) in rows {
+            for t in ["1", "2", "0"] {
+                let misses = &misses;
+                s.spawn(move || {
+                    for i in 0..10 {
+                        let g = run_with(src, t, "main_test.chz", &["test", "--timeout=200"], &[]);
+                        if g.code != Some(1) || g.out != *golden || !g.err.is_empty() {
+                            misses.lock().unwrap().push(format!(
+                                "{name} T={t} run {i}: want code=Some(1), stdout {golden:?}, no stderr\n{}",
+                                g.show()
+                            ));
+                        }
+                    }
+                });
+            }
+        }
+    });
+    judge(misses.into_inner().unwrap());
+}
+
+/// An `os.exit` ends a `--timeout` join's settle wait: the run is over, so nothing waits for the
+/// other cut jobs (`docs/reference/concurrency/08-executor.md`, as in Go). Job `a`'s `defer` exits
+/// once the timeout cancels it; job `b` is still in a 20 s host call, so a join that waits it out
+/// is killed by the harness at 10 s (`code=None`). The test ends with the exit at T=1, 2 and the
+/// default, 3 runs each.
+#[test]
+fn an_exit_ends_a_timeout_settle_wait() {
+    const SRC: &str = r#"import std.os
+import std.process
+import Executor from std.concurrency
+
+never := Channel[int](0)
+
+fn a():
+    defer: os.exit(3)
+    _ := never.recv()
+
+fn b():
+    _ := recover: process.run("sleep 20")
+
+test fn t():
+    ex := Executor()
+    _ := ex.submit(b)
+    _ := ex.submit(a)
+    ex.shutdown()
+"#;
+    const GOLDEN: &str =
+        "ERROR t (main_test.chz:1:1) exit\n\n1 test(s): 0 passed, 0 failed, 1 errored\n";
+    let misses = Mutex::new(Vec::new());
+    std::thread::scope(|s| {
+        for t in ["1", "2", "0"] {
+            let misses = &misses;
+            s.spawn(move || {
+                for i in 0..3 {
+                    let g = run_with(SRC, t, "main_test.chz", &["test", "--timeout=300"], &[]);
+                    if g.code != Some(1) || g.out != GOLDEN {
+                        misses.lock().unwrap().push(format!(
+                            "T={t} run {i}: want code=Some(1), stdout {GOLDEN:?}\n{}",
+                            g.show()
+                        ));
+                    }
+                }
+            });
+        }
+    });
+    judge(misses.into_inner().unwrap());
 }

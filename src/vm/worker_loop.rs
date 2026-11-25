@@ -541,7 +541,9 @@ impl Vm {
                 // A guard wait: file the fiber in the box lock's bucket until a release.
                 Disp::GuardPark(key) => sched.park_guard(key, fiber),
                 // An Executor join: file the fiber until the joined sched's join is over.
-                Disp::ExecJoinPark(joined, slack) => sched.park_exec_join(joined, slack, fiber),
+                Disp::ExecJoinPark(joined, slack, settle) => {
+                    sched.park_exec_join(joined, slack, settle, fiber)
+                }
                 Disp::Finish(outcome) => {
                     // `finish` reports whether the STORED outcome aborts: it may itself turn a `Done`
                     // into a hard-halt over-memory `Fault` (W7-26r), which needs the same sibling
@@ -886,8 +888,8 @@ impl Vm {
                 Disp::GuardPark(self.guard_suspend.take().unwrap())
             } else if res.is_ok() && self.exec_join_suspend.is_some() {
                 // An Executor join: the rewound `shutdown` re-runs on resume.
-                let (joined, slack) = self.exec_join_suspend.take().unwrap();
-                Disp::ExecJoinPark(joined, slack)
+                let (joined, slack, settle) = self.exec_join_suspend.take().unwrap();
+                Disp::ExecJoinPark(joined, slack, settle)
             } else if res.is_ok() && self.suspend.is_some() {
                 let h = self.suspend.take().unwrap();
                 // Capture the park key + the channel `Arc` WHILE the fiber heap is live (`h` is a

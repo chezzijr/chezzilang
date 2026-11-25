@@ -145,7 +145,8 @@ ready `recv` completes after a cancel. Grid: `tests/executor_stop_grid.rs`.
   `ThreadPoolExecutor`, Java's `ExecutorService`, Go's `errgroup`, none of which abort siblings by
   default). A non-terminating sibling therefore still blocks `shutdown()`.
 - **A hard abort is never a Task outcome.** A `--max-heap` abort ends the run, and a `--timeout` cut
-  leaves the Task unsettled; `os.exit` and a deadlock are run halts as well. At an `os.exit` or a
+  leaves the Task unsettled, though the join still waits for the jobs it cancelled, so their
+  `defer`s run before the test ends; `os.exit` and a deadlock are run halts as well. At an `os.exit` or a
   `--max-heap` abort, a nursery join that still waits for its children stops waiting, as in Go:
   nothing runs after the halt. A `defer` still runs whole under a `--max-heap` abort, so a join
   inside it runs its cancelled children itself and completes. A job that re-enters
@@ -169,7 +170,7 @@ ready `recv` completes after a cancel. Grid: `tests/executor_stop_grid.rs`.
   For first-fault-aborts-everything semantics, use a `parallel:` nursery.
 - **A resource cap is a separate kill switch.** An over-memory/`--timeout` abort trumps run-all,
   because a bound a sibling can outlive is not a bound: it stops the jobs that have not yet reached a
-  cancellation point.
+  cancellation point. Under `--timeout` the join waits for the stopped jobs' `defer`s.
 - **A dead stdout is NOT such a cap.** A broken pipe raises an ordinary fault in the job that printed,
   and every sibling still runs to completion, matching CPython's `ThreadPoolExecutor`. Under a graceful
   `shutdown()`, a submitted job that never prints and never returns (`while true: j = j + 1`) runs

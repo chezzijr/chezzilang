@@ -1827,45 +1827,39 @@ fn a_netpoller_aborted_task_still_runs_its_defers() {
     );
 }
 
-/// W7-60 — `chezzi test --timeout` must reach a test whose executor job cannot be cancelled at
-/// all. `join_executor` observed only the deadlock verdict, so `ex.shutdown()` ignored the
-/// wall-clock cap outright and the run continued for as long as the job did.
+/// A `--timeout` join waits for the jobs it cancelled, so their `defer`s run before the test ends,
+/// and a job inside a blocking host call delays that end until the call returns, as a `parallel:`
+/// task does (owner, 2026-11-25, plan `2026-11-25-timeout-executor-settle`;
+/// `docs/reference/syntax/13-testing-and-entry.md`). This reverses W7-60 (`919cd9d6`), whose join
+/// left at the deadline (509 ms) and freed the job unrun.
 ///
-/// **`process.run` is the point, not a detail.** It is documented as having no cancellation
-/// checkpoint until it returns (`docs/reference/stdlib/` §std.process), so nothing but the joiner's own
-/// rung can end this. A `time.sleep_ms` job already aborted pre-fix through its OWN checkpoint
-/// (`W7-16`), and a `Channel`-blocked job already faulted through the verdict — so neither shape
-/// would have failed before this change, and neither is a test of it.
-///
-/// Measured on the release binary: pre-fix the runner reported `TIMED-OUT` only after **9 010 ms**,
-/// with the "could not be aborted" suffix; post-fix it aborts at **509 ms** under a 500 ms cap.
-/// The elapsed assertion is what distinguishes them — the bucket alone was already `TIMED-OUT`.
+/// **`process.run` is the point, not a detail.** It has no cancellation checkpoint until it
+/// returns (`docs/reference/stdlib/` §std.process), so only the join's wait can end the test before
+/// it. The job's `defer` runs after the call returns, so its line in the report shows the join
+/// waited. Kept SHORT (`sleep 2`): the test waits the child out.
 #[test]
-fn timeout_aborts_a_joiner_whose_job_has_no_checkpoint() {
+fn timeout_join_waits_out_a_job_in_a_host_call() {
     let d = TmpDir::new();
     let f = d.write(
         "joinnocp_test.chz",
         "import Executor from std.concurrency\n\
              import std.process\n\
              fn uninterruptible():\n    \
-                 r := recover: process.run(\"sleep 2\")\n\
+                 defer: print(\"job defer\")\n    \
+                 _ := recover: process.run(\"sleep 2\")\n\
              test fn t():\n    \
                  ex := Executor()\n    \
-                 ex.submit(uninterruptible)\n    \
+                 _ := ex.submit(uninterruptible)\n    \
                  ex.shutdown()\n    \
                  assert true\n",
     );
-    let started = std::time::Instant::now();
     let (text, passed) = run_tests_timed_watchdog("joinnocp_test.chz", &f, 500);
-    let elapsed = started.elapsed();
     assert!(!passed, "report:\n{text}");
     assert!(text.contains("TIMED-OUT t"), "report:\n{text}");
-    // The `sleep 2` is the discriminator: pre-fix the join waited the child out (measured 9 010 ms
-    // with a `sleep 9`); post-fix it aborts at ~509 ms. Kept SHORT because this strands one
-    // process-global `blocking_pool` thread for the child's whole lifetime after the test returns.
     assert!(
-        elapsed < std::time::Duration::from_secs(1),
-        "the cap did not reach the joiner: {elapsed:?}; report:\n{text}"
+        text.contains("job defer"),
+        "the join must wait out the host call, so the cut job's `defer` runs before the test \
+         ends; report:\n{text}"
     );
 }
 

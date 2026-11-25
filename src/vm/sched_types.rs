@@ -1154,10 +1154,10 @@ pub(super) enum Disp {
     /// The fiber waits for a `Shared`/`RwShared` guard (the box lock's bucket key); filed via
     /// `MnSched::park_guard`; the rewound box method re-runs on resume.
     GuardPark(usize),
-    /// The fiber waits in an `Executor.shutdown()` join of the sched, owed `slack`
-    /// ([`Vm::join_executor`]); filed via `MnSched::park_exec_join`; the rewound `shutdown` re-runs
-    /// on resume.
-    ExecJoinPark(Arc<MnSched>, usize),
+    /// The fiber waits in an `Executor.shutdown()` join of the sched, owed `slack`, settling past
+    /// the deadline when the flag is set ([`Vm::join_executor`]); filed via
+    /// `MnSched::park_exec_join`; the rewound `shutdown` re-runs on resume.
+    ExecJoinPark(Arc<MnSched>, usize, bool),
     Finish(TaskOutcome),
 }
 

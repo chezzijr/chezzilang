@@ -377,8 +377,10 @@ deadlock). If some task still runs while the cleanup is stuck, the run hangs, as
 the task's frames, as any other drain (plan `2026-11-18-every-wait-parks`), so a wait in them parks,
 and under `--max-heap` a stuck one is the deadlock above. The `--timeout` deadline also cuts every
 wait inside a `defer` (TICKET-286): a `defer` that waits past the deadline does not finish, and no
-deadlock is reported; the test ends with the timeout text. Go's `go test -timeout` runs no `defer`
-at all.
+deadlock is reported; the test ends with the timeout text. A `--timeout` cancels the test's
+`Executor` jobs and daemons and joins them, so their `defer`s run before the next test starts, at
+every worker count; a job inside a blocking host call delays it. Go's `go test -timeout` runs no
+`defer` at all.
 
 **Which fault is reported.** At the end of a run (and of each test in `chezzi test`) one ranking
 picks the report:

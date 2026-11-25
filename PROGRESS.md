@@ -85,6 +85,11 @@ summary counts the tests it stopped (`N not run`). A daemon that returned gives 
 a server that starts daemons forever holds memory for its peak of live ones. The implicit function
 join is gone. Grid: `tests/spawn_daemon_grid.rs`.
 
+A `--timeout` join waits for the `Executor` jobs and test daemons it cancelled, so their `defer`s run
+before the next test starts, at every worker count (2026-11-25, plan
+`2026-11-25-timeout-executor-settle`). Before, the join freed the cancelled jobs unrun: at 1 worker
+no such `defer` ran. Owner: `Vm::join_deadline_cut` in `src/vm/worker_vm.rs`.
+
 The checker has a non-fatal warning channel (`Severity::Warning`, `"severity"` in `--errors=json`,
 `DiagnosticSeverity::WARNING` in the LSP). It has five rules:
 
