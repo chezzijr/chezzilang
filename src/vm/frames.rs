@@ -777,11 +777,20 @@ impl Vm {
             return self.unwind_halt(base_level, report, rte);
         }
         // Capture the stack trace of an uncaught fault now, while the frames are still intact
-        // (the unwind below drops them). The deepest fault wins: the original fault captures
-        // first, and a deeper deferred-call fault (run while its frame is still live) replaces
-        // it. A fault this loop CAN catch resets the capture below, so no stale trace survives
-        // a `recover:`.
-        if !caught_here && self.trace_depth() > self.fault_trace_mark.depth {
+        // (the unwind below drops them). The deepest fault wins among the faults no newer
+        // `recover:` catches: the original fault captures first, and a deeper deferred-call fault
+        // (run while its frame is still live) replaces it. A fault raised under a handler entered
+        // after the trace was written (a hook's nested loop under a `recover:` in an unwinding
+        // fault's `defer`) is that handler's to catch, so it never replaces the outer trace; a
+        // verdict escapes every `recover:` and still does. A fault this loop CAN catch resets the
+        // capture below, so no stale trace survives a `recover:`.
+        let newer_handler_catches = !fatal
+            && self.fault_trace.is_some()
+            && self.fault_trace_mark.handlers < self.handlers.len();
+        if !caught_here
+            && !newer_handler_catches
+            && self.trace_depth() > self.fault_trace_mark.depth
+        {
             // `chezzi test`: the invoke's own fault takes its place among the faults it meets.
             if self.fault_trace.is_none() && self.on_root_fiber() {
                 self.quiesce.stamp_own_fault();
@@ -1478,9 +1487,14 @@ impl Vm {
     /// with this party's frames. A cancel already latched keeps precedence (`halt_of`: cancel first).
     /// A party running a `defer` is never cut (as in [`Vm::cancel_suppressed`]): a fault a join
     /// inside the cleanup reduces is the cleanup's own, and supersedes the fault being unwound.
+    /// On the root fiber the delivered fault is the invoke's own: `chezzi test` orders it by its
+    /// delivery (first writer wins, so an earlier own fault keeps its place).
     pub(super) fn adopt_child_fault(&mut self, floor: Option<usize>, trace: Vec<TraceFrame>) {
         if self.is_cancelled() || self.in_defer() {
             return;
+        }
+        if self.on_root_fiber() {
+            self.quiesce.stamp_own_fault();
         }
         self.cut = Some(Cut::Delivered { floor });
         self.write_fault_trace(trace, usize::MAX);

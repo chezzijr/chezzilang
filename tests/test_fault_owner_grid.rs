@@ -943,3 +943,120 @@ test fn t():
         1,
     );
 }
+
+// Cell 37: as cell 34, with the caught fault raised in a `hash` hook (a nested loop): the hook's
+// fault is caught by the newer `recover:`, so it never replaces `X`'s frames or its place.
+#[test]
+fn c37_recover_in_defer_hook_fault_keeps_outer_fault() {
+    cell(
+        "c37_test.chz",
+        &[],
+        r#"import std.time
+struct P:
+    x: int
+    fn hash(self) -> int:
+        panic("inner")
+    fn eq(self, other: P) -> bool:
+        return self.x == other.x
+fn h():
+    defer:
+        _r := recover:
+            m: Map[P, int] = {}
+            m[P(1)] = 2
+        _ := time.timer(300).recv()
+    panic("X")
+test fn t():
+    spawn:
+        _ := time.timer(50).recv()
+        panic("daemon boom")
+    h()
+"#,
+        r"ERROR t (c37_test.chz:14:5) X
+  at h (called at c37_test.chz:19:5)
+  also ERROR (c37_test.chz:18:9) daemon boom
+  at <spawned task> (called at c37_test.chz:16:5)
+
+1 test(s): 0 passed, 0 failed, 1 errored
+",
+        1,
+    );
+}
+
+// Cell 38: a `parallel:` child faults at 20 ms and a daemon at 100 ms, while a `recover:` in `h`'s
+// `defer` catches another fault: the delivered child fault keeps its place ahead of the daemon's.
+#[test]
+fn c38_delivered_fault_keeps_its_place() {
+    cell(
+        "c38_test.chz",
+        &[],
+        r#"import std.time
+fn g():
+    panic("inner")
+fn boom():
+    _ := time.timer(20).recv()
+    panic("child boom")
+fn h():
+    defer:
+        _r := recover:
+            g()
+        _ := time.timer(300).recv()
+    parallel:
+        spawn: boom()
+        _ := time.timer(300).recv()
+test fn t():
+    spawn:
+        _ := time.timer(100).recv()
+        panic("daemon boom")
+    h()
+"#,
+        r"ERROR t (c38_test.chz:6:5) child boom
+  at boom (called at c38_test.chz:13:16)
+  at <spawned task> (called at c38_test.chz:13:9)
+  also ERROR (c38_test.chz:18:9) daemon boom
+  at <spawned task> (called at c38_test.chz:16:5)
+
+1 test(s): 0 passed, 0 failed, 1 errored
+",
+        1,
+    );
+}
+
+// Cell 39: as cell 38, with the caught fault's recover block running a `defer` that panics too.
+#[test]
+fn c39_delivered_fault_keeps_its_place_past_a_recover_block_defer() {
+    cell(
+        "c39_test.chz",
+        &[],
+        r#"import std.time
+fn g():
+    panic("inner")
+fn boom():
+    _ := time.timer(20).recv()
+    panic("child boom")
+fn h():
+    defer:
+        _r := recover:
+            defer:
+                panic("inner2")
+            g()
+        _ := time.timer(300).recv()
+    parallel:
+        spawn: boom()
+        _ := time.timer(300).recv()
+test fn t():
+    spawn:
+        _ := time.timer(100).recv()
+        panic("daemon boom")
+    h()
+"#,
+        r"ERROR t (c39_test.chz:6:5) child boom
+  at boom (called at c39_test.chz:15:16)
+  at <spawned task> (called at c39_test.chz:15:9)
+  also ERROR (c39_test.chz:20:9) daemon boom
+  at <spawned task> (called at c39_test.chz:18:5)
+
+1 test(s): 0 passed, 0 failed, 1 errored
+",
+        1,
+    );
+}

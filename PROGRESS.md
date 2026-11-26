@@ -97,7 +97,9 @@ in `src/test_runner.rs` (2026-11-24, reverses `109bfb65`'s "keep default = disca
 per daemon or job source. Owners: the VM's sourced, stamped fault list (`Vm::rank_sourced`) and the
 runner's `RowFaults`. A `recover:` drops only the trace of the fault it caught, so a `recover:` in
 an unwinding fault's `defer` no longer drops that fault's frames, under `chezzi run` too
-(`Vm::set_aside_caught_trace`). Grid: `tests/test_fault_owner_grid.rs`.
+(`Vm::set_aside_caught_trace`). A fault a newer `recover:` catches (a `hash` hook's, say) never
+replaces the outer fault's trace, and a delivered child fault takes its order stamp at delivery.
+Grid: `tests/test_fault_owner_grid.rs`.
 
 A `--timeout` join waits for the `Executor` jobs and test daemons it cancelled, so their `defer`s run
 before the next test starts, at every worker count (2026-11-25, plan

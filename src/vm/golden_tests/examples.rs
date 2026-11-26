@@ -1067,6 +1067,39 @@ fn a_recover_block_defer_callback_fault_does_not_leak_its_trace() {
     }
 }
 
+/// A fault a newer `recover:` catches never replaces the trace of the outer fault still unwinding:
+/// `X` unwinds `h`, and a `recover:` in `h`'s `defer` catches a fault raised in each kind of call
+/// (a plain call, the control, and each hook or callback run in a nested loop). `X` keeps `h` and
+/// `main`, as with the plain call. Before the capture guard, the `hash` rows lost both.
+#[test]
+fn a_recover_in_an_unwinding_defer_keeps_the_outer_trace_for_every_call_kind() {
+    let kinds = [
+        ("call", "g()"),
+        ("hash_map", "m: Map[P, int] = {}\n            m[P(1)] = 2"),
+        ("hash_set", "s := {P(1)}\n            print(s)"),
+        ("eq", "print(P(1) == P(2))"),
+        ("list_eq", "print([P(1)] == [P(2)])"),
+        ("str", "print(\"{P(1)}\")"),
+        ("list_str", "print(\"{[P(1)]}\")"),
+        ("hof", "print([1].map(k))"),
+    ];
+    for (tag, body) in kinds {
+        let src = format!(
+            "struct P:\n    x: int\n    fn hash(self) -> int:\n        panic(\"inner\")\n    fn eq(self, other: P) -> bool:\n        panic(\"inner\")\n    fn str(self) -> str:\n        panic(\"inner\")\nfn k(x: int) -> int:\n    panic(\"inner\")\nfn g():\n    panic(\"inner\")\nfn h():\n    defer:\n        r := recover:\n            {body}\n        print(r)\n    panic(\"X\")\nfn main():\n    h()\nmain()\n"
+        );
+        let dir = std::env::temp_dir().join("chezzi_gen_trace_test");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(format!("recover_in_unwinding_defer_{tag}.chz"));
+        std::fs::write(&path, src).unwrap();
+        let (out, _err, res, _) = run_file(&path);
+        let e = res.expect_err("program should fault");
+        assert_eq!(out, "!inner\n", "{tag}");
+        assert_eq!(e.message, "X", "{tag}");
+        let names: Vec<&str> = e.trace.iter().map(|f| f.function.as_str()).collect();
+        assert_eq!(names, vec!["h", "main"], "{tag}");
+    }
+}
+
 /// Helper: write deep-infinite-recursion source to a temp file and return its path. The recursion
 /// hits `MAX_CALL_DEPTH` → a `recursion limit exceeded` fault with a ~10_000-frame raw trace.
 #[cfg(test)]

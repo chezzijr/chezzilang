@@ -1058,8 +1058,9 @@ pub struct Vm {
     /// **deepest** fault wins (`fault_trace_mark.depth` = frame count at capture): the original
     /// fault site captures first; a `defer`red call that itself faults runs while its owning frame
     /// is still on the stack (so it is deeper) and supersedes — matching Go's defer-supersedes
-    /// semantics. Dropped when the `recover:` it was written under catches its fault
-    /// ([`Vm::set_aside_caught_trace`]). Read by the driver.
+    /// semantics. A fault a `recover:` entered after the write catches never supersedes it
+    /// ([`Vm::on_step_fault`]'s capture). Dropped when the `recover:` it was written under catches
+    /// its fault ([`Vm::set_aside_caught_trace`]). Read by the driver.
     fault_trace: Option<Vec<TraceFrame>>,
     fault_trace_mark: TraceMark,
     /// The running task's place in the run's spawn tree, the key of its deadlock listing entry

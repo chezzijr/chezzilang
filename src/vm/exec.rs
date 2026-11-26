@@ -1458,8 +1458,10 @@ impl Vm {
 
     /// `chezzi test`'s ranking of one invoke or reap: every fault it met, each with its source,
     /// first to last by stamp ([`super::quiesce::QuiesceState::next_fault_seq`]). `r` is the
-    /// invoke's own result; an own fault its root fiber did not stamp (a verdict, a hard halt, a
-    /// `defer`'s fault while a cut unwinds it) is stamped now, after every fault already in a cell.
+    /// invoke's own result. The root fiber stamps its own fault at its first uncaught capture, or a
+    /// delivered child fault at its delivery ([`Vm::adopt_child_fault`]); an own fault it did not
+    /// stamp (a verdict, a hard halt, a `defer`'s fault while a cut unwinds it) is stamped now,
+    /// after every fault already in a cell.
     /// An exit reports only itself, as in [`Vm::rank_end`]. A job fault first drops the verdict's
     /// listing, as there.
     fn rank_sourced<T>(&mut self, r: Result<T, RuntimeError>) -> Result<T, Vec<Sourced>> {
