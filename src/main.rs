@@ -59,7 +59,7 @@ line and its stderr on fd 2:
     --show-output    Also show a PASSING test's captured output (a failing test's is always shown,
                      as in `cargo test`). Stdout is byte-exact, indented under the test's line; stderr
                      goes to fd 2, as one block per test.
-    --errors=json    Emit ONLY a JSON document ({tests:[{name,file,line?,status,message?,tasks?,duration_ms}],totals})
+    --errors=json    Emit ONLY a JSON document ({tests:[{name,file,line?,status,message?,tasks?,also?,duration_ms}],totals})
                      for CI/editors — suppresses the human PASS/FAIL lines (mirrors `check --errors=json`).
     -q, --quiet      Dots (`.`/`F`/`E`/`M`/`T`) per test + the summary only (no per-test lines).
     -v, --verbose    Per-test lines + per-test timing (`(Nms)`) + a total (`-q`/`-v` are exclusive).

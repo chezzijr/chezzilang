@@ -213,7 +213,7 @@ fn w8_37_file_type_error_carries_line_and_col() {
 #[test]
 fn w8_37_failing_assert_renders_no_frame_line() {
     // A plain failing `assert` in the test body itself captures exactly ONE frame: the invoke
-    // frame `Vm::invoke_test` pushes with `Span::RUNTIME` (file 0). `fault_site` must drop it
+    // frame `Vm::invoke_test` pushes with `Span::RUNTIME` (file 0). `traced_fault_site` must drop it
     // (`## Digest` gotchas 9 and 10), or every failing test would spuriously render
     // `  at t (called at line 1, col 1)`.
     let d = TmpDir::new();

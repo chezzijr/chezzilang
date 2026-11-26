@@ -33,6 +33,13 @@ pub(super) fn depth_exceeded(span: Span) -> RuntimeError {
     )
 }
 
+/// `chezzi test`: a fault list first to last by stamp, one entry per fault. Copies of one fault
+/// share its stamp ([`super::quiesce::QuiesceState::seq_of`]); the invoke's own copy is kept.
+fn in_order(faults: &mut Vec<Sourced>) {
+    faults.sort_by_key(|f| (f.seq, f.source != FaultSource::Own));
+    faults.dedup_by_key(|f| f.seq);
+}
+
 impl Vm {
     /// The stdout sink. DEFAULT (`host.stream == false`) = append to the captured `out` buffer:
     /// byte-identical to what every test helper and embedder has always seen. STREAM (`chezzi run`
@@ -159,7 +166,7 @@ impl Vm {
             pending_exit: None,
             exit_origin: false,
             fault_trace: None,
-            fault_trace_depth: 0,
+            fault_trace_mark: TraceMark::default(),
             task: deadlock::TaskPath::default(),
             gc_stress: gc_door::gc_stress_env(),
             eager_scheds: Vec::new(),
@@ -266,7 +273,7 @@ impl Vm {
         std::mem::swap(&mut self.nursery_spans, &mut ctx.nursery_spans);
         std::mem::swap(&mut self.eager_scheds, &mut ctx.eager_scheds);
         std::mem::swap(&mut self.fault_trace, &mut ctx.fault_trace);
-        std::mem::swap(&mut self.fault_trace_depth, &mut ctx.fault_trace_depth);
+        std::mem::swap(&mut self.fault_trace_mark, &mut ctx.fault_trace_mark);
         // The task's guard identity and the guards it holds: a task parked in a box closure keeps
         // them. A context gets its token on its first swap-in.
         if ctx.guard_token == 0 {
@@ -762,7 +769,8 @@ impl Vm {
         let steps = (0..self.program.modules.len())
             .map(RootStep::Module)
             .collect();
-        self.run_root(steps, Vec::new()).map(|_| ())
+        self.run_root(steps, Vec::new(), JobRung::Report)
+            .map(|_| ())
     }
 
     /// The start of a run on this thread: its runner permit, its heap attach, main's count.
@@ -785,11 +793,13 @@ impl Vm {
     /// judged like any task's. This thread is worker 0 of that sched, and `worker_count() - 1`
     /// pool shells help. `args` sit on the fiber's stack for an [`RootStep::Invoke`]. Returns
     /// the value the last step kept (`nil` if none), or the fiber's fault, exit or deadlock,
-    /// reduced as a join reduces a slot; a fault carries the fiber's own trace.
+    /// reduced as a join reduces a slot; a fault carries the fiber's own trace. `rung` says how the
+    /// reduce reads the run-wide job fault ([`JobRung`]).
     pub(super) fn run_root(
         &mut self,
         steps: Vec<RootStep>,
         args: Vec<Value>,
+        rung: JobRung,
     ) -> Result<Value, RuntimeError> {
         // The kept value lands in this cell, rooted on this `Vm`'s stack across the run.
         let cell = self.heap.alloc(Obj::Cell(RCell::new(Value::nil())));
@@ -886,7 +896,7 @@ impl Vm {
         drop(shell);
         #[cfg(test)]
         super::RUN_PICKS.with(|p| p.set(p.get() + sched.picks.load(Ordering::Relaxed)));
-        let (r, trace) = self.reduce_slots(sched.drain_scopes(&[0]));
+        let (r, trace) = self.reduce_slots_as(sched.drain_scopes(&[0]), rung);
         if r.is_err() && self.deadlocked() {
             // The verdict ended every task where it waited: what each buffered follows main's
             // output, in slot order (a parked join reduced none of them).
@@ -896,8 +906,7 @@ impl Vm {
         if let Err(e) = r {
             // The root's fault is its own: its trace is the report's, with no cut on this `Vm`.
             if let Some(trace) = trace {
-                self.fault_trace = Some(trace);
-                self.fault_trace_depth = usize::MAX;
+                self.write_fault_trace(trace, usize::MAX);
             }
             return Err(e);
         }
@@ -1017,7 +1026,7 @@ impl Vm {
     /// thunk) on this already-initialized VM, returning its result. The VM stays reusable after a
     /// fault, so the runner keeps going after a failing test. `Err` carries the fault's `span` (the
     /// `assert`'s line) for `file:line` reporting.
-    pub fn invoke_test(&mut self, proto: ProtoId) -> Result<(), RuntimeError> {
+    pub fn invoke_test(&mut self, proto: ProtoId) -> Result<(), Vec<Sourced>> {
         debug_assert!(
             self.program.protos[proto].is_test,
             "invoke_test called on a non-test proto"
@@ -1028,12 +1037,14 @@ impl Vm {
     }
 
     /// One `chezzi test` invoke: `proto` on `args`, as a root fiber of its own ([`Vm::run_root`]),
-    /// so a fault, a cut or a deadlock in one test ends only that fiber. Ranked ([`Vm::rank_end`])
-    /// before any reap, so a daemon or job fault that landed while it ran is this invoke's.
-    fn run_invoke(&mut self, proto: ProtoId, args: Vec<Value>) -> Result<Value, RuntimeError> {
+    /// so a fault, a cut or a deadlock in one test ends only that fiber. Ranked
+    /// ([`Vm::rank_sourced`]) before any reap, so a daemon or job fault that landed while it ran is
+    /// this invoke's. The root's reduce leaves the job fault in its cell: a root a job fault cut
+    /// ends `Ok`, so its `Err` is only ever its own fault.
+    fn run_invoke(&mut self, proto: ProtoId, args: Vec<Value>) -> Result<Value, Vec<Sourced>> {
         self.reset_for_invoke();
-        let ran = self.run_root(vec![RootStep::Invoke(proto)], args);
-        self.rank_end(ran)
+        let ran = self.run_root(vec![RootStep::Invoke(proto)], args, JobRung::Leave);
+        self.rank_sourced(ran)
     }
 
     /// The per-invocation reset EVERY `chezzi test` entry point shares — [`Vm::invoke_test`],
@@ -1053,7 +1064,8 @@ impl Vm {
         self.quiesce.clear_exit();
         self.arm_deadline();
         self.fault_trace = None;
-        self.fault_trace_depth = 0;
+        self.fault_trace_mark = TraceMark::default();
+        self.quiesce.clear_invoke_stamps();
         // TICKET-195 — a delivered cut belongs to the invoke it unwound; a cancel stays (DEC-010).
         if matches!(self.cut, Some(Cut::Delivered { .. } | Cut::RunFault)) {
             self.cut = None;
@@ -1107,8 +1119,12 @@ impl Vm {
     /// the entry module's namespace (so a re-exported import works too) and calls it with no args.
     /// A missing name (or a non-callable binding) is a clear runtime error rather than a silent no-op.
     pub fn invoke_entrypoint(&mut self, fn_name: &str) -> Result<(), RuntimeError> {
-        self.run_root(vec![RootStep::Entry(fn_name.into())], Vec::new())
-            .map(|_| ())
+        self.run_root(
+            vec![RootStep::Entry(fn_name.into())],
+            Vec::new(),
+            JobRung::Report,
+        )
+        .map(|_| ())
     }
 
     /// [`Vm::invoke_entrypoint`]'s callee and the span of its call: the named binding of the entry
@@ -1158,7 +1174,7 @@ impl Vm {
         &mut self,
         proto: ProtoId,
         recv: Value,
-    ) -> Result<Value, RuntimeError> {
+    ) -> Result<Value, Vec<Sourced>> {
         // `before_all` and `after_all` frame the suite, outside every test: their daemons are the
         // file's. Every other hook and method belongs to the test the next reap ends.
         let frames_suite = self.program.suites.iter().any(|s| {
@@ -1248,8 +1264,13 @@ impl Vm {
             &self.sched_registry,
             super::mnsched_verdict::CancelTarget::Scope(&sched, 0),
         );
-        self.run_root(vec![RootStep::JoinDaemons(core)], Vec::new())
-            .map(|_| ())
+        // A job fault stays in its cell for the reap's ranker, so this `Err` is the daemons' own.
+        self.run_root(
+            vec![RootStep::JoinDaemons(core)],
+            Vec::new(),
+            JobRung::Leave,
+        )
+        .map(|_| ())
     }
 
     /// The open test's cleanup began (`after_each` or the reap): a fault of its daemons no longer
@@ -1273,14 +1294,20 @@ impl Vm {
     }
 
     /// `chezzi test` — construct a suite instance via its synthetic zero-arg `$new_<Suite>` thunk.
-    pub fn build_suite_instance(&mut self, new_thunk: ProtoId) -> Result<Value, RuntimeError> {
+    pub fn build_suite_instance(&mut self, new_thunk: ProtoId) -> Result<Value, Vec<Sourced>> {
         self.run_invoke(new_thunk, Vec::new())
     }
 
     /// `chezzi test` — initialize all modules (run top-levels once) so globals/functions exist before
-    /// tests are invoked. A thin public wrapper over `run` for the runner.
-    pub fn init_for_tests(&mut self) -> Result<(), RuntimeError> {
-        self.run()
+    /// tests are invoked: [`Vm::run`]'s steps, reduced and ranked as a test's invoke is, so a file
+    /// daemon's fault during the top level is named by its source.
+    pub fn init_for_tests(&mut self) -> Result<(), Vec<Sourced>> {
+        self.run_start();
+        let steps = (0..self.program.modules.len())
+            .map(RootStep::Module)
+            .collect();
+        let ran = self.run_root(steps, Vec::new(), JobRung::Leave);
+        self.rank_sourced(ran).map(|_| ())
     }
 
     /// `chezzi test` — construct a fresh VM over a compiled program (the runner owns the lifecycle).
@@ -1366,17 +1393,25 @@ impl Vm {
     /// the deepest-wins fault trace latch, so a passing test never inherits the previous test's
     /// frames and a shallower later fault still captures.
     pub fn take_fault_trace(&mut self) -> Vec<TraceFrame> {
-        self.fault_trace_depth = 0;
+        self.fault_trace_mark = TraceMark::default();
         self.fault_trace.take().unwrap_or_default()
     }
 
     /// `chezzi test` — drain anything the program left running (e.g. an Executor a test forgot to
     /// shut down), as the ordinary run's end does ([`Vm::finish_run`]). An `Err` is a job fault
     /// that landed after the last test: the caller reports it (TICKET-208, C2).
-    pub fn reap_after_tests(&mut self) -> Result<(), RuntimeError> {
+    pub fn reap_after_tests(&mut self) -> Result<(), Sourced> {
         // The last test's verdict was reported with that test, and the file's daemons outlived it.
         self.quiesce.clear_verdict();
-        self.finish_run(Ok(()))
+        self.finish_run(Ok(())).map_err(|err| Sourced {
+            trace: self.take_fault_trace(),
+            source: match self.file_ended() {
+                true => FaultSource::FileDaemon,
+                false => FaultSource::ExecutorJob,
+            },
+            seq: self.quiesce.seq_of(&err),
+            err,
+        })
     }
 
     /// The current length of `exec_registry` — a mark of "every `Executor` created so far". Safe to
@@ -1389,7 +1424,8 @@ impl Vm {
             .len()
     }
 
-    /// TICKET-200 — THE end-of-run ranking: which cause a run (or one test) reports. The order is
+    /// TICKET-200 — THE end-of-run ranking: which cause a run (or a `chezzi test` file's last reap)
+    /// reports; a test's invoke and reap rank with [`Vm::rank_sourced`]. The order is
     /// exit, then an unjoined `Executor` job fault recorded before the run's own cause reached the
     /// top, then that cause (`--timeout`, `--max-heap`, an own fault, a deadlock). Go's first panic
     /// ends the process, so a job that faulted first is the report, with the job's frames; an own
@@ -1407,28 +1443,119 @@ impl Vm {
         // that lands later would cancel the reap that follows this report.
         let quiesce = Arc::clone(&self.quiesce);
         self.wait_door(&[], |_| quiesce.await_job_halt());
-        let job = self.quiesce.take_job_fault();
+        // The run cell's fault first: a `chezzi run` fills no test cell.
+        let job = self.quiesce.take_job_faults().into_iter().next();
         if self.pending_exit.is_some() {
             return r;
         }
-        if let Some((je, trace)) = job {
-            self.adopt_child_fault(None, trace);
+        if let Some(job) = job {
+            self.adopt_child_fault(None, job.trace);
             self.take_listing();
-            return Err(je);
+            return Err(job.err);
         }
         r
+    }
+
+    /// `chezzi test`'s ranking of one invoke or reap: every fault it met, each with its source,
+    /// first to last by stamp ([`super::quiesce::QuiesceState::next_fault_seq`]). `r` is the
+    /// invoke's own result; an own fault its root fiber did not stamp (a verdict, a hard halt, a
+    /// `defer`'s fault while a cut unwinds it) is stamped now, after every fault already in a cell.
+    /// An exit reports only itself, as in [`Vm::rank_end`]. A job fault first drops the verdict's
+    /// listing, as there.
+    fn rank_sourced<T>(&mut self, r: Result<T, RuntimeError>) -> Result<T, Vec<Sourced>> {
+        let quiesce = Arc::clone(&self.quiesce);
+        self.wait_door(&[], |_| quiesce.await_job_halt());
+        let mut faults = self.quiesce.take_job_faults();
+        let own_seq = self.quiesce.take_own_seq();
+        let exit = self.pending_exit.is_some();
+        let v = match r {
+            Ok(v) if exit => return Ok(v),
+            Ok(v) => Some(v),
+            Err(err) => {
+                let seq = match own_seq {
+                    Some(seq) if !err.is_over_memory => seq,
+                    Some(_) | None => self.quiesce.seq_of(&err),
+                };
+                let own = Sourced {
+                    err,
+                    trace: self.take_fault_trace(),
+                    source: FaultSource::Own,
+                    seq,
+                };
+                if exit {
+                    return Err(vec![own]);
+                }
+                faults.push(own);
+                None
+            }
+        };
+        in_order(&mut faults);
+        match (v, faults.is_empty()) {
+            (Some(v), true) => Ok(v),
+            (Some(_), false) | (None, _) => {
+                if faults.first().is_some_and(|f| f.source != FaultSource::Own) {
+                    self.take_listing();
+                }
+                Err(faults)
+            }
+        }
     }
 
     /// The per-test A2 join: drain (join) only the executors created SINCE `mark`, i.e. by the test
     /// that took it. An executor built at module top level or in `before_all` sits before every
     /// mark and is left alive for the tests that follow — draining from `0` instead would mark it
     /// `shut` after the first test, and the next test's `submit` on it would fault.
-    pub fn reap_executors_since(&mut self, mark: usize) -> Result<(), RuntimeError> {
+    pub fn reap_executors_since(&mut self, mark: usize) -> Result<(), Vec<Sourced>> {
         self.mark_test_ending();
-        let r = self.drain_live_executors_from(mark);
-        let ended = self.end_test_daemons();
+        // A join re-reports a halt the test already met: the invoke's latched deadlock verdict
+        // (it ended the jobs), its passed `--timeout` deadline, or the run-wide job fault, whose
+        // copy a cut join returns (`Cut::RunFault`; its cell lists the fault itself).
+        let cut = self.cut;
+        let verdict = self.quiesce.verdict();
+        let timed_out = self
+            .deadline
+            .is_some_and(|d| std::time::Instant::now() >= d);
+        let drained = self
+            .drain_live_executors_from(mark)
+            .map_err(|err| self.sourced_now(err, FaultSource::ExecutorJob));
+        let run_copy = self.cut == Some(Cut::RunFault) && cut != Some(Cut::RunFault);
+        let ended = self
+            .end_test_daemons()
+            .map_err(|err| self.sourced_now(err, FaultSource::TestDaemon));
+        let copy = |vm: &Self, err: &RuntimeError| {
+            (verdict.is_some() && vm.quiesce.verdict() == verdict)
+                || (timed_out && err.is_timed_out)
+        };
+        let mut faults = Vec::new();
+        if let Err(f) = drained
+            && !run_copy
+            && !copy(self, &f.err)
+        {
+            faults.push(f);
+        }
+        if let Err(f) = ended
+            && !copy(self, &f.err)
+        {
+            faults.push(f);
+        }
         // A job fault that lands during the reap is taken here, by the test that reaped.
-        self.rank_end(r.and(ended))
+        let mut ranked = self.rank_sourced(Ok(())).err().unwrap_or_default();
+        ranked.extend(faults);
+        in_order(&mut ranked);
+        match ranked.is_empty() {
+            true => Ok(()),
+            false => Err(ranked),
+        }
+    }
+
+    /// `err`, met now, from `source`, with the trace latched for it.
+    fn sourced_now(&mut self, err: RuntimeError, source: FaultSource) -> Sourced {
+        Sourced {
+            seq: self.quiesce.seq_of(&err),
+            err,
+            trace: self.take_fault_trace(),
+            source,
+        }
     }
 
     /// Build module `idx`'s runtime object and bind its imports; returns its top level and the

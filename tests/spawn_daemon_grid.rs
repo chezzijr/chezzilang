@@ -567,39 +567,16 @@ fn test_fault_program(
             ],
             &["alive or awake", "(executor job)"],
         ),
-        // A `before_each` daemon's fault fails the hook: the body is skipped, `after_each` runs.
-        "before_each_daemon_fault" => (
-            "import std.time\nstruct S:\n    conn: int = 0\n    fn before_each(self):\n        spawn:\n            panic(\"daemon boom\")\n        _ := time.timer(300).recv()\n        print(\"before_each finished\")\n        self.conn = 42\n    test fn body(self):\n        print(\"BODY RAN with conn={self.conn}\")\n    fn after_each(self):\n        print(\"AFTER_EACH RAN\")\n",
-            &[
-                "ERROR S::body",
-                "before_each failed: daemon boom",
-                "AFTER_EACH RAN",
-                "0 passed, 0 failed, 1 errored",
-            ],
-            &["BODY RAN", "before_each finished", "deadlock"],
-        ),
-        // A daemon's fault during `after_each` errors the test and lets the cleanup finish.
-        "after_each_runs_through_daemon_fault" => (
-            "import std.time\nstruct S:\n    n: int = 0\n    test fn body(self):\n        spawn:\n            _ := time.timer(50).recv()\n            panic(\"late daemon boom\")\n    fn after_each(self):\n        print(\"after_each start\")\n        _ := time.timer(300).recv()\n        print(\"after_each CLEANUP DONE\")\n",
-            &[
-                "ERROR S::body",
-                "late daemon boom",
-                "after_each start",
-                "after_each CLEANUP DONE",
-                "0 passed, 0 failed, 1 errored",
-            ],
-            &["deadlock"],
-        ),
-        // A body daemon's fault while `after_each` runs is reported even when the hook then fails:
-        // the fault cancelled the body's server, so the hook's send has no receiver.
+        // A body daemon's fault while `after_each` runs is the verdict, and the hook's own deadlock is
+        // listed under it: the fault cancelled the body's server, so the hook's send has no receiver.
         "after_each_failure_keeps_daemon_fault" => (
             "import std.time\n\nstruct S:\n    req: Channel[int] = Channel[int](0)\n    test fn body(self):\n        req := self.req\n        spawn:\n            for v in req:\n                print(\"server got {v}\")\n        spawn:\n            _ := time.timer(50).recv()\n            panic(\"late daemon boom\")\n    fn after_each(self):\n        print(\"after_each start\")\n        _ := time.timer(200).recv()\n        self.req.send(1)\n        print(\"after_each CLEANUP DONE\")\n",
             &[
-                "ERROR S::body",
-                "late daemon boom",
+                "ERROR S::body (fault_test.chz:12:13) late daemon boom",
+                "  also ERROR (fault_test.chz:16:9) after_each failed: deadlock: every task is blocked",
                 "0 passed, 0 failed, 1 errored",
             ],
-            &["deadlock"],
+            &[],
         ),
         // A daemon's fault while the test ends cuts none of `after_each`'s own `Executor` jobs.
         "after_each_jobs_run_through_daemon_fault" => (
@@ -613,17 +590,6 @@ fn test_fault_program(
             ],
             &["cancelled"],
         ),
-        // A `before_all` daemon's fault fails the suite once: no extra row repeats it.
-        "before_all_daemon_fault_reported_once" => (
-            "import std.time\nfn nap(ms: int):\n    _ := time.timer(ms).recv()\nfn boom():\n    nap(10)\n    panic(\"file daemon in before_all\")\nstruct S:\n    fn before_all(self):\n        spawn boom()\n        nap(60)\n        print(\"before_all end\")\n    test fn t1(self):\n        print(\"t1\")\n    test fn t2(self):\n        print(\"t2\")\n",
-            &[
-                "ERROR S::t1",
-                "ERROR S::t2",
-                "before_all failed: file daemon in before_all",
-                "2 test(s): 0 passed, 0 failed, 2 errored",
-            ],
-            &["(executor job)"],
-        ),
         // The tests a file daemon's fault stopped are counted, free tests and suite methods alike.
         "file_daemon_counts_not_run" => (
             NOT_RUN_FILE,
@@ -633,17 +599,6 @@ fn test_fault_program(
                 "1 test(s): 0 passed, 0 failed, 1 errored (2 not run: a file daemon faulted)",
             ],
             &["b_not_run", "c_not_run"],
-        ),
-        // A file daemon's fault that `after_each` takes on a failed test keeps its own row.
-        "after_each_keeps_file_daemon_fault" => (
-            "trigger := Channel[int](1)\nnever := Channel[int](1)\n\nfn server():\n    _ := trigger.recv()\n    panic(\"server boom\")\n\nspawn server()\n\nstruct S:\n    n: int = 0\n    test fn a(self):\n        assert false, \"plain failure\"\n    fn after_each(self):\n        trigger.send(1)\n        _ := never.recv()\n    test fn b(self):\n        assert true, \"x\"\n",
-            &[
-                "FAIL S::a",
-                "ERROR (file daemon)",
-                "server boom",
-                "(1 not run: a file daemon faulted)",
-            ],
-            &["PASS S::b"],
         ),
         other => panic!("unknown test-fault program {other}"),
     }
@@ -671,13 +626,9 @@ mod test_daemon_fault {
             own_deadlock_with_test_daemon,
             two_deadlocks_then_server,
             last_test_deadlocks,
-            before_each_daemon_fault,
-            after_each_runs_through_daemon_fault,
             after_each_failure_keeps_daemon_fault,
             after_each_jobs_run_through_daemon_fault,
-            before_all_daemon_fault_reported_once,
             file_daemon_counts_not_run,
-            after_each_keeps_file_daemon_fault,
         ]
         x [t1, t2, tdefault]
         => crate::test_fault_cell);
@@ -720,37 +671,6 @@ fn json_counts_filtered_after_file_end() {
         got.code,
         got.out,
         got.err,
-    );
-}
-
-/// The not-run count names a file daemon's fault, so it appears only beside that fault, and
-/// `--fail-fast`'s own stop is never counted as one. Test `a` fails on its own while the server's
-/// fault races it, so 40 runs cover both orders.
-#[test]
-fn not_run_only_with_its_fault() {
-    let src = "trigger := Channel[int](1)\n\nfn server():\n    _ := trigger.recv()\n    panic(\"server boom\")\n\nspawn server()\n\ntest fn a():\n    trigger.send(1)\n    assert false, \"plain failure\"\n\ntest fn b():\n    assert true, \"x\"\n\ntest fn c():\n    assert true, \"x\"\n";
-    for _ in 0..40 {
-        let fast = exec(&["test", "--fail-fast"], "fault_test.chz", src, "tdefault");
-        assert!(
-            !fast.out.contains("not run"),
-            "--fail-fast\n{}{}",
-            fast.out,
-            fast.err
-        );
-        let all = exec(&["test"], "fault_test.chz", src, "tdefault");
-        let report = format!("{}{}", all.out, all.err);
-        assert!(
-            !report.contains("not run") || report.contains("server boom"),
-            "not run without its fault\n{report}"
-        );
-    } // The same stop in suite methods: `--fail-fast` counts no `not run` there either.
-    let suites = "trigger := Channel[int](1)\nnever := Channel[int](1)\n\nfn server():\n    _ := trigger.recv()\n    panic(\"server boom\")\n\nspawn server()\n\nstruct S:\n    n: int = 0\n    test fn a(self):\n        trigger.send(1)\n        _ := never.recv()\n    test fn b(self):\n        assert true, \"x\"\n\nstruct T:\n    n: int = 0\n    test fn c(self):\n        assert true, \"x\"\n";
-    let fast = exec(&["test", "--fail-fast"], "fault_test.chz", suites, "t2");
-    assert!(
-        !fast.out.contains("not run"),
-        "--fail-fast in a suite\n{}{}",
-        fast.out,
-        fast.err
     );
 }
 

@@ -67,7 +67,7 @@ pub(super) struct FiberCtx {
     /// park (the acceptor blocks on `accept` mid-loop).
     pub(super) eager_scheds: Vec<Option<EagerScope>>,
     pub(super) fault_trace: Option<Vec<TraceFrame>>,
-    pub(super) fault_trace_depth: usize,
+    pub(super) fault_trace_mark: TraceMark,
     /// The task's guard identity ([`Vm::guard_token`]); 0 until its first swap-in.
     pub(super) guard_token: u64,
     /// See [`Vm::held_guards`]: the guards the task's box-closure frames hold. Dropping a context

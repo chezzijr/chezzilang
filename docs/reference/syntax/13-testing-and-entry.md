@@ -54,6 +54,11 @@ field, mutated through `self`.
   recursively.
 - Each test runs in isolation (one failure does not stop the rest). The report is
   `PASS/FAIL name (file:line:col) msg` plus a summary; the exit code is non-zero if a test failed.
+  A test's first fault is its verdict; each later fault is listed under it, once, as
+  `  also <STATUS> (file:line:col) msg` with its frames (an `after_each` that fails after the body
+  did, a daemon that faults after the test failed), and `--errors=json` lists them in the test's
+  `"also"` array. The counts stay one per test. The rule per source:
+  [08-executor.md](../concurrency/08-executor.md#daemons-under-chezzi-test).
   A test that does not pass (`FAIL`, `ERROR`, `TIMED-OUT`, `OVER-MEMORY`) shows its captured stdout
   indented under its line and its stderr on fd 2, as `cargo test` does; `--show-output` also shows
   a passing test's output. Output from shared setup (module top-level code, a suite's fields,

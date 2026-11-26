@@ -897,10 +897,10 @@ impl Vm {
         let r = match self.rank_end(r) {
             Ok(()) => self.drain_live_executors(),
             Err(e) if (self.deadlocked() || job) && self.pending_exit.is_none() => {
-                let trace = (self.fault_trace.take(), self.fault_trace_depth);
+                let trace = (self.fault_trace.take(), self.fault_trace_mark);
                 // The drain's blocked jobs join the run's listing; the verdict stands.
                 let _ = self.drain_live_executors();
-                (self.fault_trace, self.fault_trace_depth) = trace;
+                (self.fault_trace, self.fault_trace_mark) = trace;
                 Err(e)
             }
             Err(e) => {
@@ -959,7 +959,11 @@ impl Vm {
         }
         // The joins wait, so they run as a root fiber: each parks until its Executor is done.
         let r = self
-            .run_root(vec![super::exec::RootStep::Drain(from)], Vec::new())
+            .run_root(
+                vec![super::exec::RootStep::Drain(from)],
+                Vec::new(),
+                super::JobRung::Report,
+            )
             .map(|_| ());
         // A job's exit can end that fiber before its join took what the jobs printed.
         if self.quiesce.pending().is_some() {

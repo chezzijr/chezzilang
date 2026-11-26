@@ -1068,6 +1068,15 @@ impl Vm {
         &mut self,
         slots: impl IntoIterator<Item = Option<TaskOutcome>>,
     ) -> (Result<(), RuntimeError>, Option<Vec<TraceFrame>>) {
+        self.reduce_slots_as(slots, JobRung::Report)
+    }
+
+    /// [`Vm::reduce_slots`], reading the run-wide job fault as `rung` says.
+    pub(super) fn reduce_slots_as(
+        &mut self,
+        slots: impl IntoIterator<Item = Option<TaskOutcome>>,
+        rung: JobRung,
+    ) -> (Result<(), RuntimeError>, Option<Vec<TraceFrame>>) {
         let mut first_exit: Option<i32> = None;
         let mut first_fault: Option<(RuntimeError, Vec<TraceFrame>)> = None;
         // W7-5 review Fix 1: the lowest-index HARD-HALT fault (`executor_hard_halt` —
@@ -1195,8 +1204,13 @@ impl Vm {
         // TICKET-208 — the run-wide halt, read through its one funnel after a slot's own exit and
         // before any slot fault: a `recover:` around this nursery must not catch a sibling fault
         // and outlive a job fault that ends the run. Every slot's output is already flushed.
+        // `JobRung::Leave` (a `chezzi test` root): the job fault stays in its cell for the
+        // invoke's ranker, and the slots' own fault is the result.
         if first_exit.is_none()
-            && let Some(e) = self.run_exit_err(Span::RUNTIME)
+            && let Some(e) = match rung {
+                JobRung::Report => self.run_exit_err(Span::RUNTIME),
+                JobRung::Leave => self.run_exit_only(Span::RUNTIME),
+            }
         {
             return (Err(e), None);
         }
@@ -1233,7 +1247,7 @@ impl Vm {
     /// 1, [`Vm::run_root`]): no flush reads its slot, and its own run-end flush waits for every
     /// count, so it keeps none.
     /// Is this shell running a run's root fiber (`main`, task 0 of scope 0 of a root sched)?
-    fn on_root_fiber(&self) -> bool {
+    pub(super) fn on_root_fiber(&self) -> bool {
         self.fiber_scope == Some(0) && self.mn.as_ref().is_some_and(|s| s.lock().root)
     }
 

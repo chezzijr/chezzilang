@@ -2135,10 +2135,10 @@ test fn over():
             vm.init_for_tests().expect("init");
             let mark = vm.exec_registry_mark();
             let test = vm.invoke_test(program.tests[0].1);
-            let test = vm.rank_end(test).map_err(|e| e.message);
+            let test = test.map_err(|f| f[0].err.message.clone());
             let _ = vm.reap_executors_since(mark);
             let armed = !vm.host.env.lock().unwrap().contains_key(KEY);
-            let end = vm.reap_after_tests().map_err(|e| e.message);
+            let end = vm.reap_after_tests().map_err(|e| e.err.message);
             (test, end, armed)
         });
         let _ = tx.send(ran);
@@ -2246,7 +2246,7 @@ fn waiter():
                     vm.init_for_tests().expect("init");
                     let mark = vm.exec_registry_mark();
                     let test = vm.invoke_test(program.tests[0].1);
-                    let test = vm.rank_end(test).map_err(|e| e.message);
+                    let test = test.map_err(|f| f[0].err.message.clone());
                     let _ = vm.reap_executors_since(mark);
                     let _ = vm.reap_after_tests();
                     test

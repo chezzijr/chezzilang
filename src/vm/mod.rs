@@ -173,6 +173,49 @@ pub struct TraceFrame {
     pub span: Span,
 }
 
+/// Where [`Vm::fault_trace`] was written: at what frame depth (the deepest fault wins; `usize::MAX`
+/// pins another party's trace) and under how many `recover:` handlers (a catch drops only a trace
+/// written under its own handler).
+#[derive(Debug, Clone, Copy, Default)]
+pub(super) struct TraceMark {
+    depth: usize,
+    handlers: usize,
+}
+
+/// `chezzi test` — where a fault that reached a test's invoke or reap came from. The runner owns
+/// what a source means for the report (`test_runner`'s per-test owner).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FaultSource {
+    /// The invoke's own code: the test, the hook, the constructor or the module's top level.
+    Own,
+    /// A daemon the running test started.
+    TestDaemon,
+    /// A daemon outside every test: it ended the file.
+    FileDaemon,
+    /// An `Executor` job.
+    ExecutorJob,
+}
+
+/// `chezzi test` — one fault with its source, its own frames and `seq`, the order the VM recorded
+/// it in ([`quiesce::QuiesceState::next_fault_seq`]). A test entry point's `Err` lists them first
+/// to last.
+#[derive(Debug, Clone)]
+pub struct Sourced {
+    pub err: RuntimeError,
+    pub trace: Vec<TraceFrame>,
+    pub source: FaultSource,
+    pub seq: u64,
+}
+
+/// How a root's reduce reads the run-wide job fault ([`Vm::reduce_slots_as`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum JobRung {
+    /// It is the result, ahead of every slot's fault (`chezzi run`, every nursery join).
+    Report,
+    /// It stays in its cell for the invoke's ranker (a `chezzi test` root, `Vm::rank_sourced`).
+    Leave,
+}
+
 /// A runtime error enriched with a stack trace, produced at the run boundary for an uncaught fault.
 /// `Display` matches [`RuntimeError`] exactly (message only — the trace is printed separately).
 #[derive(Debug, Clone)]
@@ -1012,12 +1055,13 @@ pub struct Vm {
     /// is set; that fiber also unwinds without parking.
     exit_origin: bool,
     /// The stack trace of the uncaught fault that propagates, captured before frames unwind. The
-    /// **deepest** fault wins (`fault_trace_depth` = frame count at capture): the original fault site
-    /// captures first; a `defer`red call that itself faults runs while its owning frame is still on
-    /// the stack (so it is deeper) and supersedes — matching Go's defer-supersedes semantics. Reset
-    /// whenever a `recover:` boundary catches a fault. Read by the driver.
+    /// **deepest** fault wins (`fault_trace_mark.depth` = frame count at capture): the original
+    /// fault site captures first; a `defer`red call that itself faults runs while its owning frame
+    /// is still on the stack (so it is deeper) and supersedes — matching Go's defer-supersedes
+    /// semantics. Dropped when the `recover:` it was written under catches its fault
+    /// ([`Vm::set_aside_caught_trace`]). Read by the driver.
     fault_trace: Option<Vec<TraceFrame>>,
-    fault_trace_depth: usize,
+    fault_trace_mark: TraceMark,
     /// The running task's place in the run's spawn tree, the key of its deadlock listing entry
     /// ([`deadlock::TaskPath`]). Each spawned task's is set at [`Vm::prepare_worker`].
     pub(super) task: deadlock::TaskPath,

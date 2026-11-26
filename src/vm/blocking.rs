@@ -50,9 +50,8 @@ impl Vm {
         if !self.run_halt_due() {
             return None;
         }
-        if let Some(code) = self.quiesce.pending() {
-            self.pending_exit = Some(code);
-            return Some(self.err("exit".to_string(), span));
+        if let Some(e) = self.exit_err(span) {
+            return Some(e);
         }
         // TICKET-208 — an `Executor` job hit its `--max-heap` limit: the run ends with THAT abort, and
         // no `recover:` of this party catches it (`Cut::RunFault`).
@@ -63,6 +62,22 @@ impl Vm {
         // A latched deadlock verdict ends every task at its wait itself
         // ([`super::MnSched::on_deadlock`]): nothing to deliver here.
         None
+    }
+
+    /// The exit half of [`Vm::run_exit_err`]: a `chezzi test` root's reduce
+    /// ([`JobRung::Leave`]) leaves a job fault to its invoke's ranker.
+    pub(super) fn run_exit_only(&mut self, span: Span) -> Option<RuntimeError> {
+        if !self.run_halt_due() {
+            return None;
+        }
+        self.exit_err(span)
+    }
+
+    /// A pending `os.exit`, delivered to this party.
+    fn exit_err(&mut self, span: Span) -> Option<RuntimeError> {
+        let code = self.quiesce.pending()?;
+        self.pending_exit = Some(code);
+        Some(self.err("exit".to_string(), span))
     }
 
     /// TICKET-208 — THE predicate "a run-wide halt is pending for this party": an `os.exit` from

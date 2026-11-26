@@ -91,6 +91,14 @@ of the same name); shared setup output (module top level, a suite's fields, `bef
 with the first test that runs after it, or on its own failure's row, as pytest. Owner: `kept_output`
 in `src/test_runner.rs` (2026-11-24, reverses `109bfb65`'s "keep default = discard").
 
+`chezzi test` reports every fault once, on its owner's row (2026-11-25, plan
+`2026-11-25-test-runner-fault-owner`): a test's first fault is its verdict, each later one an
+`  also` line under it (JSON `"also"`), a phase prefix only for a hook's own fault, the first fault
+per daemon or job source. Owners: the VM's sourced, stamped fault list (`Vm::rank_sourced`) and the
+runner's `RowFaults`. A `recover:` drops only the trace of the fault it caught, so a `recover:` in
+an unwinding fault's `defer` no longer drops that fault's frames, under `chezzi run` too
+(`Vm::set_aside_caught_trace`). Grid: `tests/test_fault_owner_grid.rs`.
+
 A `--timeout` join waits for the `Executor` jobs and test daemons it cancelled, so their `defer`s run
 before the next test starts, at every worker count (2026-11-25, plan
 `2026-11-25-timeout-executor-settle`). Before, the join freed the cancelled jobs unrun: at 1 worker

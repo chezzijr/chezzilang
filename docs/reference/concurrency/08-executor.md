@@ -36,13 +36,23 @@ print("main ends")      # the only line printed; rc=0
 - A daemon from a `*_test.chz` module top level or a suite's `before_all` lives until the end of the
   file, so one server can serve every test.
 - A test daemon's fault errors that test only, and the file's daemons keep running. A fault while
-  `before_each` runs fails that hook (`before_each failed: ...`), so the test body does not run.
-  A fault while `after_each` runs errors the test (`after_each failed: ...`), and `after_each` and
-  its `Executor` jobs still run to their end.
-- A file daemon's fault ends the file: the running test errors and no later test starts. A test
-  that already failed keeps its verdict, and the fault gets its own `(file daemon)` row. The
+  `before_each` runs cuts that hook, so the test body does not run. A fault while `after_each` runs
+  does not cut it: `after_each` and its `Executor` jobs still run to their end.
+- A file daemon's fault ends the file: the running test errors and no later test starts. The
   summary counts the tests it stopped: `(2 not run: a file daemon faulted)`, and `--errors=json`
-  totals carry `not_run`. A run with such tests fails. A `--fail-fast` stop counts no `not run`.
+  totals carry `not_run`. A run with such tests fails. A `--fail-fast` stop counts no `not run`. A
+  file daemon that has not run when the file ends never faults (Go: a goroutine that never ran
+  never panics).
+- **Every fault is reported once, on its owner's row.** The first fault of a test sets its verdict.
+  Each later one is listed under it as `  also <STATUS> (<file:line:col>) <msg>`, then its frames:
+  a daemon's fault that lands after the test failed, an `after_each` that fails after the body did,
+  a `defer` that faults while a daemon's fault unwinds the body. The counts stay one per test.
+  A phase prefix (`before_each failed:`, `after_each failed:`, `before_all failed:`,
+  `after_all failed:`, `suite construction failed:`) names only that hook's own fault; a daemon's
+  or a job's fault reads as its own message plus its frames. A daemon, a file daemon and an
+  `Executor` job each report their first fault only (Go: the first panic is the report). A fault
+  no test owns gets its own row, named by its source: `(file daemon)` for one during the module's
+  top level (every test is then `not run`), `(executor job)` for a module-level job's at the end.
 - A deadlock errors that test only. Its report lists the file's blocked daemons, and they keep
   running. It also ends every blocked `Executor` job, a module-level one too. As in `chezzi run`, no
   `defer` runs: not the test body's, not a daemon's, not a job's (Go's `fatal error`; the rule is in

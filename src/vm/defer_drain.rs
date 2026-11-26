@@ -11,7 +11,7 @@
 //! Rust stack instead ([`Vm::run_one_deferred`]); both paths call a record with
 //! [`Vm::call_loaded`].
 
-use super::frames::{Caught, Unwind};
+use super::frames::{Caught, OuterTrace, Unwind};
 use super::*;
 use crate::base::op::{DrainStep, Proto};
 use std::sync::LazyLock;
@@ -68,6 +68,7 @@ pub(super) enum DrainCont {
     TryRecover {
         ip: usize,
         body: Option<RuntimeError>,
+        outer: OuterTrace,
     },
     /// A fault or cancel unwind ran the `defer`s of the frame it is at. Boxed: a drain moves its
     /// continuation on every return, and an unwind is the one large one.
@@ -160,7 +161,7 @@ impl Vm {
                 Some(e) => Err(e),
                 None => Ok(()),
             },
-            DrainCont::TryRecover { ip, body } => self.try_recover(ip, body, err),
+            DrainCont::TryRecover { ip, body, outer } => self.try_recover(ip, body, outer, err),
             DrainCont::Unwind(u) => self.unwind_drained(*u, err),
             DrainCont::Catch(c) => self.catch_drained(*c, err),
         }
