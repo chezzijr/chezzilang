@@ -50,7 +50,8 @@ print("main ends")      # the only line printed; rc=0
   A phase prefix (`before_each failed:`, `after_each failed:`, `before_all failed:`,
   `after_all failed:`, `suite construction failed:`) names only that hook's own fault; a daemon's
   or a job's fault reads as its own message plus its frames. A daemon, a file daemon and an
-  `Executor` job each report their first fault only (Go: the first panic is the report). A fault
+  `Executor` job each report their first fault only (Go: the first panic is the report). A test
+  reports the `--max-heap` cap once, as its first over-memory fault, whichever task tripped it. A fault
   no test owns gets its own row, named by its source: `(file daemon)` for one during the module's
   top level (every test is then `not run`), `(executor job)` for a module-level job's at the end.
 - A deadlock errors that test only. Its report lists the file's blocked daemons, and they keep

@@ -211,8 +211,9 @@ pub(super) struct QuiesceState {
     /// The running invoke's own fault's stamp, `0` while it has none: taken by its root fiber's
     /// first uncaught fault, cleared by `Vm::reset_for_invoke`.
     own_seq: AtomicU64,
-    /// The stamp of the invoke's `--max-heap` abort, `0` before it: one heap `over_cap` trip is
-    /// one fault, whichever parties carry a copy of it ([`Self::seq_of`]). Cleared with the latch.
+    /// The stamp of the invoke's `--max-heap` abort, `0` before it: taken at the trip
+    /// ([`Self::over_memory_trip`]), shared by every party's copy ([`Self::seq_of`]). Cleared with
+    /// the latch.
     over_memory_seq: AtomicU64,
     /// TICKET-211 — runner threads of this run inside `Vm::mn_worker_loop` right now, one per OS
     /// thread however deep its loops nest (`sched::RunnerCount`). Test-only.
@@ -679,12 +680,27 @@ impl QuiesceState {
         self.fault_seq.fetch_add(1, Ordering::SeqCst) + 1
     }
 
-    /// `err`'s stamp: the next one, but a `--max-heap` abort's is the invoke's one trip's (its first
-    /// copy takes the next stamp, every later copy reuses it), so all its copies are one fault.
+    /// `err`'s stamp: the next one, but a `--max-heap` abort's is the invoke's one trip's
+    /// ([`Self::over_memory_trip`]), so every copy of it orders at the trip.
     pub(super) fn seq_of(&self, err: &super::RuntimeError) -> u64 {
-        if !err.is_over_memory {
-            return self.next_fault_seq();
+        if err.is_over_memory {
+            self.trip_seq()
+        } else {
+            self.next_fault_seq()
         }
+    }
+
+    /// THE `--max-heap` abort where the heap cap trips (a collection, a worker's sample). It takes
+    /// the trip's stamp now: a fault that lands later (a daemon's, while the abort's `defer`s run)
+    /// orders after it, however late the invoke's own copy is ranked.
+    pub(super) fn over_memory_trip(&self, cap: usize, span: super::Span) -> super::RuntimeError {
+        self.trip_seq();
+        super::exec::over_memory_err(cap, span)
+    }
+
+    /// The invoke's one `--max-heap` trip's stamp: the first call takes the next, every later one
+    /// reuses it.
+    fn trip_seq(&self) -> u64 {
         let cur = self.over_memory_seq.load(Ordering::SeqCst);
         if cur != 0 {
             return cur;

@@ -1060,3 +1060,40 @@ test fn t():
         1,
     );
 }
+
+// Cell 40: the body goes over `--max-heap` in a callee (so the abort drops the list), then its
+// daemon panics while the body's `defer` waits. The trip came first, so it is the verdict and the
+// daemon's later fault is an `also`: the abort takes its stamp at the trip, not when it is ranked.
+// Margins (debug binary): the trip lands by ~40 ms, the panic at 250 ms, the `defer` ends at 600 ms.
+#[test]
+fn c40_over_memory_then_test_daemon_during_defer() {
+    cell(
+        "c40_test.chz",
+        MAX_HEAP,
+        r#"import std.time
+
+fn boom():
+    time.sleep_ms(250)
+    panic("daemon boom")
+
+fn grow() -> int:
+    xs := [0].repeat(2000000)
+    return xs.len()
+
+test fn t():
+    spawn boom()
+    defer:
+        time.sleep_ms(600)
+        print("defer done")
+    print(grow())
+"#,
+        r"OVER-MEMORY t (c40_test.chz) test exceeded --max-heap (8000000 bytes)
+  also ERROR (c40_test.chz:5:5) daemon boom
+  at boom (called at c40_test.chz:12:11)
+    defer done
+
+1 test(s): 0 passed, 0 failed, 0 errored, 1 over-memory
+",
+        1,
+    );
+}

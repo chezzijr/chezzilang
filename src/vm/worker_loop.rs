@@ -1472,12 +1472,7 @@ impl Vm {
             self.gc_collect();
         }
         if self.heap.over_cap() {
-            return Err(self
-                .err(
-                    format!("test exceeded --max-heap ({} bytes)", self.heap.mem_cap()),
-                    span,
-                )
-                .over_memory());
+            return Err(self.quiesce.over_memory_trip(self.heap.mem_cap(), span));
         }
         Ok(())
     }

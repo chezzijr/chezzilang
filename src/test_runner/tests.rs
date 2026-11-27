@@ -3174,3 +3174,108 @@ fn setup_output_goes_to_its_own_row() {
     }
     assert!(misses.is_empty(), "{}", misses.join("\n"));
 }
+
+/// One row reports the `--max-heap` cap once: its first over-memory fault, from any source, in any
+/// phase. Every later copy (the reap's drained job, a later phase's stamp) is dropped; any other
+/// fault is still an `also` line. One row per shape the seed sweeps found.
+#[test]
+fn a_row_reports_one_over_memory_per_test() {
+    use crate::vm::{RuntimeError, Sourced};
+    let d = TmpDir::new();
+    let f = d.write("om_test.chz", "test fn t():\n    pass\n");
+    let graph = crate::resolver::build_graph(&f).expect("graph");
+    let program = crate::compiler::compile_graph(&graph).expect("compile");
+    let mut vm = Vm::for_program(Arc::new(program));
+    let om = |source, seq| Sourced {
+        err: RuntimeError {
+            message: "test exceeded --max-heap (8000000 bytes)".into(),
+            is_over_memory: true,
+            ..RuntimeError::default()
+        },
+        trace: Vec::new(),
+        source,
+        seq,
+    };
+    let boom = |source, seq| Sourced {
+        err: RuntimeError {
+            message: "daemon boom".into(),
+            is_panic: true,
+            ..RuntimeError::default()
+        },
+        trace: Vec::new(),
+        source,
+        seq,
+    };
+    let shape = |v: &Verdict| {
+        let kind = match v {
+            Verdict::Pass => "PASS",
+            Verdict::Fail { .. } => "FAIL",
+            Verdict::Error { .. } => "ERROR",
+            Verdict::OverMemory { .. } => "OVER-MEMORY",
+            Verdict::TimedOut { .. } => "TIMEOUT",
+        };
+        format!("{kind} {}", verdict_msg(v).unwrap_or(""))
+    };
+    use FaultSource::{ExecutorJob, Own, TestDaemon};
+    let cap = "test exceeded --max-heap (8000000 bytes)";
+    let grid = vec![
+        (
+            "(a) body own, reap job, one stamp",
+            vec![
+                (Phase::Body, vec![om(Own, 1)]),
+                (Phase::Reap, vec![om(ExecutorJob, 1)]),
+            ],
+            format!("OVER-MEMORY {cap}"),
+            vec![],
+        ),
+        (
+            "(b) suite: body own, reap job, a later stamp",
+            vec![
+                (Phase::Body, vec![om(Own, 1)]),
+                (Phase::Reap, vec![om(ExecutorJob, 3)]),
+            ],
+            format!("OVER-MEMORY {cap}"),
+            vec![],
+        ),
+        (
+            "(c) one list: own and job, one stamp",
+            vec![(Phase::Body, vec![om(Own, 1), om(ExecutorJob, 1)])],
+            format!("OVER-MEMORY {cap}"),
+            vec![],
+        ),
+        (
+            "(d) before_each own, reap job",
+            vec![
+                (Phase::BeforeEach, vec![om(Own, 1)]),
+                (Phase::Reap, vec![om(ExecutorJob, 2)]),
+            ],
+            format!("ERROR before_each failed: {cap}"),
+            vec![],
+        ),
+        (
+            "(e) control: body own, a daemon panic later",
+            vec![
+                (Phase::Body, vec![om(Own, 1)]),
+                (Phase::Reap, vec![boom(TestDaemon, 2)]),
+            ],
+            format!("OVER-MEMORY {cap}"),
+            vec!["ERROR daemon boom".to_string()],
+        ),
+    ];
+    let fallback = PathBuf::from("om_test.chz");
+    let mut misses = Vec::new();
+    for (name, phases, verdict, also) in grid {
+        let mut row = RowFaults::new();
+        for (phase, faults) in phases {
+            row.take(&mut vm, faults, phase, &[], &fallback);
+        }
+        let got_verdict = shape(&row.verdict);
+        let got_also: Vec<String> = row.also.iter().map(shape).collect();
+        if got_verdict != verdict || got_also != also {
+            misses.push(format!(
+                "{name}: got {got_verdict:?} also {got_also:?}, want {verdict:?} also {also:?}"
+            ));
+        }
+    }
+    assert!(misses.is_empty(), "{}", misses.join("\n"));
+}

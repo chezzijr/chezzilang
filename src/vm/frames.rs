@@ -360,11 +360,8 @@ impl Vm {
                 // `mem_cap == 0`, and this only runs after an actual — infrequent — collect).
                 if self.heap.over_cap() {
                     let over_rte = self
-                        .err(
-                            format!("test exceeded --max-heap ({} bytes)", self.heap.mem_cap()),
-                            Span::default(),
-                        )
-                        .over_memory();
+                        .quiesce
+                        .over_memory_trip(self.heap.mem_cap(), Span::default());
                     // FORCE the `is_over_memory` marker onto whatever error emerges (a `defer` may
                     // fault mid-unwind and replace it), so the marker travels WITH the error through
                     // every enclosing `run_until` (native re-entry) and the worker→parent fault

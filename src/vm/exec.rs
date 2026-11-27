@@ -23,6 +23,13 @@ pub(super) fn timed_out_err(timeout_ms: u64, span: Span) -> RuntimeError {
     plain_err(format!("test exceeded --timeout ({timeout_ms}ms)"), span).timed_out()
 }
 
+/// `chezzi test --max-heap`: the abort's fault, the one copy of its message. A trip builds it
+/// through [`super::quiesce::QuiesceState::over_memory_trip`], which also takes its stamp; a join's
+/// backlog conversion builds it here, and its publish takes the stamp.
+pub(super) fn over_memory_err(cap: usize, span: Span) -> RuntimeError {
+    plain_err(format!("test exceeded --max-heap ({cap} bytes)"), span).over_memory()
+}
+
 /// Behind [`Vm::depth_exceeded_err`]; the one copy of the message.
 pub(super) fn depth_exceeded(span: Span) -> RuntimeError {
     plain_err(
@@ -33,11 +40,11 @@ pub(super) fn depth_exceeded(span: Span) -> RuntimeError {
     )
 }
 
-/// `chezzi test`: a fault list first to last by stamp, one entry per fault. Copies of one fault
-/// share its stamp ([`super::quiesce::QuiesceState::seq_of`]); the invoke's own copy is kept.
-fn in_order(faults: &mut Vec<Sourced>) {
+/// `chezzi test`: a fault list first to last by stamp, the invoke's own copy first on a tie. Only
+/// over-memory copies share a stamp ([`super::quiesce::QuiesceState::seq_of`]); the row drops the
+/// repeat (the runner's `RowFaults`).
+fn in_order(faults: &mut [Sourced]) {
     faults.sort_by_key(|f| (f.seq, f.source != FaultSource::Own));
-    faults.dedup_by_key(|f| f.seq);
 }
 
 impl Vm {

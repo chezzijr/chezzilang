@@ -1128,12 +1128,17 @@ impl Phase {
 
 /// THE owner of one report row's faults. The first fault sets the verdict; each later one is an
 /// `also` line. A concurrent source (a test daemon, a file daemon, an `Executor` job) keeps its
-/// first fault only (Go: the first panic is the report); an own fault is always kept.
+/// first fault only (Go: the first panic is the report); an own fault is kept, but for a second
+/// over-memory. The `--max-heap` cap is reported once: the row keeps its first over-memory fault
+/// and drops every later one, from any source and any phase (one trip reaches the row as the
+/// invoke's copy and the reap's drained job; a later hook's own trip is the same cap again).
 struct RowFaults {
     verdict: Verdict,
     also: Vec<Verdict>,
     /// The concurrent sources already listed.
     seen: Vec<FaultSource>,
+    /// An over-memory fault is listed.
+    over_memory: bool,
 }
 
 impl RowFaults {
@@ -1142,6 +1147,7 @@ impl RowFaults {
             verdict: Verdict::Pass,
             also: Vec::new(),
             seen: Vec::new(),
+            over_memory: false,
         }
     }
 
@@ -1149,8 +1155,9 @@ impl RowFaults {
         matches!(self.verdict, Verdict::Pass)
     }
 
-    /// Take one phase's faults, first to last. Each site is read now: the next invoke drops the
-    /// deadlock listing a site reads.
+    /// Take one phase's faults, first to last. A second over-memory fault is skipped, then a
+    /// concurrent source's repeat. Each site is read now: the next invoke drops the deadlock
+    /// listing a site reads.
     fn take(
         &mut self,
         vm: &mut Vm,
@@ -1160,6 +1167,12 @@ impl RowFaults {
         fallback: &Path,
     ) {
         for f in faults {
+            if f.err.is_over_memory {
+                if self.over_memory {
+                    continue;
+                }
+                self.over_memory = true;
+            }
             match f.source {
                 FaultSource::Own => {}
                 FaultSource::TestDaemon | FaultSource::FileDaemon | FaultSource::ExecutorJob => {

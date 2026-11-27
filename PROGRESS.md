@@ -99,6 +99,10 @@ runner's `RowFaults`. A `recover:` drops only the trace of the fault it caught, 
 an unwinding fault's `defer` no longer drops that fault's frames, under `chezzi run` too
 (`Vm::set_aside_caught_trace`). A fault a newer `recover:` catches (a `hash` hook's, say) never
 replaces the outer fault's trace, and a delivered child fault takes its order stamp at delivery.
+A row reports the `--max-heap` cap once, as its first over-memory fault (before, the reap re-reported
+the root's over-memory as `also OVER-MEMORY` in ~3-5% of scheduler seeds at T=2). The abort takes
+its order stamp at the trip (`QuiesceState::over_memory_trip`), so a daemon fault
+during the abort's `defer`s is an `also` under `OVER-MEMORY` (before, it took the verdict).
 Grid: `tests/test_fault_owner_grid.rs`.
 
 A `--timeout` join waits for the `Executor` jobs and test daemons it cancelled, so their `defer`s run
