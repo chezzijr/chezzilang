@@ -155,12 +155,13 @@ impl MnSched {
             },
             halt,
         );
+        let started = step.start.len();
         for f in step.start {
             self.enqueue_locked(&mut c, f);
         }
         // TICKET-103 — a join-parked owner of the family this task completed resumes. Its own slot
         // is still `None`, so the `terminate` latch below cannot fire while one is requeued.
-        self.wake_completed_joins(&mut c);
+        let requeued = self.wake_completed_joins(&mut c);
         // Per-connection spawn — do NOT latch `terminate` while ANY eager body is still injecting: a
         // transient all-done (every handler SO FAR finished) is not completion — the acceptor may
         // inject more. `close_body` at `JoinNursery` clears `body_open`, and the next run-out-of-work
@@ -168,8 +169,24 @@ impl MnSched {
         if c.all_scopes_done() && !c.any_body_open() {
             c.terminate = true;
         }
-        self.notify_waiters();
+        // A task's end wakes an idle worker only for what it changed that one reads, as Go's
+        // `goexit` wakes no P. A state event every worker must see: `terminate`; the family done
+        // of an owner already in its join ([`SchedCore::waiting_owner_done`]); an Executor's last
+        // job ended (its runners linger, then leave, `take_runnable`). The jobs it started and the
+        // joins it requeued are fibers made runnable, one wake each. Any other end changes only
+        // `done`, which the `cv` joiners (`wait_for_*`, `join_tick`) re-read.
+        let state_event = c.terminate
+            || c.waiting_owner_done(scope_id)
+            || (self.detached.is_some() && c.all_scopes_done());
+        if state_event {
+            self.notify_waiters();
+        } else {
+            self.cv.notify_all();
+        }
         drop(c);
+        if !state_event {
+            self.notify_woken(started + requeued);
+        }
         self.wake_sealed(step.sealed);
         if self.quiesce.awake.task_ended() {
             self.on_deadlock();
@@ -755,8 +772,9 @@ impl MnSched {
 
     /// D5 — the blocking pool finished an offloaded native: re-enqueue the fiber (with its result
     /// stashed in `resume_native`) as `Ready` on the global queue and wake a worker. Transitions
-    /// inflight→runnable under the core lock; the `notify_all` is the wakep (reusing the D4 wake
-    /// path). The `runnable.fetch_add` here happens under the core lock and is followed by `notify`,
+    /// inflight→runnable under the core lock; [`MnSched::notify_woken`]`(1)` is the wakep: one
+    /// ready fiber wakes at most one idle worker (a broadcast woke every idle worker per timer).
+    /// The `runnable.fetch_add` here happens under the core lock and is followed by `notify`,
     /// so D4e's runnable-gated park is lost-wakeup-free: a worker parking concurrently either sees
     /// `runnable > 0` and does not sleep, or is already in `cv.wait` and is reached by this `notify`.
     /// D6 reuses this verbatim as the netpoller's inject path (a socket op re-runs, so it stashes no
@@ -768,7 +786,7 @@ impl MnSched {
         c.global.push_back(fiber);
         self.runnable.fetch_add(1, Ordering::Relaxed);
         drop(c);
-        self.notify_waiters();
+        self.notify_woken(1);
     }
 }
 

@@ -184,6 +184,7 @@ impl MnSched {
                     done: 0,
                     bytes: 0,
                     body_open: false,
+                    owner_waits: false,
                     cancel: Arc::clone(&cancel),
                     // The creator wires the enclosing scopes' flags in (`Vm::scope_ancestors`)
                     // when this sched is built INSIDE an already-running task.
@@ -229,6 +230,7 @@ impl MnSched {
             exec_registry: Default::default(),
             quiesce,
             idle_cv: Condvar::new(),
+            spin_cv: Condvar::new(),
             idle_sleepers: AtomicUsize::new(0),
             spinning: AtomicUsize::new(0),
             visitors: AtomicUsize::new(0),
@@ -277,6 +279,7 @@ impl MnSched {
             done: 0,
             bytes: 0,
             body_open: false,
+            owner_waits: false,
             cancel,
             ancestors,
             deadlock_err: None,
@@ -317,6 +320,7 @@ impl MnSched {
             done: 0,
             bytes: 0,
             body_open: false,
+            owner_waits: false,
             cancel,
             ancestors,
             deadlock_err: None,
@@ -381,13 +385,13 @@ impl MnSched {
     }
 
     /// The wake for ONE fiber made runnable (a `spawn`, [`MnSched::inject_or_extend`]): the
-    /// gated idle workers queue for the permit as in [`Self::notify_waiters`], the `cv` waiters
-    /// re-check, and one idle sleeper is recruited (Go's `newproc` → `wakep`). A broadcast here
-    /// woke every idle runner of the run ([`Vm::run_root`] starts `worker_count() - 1`) per
-    /// spawn, and the herd took the core lock and the CPUs from the fibers just spawned.
+    /// gated idle workers queue for the permit as in [`Self::notify_waiters`], and one worker is
+    /// recruited (Go's `newproc` → `wakep`). A broadcast here woke every idle runner of the run
+    /// ([`Vm::run_root`] starts `worker_count() - 1`) per spawn, and the herd took the core lock
+    /// and the CPUs from the fibers just spawned. No `cv` waiter waits for a spawn: a submitted
+    /// job broadcasts in [`Self::submit_job`].
     pub(super) fn notify_new_work(&self) {
         self.reserve_gated_idle();
-        self.cv.notify_all();
         self.recruit();
         // A new fiber recruits a host worker even while one visits ([`Self::recruit_host`]):
         // the visitor keeps running the spawner, not the fiber it spawned.
@@ -410,15 +414,20 @@ impl MnSched {
             return;
         };
         drop(host.lock());
-        host.cv.notify_all();
         if all {
-            let n = self.runnable.load(Ordering::Relaxed);
-            for _ in 0..n.min(host.idle_sleepers.load(Ordering::Relaxed)) {
-                host.idle_cv.notify_one();
-            }
+            host.wake_idle(self.runnable.load(Ordering::Relaxed));
         } else {
             host.recruit();
         }
+    }
+
+    /// Is this sched the run's host while an Executor job of the run waits for a thread? Its idle
+    /// workers run those jobs ([`quiesce::QuiesceState::runnable_guest`]).
+    pub(super) fn guest_job_waits(&self) -> bool {
+        self.quiesce
+            .host()
+            .is_some_and(|h| std::ptr::eq(Arc::as_ptr(&h), self))
+            && self.quiesce.runnable_guest(&mut Vec::new(), None).is_some()
     }
 
     /// [`Self::wake_host`] for one handed-off fiber (Go's `wakep`): no host worker is recruited
@@ -462,28 +471,46 @@ impl MnSched {
         }
     }
 
+    /// THE state-event broadcast: every `cv` waiter (joiners, demoted waits), every spinner
+    /// (`spin_cv`) and every idle worker re-reads the sched (terminate, cancel, a scope done, an
+    /// owner stop). A fiber
+    /// made runnable is not a state event: its wake is [`Self::notify_woken`], one idle worker per
+    /// fiber, or [`Self::notify_new_work`] for a spawn.
     pub(super) fn notify_waiters(&self) {
         self.reserve_gated_idle();
         self.cv.notify_all();
+        self.spin_cv.notify_all();
         if self.idle_sleepers.load(Ordering::Relaxed) > 0 {
             self.idle_cv.notify_all();
         }
         self.wake_host(true);
     }
 
-    /// TICKET-128 (W13-25) — wake exactly one idle worker, damped: a no-op while any worker is
-    /// already spinning (D4e's `SPIN_BACKOFF` loop) or none is asleep. This is Go's `wakep`: a
-    /// handoff wake's consumer is the worker that keeps running after the handoff (send-side
-    /// `park_send`, or nothing at all on the receive side), so no BROADCAST is needed — only a
-    /// recruit for the rarer case where that consumer blocks its own thread before reaching the
-    /// handed-off fiber.
+    /// TICKET-128 (W13-25) — wake one worker for one fiber ([`Self::wake_idle`]`(1)`, Go's
+    /// `wakep`). A handoff wake's consumer is the worker that keeps running after the handoff
+    /// (send-side `park_send`, or nothing at all on the receive side), so no BROADCAST is needed —
+    /// only a recruit for the rarer case where that consumer blocks its own thread before
+    /// reaching the handed-off fiber.
     pub(super) fn recruit(&self) {
-        if self.spinning.load(Ordering::Relaxed) == 0
-            && self.idle_sleepers.load(Ordering::Relaxed) > 0
+        self.wake_idle(1);
+        self.recruit_host();
+    }
+
+    /// THE wake of this sched's workers for `n` fibers made runnable (Go's `wakep` for one,
+    /// `injectglist`'s `min(n, npidle)` for a batch): an idle sleeper is woken for each fiber the
+    /// spinners do not cover, and a spinner is not woken (it finds the fiber on its next pass, as
+    /// Go's `wakep` returns while `nmspinning > 0`). A spinner or a woken sleeper that takes a fiber
+    /// while more wait recruits the next ([`Self::take_runnable`]), as Go's `resetspinning`.
+    /// [`Self::notify_woken`], [`Self::recruit`] and [`Self::wake_host`] wake through it. Waking a spinner per handoff `recruit` measured
+    /// `rendezvous_pingpong` 2.36x and `send_one_channel` 1.70x slower at the default count.
+    pub(super) fn wake_idle(&self, n: usize) {
+        let spinning = self.spinning.load(Ordering::Relaxed);
+        for _ in 0..n
+            .saturating_sub(spinning)
+            .min(self.idle_sleepers.load(Ordering::Relaxed))
         {
             self.idle_cv.notify_one();
         }
-        self.recruit_host();
     }
 
     /// Seed the run queue with the nursery's fibers (task order).
@@ -548,7 +575,9 @@ impl MnSched {
         (opened, wids)
     }
 
-    /// Make a reserved fiber runnable (the second half of [`MnSched::inject_or_extend`]).
+    /// Make a reserved fiber runnable (the second half of [`MnSched::inject_or_extend`]). It wakes
+    /// no worker: the caller does, after it drops the lock (`finish` counts its started jobs into
+    /// [`MnSched::notify_woken`]).
     pub(super) fn enqueue_locked(&self, c: &mut SchedCore, fiber: Fiber) {
         c.global.push_back(fiber);
         self.runnable.fetch_add(1, Ordering::Relaxed);
@@ -631,6 +660,7 @@ impl MnSched {
                 done: 0,
                 bytes: 0,
                 body_open: false,
+                owner_waits: false,
                 cancel: Arc::clone(&origin.cancel),
                 ancestors: origin.ancestors.clone(),
                 deadlock_err: origin.deadlock_err.clone(),

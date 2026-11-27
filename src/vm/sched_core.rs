@@ -353,6 +353,18 @@ impl SchedCore {
     pub(super) fn owner_scope_done(&self, scope_id: usize) -> bool {
         !self.scopes[scope_id].body_open && self.family_done(scope_id)
     }
+
+    /// `scope_id`'s family is done ([`Self::owner_scope_done`]) and an owner of that family has
+    /// entered its join ([`JoinScope::owner_waits`]), so it may be asleep in `take` and must be
+    /// woken. A family done while its owner still runs the body wakes nobody: the owner reads
+    /// `owner_scope_done` itself, under this lock, before it can sleep.
+    pub(super) fn waiting_owner_done(&self, scope_id: usize) -> bool {
+        self.owner_scope_done(scope_id)
+            && self
+                .scope_family(scope_id)
+                .iter()
+                .any(|&j| self.scopes[j].owner_waits)
+    }
 }
 
 /// B3.3-threads — turn a caught panic payload (from `catch_unwind` around a worker task) into a

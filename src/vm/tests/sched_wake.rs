@@ -288,6 +288,166 @@ fn wake_key_that_requeues_a_parked_fiber_still_wakes_an_idle_sleeper() {
     );
 }
 
+/// A fiber made runnable is not a state event: its wake (`notify_woken`) reaches the workers that
+/// look for work (an idle sleeper or a spinner), never a joiner waiting on `cv` for a scope's
+/// `done`, as Go's `ready` -> `wakep` readies no `WaitGroup` waiter. A broadcast on `cv` per ready
+/// fiber woke every joiner and spinner per timer fire.
+#[test]
+fn one_ready_fiber_does_not_wake_a_joiner() {
+    let sched = Arc::new(mk_sched(2));
+    let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+    let (woken_tx, woken_rx) = std::sync::mpsc::channel();
+    let s = Arc::clone(&sched);
+    std::thread::spawn(move || {
+        let c = s.lock();
+        ready_tx.send(()).unwrap();
+        let c = s.cv.wait(c).unwrap_or_else(|e| e.into_inner());
+        drop(c);
+        woken_tx.send(()).unwrap();
+    });
+    ready_rx.recv().unwrap();
+    sched.seed(vec![mk_fiber(0)]);
+    sched.notify_woken(1);
+    assert!(
+        woken_rx
+            .recv_timeout(std::time::Duration::from_millis(200))
+            .is_err(),
+        "one ready fiber woke a joiner waiting on `cv` (a broadcast per ready fiber)"
+    );
+    sched.notify_waiters();
+    assert!(
+        woken_rx
+            .recv_timeout(std::time::Duration::from_secs(20))
+            .is_ok(),
+        "the joiner must still answer a real notify_waiters"
+    );
+}
+
+/// A worker woken from `idle_cv` that takes a fiber while more are runnable recruits the next
+/// worker, as Go's M woken by `wakep` starts spinning and `resetspinning` wakes the next one. Three
+/// fibers made runnable one at a time while a worker spins wake nobody (`wake_idle` leaves them to
+/// the spinner); the spinner takes one and recruits one sleeper. Without the chain that sleeper
+/// takes the second fiber and the third waits for a worker to finish (3 fibers on 2 workers).
+#[test]
+fn a_worker_woken_from_idle_recruits_the_next_for_a_remaining_fiber() {
+    let sched = Arc::new(mk_sched(4));
+    let (took_tx, took_rx) = std::sync::mpsc::channel();
+    for wid in 1..4 {
+        let s = Arc::clone(&sched);
+        let tx = took_tx.clone();
+        std::thread::spawn(move || {
+            if let Take::Run(f, _) = s.take_runnable_unattached(wid, 1, SENTINEL_SCOPE) {
+                let _ = tx.send(f.task_index);
+            }
+        });
+    }
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while sched.idle_sleepers.load(Ordering::Relaxed) < 3 {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "3 sleepers never reached idle_cv"
+        );
+        std::thread::yield_now();
+    }
+    // The spinner: counted in `spinning` while the three fibers become runnable.
+    sched.spinning.fetch_add(1, Ordering::Relaxed);
+    for i in 0..3 {
+        sched.seed(vec![mk_fiber(i)]);
+        sched.notify_woken(1);
+    }
+    // It takes one and recruits once (the `spun` branch of `take_runnable`).
+    sched.spinning.fetch_sub(1, Ordering::Relaxed);
+    let _ = take_run(&sched);
+    sched.recruit();
+    let mut took = Vec::new();
+    for _ in 0..2 {
+        match took_rx.recv_timeout(std::time::Duration::from_secs(5)) {
+            Ok(i) => took.push(i),
+            Err(_) => break,
+        }
+    }
+    {
+        let mut c = sched.lock();
+        c.terminate = true;
+    }
+    sched.notify_waiters();
+    assert_eq!(
+        took.len(),
+        2,
+        "a worker woken from idle_cv took a fiber with one more runnable and recruited nobody"
+    );
+}
+
+/// The root's idle workers run the run's Executor jobs, so a root spinner that takes a host fiber
+/// while a job waits recruits the next worker, as it does for a host fiber. `wake_host` leaves the
+/// job to that spinner (`wake_idle` subtracts host spinners), and the spinner took a host fiber
+/// instead: without the recruit the job waits for a host worker to come idle.
+#[test]
+fn a_root_spinner_that_takes_a_host_fiber_recruits_for_a_waiting_job() {
+    let host = Arc::new(mk_sched(4));
+    host.lock().root = true;
+    let _prev = host.quiesce.set_host(Arc::downgrade(&host));
+    let mut guest = mk_sched(4);
+    guest.join_run(&host.quiesce);
+    let guest = Arc::new(guest);
+    host.quiesce.add_guest(&guest);
+    let s = Arc::clone(&host);
+    std::thread::spawn(move || {
+        let _ = s.take_runnable_unattached(1, 1, SENTINEL_SCOPE);
+    });
+    let wait_for = |what: &str, ok: &dyn Fn() -> bool| {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while !ok() {
+            assert!(std::time::Instant::now() < deadline, "{what}");
+            std::thread::yield_now();
+        }
+    };
+    wait_for("the sleeper never reached idle_cv", &|| {
+        host.idle_sleepers.load(Ordering::Relaxed) == 1
+    });
+    // A host fiber the spinner cannot steal yet (a fresh `runnext` of worker 2).
+    {
+        let mut lq = host.lock_local(2);
+        lq.runnext = Some(mk_fiber(0));
+        lq.runnext_at = Some(std::time::Instant::now() + std::time::Duration::from_secs(60));
+    }
+    host.runnable.fetch_add(1, Ordering::Relaxed);
+    let (took_tx, took_rx) = std::sync::mpsc::channel();
+    let s = Arc::clone(&host);
+    std::thread::spawn(move || {
+        if let Take::Run(f, _) = s.take_runnable_unattached(0, 1, SENTINEL_SCOPE) {
+            let _ = took_tx.send(f.task_index);
+        }
+    });
+    wait_for("the spinner never spun", &|| {
+        host.spinning.load(Ordering::Relaxed) == 1
+    });
+    // Under the host lock the spinner cannot pass: the job lands and the host fiber turns
+    // stealable together.
+    {
+        let _c = host.lock();
+        guest.seed(vec![mk_fiber(9)]);
+        host.lock_local(2).runnext_at = Some(std::time::Instant::now() - HANDOFF_GRACE * 2);
+    }
+    assert_eq!(
+        took_rx.recv_timeout(std::time::Duration::from_secs(20)),
+        Ok(0),
+        "the spinner must take the host fiber"
+    );
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while host.idle_sleepers.load(Ordering::Relaxed) == 1 && std::time::Instant::now() < deadline {
+        std::thread::yield_now();
+    }
+    let woken = host.idle_sleepers.load(Ordering::Relaxed) == 0;
+    guest.runnable.fetch_sub(1, Ordering::Relaxed);
+    host.lock().terminate = true;
+    host.notify_waiters();
+    assert!(
+        woken,
+        "a root spinner took a host fiber while an Executor job waited and recruited nobody"
+    );
+}
+
 /// D3/U: a fiber that exhausts its reduction budget `yield_fiber`s — the scheduler frees the
 /// worker (`running--`) and requeues it at the **tail** of `runq` (round-robin), still `Ready`.
 /// No park bucket is touched (a yield carries no channel handle). Mirrors the park/wake test.

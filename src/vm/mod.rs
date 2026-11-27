@@ -618,6 +618,21 @@ pub fn tick_count() -> usize {
     TICKS.load(Ordering::Relaxed)
 }
 
+/// Every idle or spinning worker woken (`MnSched::take_runnable`): a wait on `idle_cv` or
+/// `spin_cv` that returned without timing out. One ready fiber should wake at most one
+/// (`MnSched::wake_idle`). `CHEZZI_SCHED_STATS=1` prints it as `wakes=<n>`.
+static WAKES: AtomicUsize = AtomicUsize::new(0);
+
+/// Count one worker wakeup (see [`WAKES`]).
+pub(crate) fn note_wake() {
+    WAKES.fetch_add(1, Ordering::Relaxed);
+}
+
+/// How many worker wakeups this process took so far (see [`WAKES`]).
+pub fn wake_count() -> usize {
+    WAKES.load(Ordering::Relaxed)
+}
+
 /// Every deadlock verdict of this process: its awake count dropped to 0 with tasks alive
 /// ([`quiesce::Awake`], [`MnSched::on_deadlock`]). `CHEZZI_SCHED_STATS=1` prints it as
 /// `deadlocks=<n>`.
