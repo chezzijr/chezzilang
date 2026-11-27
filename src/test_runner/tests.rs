@@ -213,7 +213,7 @@ fn w8_37_file_type_error_carries_line_and_col() {
 #[test]
 fn w8_37_failing_assert_renders_no_frame_line() {
     // A plain failing `assert` in the test body itself captures exactly ONE frame: the invoke
-    // frame `Vm::invoke_test` pushes with `Span::RUNTIME` (file 0). `fault_site` must drop it
+    // frame `Vm::invoke_test` pushes with `Span::RUNTIME` (file 0). `traced_fault_site` must drop it
     // (`## Digest` gotchas 9 and 10), or every failing test would spuriously render
     // `  at t (called at line 1, col 1)`.
     let d = TmpDir::new();
@@ -1827,45 +1827,39 @@ fn a_netpoller_aborted_task_still_runs_its_defers() {
     );
 }
 
-/// W7-60 — `chezzi test --timeout` must reach a test whose executor job cannot be cancelled at
-/// all. `join_executor` observed only the deadlock verdict, so `ex.shutdown()` ignored the
-/// wall-clock cap outright and the run continued for as long as the job did.
+/// A `--timeout` join waits for the jobs it cancelled, so their `defer`s run before the test ends,
+/// and a job inside a blocking host call delays that end until the call returns, as a `parallel:`
+/// task does (owner, 2026-11-25, plan `2026-11-25-timeout-executor-settle`;
+/// `docs/reference/syntax/13-testing-and-entry.md`). This reverses W7-60 (`919cd9d6`), whose join
+/// left at the deadline (509 ms) and freed the job unrun.
 ///
-/// **`process.run` is the point, not a detail.** It is documented as having no cancellation
-/// checkpoint until it returns (`docs/reference/stdlib/` §std.process), so nothing but the joiner's own
-/// rung can end this. A `time.sleep_ms` job already aborted pre-fix through its OWN checkpoint
-/// (`W7-16`), and a `Channel`-blocked job already faulted through the verdict — so neither shape
-/// would have failed before this change, and neither is a test of it.
-///
-/// Measured on the release binary: pre-fix the runner reported `TIMED-OUT` only after **9 010 ms**,
-/// with the "could not be aborted" suffix; post-fix it aborts at **509 ms** under a 500 ms cap.
-/// The elapsed assertion is what distinguishes them — the bucket alone was already `TIMED-OUT`.
+/// **`process.run` is the point, not a detail.** It has no cancellation checkpoint until it
+/// returns (`docs/reference/stdlib/` §std.process), so only the join's wait can end the test before
+/// it. The job's `defer` runs after the call returns, so its line in the report shows the join
+/// waited. Kept SHORT (`sleep 2`): the test waits the child out.
 #[test]
-fn timeout_aborts_a_joiner_whose_job_has_no_checkpoint() {
+fn timeout_join_waits_out_a_job_in_a_host_call() {
     let d = TmpDir::new();
     let f = d.write(
         "joinnocp_test.chz",
         "import Executor from std.concurrency\n\
              import std.process\n\
              fn uninterruptible():\n    \
-                 r := recover: process.run(\"sleep 2\")\n\
+                 defer: print(\"job defer\")\n    \
+                 _ := recover: process.run(\"sleep 2\")\n\
              test fn t():\n    \
                  ex := Executor()\n    \
-                 ex.submit(uninterruptible)\n    \
+                 _ := ex.submit(uninterruptible)\n    \
                  ex.shutdown()\n    \
                  assert true\n",
     );
-    let started = std::time::Instant::now();
     let (text, passed) = run_tests_timed_watchdog("joinnocp_test.chz", &f, 500);
-    let elapsed = started.elapsed();
     assert!(!passed, "report:\n{text}");
     assert!(text.contains("TIMED-OUT t"), "report:\n{text}");
-    // The `sleep 2` is the discriminator: pre-fix the join waited the child out (measured 9 010 ms
-    // with a `sleep 9`); post-fix it aborts at ~509 ms. Kept SHORT because this strands one
-    // process-global `blocking_pool` thread for the child's whole lifetime after the test returns.
     assert!(
-        elapsed < std::time::Duration::from_secs(1),
-        "the cap did not reach the joiner: {elapsed:?}; report:\n{text}"
+        text.contains("job defer"),
+        "the join must wait out the host call, so the cut job's `defer` runs before the test \
+         ends; report:\n{text}"
     );
 }
 
@@ -2532,33 +2526,38 @@ fn show_output_surfaces_failing_stdout() {
         "print_test.chz",
         "test fn boom():\n    print(\"hello-debug\")\n    assert false\n",
     );
-    let shown = run_tests_opts(&f, opts_with(|o| o.show_output = true));
-    assert!(
-        shown.text.contains("hello-debug"),
-        "--show-output must surface a failing test's stdout; report:\n{}",
-        shown.text
-    );
-    // Control: default discards it.
-    let hidden = run_tests(&f);
-    assert!(
-        !hidden.text.contains("hello-debug"),
-        "default must discard stdout; report:\n{}",
-        hidden.text
-    );
+    // Shown by default (cargo, go, pytest), and with the flag too.
+    for report in [
+        run_tests(&f),
+        run_tests_opts(&f, opts_with(|o| o.show_output = true)),
+    ] {
+        assert!(
+            report.text.contains("hello-debug"),
+            "a failing test's stdout is shown; report:\n{}",
+            report.text
+        );
+    }
 }
 
 #[test]
-fn show_output_not_shown_for_passing_test() {
+fn passing_test_output_shown_only_with_show_output() {
     let d = TmpDir::new();
     let f = d.write(
         "printok_test.chz",
         "test fn ok():\n    print(\"secret\")\n    assert true\n",
     );
-    let report = run_tests_opts(&f, opts_with(|o| o.show_output = true));
+    // Hidden by default; `--show-output` shows it (cargo's flag of the same name).
+    let hidden = run_tests(&f);
     assert!(
-        !report.text.contains("secret"),
-        "a PASSing test's stdout stays discarded (show-on-failure); report:\n{}",
-        report.text
+        !hidden.text.contains("secret"),
+        "a PASSing test's stdout is hidden by default; report:\n{}",
+        hidden.text
+    );
+    let shown = run_tests_opts(&f, opts_with(|o| o.show_output = true));
+    assert!(
+        shown.text.contains("secret"),
+        "--show-output shows a PASSing test's stdout; report:\n{}",
+        shown.text
     );
 }
 
@@ -2802,28 +2801,32 @@ fn show_output_surfaces_failing_stderr() {
         "ep_test.chz",
         "import std.io\n\ntest fn boom():\n    io.eprint(\"diag to stderr\")\n    assert false\n",
     );
-    let shown = run_tests_opts(&f, opts_with(|o| o.show_output = true));
-    assert!(
-        String::from_utf8_lossy(&shown.stderr_bytes).contains("diag to stderr"),
-        "--show-output must surface a failing test's captured stderr; stderr_bytes: {:?}",
-        shown.stderr_bytes
-    );
-    // Control: default discards it.
-    let hidden = run_tests(&f);
-    assert!(
-        hidden.stderr_bytes.is_empty(),
-        "default must discard captured stderr; got: {:?}",
-        hidden.stderr_bytes
-    );
+    // A failing test's stderr is shown by default, and with the flag too.
+    for shown in [
+        run_tests(&f),
+        run_tests_opts(&f, opts_with(|o| o.show_output = true)),
+    ] {
+        assert!(
+            String::from_utf8_lossy(&shown.stderr_bytes).contains("diag to stderr"),
+            "a failing test's captured stderr is shown; stderr_bytes: {:?}",
+            shown.stderr_bytes
+        );
+    }
     // Control: a passing test leaves stderr_bytes empty even under --show-output.
     let ok = d.write(
         "epok_test.chz",
         "import std.io\n\ntest fn ok():\n    io.eprint(\"quiet\")\n    assert true\n",
     );
+    let hidden = run_tests(&ok);
+    assert!(
+        hidden.stderr_bytes.is_empty(),
+        "a PASSing test's stderr is hidden by default; got: {:?}",
+        hidden.stderr_bytes
+    );
     let passing = run_tests_opts(&ok, opts_with(|o| o.show_output = true));
     assert!(
-        passing.stderr_bytes.is_empty(),
-        "a PASSing test's stderr stays discarded (show-on-failure); got: {:?}",
+        String::from_utf8_lossy(&passing.stderr_bytes).contains("quiet"),
+        "--show-output shows a PASSing test's stderr; got: {:?}",
         passing.stderr_bytes
     );
 }
@@ -3038,4 +3041,241 @@ fn a_defer_fault_before_the_deadline_is_still_caught_by_recover() {
     let (text, passed) = run_tests_timed_watchdog("recover_defer_fault", &f, 5000);
     assert!(passed, "report:\n{text}");
     assert!(text.contains("PASS t"), "report:\n{text}");
+}
+
+/// Shared setup output (module top-level code, a suite's fields, `before_all`) goes with the first
+/// test row that runs after it; a failed setup's output goes on that failure's row (the file's
+/// `ERROR` line, or the suite's first `ERROR` row), as pytest does. One literal golden per row.
+#[test]
+fn setup_output_goes_to_its_own_row() {
+    let d = TmpDir::new();
+    let top = "import std.io\nprint(\"module top stdout\")\nio.eprint(\"module top stderr\")\n";
+    let init_fault = d.write(
+        "init_fault_test.chz",
+        &format!("{top}xs := [1]\ny := xs[3]\n\ntest fn first():\n    assert true\n"),
+    );
+    let ctor_fault = d.write(
+        "ctor_fault_test.chz",
+        "import std.io\n\nfn mk() -> int:\n    print(\"ctor stdout\")\n    \
+             io.eprint(\"ctor stderr\")\n    assert false\n    return 1\n\n\
+         struct S1:\n    n: int = mk()\n    test fn a(self):\n        assert true\n\n\
+         struct S2:\n    n: int = 0\n    test fn b(self):\n        assert false\n",
+    );
+    let before_all_fault = d.write(
+        "before_all_fault_test.chz",
+        "import std.io\n\nstruct S1:\n    n: int = 0\n    fn before_all(self):\n        \
+             print(\"S1 before_all stdout\")\n        io.eprint(\"S1 before_all stderr\")\n        \
+             assert false\n    fn after_all(self):\n        print(\"S1 after_all stdout\")\n        \
+             io.eprint(\"S1 after_all stderr\")\n    test fn a(self):\n        assert true\n    \
+             test fn a2(self):\n        assert true\n\n\
+         struct S2:\n    n: int = 0\n    test fn b(self):\n        print(\"S2 b own\")\n        \
+             assert false\n",
+    );
+    let ctor_filtered = d.write(
+        "ctor_filtered_test.chz",
+        "import std.io\n\nfn mk() -> int:\n    print(\"ctor stdout\")\n    \
+             io.eprint(\"ctor stderr\")\n    return 1\n\n\
+         struct S1:\n    n: int = mk()\n    test fn a(self):\n        assert true\n\n\
+         struct S2:\n    n: int = 0\n    test fn b(self):\n        print(\"S2 b own\")\n        \
+             assert false\n",
+    );
+    let init_pass = d.write(
+        "init_pass_test.chz",
+        &format!(
+            "{top}\ntest fn first():\n    assert true\n\ntest fn second():\n    assert false\n"
+        ),
+    );
+    let (p1, p2, p3, p4, p5) = (
+        init_fault.display(),
+        ctor_fault.display(),
+        before_all_fault.display(),
+        ctor_filtered.display(),
+        init_pass.display(),
+    );
+    let rows: Vec<(&str, &PathBuf, RunOpts, String, String)> = vec![
+        (
+            "1 init fails",
+            &init_fault,
+            RunOpts::default(),
+            format!(
+                "ERROR {p1}\n  error initializing test module: index 3 out of bounds (len 1) (line 5)\n    \
+                 module top stdout\n\n0 test(s): 0 passed, 0 failed, 0 errored, 1 file error(s)\n"
+            ),
+            format!("--- captured stderr: (module init) ({p1}) ---\nmodule top stderr\n"),
+        ),
+        (
+            "2 ctor fails",
+            &ctor_fault,
+            RunOpts::default(),
+            format!(
+                "ERROR S1::a ({p2}:6:5) suite construction failed: assertion failed\n  \
+                 at mk (called at {p2}:10:14)\n    ctor stdout\n\
+                 FAIL S2::b ({p2}:17:9) assertion failed\n\n\
+                 2 test(s): 0 passed, 1 failed, 1 errored\n"
+            ),
+            format!("--- captured stderr: S1::a ({p2}) ---\nctor stderr\n"),
+        ),
+        (
+            "3 before_all fails",
+            &before_all_fault,
+            RunOpts::default(),
+            format!(
+                "ERROR S1::a ({p3}:8:9) before_all failed: assertion failed\n    \
+                 S1 before_all stdout\n\
+                 ERROR S1::a2 ({p3}:8:9) before_all failed: assertion failed\n\
+                 FAIL S2::b ({p3}:21:9) assertion failed\n    S2 b own\n\n\
+                 3 test(s): 0 passed, 1 failed, 2 errored\n"
+            ),
+            format!("--- captured stderr: S1::a ({p3}) ---\nS1 before_all stderr\n"),
+        ),
+        (
+            "4 ctor passes, its suite filtered out",
+            &ctor_filtered,
+            opts_with(|o| o.filter = Some("b".into())),
+            format!(
+                "FAIL S2::b ({p4}:17:9) assertion failed\n    S2 b own\n\n\
+                 1 test(s): 0 passed, 1 failed, 0 errored (1 filtered out)\n"
+            ),
+            String::new(),
+        ),
+        (
+            "5 init passes, default",
+            &init_pass,
+            RunOpts::default(),
+            format!(
+                "PASS first ({p5})\nFAIL second ({p5}:9:5) assertion failed\n\n\
+                 2 test(s): 1 passed, 1 failed, 0 errored\n"
+            ),
+            String::new(),
+        ),
+        (
+            "5 init passes, --show-output",
+            &init_pass,
+            opts_with(|o| o.show_output = true),
+            format!(
+                "PASS first ({p5})\n    module top stdout\n\
+                 FAIL second ({p5}:9:5) assertion failed\n\n\
+                 2 test(s): 1 passed, 1 failed, 0 errored\n"
+            ),
+            format!("--- captured stderr: first ({p5}) ---\nmodule top stderr\n"),
+        ),
+    ];
+    let mut misses = Vec::new();
+    for (row, file, opts, text, stderr) in rows {
+        let report = run_tests_opts(file, opts);
+        let got_err = String::from_utf8_lossy(&report.stderr_bytes);
+        if report.text != text || got_err != stderr {
+            misses.push(format!(
+                "row {row}:\n--- want text:\n{text}--- got text:\n{}--- want stderr:\n{stderr}\
+                 --- got stderr:\n{got_err}",
+                report.text
+            ));
+        }
+    }
+    assert!(misses.is_empty(), "{}", misses.join("\n"));
+}
+
+/// One row reports the `--max-heap` cap once: its first over-memory fault, from any source, in any
+/// phase. Every later copy (the reap's drained job, a later phase's stamp) is dropped; any other
+/// fault is still an `also` line. One row per shape the seed sweeps found.
+#[test]
+fn a_row_reports_one_over_memory_per_test() {
+    use crate::vm::{RuntimeError, Sourced};
+    let d = TmpDir::new();
+    let f = d.write("om_test.chz", "test fn t():\n    pass\n");
+    let graph = crate::resolver::build_graph(&f).expect("graph");
+    let program = crate::compiler::compile_graph(&graph).expect("compile");
+    let mut vm = Vm::for_program(Arc::new(program));
+    let om = |source, seq| Sourced {
+        err: RuntimeError {
+            message: "test exceeded --max-heap (8000000 bytes)".into(),
+            is_over_memory: true,
+            ..RuntimeError::default()
+        },
+        trace: Vec::new(),
+        source,
+        seq,
+    };
+    let boom = |source, seq| Sourced {
+        err: RuntimeError {
+            message: "daemon boom".into(),
+            is_panic: true,
+            ..RuntimeError::default()
+        },
+        trace: Vec::new(),
+        source,
+        seq,
+    };
+    let shape = |v: &Verdict| {
+        let kind = match v {
+            Verdict::Pass => "PASS",
+            Verdict::Fail { .. } => "FAIL",
+            Verdict::Error { .. } => "ERROR",
+            Verdict::OverMemory { .. } => "OVER-MEMORY",
+            Verdict::TimedOut { .. } => "TIMEOUT",
+        };
+        format!("{kind} {}", verdict_msg(v).unwrap_or(""))
+    };
+    use FaultSource::{ExecutorJob, Own, TestDaemon};
+    let cap = "test exceeded --max-heap (8000000 bytes)";
+    let grid = vec![
+        (
+            "(a) body own, reap job, one stamp",
+            vec![
+                (Phase::Body, vec![om(Own, 1)]),
+                (Phase::Reap, vec![om(ExecutorJob, 1)]),
+            ],
+            format!("OVER-MEMORY {cap}"),
+            vec![],
+        ),
+        (
+            "(b) suite: body own, reap job, a later stamp",
+            vec![
+                (Phase::Body, vec![om(Own, 1)]),
+                (Phase::Reap, vec![om(ExecutorJob, 3)]),
+            ],
+            format!("OVER-MEMORY {cap}"),
+            vec![],
+        ),
+        (
+            "(c) one list: own and job, one stamp",
+            vec![(Phase::Body, vec![om(Own, 1), om(ExecutorJob, 1)])],
+            format!("OVER-MEMORY {cap}"),
+            vec![],
+        ),
+        (
+            "(d) before_each own, reap job",
+            vec![
+                (Phase::BeforeEach, vec![om(Own, 1)]),
+                (Phase::Reap, vec![om(ExecutorJob, 2)]),
+            ],
+            format!("ERROR before_each failed: {cap}"),
+            vec![],
+        ),
+        (
+            "(e) control: body own, a daemon panic later",
+            vec![
+                (Phase::Body, vec![om(Own, 1)]),
+                (Phase::Reap, vec![boom(TestDaemon, 2)]),
+            ],
+            format!("OVER-MEMORY {cap}"),
+            vec!["ERROR daemon boom".to_string()],
+        ),
+    ];
+    let fallback = PathBuf::from("om_test.chz");
+    let mut misses = Vec::new();
+    for (name, phases, verdict, also) in grid {
+        let mut row = RowFaults::new();
+        for (phase, faults) in phases {
+            row.take(&mut vm, faults, phase, &[], &fallback);
+        }
+        let got_verdict = shape(&row.verdict);
+        let got_also: Vec<String> = row.also.iter().map(shape).collect();
+        if got_verdict != verdict || got_also != also {
+            misses.push(format!(
+                "{name}: got {got_verdict:?} also {got_also:?}, want {verdict:?} also {also:?}"
+            ));
+        }
+    }
+    assert!(misses.is_empty(), "{}", misses.join("\n"));
 }

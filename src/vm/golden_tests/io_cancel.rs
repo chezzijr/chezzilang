@@ -968,21 +968,22 @@ main()
     assert_eq!(golden_entry(src), "A=1 B=2 parent=2\n");
 }
 
-/// W6-2 (regression) — a bare `spawn` binds to the IMPLICIT nursery, which the compiler opens at the top
-/// of the module / function body (`Span{1,1}`) and joins at its end. So the snapshot instant must be the
-/// SPAWN, never the nursery: pinning per-nursery would freeze the whole body at its first bare `spawn`,
-/// replaying every global initialized later as `nil` — the very W6-2 class. Here the second task reads
-/// `n`, declared AFTER the first bare `spawn`, and a `List` global's method (the `nil` shape that faults
-/// rather than printing wrong).
+/// W6-2 (regression) — a daemon at the module top level reads the globals live at its own `spawn`:
+/// a global initialized after an earlier bare `spawn` must not read as `nil`. Here the second task
+/// reads `n`, declared AFTER the first bare `spawn`, and a `List` global's method (the `nil` shape
+/// that faults rather than printing wrong). Nothing joins a daemon, so main waits on a channel.
 #[test]
-fn bare_spawn_implicit_nursery_pins_per_spawn_parity() {
+fn bare_spawn_daemon_reads_globals_declared_after_the_first_spawn_parity() {
     let src = "\
 import AtomicInt from std.concurrency
 tot := AtomicInt(0)
+seen := Channel[str](1)
 spawn: tot.add(1)
 n: int = 42
 q: List[int] = [1, 2, 3]
-spawn: print(\"n = {n} len = {q.len()} sum = {n + 1}\")
+spawn: seen.send(\"n = {n} len = {q.len()} sum = {n + 1}\")
+got := seen.recv() else: panic(\"seen closed\")
+print(got)
 ";
     assert_eq!(golden_entry(src), "n = 42 len = 3 sum = 43\n");
 }

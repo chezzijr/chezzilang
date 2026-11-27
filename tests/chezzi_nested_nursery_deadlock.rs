@@ -362,16 +362,19 @@ main()
 
 const DD6: &str = r#"ch := Channel[int](0)
 fn f():
-    spawn:
-        got_ch := ch.recv() else: panic("ch closed")
-        print(got_ch)
-spawn f()
+    parallel:
+        spawn:
+            got_ch := ch.recv() else: panic("ch closed")
+            print(got_ch)
+parallel:
+    spawn f()
 "#;
 
 const DD6_FED: &str = r#"fn f(ch: Channel[int]):
-    spawn:
-        got_ch := ch.recv() else: panic("ch closed")
-        print("f got {got_ch}")
+    parallel:
+        spawn:
+            got_ch := ch.recv() else: panic("ch closed")
+            print("f got {got_ch}")
 
 fn main():
     ch := Channel[int](0)
@@ -383,9 +386,10 @@ main()
 "#;
 
 const RET_FED: &str = r#"fn f(ch: Channel[int]) -> int:
-    spawn:
-        got_ch := ch.recv() else: panic("ch closed")
-        print("f got {got_ch}")
+    parallel:
+        spawn:
+            got_ch := ch.recv() else: panic("ch closed")
+            print("f got {got_ch}")
     return 3
 
 fn main():
@@ -399,9 +403,10 @@ main()
 "#;
 
 const TRY_FED: &str = r#"fn g(ch: Channel[int]) -> int!str:
-    spawn:
-        got_ch := ch.recv() else: panic("ch closed")
-        print("g got {got_ch}")
+    parallel:
+        spawn:
+            got_ch := ch.recv() else: panic("ch closed")
+            print("g got {got_ch}")
     r: int!str = !"bail"
     v := r?
     return ?v
@@ -474,7 +479,7 @@ fn recursive_depth(_threads: Option<&str>) -> usize {
 
 /// TICKET-103 (W12-1, W12-4) — every live nested-nursery shape completes with Go's output at every
 /// worker count: an owner blocked on its own child's channel, a recursion of that shape (30 deep at
-/// T=1), a fn whose implicit nursery joins at fall-through, `return` or `?` while a caller feeds
+/// T=1), a fn whose `parallel:` joins before its fall-through, `return` or `?` while a caller feeds
 /// its child, and a sibling spawned after the inner nursery opened. (The recovered-inner-deadlock
 /// shapes moved to the fatal test below: TICKET-135, D1.)
 ///

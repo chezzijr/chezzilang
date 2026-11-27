@@ -1,4 +1,4 @@
-//! VM tests: host args, implicit nursery, fault reclaim.
+//! VM tests: host args, daemon spawns, fault reclaim.
 //! Split out of `src/vm/tests.rs`. `super::*` is the parent module.
 
 use super::*;
@@ -151,37 +151,36 @@ fn vm_host_arg_str_list_reads_live_list() {
     assert!(host.arg_str_list(2).is_err(), "a non-list arg must error");
 }
 
-/// M-C implicit nurseries: a bare `spawn` at function scope (no explicit `parallel:`) joins at
-/// the function's end — inline statements after the spawn run first, then the spawned body.
+/// A `spawn` outside `parallel:` is a daemon: its function's end does not wait for it. Each daemon
+/// below parks on `never`, so its print cannot race the literal output.
 #[test]
-fn implicit_nursery_basic_vm() {
-    let src = "fn w():\n    print(\"w\")\nfn main():\n    print(\"a\")\n    spawn w()\n    print(\"b\")\nmain()\n";
-    assert_eq!(run(src), "a\nb\nw\n");
-    assert_eq!(run_capture(src).expect("parallel"), "a\nb\nw\n");
+fn daemon_is_not_joined_at_the_function_end() {
+    let src = "never := Channel[int]()\nfn w():\n    _ := never.recv()\n    print(\"w\")\nfn main():\n    print(\"a\")\n    spawn w()\n    print(\"b\")\nmain()\n";
+    assert_eq!(run(src), "a\nb\n");
+    assert_eq!(run_capture(src).expect("parallel"), "a\nb\n");
 }
 
-/// M-C: `return <value>` is a JOIN point — pending spawned tasks run to completion, THEN the
-/// value returns. This is the regression guard for the cancel→join inversion.
+/// `return <value>` does not wait for a daemon: the value returns while both tasks are parked.
 #[test]
-fn implicit_nursery_return_joins_vm() {
-    let src = "fn w(n: int):\n    print(\"w{n}\")\nfn f() -> int:\n    spawn w(1)\n    spawn w(2)\n    print(\"x\")\n    return 0\nfn main():\n    print(f())\nmain()\n";
-    assert_eq!(run(src), "x\nw1\nw2\n0\n");
-    assert_eq!(run_capture(src).expect("parallel"), "x\nw1\nw2\n0\n");
+fn return_does_not_wait_for_a_daemon() {
+    let src = "never := Channel[int]()\nfn w(n: int):\n    _ := never.recv()\n    print(\"w{n}\")\nfn f() -> int:\n    spawn w(1)\n    spawn w(2)\n    print(\"x\")\n    return 0\nfn main():\n    print(f())\nmain()\n";
+    assert_eq!(run(src), "x\n0\n");
+    assert_eq!(run_capture(src).expect("parallel"), "x\n0\n");
 }
 
-/// M-C: the module top level is an implicit nursery that joins at program exit.
+/// A daemon from the module top level is not joined at program exit.
 #[test]
-fn implicit_nursery_toplevel_vm() {
-    let src = "fn w():\n    print(\"w\")\nprint(\"end\")\nspawn w()\n";
-    assert_eq!(run(src), "end\nw\n");
-    assert_eq!(run_capture(src).expect("parallel"), "end\nw\n");
+fn module_top_daemon_is_not_joined_at_exit() {
+    let src = "never := Channel[int]()\nfn w():\n    _ := never.recv()\n    print(\"w\")\nprint(\"end\")\nspawn w()\n";
+    assert_eq!(run(src), "end\n");
+    assert_eq!(run_capture(src).expect("parallel"), "end\n");
 }
 
-/// M-C: spawned tasks JOIN before the frame's `defer`s run (tasks complete, then cleanup).
+/// A frame's `defer`s run without waiting for the daemon it started.
 #[test]
-fn implicit_nursery_defer_orders_tasks_then_defers() {
-    let src = "fn w():\n    print(\"task\")\nfn cleanup():\n    print(\"cleanup\")\nfn main():\n    defer cleanup()\n    spawn w()\n    print(\"body\")\nmain()\n";
-    assert_mc_parity(src, "body\ntask\ncleanup\n");
+fn daemon_does_not_delay_its_frames_defers() {
+    let src = "never := Channel[int]()\nfn w():\n    _ := never.recv()\n    print(\"task\")\nfn cleanup():\n    print(\"cleanup\")\nfn main():\n    defer cleanup()\n    spawn w()\n    print(\"body\")\nmain()\n";
+    assert_mc_parity(src, "body\ncleanup\n");
 }
 
 /// A spawned task that FAULTS (panic propagating to the nursery join)
@@ -396,56 +395,54 @@ fn concurrency_file_backed() {
     assert_mc_parity(src, "13\n11\n7\ntrue\n8\nexec 1\nexec 2\ndone\n");
 }
 
-/// M-C: a `?` early-return is a JOIN point — pending tasks run before the error propagates.
+/// A `?` early-return does not wait for a daemon: the error propagates while the task is parked.
 #[test]
-fn implicit_nursery_try_joins_before_propagating() {
-    let src = "fn w():\n    print(\"task ran\")\nfn g() -> int!:\n    return !\"inner\"\nfn f() -> int!:\n    spawn w()\n    x := g()?\n    print(\"unreached\")\n    return ?x\nfn main():\n    r := recover:\n        f()?\n        0\n    print(\"done\")\nmain()\n";
-    assert_mc_parity(src, "task ran\ndone\n");
+fn try_does_not_wait_for_a_daemon() {
+    let src = "never := Channel[int]()\nfn w():\n    _ := never.recv()\n    print(\"task ran\")\nfn g() -> int!:\n    return !\"inner\"\nfn f() -> int!:\n    spawn w()\n    x := g()?\n    print(\"unreached\")\n    return ?x\nfn main():\n    r := recover:\n        f()?\n        0\n    print(\"done\")\nmain()\n";
+    assert_mc_parity(src, "done\n");
 }
 
-/// M-C function-boundary rule: a task spawned in a callee joins at the callee's end, not the
-/// caller's `parallel:` dedent — it cannot outlive the function that spawned it.
+/// "Directly in `parallel:`" is lexical: a `spawn` in a helper the block's task calls is a daemon,
+/// so the block does not wait for it.
 #[test]
-fn implicit_nursery_respects_function_boundary() {
-    let src = "fn task(label: str):\n    print(label)\nfn helper():\n    spawn task(\"helper-task\")\n    print(\"helper body\")\nfn main():\n    parallel:\n        spawn helper()\n    print(\"main after parallel\")\nmain()\n";
-    assert_mc_parity(src, "helper body\nhelper-task\nmain after parallel\n");
+fn spawn_in_a_helper_under_parallel_is_a_daemon() {
+    let src = "never := Channel[int]()\nfn task(label: str):\n    _ := never.recv()\n    print(label)\nfn helper():\n    spawn task(\"helper-task\")\n    print(\"helper body\")\nfn main():\n    parallel:\n        spawn helper()\n    print(\"main after parallel\")\nmain()\n";
+    assert_mc_parity(src, "helper body\nmain after parallel\n");
 }
 
-/// M-C: nested functions each have their own implicit nursery — no task leaks across a call.
+/// Daemons started at two call depths: neither call waits for its own.
 #[test]
-fn implicit_nursery_nested_functions() {
-    let src = "fn leaf(id: int):\n    print(\"leaf {id}\")\nfn inner():\n    spawn leaf(1)\n    spawn leaf(2)\n    print(\"inner body\")\nfn main():\n    spawn leaf(3)\n    inner()\n    print(\"main body\")\nmain()\n";
-    assert_mc_parity(src, "inner body\nleaf 1\nleaf 2\nmain body\nleaf 3\n");
+fn daemons_of_nested_calls_are_not_joined() {
+    let src = "never := Channel[int]()\nfn leaf(id: int):\n    _ := never.recv()\n    print(\"leaf {id}\")\nfn inner():\n    spawn leaf(1)\n    spawn leaf(2)\n    print(\"inner body\")\nfn main():\n    spawn leaf(3)\n    inner()\n    print(\"main body\")\nmain()\n";
+    assert_mc_parity(src, "inner body\nmain body\n");
 }
 
-/// M-C regression (review-panel BUG): a `?` early-return from a body with a bare `spawn` must
-/// surface the USER's `Err(...)`, not the internal `? propagation` sentinel. A join loop
-/// once let the spawned task's `finish_frame` clear the in-flight `?` value.
+/// Regression (review-panel BUG): a `?` early-return from a body with a bare `spawn` must surface
+/// the USER's `Err(...)`, not the internal `? propagation` sentinel.
 #[test]
-fn implicit_nursery_try_preserves_error_value() {
-    let src = "fn w():\n    print(\"task ran\")\nfn g() -> int!:\n    return !\"boom-value\"\nfn f() -> int!:\n    spawn w()\n    x := g()?\n    return ?x\nfn main():\n    r := recover:\n        f()?\n        99\n    print(\"after: {r}\")\nmain()\n";
-    assert_mc_parity(src, "task ran\nafter: !boom-value\n");
+fn try_with_a_daemon_keeps_the_error_value() {
+    let src = "never := Channel[int]()\nfn w():\n    _ := never.recv()\n    print(\"task ran\")\nfn g() -> int!:\n    return !\"boom-value\"\nfn f() -> int!:\n    spawn w()\n    x := g()?\n    return ?x\nfn main():\n    r := recover:\n        f()?\n        99\n    print(\"after: {r}\")\nmain()\n";
+    assert_mc_parity(src, "after: !boom-value\n");
 }
 
-/// M-C regression (review-panel BUG): a bare `spawn` inside a `defer:` block is legal — the
-/// deferred block runs in its own frame with its own implicit nursery, joined when the block ends.
-/// The VM previously omitted the nursery for deferred-block protos and hit the runtime guard.
+/// Regression (review-panel BUG): a bare `spawn` inside a `defer:` block is legal. It starts a
+/// daemon that outlives the block and its frame, so `main` reads its value from a channel.
 #[test]
-fn implicit_nursery_spawn_in_defer_block() {
-    let src = "fn work(n: int):\n    print(n)\nfn main():\n    defer:\n        spawn work(1)\n    print(\"body\")\nmain()\n";
+fn spawn_in_a_defer_block_is_a_daemon() {
+    let src = "fn work(n: int, out: Channel[int]):\n    out.send(n)\nfn f(out: Channel[int]):\n    defer:\n        spawn work(1, out)\n    print(\"body\")\nfn main():\n    out := Channel[int](1)\n    f(out)\n    print(out.recv())\nmain()\n";
     assert_mc_parity(src, "body\n1\n");
 }
 
-/// M-C: a genuine body fault caught by `recover:` cancels the implicit nursery's tasks and the
-/// recover continues — identical to an explicit `parallel:` escape.
+/// A body fault caught by `recover:` cancels the tasks of the `parallel:` it leaves, and the recover
+/// continues.
 ///
 /// §2c1 — the spawned body is SILENT and no report line is expected. The task starts at its
 /// `spawn` now, so "it did not run" is a race rather than a fact, and the
 /// `"{n} pending task(s) cancelled…"` line is deleted. What is invariant — that an escape cannot be
 /// outlived by a started task — is pinned by `an_escaped_nursery_cancels_a_started_task`.
 #[test]
-fn implicit_nursery_fault_cancels_pending_tasks() {
-    let src = "fn w():\n    0\nfn f():\n    spawn w()\n    x := [1]\n    print(x[9])\nfn main():\n    r := recover:\n        f()\n        0\n    print(\"recovered\")\nmain()\n";
+fn parallel_body_fault_cancels_its_tasks_and_recover_continues() {
+    let src = "fn w():\n    0\nfn f():\n    parallel:\n        spawn w()\n        x := [1]\n        print(x[9])\nfn main():\n    r := recover:\n        f()\n        0\n    print(\"recovered\")\nmain()\n";
     assert_mc_parity(src, "recovered\n");
 }
 
@@ -461,10 +458,10 @@ fn assert_fault_same_lines(src: &str, expected_lines: &str) {
     assert_same_lines(&vm_out, expected_lines);
 }
 
-/// Parity gap fix (T1), §2c1 rewrite: an UNCAUGHT body fault reclaims the function's implicit
-/// nursery SILENTLY — nothing reaches stdout on either engine, and both fault.
+/// Parity gap fix (T1), §2c1 rewrite: an UNCAUGHT body fault with a daemon alive stays SILENT:
+/// nothing reaches stdout, and the run faults.
 #[test]
-fn uncaught_fault_reclaims_implicit_nursery_silently() {
+fn uncaught_fault_with_a_daemon_is_silent() {
     let src = "fn w():\n    0\nfn boom():\n    spawn w()\n    x := [1]\n    print(x[9])\nfn main():\n    boom()\nmain()\n";
     assert_fault_parity(src, "");
 }
@@ -476,22 +473,22 @@ fn uncaught_fault_reclaims_explicit_parallel_silently() {
     assert_fault_parity(src, "");
 }
 
-/// T3, §2c1 rewrite: TWO stacked implicit nurseries are BOTH reclaimed as the fault unwinds —
+/// T3, §2c1 rewrite: TWO stacked `parallel:` nurseries are BOTH reclaimed as the fault unwinds —
 /// innermost first, each silently, and the fault still propagates. The old assertion (two report
 /// lines, not one combined `2 pending`) went with the report; what survives is that a second,
 /// outer nursery on the unwind path neither leaks nor hangs the teardown.
 #[test]
 fn uncaught_fault_reclaims_each_nursery_separately() {
-    let src = "fn w(tag: str):\n    0\nfn boom():\n    spawn w(\"boom\")\n    x := [1]\n    print(x[9])\nfn main():\n    spawn w(\"main\")\n    boom()\nmain()\n";
+    let src = "fn w(tag: str):\n    0\nfn boom():\n    parallel:\n        spawn w(\"boom\")\n        x := [1]\n        print(x[9])\nfn main():\n    parallel:\n        spawn w(\"main\")\n        boom()\nmain()\n";
     assert_fault_parity(src, "");
 }
 
-/// T4 guard, §2c1 rewrite: a top-level bare `spawn` followed by an uncaught TOP-LEVEL fault stays
-/// silent and does not hang. The spawned body is silent deliberately — under eager
-/// start the module nursery's task IS live when the fault lands, so whether it got a slice is a
-/// race; what must hold is that the fault propagates and the run terminates.
+/// T4 guard, §2c1 rewrite: a top-level daemon followed by an uncaught TOP-LEVEL fault stays silent
+/// and does not hang. The spawned body is silent deliberately — the task IS live when the fault
+/// lands, so whether it got a slice is a race; what must hold is that the fault propagates and the
+/// run terminates.
 #[test]
-fn uncaught_toplevel_fault_reclaims_module_nursery_silently() {
+fn uncaught_toplevel_fault_with_a_daemon_is_silent() {
     let src = "fn w():\n    0\nspawn w()\nx := [1]\nprint(x[9])\n";
     assert_fault_parity(src, "");
 }
@@ -500,7 +497,7 @@ fn uncaught_toplevel_fault_reclaims_module_nursery_silently() {
 /// then the recover continues.
 #[test]
 fn recover_caught_fault_reclaims_each_nursery_separately() {
-    let src = "fn w(tag: str):\n    0\nfn boom():\n    spawn w(\"boom\")\n    x := [1]\n    print(x[9])\nfn outer():\n    spawn w(\"outer\")\n    boom()\nfn main():\n    r := recover:\n        outer()\n        0\n    print(\"recovered\")\nmain()\n";
+    let src = "fn w(tag: str):\n    0\nfn boom():\n    parallel:\n        spawn w(\"boom\")\n        x := [1]\n        print(x[9])\nfn outer():\n    parallel:\n        spawn w(\"outer\")\n        boom()\nfn main():\n    r := recover:\n        outer()\n        0\n    print(\"recovered\")\nmain()\n";
     assert_mc_parity(src, "recovered\n");
 }
 
@@ -509,14 +506,14 @@ fn recover_caught_fault_reclaims_each_nursery_separately() {
 /// the defer half is the part that was ever a behaviour.)
 #[test]
 fn uncaught_fault_runs_frame_defers_after_reclaim() {
-    let src = "fn w():\n    0\nfn cleanup():\n    print(\"cleanup\")\nfn boom():\n    defer cleanup()\n    spawn w()\n    x := [1]\n    print(x[9])\nfn main():\n    boom()\nmain()\n";
+    let src = "fn w():\n    0\nfn cleanup():\n    print(\"cleanup\")\nfn boom():\n    defer cleanup()\n    parallel:\n        spawn w()\n        x := [1]\n        print(x[9])\nfn main():\n    boom()\nmain()\n";
     assert_fault_parity(src, "cleanup\n");
 }
 
 /// The recover-CAUGHT twin: defer, then the recover continues.
 #[test]
 fn recover_caught_fault_runs_frame_defers_after_reclaim() {
-    let src = "fn w():\n    0\nfn cleanup():\n    print(\"cleanup\")\nfn boom():\n    defer cleanup()\n    spawn w()\n    x := [1]\n    print(x[9])\nfn main():\n    r := recover:\n        boom()\n        0\n    print(\"recovered\")\nmain()\n";
+    let src = "fn w():\n    0\nfn cleanup():\n    print(\"cleanup\")\nfn boom():\n    defer cleanup()\n    parallel:\n        spawn w()\n        x := [1]\n        print(x[9])\nfn main():\n    r := recover:\n        boom()\n        0\n    print(\"recovered\")\nmain()\n";
     assert_mc_parity(src, "cleanup\nrecovered\n");
 }
 
@@ -527,7 +524,7 @@ fn recover_caught_fault_runs_frame_defers_after_reclaim() {
 /// cleanup` sequence is gone; the per-frame defer ORDER is what this ever guarded.)
 #[test]
 fn uncaught_fault_interleaves_reclaim_and_defer_per_frame() {
-    let src = "fn w(t: str):\n    0\nfn cl(t: str):\n    print(\"cleanup {t}\")\nfn boom():\n    defer cl(\"boom\")\n    spawn w(\"boom\")\n    x := [1]\n    print(x[9])\nfn outer():\n    defer cl(\"outer\")\n    spawn w(\"outer\")\n    boom()\nfn main():\n    outer()\nmain()\n";
+    let src = "fn w(t: str):\n    0\nfn cl(t: str):\n    print(\"cleanup {t}\")\nfn boom():\n    defer cl(\"boom\")\n    parallel:\n        spawn w(\"boom\")\n        x := [1]\n        print(x[9])\nfn outer():\n    defer cl(\"outer\")\n    parallel:\n        spawn w(\"outer\")\n        boom()\nfn main():\n    outer()\nmain()\n";
     assert_fault_parity(src, "cleanup boom\ncleanup outer\n");
 }
 

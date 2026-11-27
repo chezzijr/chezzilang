@@ -67,7 +67,7 @@ pub(super) struct FiberCtx {
     /// park (the acceptor blocks on `accept` mid-loop).
     pub(super) eager_scheds: Vec<Option<EagerScope>>,
     pub(super) fault_trace: Option<Vec<TraceFrame>>,
-    pub(super) fault_trace_depth: usize,
+    pub(super) fault_trace_mark: TraceMark,
     /// The task's guard identity ([`Vm::guard_token`]); 0 until its first swap-in.
     pub(super) guard_token: u64,
     /// See [`Vm::held_guards`]: the guards the task's box-closure frames hold. Dropping a context
@@ -105,6 +105,8 @@ pub(super) struct FiberCtx {
     /// D2b — the fiber's `Executor` handles (GC roots). Per fiber: swapped by
     /// [`Vm::swap_ctx`] when `owns_side`. Empty for a context that does not own side state.
     pub(super) executors: Vec<GcRef>,
+    /// See [`Vm::daemons`]: the daemon group this task's `spawn`s join. Swapped under `owns_side`.
+    pub(super) daemons: super::DaemonGroup,
     /// M19 Phase 3 — the fiber's `ConstStr` intern cache (GC roots). Per fiber:
     /// swapped by [`Vm::swap_ctx`] when `owns_side`. Empty for a context that does not own side
     /// state (it aliases the shell's cache).
@@ -1104,6 +1106,15 @@ pub(super) struct SchedCore {
     /// TICKET-219 — task index of a handle job to what settles its handle when the job is dropped
     /// or cut. Read and written by [`SchedCore::job_event`] alone (inserted at the reserve).
     pub(super) job_settle: fxhash::FxHashMap<usize, JobSettle>,
+    /// A daemon group's slots whose daemon returned, as `(task index, scope id)`. The next daemon
+    /// takes one ([`MnSched::reserve_tail_slot`]), so a server that starts daemons forever holds
+    /// slots for its peak of live daemons. Always empty on any other sched.
+    pub(super) free_slots: Vec<(usize, usize)>,
+    /// What the daemons behind [`Self::free_slots`] printed, in the order they ended, until a
+    /// reader takes it ([`MnSched::take_slots`], [`MnSched::take_finished_streams`]).
+    pub(super) ended_out: Vec<u8>,
+    /// The stderr half of [`Self::ended_out`].
+    pub(super) ended_err: Vec<u8>,
     /// A deadlocked fiber of this sched is reported at its own blocking op. True for a detached
     /// sched (an `Executor`) alone: a nursery sched reports at the nursery.
     pub(super) leaf_site: bool,
@@ -1143,10 +1154,10 @@ pub(super) enum Disp {
     /// The fiber waits for a `Shared`/`RwShared` guard (the box lock's bucket key); filed via
     /// `MnSched::park_guard`; the rewound box method re-runs on resume.
     GuardPark(usize),
-    /// The fiber waits in an `Executor.shutdown()` join of the sched, owed `slack`
-    /// ([`Vm::join_executor`]); filed via `MnSched::park_exec_join`; the rewound `shutdown` re-runs
-    /// on resume.
-    ExecJoinPark(Arc<MnSched>, usize),
+    /// The fiber waits in an `Executor.shutdown()` join of the sched, owed `slack`, settling past
+    /// the deadline when the flag is set ([`Vm::join_executor`]); filed via
+    /// `MnSched::park_exec_join`; the rewound `shutdown` re-runs on resume.
+    ExecJoinPark(Arc<MnSched>, usize, bool),
     Finish(TaskOutcome),
 }
 

@@ -28,7 +28,7 @@ mod width;
 
 use crate::base::op;
 use core::{
-    AtomicCore, AtomicIntCore, Backing, ChannelCore, ExecRegistry, ExecutorCore,
+    AtomicCore, AtomicIntCore, Backing, ChannelCore, DaemonGroup, ExecRegistry, ExecutorCore,
     GUARD_DEMOTE_BUDGET, GuardKey, GuardMode, ListenerCore, ReaderCore, RwSharedCore, SharedCore,
     SocketCore, WriterCore,
 };
@@ -171,6 +171,49 @@ impl std::fmt::Display for RuntimeError {
 pub struct TraceFrame {
     pub function: String,
     pub span: Span,
+}
+
+/// Where [`Vm::fault_trace`] was written: at what frame depth (the deepest fault wins; `usize::MAX`
+/// pins another party's trace) and under how many `recover:` handlers (a catch drops only a trace
+/// written under its own handler).
+#[derive(Debug, Clone, Copy, Default)]
+pub(super) struct TraceMark {
+    depth: usize,
+    handlers: usize,
+}
+
+/// `chezzi test` — where a fault that reached a test's invoke or reap came from. The runner owns
+/// what a source means for the report (`test_runner`'s per-test owner).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FaultSource {
+    /// The invoke's own code: the test, the hook, the constructor or the module's top level.
+    Own,
+    /// A daemon the running test started.
+    TestDaemon,
+    /// A daemon outside every test: it ended the file.
+    FileDaemon,
+    /// An `Executor` job.
+    ExecutorJob,
+}
+
+/// `chezzi test` — one fault with its source, its own frames and `seq`, the order the VM recorded
+/// it in ([`quiesce::QuiesceState::next_fault_seq`]). A test entry point's `Err` lists them first
+/// to last.
+#[derive(Debug, Clone)]
+pub struct Sourced {
+    pub err: RuntimeError,
+    pub trace: Vec<TraceFrame>,
+    pub source: FaultSource,
+    pub seq: u64,
+}
+
+/// How a root's reduce reads the run-wide job fault ([`Vm::reduce_slots_as`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum JobRung {
+    /// It is the result, ahead of every slot's fault (`chezzi run`, every nursery join).
+    Report,
+    /// It stays in its cell for the invoke's ranker (a `chezzi test` root, `Vm::rank_sourced`).
+    Leave,
 }
 
 /// A runtime error enriched with a stack trace, produced at the run boundary for an uncaught fault.
@@ -618,11 +661,6 @@ struct CallFrame {
     /// `do_return` truncates `eager_scheds` back to this length so the stale nursery (and its GC-rooted
     /// pending-task args) is reclaimed instead of leaking to program exit.
     nursery_len: usize,
-    /// M-C: this frame's proto opened an implicit nursery at body entry (it contains a bare `spawn`).
-    /// On exit, `do_return` JOINS that nursery (runs its tasks) rather than cancelling it; any *inner*
-    /// `parallel:` escaped by the same `return`/`?` is still cancelled. Copied from
-    /// [`op::Proto::has_implicit_nursery`] at frame push.
-    has_implicit_nursery: bool,
     /// Source span of the call site that pushed this frame (where the function was invoked). Used to
     /// build a runtime stack trace; not part of execution.
     call_span: Span,
@@ -1017,12 +1055,14 @@ pub struct Vm {
     /// is set; that fiber also unwinds without parking.
     exit_origin: bool,
     /// The stack trace of the uncaught fault that propagates, captured before frames unwind. The
-    /// **deepest** fault wins (`fault_trace_depth` = frame count at capture): the original fault site
-    /// captures first; a `defer`red call that itself faults runs while its owning frame is still on
-    /// the stack (so it is deeper) and supersedes — matching Go's defer-supersedes semantics. Reset
-    /// whenever a `recover:` boundary catches a fault. Read by the driver.
+    /// **deepest** fault wins (`fault_trace_mark.depth` = frame count at capture): the original
+    /// fault site captures first; a `defer`red call that itself faults runs while its owning frame
+    /// is still on the stack (so it is deeper) and supersedes — matching Go's defer-supersedes
+    /// semantics. A fault a `recover:` entered after the write catches never supersedes it
+    /// ([`Vm::on_step_fault`]'s capture). Dropped when the `recover:` it was written under catches
+    /// its fault ([`Vm::set_aside_caught_trace`]). Read by the driver.
     fault_trace: Option<Vec<TraceFrame>>,
-    fault_trace_depth: usize,
+    fault_trace_mark: TraceMark,
     /// The running task's place in the run's spawn tree, the key of its deadlock listing entry
     /// ([`deadlock::TaskPath`]). Each spawned task's is set at [`Vm::prepare_worker`].
     pub(super) task: deadlock::TaskPath,
@@ -1036,8 +1076,7 @@ pub struct Vm {
     /// run BEFORE the nursery is reclaimed, and only THEN the enclosing blocks' defers.
     nursery_defer_floors: Vec<LevelFloor>,
     /// TICKET-048 — parallel to [`Vm::eager_scheds`] (same length, pushed and popped in lockstep): the
-    /// source span of the construct that OPENED each nursery — the `parallel:` keyword, or the first
-    /// statement of an implicit nursery's block. Read when building the `DEADLOCK_MSG` fault so its
+    /// source span of the `parallel:` keyword that OPENED each nursery. Read when building the `DEADLOCK_MSG` fault so its
     /// headline names a real `path:line:col` instead of `Span::RUNTIME`.
     nursery_spans: Vec<Span>,
     /// Active `parallel:` nurseries (C4), innermost last: `EnterNursery` pushes, `JoinNursery` and
@@ -1052,6 +1091,10 @@ pub struct Vm {
     /// are GC roots (see [`Vm::collect`]) so an un-shut executor's queued work survives until the
     /// program-exit auto-drain (C5 / A2) reaps any executor never explicitly shut down.
     executors: Vec<GcRef>,
+    /// The daemon group of the running task: where a `spawn` outside `parallel:` starts its task.
+    /// Built at its first such `spawn`. `run_root` hands it to the root fiber and each task inherits
+    /// it ([`ReadyWorker::into_fiber`]).
+    daemons: DaemonGroup,
     /// Every `Executor` core created during this RUN, heap-independently — see [`ExecRegistry`].
     /// Shared (not copied) with every worker `Vm` by [`Vm::spawn_worker`], which is what lets the
     /// program-exit join reach an executor created inside a task (W7-5b). Per-run rather than
@@ -1108,10 +1151,10 @@ pub struct Vm {
     /// ([`core::BoxLock::park_key`]), consumed by `run_one_fiber` into `Disp::GuardPark`. The box
     /// method re-pushed its operands and rewound ([`Vm::take_update_guard`]).
     guard_suspend: Option<usize>,
-    /// The `Executor` join that parked the running fiber: the joined sched and the join's slack
-    /// ([`Vm::join_executor`]), consumed by `run_one_fiber` into `Disp::ExecJoinPark`. The
-    /// `shutdown` call re-pushed its receiver and rewound.
-    exec_join_suspend: Option<(Arc<MnSched>, usize)>,
+    /// The `Executor` join that parked the running fiber: the joined sched, the join's slack and
+    /// whether it settles past the deadline ([`Vm::join_executor`]), consumed by `run_one_fiber`
+    /// into `Disp::ExecJoinPark`. The `shutdown` call re-pushed its receiver and rewound.
+    exec_join_suspend: Option<(Arc<MnSched>, usize, bool)>,
     /// TICKET-208 — where and why the running fiber asked to park: the deadlock text the in-place
     /// path raises for the same op, and the op's span. Set beside `suspend` / `send_suspend` /
     /// `wait_suspend`, moved to [`Fiber::park_site`] by `run_one_fiber`.

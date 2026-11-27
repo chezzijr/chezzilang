@@ -33,13 +33,6 @@ pub const RESULT_VALUE_WORD: &str = "a result value (`T!E`)";
 /// shared allowance across the whole nest, matching CPython's single recursion budget.
 pub const MAX_STRUCTURAL_DEPTH: usize = 10_000;
 
-/// M-C implicit nurseries: does this body contain a bare `spawn` that is NOT already inside an
-/// explicit `parallel:` (so it would bind to the *implicit* function/module nursery)? Drives the
-/// gate in `compile_fn`/`compile_module` — a body with no such spawn emits byte-identical bytecode to
-/// pre-M-C (zero overhead). Recurses through control flow but **stops** at boundaries that are *their
-/// own* function-like body (and so get their own implicit nursery, gated separately): `parallel:` (its
-/// spawns belong to that explicit nursery), nested `fn`, a `spawn:` block, and a `defer:` block (each
-/// runs in its own frame, so a bare `spawn` inside it joins at *that* body's end, not this one's).
 /// Map an extern fn's surface [`Type`] annotation to its runtime [`CType`]. Only the v1 marshallable
 /// set (`int`/`float`/`bool`/`str`/`ptr`) is supported, resolving transparent type aliases (`type Len = int`)
 /// through `aliases` first. Everything else (incl. a `None` annotation) returns `None`. The checker

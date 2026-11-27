@@ -6,8 +6,10 @@ use super::*;
 
 /// Where [`Vm::spawn_into`] puts the task it starts.
 pub(super) enum SpawnTarget {
-    /// The innermost open `parallel:` of the calling party (`spawn`).
+    /// The innermost open `parallel:` of the calling party (`spawn` directly in the block).
     Nursery,
+    /// The daemon group of the calling party (`spawn` anywhere else): nothing joins the task.
+    Daemon,
     /// The own tail scope of `sched`, with no nursery open on the caller (`Executor.submit`).
     /// `settle` is the job's [`JobSettle`] (TICKET-219, `_submit_settled`); `executor` is the
     /// Executor's key ([`super::deadlock::TaskPath::job`]).
@@ -16,6 +18,15 @@ pub(super) enum SpawnTarget {
         settle: JobSettle,
         executor: Vec<u64>,
     },
+}
+
+impl From<crate::base::op::SpawnWhere> for SpawnTarget {
+    fn from(place: crate::base::op::SpawnWhere) -> Self {
+        match place {
+            crate::base::op::SpawnWhere::Nursery => SpawnTarget::Nursery,
+            crate::base::op::SpawnWhere::Daemon => SpawnTarget::Daemon,
+        }
+    }
 }
 
 /// What the head of a one-line `spawn <call>` (or of `Executor.submit(f)`) is, and the entry thunk

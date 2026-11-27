@@ -5,7 +5,6 @@ use super::core::{Pending, PendingOp, SendOutcome, Settled};
 use super::deadlock::Wait;
 use super::netio::CLOSED_SEND;
 use super::netio::deadline_gap_wake;
-use super::quiesce::RunHalt;
 use super::*;
 
 impl Vm {
@@ -51,9 +50,8 @@ impl Vm {
         if !self.run_halt_due() {
             return None;
         }
-        if let Some(code) = self.quiesce.pending() {
-            self.pending_exit = Some(code);
-            return Some(self.err("exit".to_string(), span));
+        if let Some(e) = self.exit_err(span) {
+            return Some(e);
         }
         // TICKET-208 — an `Executor` job hit its `--max-heap` limit: the run ends with THAT abort, and
         // no `recover:` of this party catches it (`Cut::RunFault`).
@@ -66,16 +64,31 @@ impl Vm {
         None
     }
 
+    /// The exit half of [`Vm::run_exit_err`]: a `chezzi test` root's reduce
+    /// ([`JobRung::Leave`]) leaves a job fault to its invoke's ranker.
+    pub(super) fn run_exit_only(&mut self, span: Span) -> Option<RuntimeError> {
+        if !self.run_halt_due() {
+            return None;
+        }
+        self.exit_err(span)
+    }
+
+    /// A pending `os.exit`, delivered to this party.
+    fn exit_err(&mut self, span: Span) -> Option<RuntimeError> {
+        let code = self.quiesce.pending()?;
+        self.pending_exit = Some(code);
+        Some(self.err("exit".to_string(), span))
+    }
+
     /// TICKET-208 — THE predicate "a run-wide halt is pending for this party": an `os.exit` from
     /// another party, an `Executor` job's `--max-heap` abort, or a latched deadlock verdict
     /// (TICKET-223). A CPU-side or in-place checkpoint reads this (behind the lock-free
     /// `run_halt_hint`); it never reads the exit, job-fault or deadlock cell by itself. An exit and
     /// a deadlock are due inside a `defer` too (TICKET-213, TICKET-152); a job fault waits for the
-    /// `defer` to end. Which kinds cut a `defer` is `RunHalt::cuts_cleanup`; a latched verdict is
-    /// due inside a `defer` even while a job fault waits.
+    /// `defer` to end: `RunHalt::due`, over `RunHalt::cuts_cleanup`. A latched verdict is due inside
+    /// a `defer` even while a job fault waits.
     pub(super) fn run_halt_due(&self) -> bool {
-        let halt = self.quiesce.run_halt();
-        halt.cuts_cleanup() || (halt == RunHalt::Fault && !self.in_defer())
+        self.quiesce.run_halt().due(self.in_defer())
     }
 
     /// The halts of a party that comes back from a wait it could not poll (a nursery join, an

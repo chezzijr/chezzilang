@@ -90,7 +90,7 @@ fn no_chz_test_divides_two_wall_clock_samples() {
 /// A name may join the list, but only deliberately, in the commit that adds the clock, with the
 /// reason in that commit message. A test converted to a counted measure must be DELETED from the
 /// list in the same commit that converts it.
-const CLOCK_READING_TESTS: [&str; 19] = [
+const CLOCK_READING_TESTS: [&str; 18] = [
     "a_chezzi_hang_python_survives_is_a_finding",
     "a_sleeping_nursery_task_is_cancelled_mid_flight_by_a_sibling_fault",
     "a_slow_but_healthy_job_at_the_exit_drain_is_untouched",
@@ -122,7 +122,6 @@ const CLOCK_READING_TESTS: [&str; 19] = [
     // both now read the clock in tests/support/child_rusage.rs, not in their own bodies -- same
     // precedent as many_idle_workers_do_not_thundering_herd_on_yield, never listed here.
     "ticket_016_bounded_update_guard_acquire_yields_instead_of_blocking",
-    "timeout_aborts_a_joiner_whose_job_has_no_checkpoint",
     "timeout_aborts_a_netpoller_parked_test",
     "timeout_aborts_a_sleeping_test_everywhere",
     "timer_fires_after_its_deadline",
@@ -324,7 +323,7 @@ fn sleep_synchronised_tests() -> BTreeSet<String> {
 /// rejected it (the walk returns 68). Obtain it by compiling once with an empty array and copying
 /// the "sleeps but is not listed" list `no_new_rust_test_sleeps_to_order_two_events` reports,
 /// verbatim, the same way `stack_trace_reports_call_chain`'s golden was obtained.
-const SLEEP_SYNCHRONISED_TESTS: [&str; 122] = [
+const SLEEP_SYNCHRONISED_TESTS: [&str; 123] = [
     // `tests/timer_wait_count.rs`. Its `time.sleep_ms(50)` is inside the fixture .chz program's
     // SOURCE STRING: the sender waits so the `wait:` parks with its timer arm armed before the recv
     // arm wins (the shape under test is a timer left armed with no waiter). The Rust test orders
@@ -557,6 +556,12 @@ const SLEEP_SYNCHRONISED_TESTS: [&str; 122] = [
     // halted join reads the halt, so the join reaches its handover wait. The fixed code passes in
     // either order.
     "a_halted_defer_join_never_runs_children_on_a_handed_over_stack",
+    // Plan 2026-11-27 Task 2, `tests/test_fault_owner_grid.rs` cell 40. Both `time.sleep_ms` calls
+    // are inside the fixture's SOURCE STRING and ARE the order under test: the body's `--max-heap`
+    // trip (by ~40 ms on the debug binary), then its daemon's panic (250 ms) while the body's
+    // `defer` waits (600 ms). No user-visible signal marks "the trip took its stamp", so no channel
+    // can replace them; margins are 210 ms and 350 ms. It orders nothing in the Rust test itself.
+    "c40_over_memory_then_test_daemon_during_defer",
 ];
 
 #[test]

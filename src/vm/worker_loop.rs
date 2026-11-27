@@ -541,7 +541,9 @@ impl Vm {
                 // A guard wait: file the fiber in the box lock's bucket until a release.
                 Disp::GuardPark(key) => sched.park_guard(key, fiber),
                 // An Executor join: file the fiber until the joined sched's join is over.
-                Disp::ExecJoinPark(joined, slack) => sched.park_exec_join(joined, slack, fiber),
+                Disp::ExecJoinPark(joined, slack, settle) => {
+                    sched.park_exec_join(joined, slack, settle, fiber)
+                }
                 Disp::Finish(outcome) => {
                     // `finish` reports whether the STORED outcome aborts: it may itself turn a `Done`
                     // into a hard-halt over-memory `Fault` (W7-26r), which needs the same sibling
@@ -573,11 +575,10 @@ impl Vm {
                     }
                     let (aborts, job_fault) =
                         sched.finish_with(task_index, scope_id, outcome, self.cancel.as_deref());
-                    if job_fault {
+                    if let Some(reach) = job_fault {
                         #[cfg(test)]
                         self.window_hook(JOB_HALT_WINDOW_ENV);
-                        self.halt_run();
-                        self.quiesce.end_job_halt();
+                        self.halt_fault(reach);
                     }
                     // TICKET-270 — this fiber called `os.exit`: its slot now holds its output, so a
                     // flush waiting in `take_finished_streams` may read it.
@@ -887,8 +888,8 @@ impl Vm {
                 Disp::GuardPark(self.guard_suspend.take().unwrap())
             } else if res.is_ok() && self.exec_join_suspend.is_some() {
                 // An Executor join: the rewound `shutdown` re-runs on resume.
-                let (joined, slack) = self.exec_join_suspend.take().unwrap();
-                Disp::ExecJoinPark(joined, slack)
+                let (joined, slack, settle) = self.exec_join_suspend.take().unwrap();
+                Disp::ExecJoinPark(joined, slack, settle)
             } else if res.is_ok() && self.suspend.is_some() {
                 let h = self.suspend.take().unwrap();
                 // Capture the park key + the channel `Arc` WHILE the fiber heap is live (`h` is a
@@ -1067,6 +1068,15 @@ impl Vm {
         &mut self,
         slots: impl IntoIterator<Item = Option<TaskOutcome>>,
     ) -> (Result<(), RuntimeError>, Option<Vec<TraceFrame>>) {
+        self.reduce_slots_as(slots, JobRung::Report)
+    }
+
+    /// [`Vm::reduce_slots`], reading the run-wide job fault as `rung` says.
+    pub(super) fn reduce_slots_as(
+        &mut self,
+        slots: impl IntoIterator<Item = Option<TaskOutcome>>,
+        rung: JobRung,
+    ) -> (Result<(), RuntimeError>, Option<Vec<TraceFrame>>) {
         let mut first_exit: Option<i32> = None;
         let mut first_fault: Option<(RuntimeError, Vec<TraceFrame>)> = None;
         // W7-5 review Fix 1: the lowest-index HARD-HALT fault (`executor_hard_halt` —
@@ -1194,8 +1204,13 @@ impl Vm {
         // TICKET-208 — the run-wide halt, read through its one funnel after a slot's own exit and
         // before any slot fault: a `recover:` around this nursery must not catch a sibling fault
         // and outlive a job fault that ends the run. Every slot's output is already flushed.
+        // `JobRung::Leave` (a `chezzi test` root): the job fault stays in its cell for the
+        // invoke's ranker, and the slots' own fault is the result.
         if first_exit.is_none()
-            && let Some(e) = self.run_exit_err(Span::RUNTIME)
+            && let Some(e) = match rung {
+                JobRung::Report => self.run_exit_err(Span::RUNTIME),
+                JobRung::Leave => self.run_exit_only(Span::RUNTIME),
+            }
         {
             return (Err(e), None);
         }
@@ -1232,7 +1247,7 @@ impl Vm {
     /// 1, [`Vm::run_root`]): no flush reads its slot, and its own run-end flush waits for every
     /// count, so it keeps none.
     /// Is this shell running a run's root fiber (`main`, task 0 of scope 0 of a root sched)?
-    fn on_root_fiber(&self) -> bool {
+    pub(super) fn on_root_fiber(&self) -> bool {
         self.fiber_scope == Some(0) && self.mn.as_ref().is_some_and(|s| s.lock().root)
     }
 
@@ -1358,11 +1373,45 @@ impl Vm {
     /// W7-57 — the teardown half of a run end, after its cell is stored: latch the hint, then halt
     /// every live sched. The hint goes first, so a party that returns from a call that held its
     /// thread (`Vm::return_halts`) while the scheds are being halted reads the halt. The host
-    /// `request_exit` and the `Disp::Finish` arm (a job fault, `MnSched::publish_job_fault`) both
-    /// run it.
+    /// `request_exit` and [`Vm::halt_fault`] both run it.
     pub(super) fn halt_run(&self) {
         self.quiesce.mark_run_halt();
         self.halt_all_scheds();
+    }
+
+    /// The teardown of a job fault `MnSched::publish_job_fault` published, as far as it reaches.
+    /// A run halt's publisher then lets the report be taken ([`QuiesceState::end_job_halt`]).
+    pub(super) fn halt_fault(&self, reach: super::quiesce::FaultReach) {
+        match reach {
+            super::quiesce::FaultReach::Run => {
+                self.halt_run();
+                self.quiesce.end_job_halt();
+            }
+            super::quiesce::FaultReach::Test => self.halt_test(),
+        }
+    }
+
+    /// A test daemon's fault: cut the test's running invoke and its Executors' jobs. The faulting
+    /// daemon's end already cancelled its own group, and the file's group is not touched.
+    fn halt_test(&self) {
+        use super::mnsched_verdict::{CancelTarget, cancel};
+        let Some((body, exec_mark)) = self.quiesce.test_parties() else {
+            return;
+        };
+        if let Some(root) = body {
+            cancel(&self.sched_registry, CancelTarget::Scope(&root, 0));
+        }
+        let jobs: Vec<_> = self
+            .exec_registry
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .skip(exec_mark)
+            .filter_map(|core| core.sched())
+            .collect();
+        for sched in jobs {
+            cancel(&self.sched_registry, CancelTarget::Scope(&sched, 0));
+        }
     }
 
     /// W7-56 — publish a freshly built `MnSched` on the run's registry (see [`Vm::sched_registry`]).
@@ -1423,12 +1472,7 @@ impl Vm {
             self.gc_collect();
         }
         if self.heap.over_cap() {
-            return Err(self
-                .err(
-                    format!("test exceeded --max-heap ({} bytes)", self.heap.mem_cap()),
-                    span,
-                )
-                .over_memory());
+            return Err(self.quiesce.over_memory_trip(self.heap.mem_cap(), span));
         }
         Ok(())
     }

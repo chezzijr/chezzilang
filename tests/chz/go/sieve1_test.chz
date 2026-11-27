@@ -5,8 +5,8 @@
 # This sieve consists of a linear chain of divisibility filters,
 # equivalent to trial-dividing each n by all primes p ≤ n.
 
-# Go leaks the never-ending goroutines when main returns; a task here must end, so each blocking
-# channel operation also waits on this trip latch, and main trips it.
+# Go leaks the never-ending goroutines when main returns; here the test's end would cancel them. Each
+# blocking channel operation also waits on this trip latch, and main trips it.
 done := Channel[bool]()
 
 # Send the sequence 2, 3, 4, ... to channel 'ch'.

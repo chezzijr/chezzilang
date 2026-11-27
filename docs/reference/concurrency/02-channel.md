@@ -117,7 +117,7 @@ c := bch.cap()             # capacity: 2 here; 0 for a rendezvous Channel[T](0);
   `shutdown()` or `t.get()` is `waiting for an Executor join`. Order: main is task 1, a task before
   the tasks it spawned, Executor jobs after every run task. The error's position is task 1's site.
   `chezzi test` decides it per test: the deadlocked test fails with the listing, its tasks are
-  dropped, and the rest of the file runs; a `Shared` guard one of those tasks held is released
+  dropped without their `defer`s, and the rest of the file runs; a `Shared` guard one of those tasks held is released
   `CUT`. How the count is kept without false faults:
   [`concurrency-runtime.md`](../../design/concurrency-runtime.md#the-deadlock-check).
 

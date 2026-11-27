@@ -1270,15 +1270,16 @@ fn module_top_level_fault_is_delivered_twice_and_truncates_after_recover() {
     let entry = t.write(
         "main.chz",
         r#"import std.time
-spawn:
-    panic("boom")
-print("before recover")
-r := recover:
+parallel:
+    spawn:
+        panic("boom")
+    print("before recover")
+    r := recover:
+        time.sleep_ms(50)
+        1
+    print("r={r}")
     time.sleep_ms(50)
-    1
-print("r={r}")
-time.sleep_ms(50)
-print("THIS LINE NEVER PRINTS")
+    print("THIS LINE NEVER PRINTS")
 "#,
     );
     let (status, out) = run_capped(&entry, 20);
@@ -1309,13 +1310,14 @@ fn module_top_level_loop_back_edge_is_not_a_cancel_checkpoint() {
     let entry = t.write(
         "main.chz",
         r#"import std.time
-spawn:
-    time.sleep_ms(20)
-    panic("boom")
-i := 0
-while i < 20000000:
-    i = i + 1
-print("main loop finished i={i}")
+parallel:
+    spawn:
+        time.sleep_ms(20)
+        panic("boom")
+    i := 0
+    while i < 20000000:
+        i = i + 1
+    print("main loop finished i={i}")
 "#,
     );
     let (_status, out, elapsed) = run_capped_timed(&["run"], &entry, 30);
@@ -1718,7 +1720,7 @@ fn a_deadlock_listing_is_a_tasks_array_in_errors_json() {
          {{\"function\":\"<spawned task>\",{f},\"line\":15,\"col\":9}}]}}],\
          \"duration_ms\":N}}],\"file_errors\":[],\"totals\":{{\"total\":1,\"passed\":0,\
          \"failed\":0,\"errored\":1,\"over_memory\":0,\"timed_out\":0,\"filtered_out\":0,\
-         \"file_errors\":0}}}}\n"
+         \"not_run\":0,\"file_errors\":0}}}}\n"
     );
     assert_eq!(out, want);
 }

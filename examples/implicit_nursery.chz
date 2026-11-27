@@ -1,37 +1,38 @@
-# golden: unordered (concurrent prints; tests/examples_golden.rs compares the sorted line sets)
-# M-C: implicit nurseries. Every function body is itself a nursery — a bare `spawn` (no enclosing
-# `parallel:`) is legal anywhere and joins at the function's `return`/end. `parallel:` still works as
-# an explicit *inner* sub-nursery that joins earlier (at its dedent).
-#
-# `implicit_nursery.expected`'s exact line order is the BUFFERED test sink (every lib helper), where
-# a task's output is flushed at the join in spawn order. `chezzi run` STREAMS: cross-task print order
-# is nondeterministic by contract (docs/reference/concurrency/, "the user-facing contract"), so e.g. `outer ran` may
-# print before `after inner nursery` there. A join point guarantees COMPLETION by the barrier, never
-# that the task could not have started (and printed) earlier.
+# A `spawn` directly in a `parallel:` block joins at the block's end. Any other `spawn` is a daemon,
+# as with Go's `go f()`: nothing waits for it, and it dies when `main` ends without running its
+# `defer`s. Only a channel can wait for a daemon, so this output has one order under every sink.
+
+fn report(label: str, out: Channel[str]):
+    out.send("{label} ran")
 
 fn worker(label: str):
     print("{label} ran")
 
-# Bare spawn at function scope: the task joins at end-of-body, after the inline statements.
-fn fanout() -> int:
-    spawn worker("a")
-    spawn worker("b")
-    print("fanout body")
-    # `return` is a JOIN point: the two tasks run to completion here, THEN the value is returned.
+fn parked(never: Channel[int]):
+    _ := never.recv()
+    print("never printed")
+
+# A daemon: `start` returns while the task may still be running.
+fn start(out: Channel[str]) -> int:
+    spawn report("daemon", out)
+    print("start body")
     return 0
 
-# Function-scope spawn alongside an explicit inner `parallel:`: the inner nursery joins at its
-# dedent (first), the implicit function nursery joins at the function's end (last).
-fn mixed():
-    spawn worker("outer")
+# A `parallel:` block: its task has finished when the block ends.
+fn joined():
     parallel:
-        spawn worker("inner")
-    print("after inner nursery")
+        spawn worker("joined")
+    print("after parallel")
 
 fn main():
-    n := fanout()
-    print("fanout returned {n}")
-    mixed()
+    out := Channel[str](1)
+    n := start(out)
+    print("start returned {n}")
+    got := out.recv() else: panic("out closed")
+    print(got)
+    joined()
+    # Parked forever: `main`'s end kills it, and that is not a deadlock.
+    spawn parked(Channel[int]())
     print("done")
 
 main()

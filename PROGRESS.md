@@ -74,6 +74,42 @@ cancelled sleep stops its timer, which no longer keeps its sched alive until the
 default count (28 workers): each of the 2000 wakes (`complete_offload` -> `notify_waiters`) wakes
 every idle worker. The 0.2 s goal is not met at the default count; that wake storm is the next plan.
 
+`spawn` outside `parallel:` is a daemon, as Go's `go f()` (2026-11-24, plan
+`2026-11-23-spawn-detached-executor-std`, Part A). A `spawn` directly in a `parallel:` block joins
+at the block's end. Any other `spawn` starts on the run's daemon group: nothing waits for it, its
+fault ends the run, a parent's fault or cancel does not reach it, and `main`'s end kills it without
+running its `defer`s. `Executor` joins run before that. Under `chezzi test`, a test's daemons are
+cancelled at its end, a module-level or `before_all` daemon lives until the file's end, and a test
+daemon's fault or a deadlock errors that test alone. A file daemon's fault ends the file, and the
+summary counts the tests it stopped (`N not run`). A daemon that returned gives its slot back, so
+a server that starts daemons forever holds memory for its peak of live ones. The implicit function
+join is gone. Grid: `tests/spawn_daemon_grid.rs`.
+
+`chezzi test` shows a failing test's captured stdout under its line and its stderr on fd 2 by
+default, as `cargo test`, `go test` and pytest do; `--show-output` adds passing tests (cargo's flag
+of the same name); shared setup output (module top level, a suite's fields, `before_all`) goes
+with the first test that runs after it, or on its own failure's row, as pytest. Owner: `kept_output`
+in `src/test_runner.rs` (2026-11-24, reverses `109bfb65`'s "keep default = discard").
+
+`chezzi test` reports every fault once, on its owner's row (2026-11-25, plan
+`2026-11-25-test-runner-fault-owner`): a test's first fault is its verdict, each later one an
+`  also` line under it (JSON `"also"`), a phase prefix only for a hook's own fault, the first fault
+per daemon or job source. Owners: the VM's sourced, stamped fault list (`Vm::rank_sourced`) and the
+runner's `RowFaults`. A `recover:` drops only the trace of the fault it caught, so a `recover:` in
+an unwinding fault's `defer` no longer drops that fault's frames, under `chezzi run` too
+(`Vm::set_aside_caught_trace`). A fault a newer `recover:` catches (a `hash` hook's, say) never
+replaces the outer fault's trace, and a delivered child fault takes its order stamp at delivery.
+A row reports the `--max-heap` cap once, as its first over-memory fault (before, the reap re-reported
+the root's over-memory as `also OVER-MEMORY` in ~3-5% of scheduler seeds at T=2). The abort takes
+its order stamp at the trip (`QuiesceState::over_memory_trip`), so a daemon fault
+during the abort's `defer`s is an `also` under `OVER-MEMORY` (before, it took the verdict).
+Grid: `tests/test_fault_owner_grid.rs`.
+
+A `--timeout` join waits for the `Executor` jobs and test daemons it cancelled, so their `defer`s run
+before the next test starts, at every worker count (2026-11-25, plan
+`2026-11-25-timeout-executor-settle`). Before, the join freed the cancelled jobs unrun: at 1 worker
+no such `defer` ran. Owner: `Vm::join_deadline_cut` in `src/vm/worker_vm.rs`.
+
 The checker has a non-fatal warning channel (`Severity::Warning`, `"severity"` in `--errors=json`,
 `DiagnosticSeverity::WARNING` in the LSP). It has five rules:
 
@@ -103,9 +139,10 @@ workspace crates, the blocking-point table (`block::wait_steps`), the boundary-b
 first: the per-scope, per-sched and family judges, the lock-cycle and re-entry checks and the
 `is_deadlock` error field are gone), and phase 1, every wait parks (2026-11-20: the nested
 walks, native callees, drains, json defaults and hard-halt drains as frames; the block table down
-to two contexts; the builder nursery, `pool.rs` and `runner_cache.rs` deleted), and phase 2, a
-cancel is a wake (2026-11-23). Next in that model: the wake storm (one ready task wakes one worker),
-then phase 4 (`Executor` in `std`), each with its own plan.
+to two contexts; the builder nursery, `pool.rs` and `runner_cache.rs` deleted), phase 2, a
+cancel is a wake (2026-11-23), and `spawn` as a daemon (2026-11-24, phase 4 Part A). Next in that
+model: the wake storm (one ready task wakes one worker), then phase 4 Part B (`Executor` in `std`),
+each with its own plan.
 
 ## What is next
 

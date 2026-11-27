@@ -16,7 +16,6 @@ fn worker_fixture(code: Vec<Op>) -> (Vm, PendingCall) {
         n_slots: 0,
         lines: vec![sp; code.len()],
         code,
-        has_implicit_nursery: false,
         is_generator: false,
         is_test: false,
         decl_span: Span::RUNTIME,

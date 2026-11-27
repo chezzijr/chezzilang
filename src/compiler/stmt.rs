@@ -5,7 +5,7 @@ use super::*;
 use crate::ast::{
     Expr, ExprKind, Pattern, Span, SpawnTarget, Stmt, StmtKind, WaitArm, WaitArmKind,
 };
-use crate::base::op::{Op, ProtoId, WaitMeta};
+use crate::base::op::{Op, ProtoId, SpawnWhere, WaitMeta};
 
 impl Compiler {
     /// Compile statements into the current scope without opening a new one (used for the toplevel
@@ -82,8 +82,7 @@ impl Compiler {
     /// runs that level's OWN body defers, then cancels and waits for its children
     /// (`Vm::leave_level`), the order `Vm::return_levels` gives `return`/`?`. Only then do the
     /// defers of the enclosing blocks down to the loop body (inclusive) run, as `LeaveDeferScope`s.
-    /// Every level between a loop and its `break` is a `parallel:` level: implicit nurseries open
-    /// at `FnComp` entry, below every loop's `nursery_floor`. The compiler's
+    /// Every level between a loop and its `break` is a `parallel:` level. The compiler's
     /// `defer_scopes`/`nursery_scopes` counts are unchanged: the scopes stay lexically open and
     /// emit their natural ops on the fall-through path.
     fn emit_loop_escape_drain(&mut self, fc: &mut FnComp, span: Span) {
@@ -619,7 +618,8 @@ impl Compiler {
         self.finish(child)
     }
 
-    /// `spawn` — register a task on the innermost nursery. Form 1 (`spawn f(args)` / `spawn
+    /// `spawn` — start a task. Directly in a `parallel:` of this body it joins that block; anywhere
+    /// else it is a daemon (Go's `go f()`). `fc.nursery_scopes` is the one decider. Form 1 (`spawn f(args)` / `spawn
     /// recv.m(args)`) evaluates the callee/receiver + args here, in the parent, and emits
     /// `SpawnCall`/`SpawnRecv` carrying the site's entry thunk ([`Self::spawn_entry_proto`]): a
     /// head that pushes no frame by itself (a receiver, a native fn value) runs as argument 0 of
@@ -632,6 +632,11 @@ impl Compiler {
         target: &SpawnTarget,
         span: Span,
     ) -> Result<(), CompileError> {
+        let place = if fc.nursery_scopes > 0 {
+            SpawnWhere::Nursery
+        } else {
+            SpawnWhere::Daemon
+        };
         match target {
             SpawnTarget::Call(call) => {
                 let ExprKind::Call {
@@ -658,7 +663,7 @@ impl Compiler {
                 )? {
                     let n = self.compile_call_args(fc, call.id, callee, args, named, call.span)?;
                     let entry = self.spawn_entry_proto("<spawned task>", None, n, call.span);
-                    fc.emit(Op::SpawnCall(n, Some(entry)), call.span);
+                    fc.emit(Op::SpawnCall(n, Some(entry), place), call.span);
                     return Ok(());
                 }
                 // M24-5b — `spawn Type.m(..)`: no receiver value to hold, so it rides the eager-args
@@ -669,7 +674,7 @@ impl Compiler {
                         (call.id, callee, args, named),
                         call.span,
                     )?;
-                    fc.emit(Op::SpawnCall(n, None), call.span);
+                    fc.emit(Op::SpawnCall(n, None, place), call.span);
                     return Ok(());
                 }
                 if let ExprKind::Field {
@@ -687,7 +692,7 @@ impl Compiler {
                         self.emit_sum_seed(fc, &seed, call.span);
                         let entry =
                             self.spawn_entry_proto("<spawned task>", Some(name), 1, call.span);
-                        fc.emit(Op::SpawnRecv(1, entry), call.span);
+                        fc.emit(Op::SpawnRecv(1, entry, place), call.span);
                         return Ok(());
                     }
                     self.compile_expr(fc, obj)?;
@@ -698,7 +703,7 @@ impl Compiler {
                         self.emit_member_witness_args(fc, callee, name, *name_span, call.span)?;
                     let entry =
                         self.spawn_entry_proto("<spawned task>", Some(name), n + w, call.span);
-                    fc.emit(Op::SpawnRecv(n + w, entry), call.span);
+                    fc.emit(Op::SpawnRecv(n + w, entry, place), call.span);
                 } else {
                     // A spawned value call: its arguments -- default fills included -- are
                     // evaluated here, at the statement, in the checker's slot plan when it bound
@@ -708,7 +713,7 @@ impl Compiler {
                     // M24-5: TRAILING — after the arguments, never in source order.
                     let w = self.emit_indirect_witness_args(fc, callee, call.span)?;
                     let entry = self.spawn_entry_proto("<spawned task>", None, n + w, call.span);
-                    fc.emit(Op::SpawnCall(n + w, Some(entry)), call.span);
+                    fc.emit(Op::SpawnCall(n + w, Some(entry), place), call.span);
                 }
                 Ok(())
             }
@@ -724,24 +729,13 @@ impl Compiler {
                 // Uniform by-reference capture (Task A): the block's own boxed-name set (unwired).
                 child.boxed_names = captured_names_of_body(body, &[]);
                 child.captured_names = captured_names;
-                // M-C: a `spawn:` block is its own function body — a nested bare `spawn` inside it
-                // binds to the block's *own* implicit nursery, joined when the task returns.
-                let implicit = block_has_bare_spawn(body);
-                if implicit {
-                    child.has_implicit_nursery = true;
-                    child.emit(Op::EnterNursery, span);
-                    child.nursery_scopes += 1;
-                }
                 // M24 Task 4: the block reaches the enclosing frame's witnesses through
                 // `with_witness_captures` above — a `str` per witness, captured like any string.
                 self.compile_block_scoped(&mut child, body)?;
-                if implicit {
-                    child.nursery_scopes -= 1;
-                }
                 child.emit(Op::Nil, span);
                 child.emit(Op::Return, span);
                 let pid = self.finish(child);
-                fc.emit(Op::SpawnBlock(pid, entries), span);
+                fc.emit(Op::SpawnBlock(pid, entries, place), span);
                 Ok(())
             }
         }

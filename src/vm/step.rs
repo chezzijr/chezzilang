@@ -705,13 +705,18 @@ impl Vm {
             // TICKET-299: a `break`/`continue` leaves one `parallel:` level per op, innermost first
             // (`Vm::leave_level`); the compiler emits one per escaped level.
             Op::ReclaimNursery => self.leave_level(LevelThen::Jump)?,
-            Op::SpawnCall(argc, entry) => {
-                self.do_spawn(super::sched::SpawnHead::Callee(*entry), *argc, span)?
+            Op::SpawnCall(argc, entry, place) => {
+                self.do_spawn(super::sched::SpawnHead::Callee(*entry), *argc, *place, span)?
             }
-            Op::SpawnRecv(argc, entry) => {
-                self.do_spawn(super::sched::SpawnHead::Receiver(*entry), *argc, span)?
+            Op::SpawnRecv(argc, entry, place) => self.do_spawn(
+                super::sched::SpawnHead::Receiver(*entry),
+                *argc,
+                *place,
+                span,
+            )?,
+            Op::SpawnBlock(proto, entries, place) => {
+                self.do_spawn_block(*proto, entries, *place, span)?
             }
-            Op::SpawnBlock(proto, entries) => self.do_spawn_block(*proto, entries, span)?,
             Op::WaitPoll(meta) => {
                 self.sched_seed_point();
                 self.op_wait_poll(meta, span)?

@@ -681,22 +681,9 @@ impl Compiler {
                 // Uniform by-reference capture (Task A): the block's own boxed-name set (unwired).
                 child.boxed_names = captured_names_of_body(body, &[]);
                 child.captured_names = captured_names;
-                // M-C: a `defer:` block is its own function body (it runs as a closure in its own
-                // frame at frame exit) — a bare `spawn` inside it binds to the block's own implicit
-                // nursery, joined when the deferred block returns. Mirrors `compile_spawn`'s block
-                // arm.
-                let implicit = block_has_bare_spawn(body);
-                if implicit {
-                    child.has_implicit_nursery = true;
-                    child.emit(Op::EnterNursery, span);
-                    child.nursery_scopes += 1;
-                }
                 // M24 Task 4: the block reaches the enclosing frame's witnesses through
                 // `with_witness_captures` above.
                 self.compile_block_scoped(&mut child, body)?;
-                if implicit {
-                    child.nursery_scopes -= 1;
-                }
                 child.emit(Op::Nil, span);
                 child.emit(Op::Return, span);
                 let pid = self.finish(child);

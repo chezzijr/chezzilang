@@ -72,6 +72,25 @@ impl SchedCore {
         self.awake.task_ended();
     }
 
+    /// A daemon returned: its slot goes back to [`Self::free_slots`] and stays `None`, and what it
+    /// printed waits in [`Self::ended_out`]. `charge` is what `finish` added to the scope's `bytes`
+    /// for this task (zero with no `--max-heap`): only the printed bytes stay charged.
+    pub(super) fn free_daemon_slot(
+        &mut self,
+        task_index: usize,
+        scope_id: usize,
+        done: WorkerResult,
+        charge: usize,
+    ) {
+        if charge != 0 {
+            let s = &mut self.scopes[scope_id];
+            s.bytes = s.bytes - charge + done.out.len() + done.stderr.len();
+        }
+        self.ended_out.extend_from_slice(&done.out);
+        self.ended_err.extend_from_slice(&done.stderr);
+        self.free_slots.push((task_index, scope_id));
+    }
+
     /// TICKET-236 — THE way a scope leaves the table ([`MnSched::retire_scope`]).
     pub(super) fn scope_retired(&mut self, sid: usize) {
         self.scopes.remove(sid);
@@ -182,6 +201,9 @@ impl MnSched {
                 exec_active: 0,
                 exec_held: std::collections::VecDeque::new(),
                 job_settle: Default::default(),
+                free_slots: Vec::new(),
+                ended_out: Vec::new(),
+                ended_err: Vec::new(),
                 leaf_site: false,
                 charged: 0,
                 deadline_armed: None,
@@ -625,22 +647,37 @@ impl MnSched {
         opened
     }
 
-    /// [`MnSched::reserve_slot`] on the Executor's own tail scope, for `Executor.submit` alone: its
-    /// submitters are many parties, so the sched keeps the tail. A `spawn` in a job's nursery
-    /// reserves on that nursery's scope instead, so a nursery child is never a job.
-    /// `settle` is the job's [`JobSettle`] (TICKET-219), registered under its task index; the
-    /// fiber takes a clone of its cancel flag (TICKET-289).
+    /// [`MnSched::reserve_slot`] on a detached sched's own tail scope: its starters are many
+    /// parties, so the sched keeps the tail. A `spawn` in a task's nursery reserves on that
+    /// nursery's scope instead, so a nursery child is never one of these tasks. A slot a finished
+    /// daemon gave back comes first: its scope counts it as not done again, and the scope's range
+    /// does not grow.
+    pub(super) fn reserve_tail_slot(&self, c: &mut SchedCore, fiber: &mut Fiber) -> Option<usize> {
+        if let Some((task_index, scope_id)) = c.free_slots.pop() {
+            c.scopes[scope_id].done -= 1;
+            fiber.task_index = task_index;
+            fiber.scope_id = scope_id;
+            c.awake.task_started(1);
+            return None;
+        }
+        let tail = c.exec_tail;
+        let opened = self.reserve_slot(c, fiber, tail);
+        if let Some(id) = opened {
+            c.exec_tail = id;
+        }
+        opened
+    }
+
+    /// [`MnSched::reserve_tail_slot`] for `Executor.submit`. `settle` is the job's [`JobSettle`]
+    /// (TICKET-219), registered under its task index; the fiber takes a clone of its cancel flag
+    /// (TICKET-289).
     pub(super) fn reserve_job_slot(
         &self,
         c: &mut SchedCore,
         fiber: &mut Fiber,
         settle: JobSettle,
     ) -> Option<usize> {
-        let tail = c.exec_tail;
-        let opened = self.reserve_slot(c, fiber, tail);
-        if let Some(id) = opened {
-            c.exec_tail = id;
-        }
+        let opened = self.reserve_tail_slot(c, fiber);
         fiber.job_cancel = Some(Arc::clone(&settle.flag));
         c.job_settle.insert(fiber.task_index, settle);
         opened
@@ -725,7 +762,10 @@ impl MnSched {
             }
         };
         let exits = self.hold_exit_output(c.slots.iter().flatten());
-        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let (mut out, mut err) = (
+            std::mem::take(&mut c.ended_out),
+            std::mem::take(&mut c.ended_err),
+        );
         for o in c.slots.iter_mut().flatten() {
             let (o_out, o_err) = match o {
                 TaskOutcome::Done(wr) => (&mut wr.out, &mut wr.stderr),

@@ -24,15 +24,15 @@ fn main():
 main()
 ```
 
-- **`parallel:` is a nursery:** every task spawned inside joins at the dedent. `spawn` returns at once
+- **`parallel:` is a nursery:** every task spawned directly inside joins at the dedent. `spawn` returns at once
   and the task starts there, beside the rest of the body (Go's `go f()`). The barrier guarantees
   completion, not start. At the dedent the block joins its tasks, then runs its own `defer`s. Any
   other exit (`return`, `?`, `break`, `continue`, a fault, a cancel) runs the block's `defer`s first,
   then cancels and joins its tasks, wherever the `recover:` sits.
-- **Every function body and the module top level is an implicit nursery.** A bare `spawn` is legal
-  anywhere and joins at the body's `return`/end (the top level joins at program exit). `return`,
-  fall-through and `?` are join points; the function's `defer`s run after the join. A task cannot
-  outlive the function that spawned it.
+- **Any other `spawn` is a daemon**, as with Go's `go f()`. A helper called from the block, a
+  closure, a `spawn:` body and a `defer:` body are their own bodies, so a `spawn` there is a daemon.
+  Nothing waits for a daemon. It dies when the main task ends, without running its `defer`s, and its
+  fault ends the run. The full rule: [`08-executor.md`](../concurrency/08-executor.md).
 - **The call form takes a call**, as `defer` does (one rule and one message for both, see
   [`12-errors.md`](12-errors.md) "What `defer` (and `spawn`) can call"): `spawn x` is a parse error,
   ``spawn requires a function or method call (`spawn f(x)`) or a block (`spawn:`) ``.
@@ -50,10 +50,13 @@ main()
 
 ```chezzi
 fn fetch_all(urls: List[str]):
-    for u in urls:
-        spawn fetch(u)        # no `parallel:` needed — joins when fetch_all returns
-    print("dispatched")       # the tasks are already running (Go's `go f()`); they JOIN at
-                              # end-of-function, so print order against them is undefined
+    parallel:
+        for u in urls:
+            spawn fetch(u)    # joins at the block's end
+    print("all fetched")      # every fetch has finished
+
+fn start_logger(log: Channel[str]):
+    spawn logger(log)         # a daemon: start_logger returns at once
 ```
 
 **Primitives** (details in [`concurrency.md`](../concurrency/01-model.md)):

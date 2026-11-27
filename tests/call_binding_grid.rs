@@ -827,15 +827,19 @@ fn t187_cells() -> Vec<Cell> {
         Expect::Rejects("keyword arguments through 'g' are ambiguous"),
     ));
     let local_print = "    print := fn(x: int, sep: str) -> int: x\n";
-    for stmt in ["defer", "spawn"] {
+    // Only a `spawn` in `parallel:` is joined, and these cells read what it printed.
+    for (stmt, site) in [
+        ("defer", "    defer"),
+        ("spawn", "    parallel:\n        spawn"),
+    ] {
         cells.push(cell(
             &format!("t187/print/{stmt}/local_closure"),
-            &format!("fn main():\n{local_print}    {stmt} print(1, sep=\"-\")\nmain()\n"),
+            &format!("fn main():\n{local_print}{site} print(1, sep=\"-\")\nmain()\n"),
             prints(""),
         ));
         cells.push(cell(
             &format!("t187/print/{stmt}/builtin"),
-            &format!("fn main():\n    {stmt} print(1, sep=\"-\")\nmain()\n"),
+            &format!("fn main():\n{site} print(1, sep=\"-\")\nmain()\n"),
             prints("1"),
         ));
     }
@@ -865,7 +869,7 @@ fn n3_cells() -> Vec<Cell> {
     let f = "fn f(a: int, b: int) -> str:\n    return \"f a={a} b={b}\"\nfn o(b: int, a: int) -> str:\n    return \"o a={a} b={b}\"\n";
     let c = "count := 0\nfn f() -> int:\n    count = count + 1\n    return 1\nfn o() -> int:\n    return 2\n";
     let div = "fn f(x: int) -> int:\n    if x > 0:\n        return x\n    exit(3)\n";
-    let run_spawn = "fn run():\n    spawn:\n        f()\n";
+    let run_spawn = "fn run():\n    parallel:\n        spawn:\n            f()\n";
     vec![
         cell(
             "n3/labels/hoisted",

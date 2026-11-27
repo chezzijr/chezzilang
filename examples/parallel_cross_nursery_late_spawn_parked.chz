@@ -12,8 +12,9 @@
 # lazy fallback: every M:N nursery is eager, so M1/M2 are injected live at their own `spawn`. The
 # observable contract is unchanged, which is why the golden is unchanged.
 fn inner():
-    spawn:
-        print("inner")
+    parallel:
+        spawn:
+            print("inner")
 
 fn mid():
     parallel:

@@ -106,33 +106,35 @@ fn continue_order(log: Shared[str]):
     log.update(fn(s: str) -> str: s + "E")
 
 
-fn impl_order(log: Shared[str]) -> int:
+fn nested_order(log: Shared[str]) -> int:
     ready := Channel[int](1)
     hold := Channel[int]()
     defer:
         log.update(fn(s: str) -> str: s + "O")
-    spawn noop()
     parallel:
-        defer:
-            log.update(fn(s: str) -> str: s + "B")
-        spawn child(log, ready, hold)
-        _ := ready.recv()
-        return 1
+        spawn noop()
+        parallel:
+            defer:
+                log.update(fn(s: str) -> str: s + "B")
+            spawn child(log, ready, hold)
+            _ := ready.recv()
+            return 1
     return 0
 
 
-fn impl_fault(log: Shared[str]) -> int:
+fn nested_fault(log: Shared[str]) -> int:
     ready := Channel[int](1)
     hold := Channel[int]()
     defer:
         log.update(fn(s: str) -> str: s + "O")
-    spawn noop()
     parallel:
-        defer:
-            panic("body cleanup failed")
-        spawn child(log, ready, hold)
-        _ := ready.recv()
-        return 1
+        spawn noop()
+        parallel:
+            defer:
+                panic("body cleanup failed")
+            spawn child(log, ready, hold)
+            _ := ready.recv()
+            return 1
     return 0
 
 
@@ -160,15 +162,15 @@ test fn continue_escape_runs_child_defer_before_loop_defer():
     assert log.get() == "CLEO"
 
 
-test fn escape_above_an_implicit_nursery_runs_body_child_owner():
+test fn escape_through_an_outer_parallel_runs_body_child_owner():
     log := Shared("")
-    assert impl_order(log) == 1
+    assert nested_order(log) == 1
     assert log.get() == "BCO"
 
 
-test fn body_defer_fault_above_an_implicit_nursery_is_reported():
+test fn body_defer_fault_through_an_outer_parallel_is_reported():
     log := Shared("")
-    r := recover: impl_fault(log)
+    r := recover: nested_fault(log)
     match r:
         !e: assert e.error().contains("body cleanup failed")
         ?_: assert false

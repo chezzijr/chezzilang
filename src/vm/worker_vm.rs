@@ -128,6 +128,7 @@ impl Vm {
         let payload = super::gc_door::PayloadInFlight::new();
         let mut worker = self.spawn_worker();
         worker.task = self.task.child();
+        worker.daemons = Arc::clone(&self.daemons);
         Ok(ReadyWorker {
             worker,
             call: ReadyCall::Invoke { callee, args },
@@ -148,8 +149,10 @@ impl Vm {
     ///
     /// How it leaves:
     /// - done: the scope is taken out of the core and its slots are reduced (`slack == 0` only);
-    /// - `--timeout`: the run stopped wanting the jobs, so they are cancelled, the finished ones'
-    ///   output is flushed, and the scope is taken so nothing joins it again;
+    /// - `--timeout` ([`Vm::join_deadline_cut`]): the run stopped wanting the jobs, so they are
+    ///   cancelled, and the join waits until they end, with no deadline, so their `defer`s run
+    ///   before the test does. Then their output is flushed and the scope is taken so nothing joins
+    ///   it again. A job that joins its own Executor (`slack > 0`) cancels and leaves at once;
     /// - this party's own `os.exit`: the finished jobs' output is flushed;
     /// - any other cut (a cancel, a delivered child fault): nothing is touched. The jobs keep
     ///   running and the scope stays for a later `shutdown()` or the exit drain.
@@ -167,18 +170,21 @@ impl Vm {
         let leave = if self.block_mode(WaitSpec::Join) == BlockMode::Park {
             // A fiber parks until the join is over, then the rewound `shutdown` re-runs this
             // (`exec_join_suspend`, [`Vm::park_sentinel`]): every step above is idempotent.
+            // Past the deadline every re-run settles again, until the join is over.
+            let settle = self.join_deadline_cut(&sched, slack, span);
             if sched.lock().join_over(slack) {
-                None
-            } else if let Err(e) = self.block_halts(span) {
+                settle
+            } else if let Some(e) = self.join_pass_halt(settle.is_some(), slack, span) {
                 Some(e)
             } else {
                 self.park_site = Some((super::deadlock::Wait::ExecutorJoin.phrase(), span));
-                self.exec_join_suspend = Some((sched, slack));
+                self.exec_join_suspend = Some((sched, slack, settle.is_some()));
                 return Err(Self::park_sentinel(span));
             }
         } else {
             // The join sleeps on the joined sched's condvar: its jobs' ends notify it, and a
-            // cancel or the verdict cut kicks it (`Wake`); the run's deadline ends it.
+            // cancel or the verdict cut kicks it (`Wake`); the run's deadline ends it, and a
+            // settle after it waits with no deadline.
             let wake = super::block::Wake::new(super::block::WakeOn::Sched(Arc::clone(&sched)));
             let mut reg = self.wait_begin_woken(
                 WaitSpec::Join,
@@ -187,14 +193,17 @@ impl Vm {
                 "an Executor join",
                 span,
             )?;
-            let until = self.deadline;
+            let mut settle = None;
             let leave = loop {
                 // Read before the halts, so a kick after it ends the sleep below.
                 let seen = wake.seen();
-                if sched.lock().join_over(slack) {
-                    break None;
+                if settle.is_none() {
+                    settle = self.join_deadline_cut(&sched, slack, span);
                 }
-                if let Err(e) = self.block_halts(span) {
+                if sched.lock().join_over(slack) {
+                    break settle;
+                }
+                if let Some(e) = self.join_pass_halt(settle.is_some(), slack, span) {
                     break Some(e);
                 }
                 if let Some(m) = self.mn.clone()
@@ -202,6 +211,11 @@ impl Vm {
                 {
                     break Some(self.cut_fault(&m, span));
                 }
+                let until = if settle.is_some() {
+                    None
+                } else {
+                    self.deadline
+                };
                 self.wait_door(&[], |_| sched.join_tick(slack, until, &wake, seen));
             };
             if let Some(m) = self.mn.clone() {
@@ -285,6 +299,43 @@ impl Vm {
             drop(take_scope(core));
         }
         Err(e)
+    }
+
+    /// Past the `--timeout` deadline, a join owed nothing (`slack == 0`) settles its jobs: it
+    /// cancels scope 0 and returns the timeout the join leaves with once its jobs end, so their
+    /// `defer`s run before the test does (`docs/reference/concurrency/05-cancel.md`). The cancel is
+    /// idempotent: a re-run of a parked join trips a tripped flag and drains nothing new. `None`:
+    /// the deadline has not passed, or the joiner is a job of the joined Executor.
+    fn join_deadline_cut(
+        &self,
+        sched: &Arc<MnSched>,
+        slack: usize,
+        span: Span,
+    ) -> Option<RuntimeError> {
+        if slack > 0 {
+            return None;
+        }
+        let e = self.deadline_halt(span).err()?;
+        super::mnsched_verdict::cancel(
+            &self.sched_registry,
+            super::mnsched_verdict::CancelTarget::Scope(sched, 0),
+        );
+        Some(e)
+    }
+
+    /// The halt one pass of an Executor join leaves on. A settling join reads only the run halts
+    /// ([`Vm::run_exit_err`]: an exit, a job fault, the deadlock verdict), since nothing waits for
+    /// a job once the run is over; its own cancel and the deadline that started the settle do not
+    /// end it. A join owed nothing that reads the timeout here saw the deadline pass after
+    /// [`Vm::join_deadline_cut`] read it: no halt, and its next pass settles.
+    fn join_pass_halt(&mut self, settling: bool, slack: usize, span: Span) -> Option<RuntimeError> {
+        if settling {
+            return self.run_exit_err(span);
+        }
+        match self.block_halts(span) {
+            Err(e) if slack == 0 && e.is_timed_out => None,
+            r => r.err(),
+        }
     }
 
     /// Does a join that left with `e` take the finished jobs' output? A `--timeout`, this party's

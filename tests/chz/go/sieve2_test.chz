@@ -8,10 +8,10 @@
 # Go: import ("container/heap"; "container/ring")
 import Heap, Deque from std.collections
 
-# Go returns a channel from a func that starts a goroutine; a fn here joins its spawns at return, so
-# each such spawn is lifted into its caller's body, which makes the channel and spawns the task.
-# Go leaks the never-ending goroutines when main returns; a task here must end, so each blocking
-# channel operation also waits on this trip latch, and main trips it.
+# Go returns a channel from a func that starts a goroutine; this port lifts each such spawn into its
+# caller's body, which makes the channel and spawns the task.
+# Go leaks the never-ending goroutines when main returns; here the test's end would cancel them. Each
+# blocking channel operation also waits on this trip latch, and main trips it.
 done := Channel[bool]()
 
 # Send v on c; false once main has tripped the latch.  Go: c <- v

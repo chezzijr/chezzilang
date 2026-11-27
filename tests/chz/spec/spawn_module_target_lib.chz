@@ -9,3 +9,8 @@ import Shared from std.concurrency
 fn bump(box: Shared[int], by: int) -> int:
     box.update(fn(v: int) -> int: v + by)
     return by
+
+# The same write for a `spawn` nothing joins: `done` tells the spawner it has landed.
+fn bump_then_signal(box: Shared[int], by: int, done: Channel[int]):
+    box.update(fn(v: int) -> int: v + by)
+    done.send(1)

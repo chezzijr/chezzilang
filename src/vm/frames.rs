@@ -10,7 +10,7 @@ use super::*;
 pub(super) struct HaltLatch {
     cut: Option<Cut>,
     fault_trace: Option<Vec<TraceFrame>>,
-    fault_trace_depth: usize,
+    fault_trace_mark: TraceMark,
     pending_exit: Option<i32>,
 }
 
@@ -31,10 +31,17 @@ pub(super) enum FaultPark {
     Escape(RuntimeError),
 }
 
+/// A catch's view of [`Vm::fault_trace`]: the trace (and its mark) of an outer fault that is still
+/// unwinding, written before the catching `recover:` was entered; `None` when there is none.
+pub(super) type OuterTrace = Option<(Vec<TraceFrame>, TraceMark)>;
+
 /// TICKET-299: a `recover:` that caught a fault, between the frame unwind and the bound `Err`
 /// ([`Vm::reclaim_caught`]); held by a parked fiber ([`FaultPark::Catch`]) or by the drain of the
 /// recover block's `defer`s ([`DrainCont::Catch`]).
 pub(super) struct Caught {
+    /// The trace of an outer fault still unwinding, set aside while the recover block's `defer`s
+    /// run ([`Vm::set_aside_caught_trace`]).
+    outer: OuterTrace,
     base_level: usize,
     nursery_len: usize,
     /// The boundary frame's `defer` count at the `recover:`: the recover block's own sit above it.
@@ -270,7 +277,6 @@ impl Vm {
             deferred: Vec::new(),
             defer_markers: Vec::new(),
             nursery_len: self.eager_scheds.len(),
-            has_implicit_nursery: self.program.protos[proto].has_implicit_nursery,
             call_span: span,
             argc,
             ret,
@@ -354,11 +360,8 @@ impl Vm {
                 // `mem_cap == 0`, and this only runs after an actual — infrequent — collect).
                 if self.heap.over_cap() {
                     let over_rte = self
-                        .err(
-                            format!("test exceeded --max-heap ({} bytes)", self.heap.mem_cap()),
-                            Span::default(),
-                        )
-                        .over_memory();
+                        .quiesce
+                        .over_memory_trip(self.heap.mem_cap(), Span::default());
                     // FORCE the `is_over_memory` marker onto whatever error emerges (a `defer` may
                     // fault mid-unwind and replace it), so the marker travels WITH the error through
                     // every enclosing `run_until` (native re-entry) and the worker→parent fault
@@ -771,13 +774,26 @@ impl Vm {
             return self.unwind_halt(base_level, report, rte);
         }
         // Capture the stack trace of an uncaught fault now, while the frames are still intact
-        // (the unwind below drops them). The deepest fault wins: the original fault captures
-        // first, and a deeper deferred-call fault (run while its frame is still live) replaces
-        // it. A fault this loop CAN catch resets the capture below, so no stale trace survives
-        // a `recover:`.
-        if !caught_here && self.trace_depth() > self.fault_trace_depth {
-            self.fault_trace = Some(self.capture_trace());
-            self.fault_trace_depth = self.trace_depth();
+        // (the unwind below drops them). The deepest fault wins among the faults no newer
+        // `recover:` catches: the original fault captures first, and a deeper deferred-call fault
+        // (run while its frame is still live) replaces it. A fault raised under a handler entered
+        // after the trace was written (a hook's nested loop under a `recover:` in an unwinding
+        // fault's `defer`) is that handler's to catch, so it never replaces the outer trace; a
+        // verdict escapes every `recover:` and still does. A fault this loop CAN catch resets the
+        // capture below, so no stale trace survives a `recover:`.
+        let newer_handler_catches = !fatal
+            && self.fault_trace.is_some()
+            && self.fault_trace_mark.handlers < self.handlers.len();
+        if !caught_here
+            && !newer_handler_catches
+            && self.trace_depth() > self.fault_trace_mark.depth
+        {
+            // `chezzi test`: the invoke's own fault takes its place among the faults it meets.
+            if self.fault_trace.is_none() && self.on_root_fiber() {
+                self.quiesce.stamp_own_fault();
+            }
+            let trace = self.capture_trace();
+            self.write_fault_trace(trace, self.trace_depth());
         }
         // The nearest `recover:` boundary owned by THIS dispatch loop catches the fault; a
         // handler at/below `base_level` belongs to an outer loop, so we unwind to
@@ -799,8 +815,7 @@ impl Vm {
         // A genuine fault (not a B3.4 cancel / `std.os.exit`, both handled above) cancels-and-
         // reports each unwound frame's escaped nurseries — emitted PER FRAME: each `parallel:`
         // level runs its body `defer`s, then is aborted, innermost first (TICKET-299); then the
-        // frame's implicit nursery is aborted and its remaining `defer`s run. `unwind_on`
-        // does the interleaving; this covers BOTH the uncaught arm
+        // frame's remaining `defer`s run. `unwind_on` does the interleaving; this covers BOTH the uncaught arm
         // (no handler) and the frames discarded above a catching `recover:`.
         // TICKET-152 (W14-37): a FATAL deadlock drops its frames without running their
         // `defer`s, as Go's all-goroutines-asleep abort does (parked siblings already run
@@ -846,10 +861,61 @@ impl Vm {
         self.frames.len() - self.drains.len()
     }
 
+    /// THE one writer of [`Vm::fault_trace`]: `trace` at `depth` (`usize::MAX` pins another
+    /// party's trace, so this party's capture never replaces it), under the `recover:` handlers
+    /// installed now.
+    pub(super) fn write_fault_trace(&mut self, trace: Vec<TraceFrame>, depth: usize) {
+        self.fault_trace = Some(trace);
+        self.fault_trace_mark = TraceMark {
+            depth,
+            handlers: self.handlers.len(),
+        };
+    }
+
+    /// A `recover:` (or a recover-scoped `?`) caught a fault, and its handler is popped, so
+    /// `handlers.len()` is its index; the recover block's `defer`s have not run yet. A trace
+    /// written while that handler was installed belongs to the caught fault: drop it, with the
+    /// root fiber's own-fault stamp taken with it. A trace written before it belongs to an outer
+    /// fault still unwinding (this `recover:` sits in one of its `defer`s): set it aside, so the
+    /// recover block's `defer`s capture their own ([`Vm::restore_outer_trace`]).
+    pub(super) fn set_aside_caught_trace(&mut self) -> OuterTrace {
+        let mark = std::mem::take(&mut self.fault_trace_mark);
+        match self.fault_trace.take() {
+            Some(trace) if mark.handlers <= self.handlers.len() => Some((trace, mark)),
+            Some(_) => {
+                self.clear_root_stamp();
+                None
+            }
+            None => None,
+        }
+    }
+
+    /// The recover block's `defer`s ran: what they captured belongs to a fault the catch handles
+    /// (dropped, with its stamp), and the outer fault's trace returns. With an outer trace, the
+    /// stamp is the outer fault's (the first writer wins), so it stays.
+    pub(super) fn restore_outer_trace(&mut self, outer: OuterTrace) {
+        let wrote = self.fault_trace.take().is_some();
+        self.fault_trace_mark = TraceMark::default();
+        match outer {
+            Some((trace, mark)) => {
+                self.fault_trace = Some(trace);
+                self.fault_trace_mark = mark;
+            }
+            None if wrote => self.clear_root_stamp(),
+            None => {}
+        }
+    }
+
+    /// A handled fault's own-fault stamp goes with its trace (root fiber only).
+    fn clear_root_stamp(&mut self) {
+        if self.on_root_fiber() {
+            self.quiesce.clear_own_seq();
+        }
+    }
+
     /// Run the unwind `u` on from the top frame, frame by frame: leave each of the frame's
-    /// `parallel:` levels (its body `defer`s, then the abort, innermost first; TICKET-299), abort
-    /// the frame's implicit nursery ([`Vm::escaped_floor`]), run its remaining `defer`s, drop it. The dispatch loop runs a
-    /// frame's `defer`s as a drain ([`Vm::drain_then`], [`DrainCont::Unwind`] resumes here after
+    /// `parallel:` levels (its body `defer`s, then the abort, innermost first; TICKET-299), run its
+    /// remaining `defer`s, drop it. The dispatch loop runs a frame's `defer`s as a drain ([`Vm::drain_then`], [`DrainCont::Unwind`] resumes here after
     /// it); under a synchronous native caller they run on the Rust stack. At a fiber's outermost
     /// loop it parks at a fiber-owned nursery that is not done ([`FaultPark::Unwind`]) and
     /// [`Vm::resume_fault_unwind`] re-enters here at the same frame. A drain trampoline it meets (a
@@ -872,7 +938,7 @@ impl Vm {
                 continue;
             }
             // TICKET-299: a `parallel:` level of the frame runs its body `defer`s, then its abort,
-            // innermost first (`Vm::leave_level`); the frame's implicit nursery and `defer`s follow.
+            // innermost first (`Vm::leave_level`); the frame's `defer`s follow.
             if joins && self.eager_scheds.len() > self.level_floor(fi) {
                 let top = self.eager_scheds.len() - 1;
                 // A `defer` that will not run (a pending `os.exit`, a halt that cuts cleanup) stays
@@ -896,18 +962,6 @@ impl Vm {
                 let child = self.drain_escaped_nursery(top);
                 u.escaped_err = u.escaped_err.or(child);
                 continue;
-            }
-            if joins {
-                let floor = self.escaped_floor(fi);
-                // TICKET-287 — a fiber-owned escaped nursery that is not done stops the unwind
-                // BEFORE this frame's abort and `defer`s.
-                if park && let Some(origin) = self.park_abort_origin(floor) {
-                    self.join_suspend = Some(origin);
-                    self.fault_park = Some(FaultPark::Unwind(u));
-                    return Ok(());
-                }
-                let child = self.drain_escaped_nursery(floor);
-                u.escaped_err = u.escaped_err.or(child);
             }
             if self.drains_on_frames() && !self.frames[fi].deferred.is_empty() {
                 return self.drain_then(0, DrainCont::Unwind(Box::new(u)));
@@ -1076,7 +1130,9 @@ impl Vm {
                 // own `parallel:` levels (each body `defer`s, then its abort) and recover-block
                 // `defer`s remain: `reclaim_caught` leaves them, innermost first, before binding
                 // the result (`catch_drained`). A fault in one supersedes the original.
+                let outer = self.set_aside_caught_trace();
                 self.reclaim_caught(Caught {
+                    outer,
                     base_level,
                     nursery_len: h.nursery_len,
                     defer_len: h.defer_len,
@@ -1097,12 +1153,8 @@ impl Vm {
         c: Caught,
         drained: Option<RuntimeError>,
     ) -> Result<(), RuntimeError> {
+        self.restore_outer_trace(c.outer);
         let rte = self.unwind_result(c.rte, drained, false);
-        // This `recover:` caught the fault: discard any trace captured deeper in (it belongs
-        // to a fault that is now handled, a recover-block `defer`'s fault too), so a later
-        // uncaught fault re-captures.
-        self.fault_trace = None;
-        self.fault_trace_depth = 0;
         // TICKET-096 — this handler is outside the faulting nursery, so the fault is
         // handled; the floor must not survive it and bypass an unrelated later handler.
         // TICKET-195 — cleared only AFTER the recover-block drain just above, which still
@@ -1398,7 +1450,7 @@ impl Vm {
         HaltLatch {
             cut: self.cut,
             fault_trace: self.fault_trace.clone(),
-            fault_trace_depth: self.fault_trace_depth,
+            fault_trace_mark: self.fault_trace_mark,
             pending_exit: self.pending_exit,
         }
     }
@@ -1420,7 +1472,7 @@ impl Vm {
         if halted.is_err() {
             self.cut = latch.cut;
             self.fault_trace = latch.fault_trace;
-            self.fault_trace_depth = latch.fault_trace_depth;
+            self.fault_trace_mark = latch.fault_trace_mark;
             self.pending_exit = latch.pending_exit;
         }
         r
@@ -1428,25 +1480,28 @@ impl Vm {
 
     /// TICKET-195 — THE one writer of [`Cut::Delivered`]: another party's fault (a child's, or a
     /// job's) is about to unwind this party. Installs the faulting party's own trace with
-    /// `fault_trace_depth = usize::MAX`, so the capture in [`Vm::on_step_fault`] never replaces it
+    /// depth `usize::MAX`, so the capture in [`Vm::on_step_fault`] never replaces it
     /// with this party's frames. A cancel already latched keeps precedence (`halt_of`: cancel first).
     /// A party running a `defer` is never cut (as in [`Vm::cancel_suppressed`]): a fault a join
     /// inside the cleanup reduces is the cleanup's own, and supersedes the fault being unwound.
+    /// On the root fiber the delivered fault is the invoke's own: `chezzi test` orders it by its
+    /// delivery (first writer wins, so an earlier own fault keeps its place).
     pub(super) fn adopt_child_fault(&mut self, floor: Option<usize>, trace: Vec<TraceFrame>) {
         if self.is_cancelled() || self.in_defer() {
             return;
         }
+        if self.on_root_fiber() {
+            self.quiesce.stamp_own_fault();
+        }
         self.cut = Some(Cut::Delivered { floor });
-        self.fault_trace = Some(trace);
-        self.fault_trace_depth = usize::MAX;
+        self.write_fault_trace(trace, usize::MAX);
     }
 
     /// TICKET-208 — this party is cut by the run-wide job fault: no `recover:` of its own catches
     /// it ([`Cut::RunFault`]), and the report carries the faulting job's frames.
     pub(super) fn adopt_run_fault(&mut self, trace: Vec<TraceFrame>) {
         self.cut = Some(Cut::RunFault);
-        self.fault_trace = Some(trace);
-        self.fault_trace_depth = usize::MAX;
+        self.write_fault_trace(trace, usize::MAX);
     }
 
     /// TICKET-223 — `on_step_fault`'s end of a cleanup that met a halt (`e`, the `Err` of

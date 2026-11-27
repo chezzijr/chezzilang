@@ -147,8 +147,14 @@ fn wait_arm_accept_cells() {
 }
 
 fn task_src(kw: &str, target: &str) -> String {
+    // Only a `spawn` in `parallel:` is joined, and the accept cells read what it printed.
+    let site = if kw == "spawn" {
+        "    parallel:\n        spawn"
+    } else {
+        "    defer"
+    };
     format!(
-        "import std.concurrency as c\nstruct P:\n    x: int\nstruct H:\n    fn build(n: int):\n        print(n)\nenum C:\n    V(int)\nenum G[T]:\n    W(T)\nfn f():\n    print(\"f\")\nxs := [1]\nfn main():\n    g := f\n    if false:\n        g()\n    {kw} {target}\nmain()\n"
+        "import std.concurrency as c\nstruct P:\n    x: int\nstruct H:\n    fn build(n: int):\n        print(n)\nenum C:\n    V(int)\nenum G[T]:\n    W(T)\nfn f():\n    print(\"f\")\nxs := [1]\nfn main():\n    g := f\n    if false:\n        g()\n{site} {target}\nmain()\n"
     )
 }
 

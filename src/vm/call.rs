@@ -38,7 +38,6 @@ pub(super) fn step_proto() -> &'static Proto {
             n_slots: 0,
             lines: vec![Span::RUNTIME; code.len()],
             code,
-            has_implicit_nursery: false,
             is_generator: false,
             is_test: false,
             decl_span: Span::RUNTIME,
@@ -263,7 +262,6 @@ impl Vm {
             deferred: Vec::new(),
             defer_markers: Vec::new(),
             nursery_len: self.eager_scheds.len(),
-            has_implicit_nursery: false,
             call_span: span,
             argc: 0,
             ret,
@@ -829,56 +827,6 @@ impl Vm {
         self.return_levels(err)
     }
 
-    /// `do_return` after the escaped `parallel:` levels (`return_levels`), with their fault
-    /// `defer_err`.
-    pub(super) fn return_join(
-        &mut self,
-        defer_err: Option<RuntimeError>,
-    ) -> Result<(), RuntimeError> {
-        // W14-4 -- escaped `parallel:` levels unwind FIRST, innermost-first: each level's body defers,
-        // then its cancel + wait (its children run their defers), THEN the implicit-nursery join, THEN
-        // the frame's remaining defers. So the enclosing defers run after the cancelled children have
-        // unwound (Go cancel + `wg.Wait()`, asyncio `TaskGroup`). All of this runs while the frame is
-        // still current and the return value (if any) still sits on the operand stack.
-        //
-        // M-C implicit nurseries: if this frame opened one, JOIN it (run its spawned tasks to
-        // completion) BEFORE the frame unwinds — `return`/`?`/fall-through is the join barrier.
-        // `join_nursery` swaps the whole `FiberCtx`, never the operand value, so the value survives.
-        // A task that faults during the join propagates as this function's error (the frame is
-        // intact, so the normal unwind machinery runs its defers). NB: an uncaught *body* fault never
-        // reaches here — it unwinds via the handler path, which cancels (not joins) the implicit
-        // nursery.
-        let frame_top = self.frames.last().unwrap();
-        let nursery_floor = frame_top.nursery_len;
-        let implicit = frame_top.has_implicit_nursery;
-        if implicit && self.eager_scheds.len() > nursery_floor {
-            // A body defer faulted above the implicit nursery: return `Err` with the frame intact,
-            // so the fault path cancels the implicit nursery and runs the remaining defers, as for a
-            // join fault. Joining could park and lose the fault.
-            if let Some(e) = defer_err {
-                return Err(e);
-            }
-            self.join_nursery_released()?; // join the implicit nursery (runs its tasks)
-            // TICKET-103 — `join_nursery` parked this fiber (`Disp::JoinPark`) and rewound `ip`
-            // to the op that called us: `Op::Return`, or `Op::Try` for a `?`. Leave the frame and
-            // the return value on the stack; the op re-executes after the wake and completes the
-            // return. `do_try` pushed the propagated value back before calling us, so the
-            // rewound `Op::Try` re-pops the same value.
-            if self.join_suspend.is_some() {
-                return Ok(());
-            }
-            // TICKET-147 (W14-15) — the join is a cancellation point: a cancelled owner returns `Err`
-            // with the frame intact, so the cancel unwind runs its defers.
-            self.cancel_at_join(Span::RUNTIME)?;
-        }
-        // Drain with the return value still on top of the stack (rooted) and the frame still on
-        // `self.frames` (so `collect` roots the pending records). The frame's remaining defers run
-        // AFTER the escaped levels and the implicit-nursery join above (children complete, then
-        // cleanup). `return_levels` leaves no level above `nursery_floor`, so no park can
-        // follow the defers. The rest is `return_finish`.
-        self.drain_then(0, DrainCont::Return { err: defer_err })
-    }
-
     /// The end of `do_return`, after the frame's defers ran: `defer_err` is their latest fault, else
     /// the escaped levels'. The return value is on top of the stack.
     pub(super) fn return_finish(
@@ -895,8 +843,7 @@ impl Vm {
         self.push(ret); // rooted across the reclaim below, which can wait and so collect
         // Reclaim any `parallel:` nursery this frame opened but whose `JoinNursery` was skipped by a
         // `?`/return escape (no-op on the normal fall-through path — `JoinNursery` already popped it,
-        // so `eager_scheds.len() == frame.nursery_len`; also a no-op when the implicit nursery above was
-        // just joined). Mirrors the `recover:` catch path; a nested frame keeps the parent's
+        // so `eager_scheds.len() == frame.nursery_len`). Mirrors the `recover:` catch path; a nested frame keeps the parent's
         // nursery (it captured the parent depth
         // at entry). TASK B: route through `drain_escaped_nursery` so the unstarted tasks are
         // cancelled-and-reported (not silently dropped). NB: within-frame `break`/`continue` out of a

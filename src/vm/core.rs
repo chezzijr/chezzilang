@@ -1513,7 +1513,10 @@ pub(super) fn outcome_summary(o: &super::TaskOutcome) -> usize {
 /// with equal-or-higher precedence in [`Vm::reduce_task_slots`](super::Vm::reduce_task_slots), and
 /// demoting one would lose an `os.exit` or a real fault. The replacement KEEPS the task's buffered
 /// output (it flushes at its task-order slot like any fault's, W7-5c) and is the same size, so the
-/// caller's already-computed [`outcome_summary`] stays accurate.
+/// caller's already-computed [`outcome_summary`] stays accurate. The fault is the `--max-heap`
+/// abort ([`over_memory_err`](super::exec::over_memory_err)): a hard halt `recover:` cannot catch,
+/// bucketed `OVER-MEMORY`, as the parent-side abort in `Vm::run_until`. It takes no stamp here:
+/// every later end of the scope converts too, and only the first is published (and stamped).
 pub(super) fn halt_over_backlog(
     outcome: super::TaskOutcome,
     backlog: usize,
@@ -1523,16 +1526,7 @@ pub(super) fn halt_over_backlog(
     if cap == 0 || backlog <= cap {
         return (outcome, false);
     }
-    let err = super::RuntimeError {
-        message: format!("test exceeded --max-heap ({cap} bytes)"),
-        span: super::Span::default(),
-        is_assert: false,
-        // The marker is the whole point: it makes this a hard halt `recover:` cannot catch and buckets
-        // the run `OVER-MEMORY`, exactly like the parent-side abort in `Vm::run_until`.
-        is_over_memory: true,
-        is_timed_out: false,
-        is_panic: false,
-    };
+    let err = super::exec::over_memory_err(cap, super::Span::default());
     match outcome {
         T::Done(r) => (
             T::Fault {
@@ -1601,6 +1595,9 @@ pub struct ExecutorCore {
     /// Where this Executor sits in its creator's spawn tree: its jobs' listing entries follow the
     /// run's tasks, in Executor order ([`super::deadlock::TaskPath::job`]).
     pub(super) key: Vec<u64>,
+    /// This core is a daemon group ([`Vm::daemons`](super::Vm)), not a user's `Executor`: it has no
+    /// cap, no `Task` and no inherited cancel, and it is in no `exec_registry`.
+    pub(super) daemon: bool,
 }
 
 impl ExecutorCore {
@@ -1661,6 +1658,9 @@ impl std::fmt::Debug for ExecutorCore {
 /// bound: one small struct per `Executor` the program constructs) as `Vm.executors`, whose
 /// "reap only those alive at exit" snapshot has always been push-only too.
 pub type ExecRegistry = Arc<Mutex<Vec<Arc<ExecutorCore>>>>;
+
+/// A task's daemon group: the core its `spawn`s outside `parallel:` start on, built at the first one.
+pub type DaemonGroup = Arc<std::sync::OnceLock<Arc<ExecutorCore>>>;
 
 #[cfg(test)]
 mod tests {

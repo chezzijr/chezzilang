@@ -54,9 +54,19 @@ field, mutated through `self`.
   recursively.
 - Each test runs in isolation (one failure does not stop the rest). The report is
   `PASS/FAIL name (file:line:col) msg` plus a summary; the exit code is non-zero if a test failed.
-  A test cut by `--timeout` or `--max-heap` has its open `parallel:` tasks
-  stopped and joined before the next test starts, so a later test never sees them. A task inside a
-  blocking host call delays the next test until that call returns.
+  A test's first fault is its verdict; each later fault is listed under it, once, as
+  `  also <STATUS> (file:line:col) msg` with its frames (an `after_each` that fails after the body
+  did, a daemon that faults after the test failed), and `--errors=json` lists them in the test's
+  `"also"` array. The counts stay one per test. The rule per source:
+  [08-executor.md](../concurrency/08-executor.md#daemons-under-chezzi-test).
+  A test that does not pass (`FAIL`, `ERROR`, `TIMED-OUT`, `OVER-MEMORY`) shows its captured stdout
+  indented under its line and its stderr on fd 2, as `cargo test` does; `--show-output` also shows
+  a passing test's output. Output from shared setup (module top-level code, a suite's fields,
+  `before_all`) goes with the first test that runs after it, as pytest does; when that setup fails,
+  it goes on the failure's row (the file's `ERROR` line, or the suite's first `ERROR` row).
+  A test cut by `--timeout` or `--max-heap` has its open `parallel:` tasks, its `Executor` jobs and
+  its daemons stopped and joined before the next test starts, so their `defer`s run and a later test
+  never sees them. A task inside a blocking host call delays the next test until that call returns.
 - A suite runs `before_all? → [before_each? → test → after_each? (always, even on failure)]* →
   after_all?` and builds the suite instance once.
 - Tests run on the M:N scheduler like `chezzi run`; `CHEZZI_THREADS` sets the worker count.

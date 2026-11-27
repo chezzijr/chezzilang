@@ -76,9 +76,10 @@ fn torn(s: State) -> int:
 fn writer(w: concurrency.RwShared[State], xs: ConcurrentList[int], m: ConcurrentMap[int, int], st: ConcurrentSet[int], rounds: int):
     for i in 0..rounds:
         w.write(step)
-        xs.push(i)
+        # `xs` last: a reader that sees `i` in `xs` checks that `m` and `st` hold it too.
         _ := m.insert(i, i)
         st.insert(i)
+        xs.push(i)
 
 fn some_or(o: int?, d: int) -> int:
     match o:

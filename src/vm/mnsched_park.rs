@@ -174,20 +174,32 @@ impl MnSched {
 
     /// Park the running fiber in an `Executor` join of `joined` owed `slack`
     /// ([`Vm::join_executor`]), in the bucket keyed by `joined`'s address. A cancel or a due
-    /// deadline requeues it at once. Else it is filed here first, then listed with `joined` under
+    /// deadline requeues it at once. A `settle` join (past the deadline, its jobs cancelled) is
+    /// requeued only by a run halt that is due for it: its re-run leaves on it, as it reads only
+    /// the run halts (`Vm::join_pass_halt`). A halt latched after this check requeues it
+    /// through the halt's drain (`cancel_all`). Else
+    /// it is filed here first, then listed with `joined` under
     /// that sched's lock, where `task_done` reads the join: a join already over wakes it at once,
     /// and every later end of a task is seen by the listing ([`MnSched::wake_cross`]).
     pub(super) fn park_exec_join(
         self: &Arc<Self>,
         joined: Arc<MnSched>,
         slack: usize,
+        settle: bool,
         mut fiber: Fiber,
     ) {
         let key = Arc::as_ptr(&joined) as usize;
         {
             let mut c = self.lock();
             c.leave_running();
-            if fiber.cancel_wakes(c.scope_cancel_tripped(fiber.scope_id)) || fiber.deadline_due() {
+            // A parked fiber runs no synchronous drain, so it is inside a `defer` iff its drains
+            // are open.
+            let requeue = if settle {
+                self.quiesce.run_halt().due(!fiber.honours_cancel())
+            } else {
+                fiber.cancel_wakes(c.scope_cancel_tripped(fiber.scope_id)) || fiber.deadline_due()
+            };
+            if requeue {
                 fiber.state = FiberState::Ready;
                 c.global.push_back(fiber);
                 self.runnable.fetch_add(1, Ordering::Relaxed); // running → ready (requeued)

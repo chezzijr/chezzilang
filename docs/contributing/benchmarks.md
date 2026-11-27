@@ -387,6 +387,42 @@ legacy-decoder uops (`idq.mite_uops`, 439M against 658M) track it. So gate a cha
 `instructions:u`, not on cycles or wall time. The levers (shrink `step`/`run_until`, layout
 control) are in [`roadmap.md §4`](../design/roadmap.md#4-optimizations-open-levers).
 
+### `spawn` outside `parallel:` is a daemon (2026-11-24)
+
+Plan `2026-11-23-spawn-detached-executor-std`: a `spawn` outside `parallel:` starts on the run's
+daemon group, and a daemon that returned gives its slot back. `benches/sched/ab_pair.py`, release,
+T=4, n=5 interleaved, wall ms median (spread = max - min) and max RSS. Base `baf9eed9` (the phase 2
+snapshot) built in its own target dir, loadavg 2.8. Budget: at most 3% over the base median plus
+its spread.
+
+| bench | base ms (spread) / RSS MiB | branch ms (spread) / RSS MiB | ratio | `ab_pair` gate |
+|---|---|---|---|---|
+| `body_and_spawn` | 3029 (79) / 15 | 3101 (100) / 15 | 1.02x | ok |
+| `burn8_nursery` | 1788 (38) / 15 | 1827 (20) / 15 | 1.02x | SLOW |
+| `churn2` | 1300 (298) / 15 | 1401 (381) / 15 | 1.08x | ok |
+| `churn8` | 1288 (137) / 15 | 1300 (102) / 15 | 1.01x | ok |
+| `deep_nurseries` | 612 (117) / 15 | 540 (188) / 15 | 0.88x | ok |
+| `executor_and_parallel` | 1785 (73) / 15 | 1846 (40) / 15 | 1.03x | ok |
+| `extern_abs` | 94 (21) / 15 | 98 (18) / 15 | 1.04x | ok |
+| `fan_open` | 481 (15) / 15 | 480 (20) / 15 | 1.00x | ok |
+| `guard_contend` | 117 (17) / 15 | 118 (9) / 15 | 1.01x | ok |
+| `rendezvous_pingpong` | 1739 (368) / 15 | 1642 (488) / 15 | 0.94x | ok |
+| `send_one_channel` | 1154 (333) / 15 | 1099 (389) / 15 | 0.95x | ok |
+| `spawn_fresh_graph` | 251 (59) / 15 | 240 (51) / 15 | 0.96x | ok |
+| `spawn_native_call` | 874 (114) / 23 | 869 (40) / 23 | 0.99x | ok |
+| `storm` | 50 (3) / 15 | 49 (3) / 15 | 0.99x | ok |
+| `trips` | 58 (6) / 15 | 61 (10) / 15 | 1.04x | ok |
+| `two_executors` | 1813 (101) / 15 | 1822 (54) / 15 | 1.01x | ok |
+| 400k short daemons, at most 64 alive | 4956 (439) / 55 | 5318 (630) / 15 | 1.07x | ok |
+
+`burn8_nursery` missed the `ab_pair` gate by 1 ms and is inside the 3% budget. Resampled at n=10:
+`burn8_nursery` 1814 (72) -> 1843 (77), 1.02x, `churn2` 1167 (377) -> 1261 (626), 1.08x, and the
+400k row 4999 (1076) -> 5191 (845), 1.04x, all `ok`. The spread of `churn2` and the 400k row is too
+wide to tell these ratios from noise. On base, the 400k row's `spawn`s join at `main`'s end.
+
+Peak RSS of short daemons at `CHEZZI_THREADS=2`, n=3: 23 MB at 100k and 56 MB at 400k before slot
+reuse, 16.2 MB at both after it.
+
 ### A cancel is a wake (2026-11-23)
 
 Plan `2026-11-21-cancel-is-a-wake`: every cancel goes through one `cancel`, a fiber's `sleep_ms`

@@ -965,19 +965,7 @@ impl Compiler {
         }
         // Uniform by-reference capture: box any param captured by a nested closure.
         self.emit_box_param_prologue(&mut child, params);
-        // M-C (TICKET-040): a closure body is its own function body — a nested bare `spawn` (incl.
-        // one reached through a `recover:`) binds to the closure's *own* implicit nursery, joined
-        // when the closure body returns. Mirrors the `spawn:`-block gate above.
-        let implicit = expr_has_bare_spawn(body);
-        if implicit {
-            child.has_implicit_nursery = true;
-            child.emit(Op::EnterNursery, span);
-            child.nursery_scopes += 1;
-        }
         self.compile_expr(&mut child, body)?;
-        if implicit {
-            child.nursery_scopes -= 1;
-        }
         child.emit(Op::Return, span);
         let pid = self.finish(child);
 

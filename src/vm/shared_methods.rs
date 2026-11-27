@@ -897,10 +897,10 @@ impl Vm {
         let r = match self.rank_end(r) {
             Ok(()) => self.drain_live_executors(),
             Err(e) if (self.deadlocked() || job) && self.pending_exit.is_none() => {
-                let trace = (self.fault_trace.take(), self.fault_trace_depth);
+                let trace = (self.fault_trace.take(), self.fault_trace_mark);
                 // The drain's blocked jobs join the run's listing; the verdict stands.
                 let _ = self.drain_live_executors();
-                (self.fault_trace, self.fault_trace_depth) = trace;
+                (self.fault_trace, self.fault_trace_mark) = trace;
                 Err(e)
             }
             Err(e) => {
@@ -912,8 +912,10 @@ impl Vm {
                 Err(e)
             }
         };
-        // Main's end, after its last join (`Vm::run` started it). Every task has ended then,
-        // unless a hard halt (an exit, a job fault, a `--timeout`) or main's own fault (Go: a
+        // The `Executor` joins above ran first, so a job could still use a daemon.
+        self.end_daemons();
+        // Main's end, after its last join (`Vm::run` started it). Every task but a daemon has ended
+        // then, unless a hard halt (an exit, a job fault, a `--timeout`) or main's own fault (Go: a
         // panic in `main` exits with goroutines running) dropped tasks unfinished.
         self.quiesce.awake.task_ended();
         let halt = self.quiesce.run_halt();
@@ -924,6 +926,15 @@ impl Vm {
             "a run ended with tasks alive or awake"
         );
         r
+    }
+
+    /// Main ended: its daemons die where they are ([`RunHalt::MainEnded`]). A run that started none
+    /// keeps `Running`, so `finish_run`'s check that every task ended still covers it.
+    fn end_daemons(&self) {
+        if self.daemons.get().is_some() {
+            self.quiesce.end_main();
+            self.halt_run();
+        }
     }
 
     /// Like [`Vm::drain_live_executors`], but skips the first `from` registry entries. `from` is a
@@ -948,7 +959,11 @@ impl Vm {
         }
         // The joins wait, so they run as a root fiber: each parks until its Executor is done.
         let r = self
-            .run_root(vec![super::exec::RootStep::Drain(from)], Vec::new())
+            .run_root(
+                vec![super::exec::RootStep::Drain(from)],
+                Vec::new(),
+                super::JobRung::Report,
+            )
             .map(|_| ());
         // A job's exit can end that fiber before its join took what the jobs printed.
         if self.quiesce.pending().is_some() {

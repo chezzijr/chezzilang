@@ -422,7 +422,7 @@ fn a_task_side_write_read_after_the_join_checks_clean() {
     ok(
         "struct P:\n    x: int\n    s: str\nfn f():\n    p := P(1, \"a\")\n    parallel:\n        spawn:\n            p = P(9, \"z\")\n    print(p.s)\nf()\n",
     );
-    // An IMPLICIT nursery (a bare `spawn:` with no `parallel:`) is the same spawn.
+    // A daemon (a bare `spawn:` with no `parallel:`) is the same spawn.
     ok(
         "fn f():\n    xs: List[int] = []\n    spawn:\n        xs.push(1)\n    print(xs.len())\nf()\n",
     );

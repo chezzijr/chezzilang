@@ -16,8 +16,9 @@
 # correctly, nothing is dropped — is the same one, and because `early_enlist_outer` still serves the
 # fallback path (`activate_eager_nursery` returning `None` when the OS refuses a drainer thread).
 fn inner():
-    spawn:
-        print("inner ran")
+    parallel:
+        spawn:
+            print("inner ran")
 
 fn main():
     parallel:                        # OUTER nursery
