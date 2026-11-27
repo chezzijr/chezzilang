@@ -172,12 +172,6 @@ const ALLOWED: &[(&str, &str, &str, &str)] = &[
     ),
     (
         "mnsched_verdict.rs",
-        "wait_for_family",
-        ".wait_for_family(",
-        "a halted nursery join's wait; each call is in a door",
-    ),
-    (
-        "mnsched_verdict.rs",
         "wait_for_completion",
         ".wait_for_completion(",
         "a nursery join's wait; each call is in a door",
@@ -186,7 +180,7 @@ const ALLOWED: &[(&str, &str, &str, &str)] = &[
         "mnsched_verdict.rs",
         "wait_for_family",
         ".wait_for_family(",
-        "a nursery join's settle after a handover; each call is in a door",
+        "a halted nursery join's settle after a handover; each call is in a door",
     ),
     (
         "mnsched.rs",
