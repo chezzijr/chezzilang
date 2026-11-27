@@ -286,6 +286,36 @@ cancelled the reap that followed it, and the same abort was reported twice. `Run
 force after the report until the next test's reset, so a join that wakes late still stops
 (`RunHalt::ends_join`).
 
+## Waking workers
+
+A sched's workers wait in three places, and each wake reaches only the waiters that need it
+(plan 2026-11-27-wake-storm; Go's `runtime/proc.go` rules):
+
+| waiter | condvar | woken by |
+|---|---|---|
+| idle worker (`runnable == 0`) | `idle_cv` | a fiber made runnable (`MnSched::wake_idle`) or a state event |
+| spinner (`runnable > 0`, nothing taken; 500 us backoff) | `spin_cv` | a state event or its timeout |
+| joiner (`wait_for_*`), `join_tick`, an Executor runner's linger | `cv` | every task end and every state event |
+
+- **A fiber made runnable** (a park requeue, a timer or socket, a spawn, a batch moved to a local)
+  wakes through `MnSched::wake_idle(n)`: one idle sleeper per fiber the spinners do not cover, and
+  no spinner, as Go's `wakep` returns while `nmspinning > 0`. A spinner or a woken sleeper that
+  takes a fiber while more wait recruits the next (`take_runnable`), as Go's woken M spins and
+  `resetspinning` wakes the next; on the root, a waiting Executor job counts
+  (`MnSched::guest_job_waits`). `notify_woken`, `recruit` and `wake_host` (an Executor's jobs, on
+  the root's workers) all wake through it.
+- **A task's end** (`finish`) wakes no worker, as Go's `goexit`, unless it latches `terminate`, ends
+  the family of an owner already in its join (`SchedCore::waiting_owner_done`: the owner set
+  `JoinScope::owner_waits` under the core lock before it could sleep), or ends an Executor's last
+  job: those are state events. The jobs it starts and the joins it requeues are fibers made
+  runnable. Every end notifies `cv` for the joiners.
+- **A state event** (terminate, cancel, a scope or body closed, a deadlock) is
+  `MnSched::notify_waiters`: every waiter on all three condvars.
+
+Measured on 2000 tasks sleeping 2 s at 28 workers: 36,836 wakes and 2.2-2.5 s of CPU before,
+~5,200 wakes and 0.33 s after (`docs/contributing/benchmarks.md`). Grid:
+`tests/cancel_wake_grid.rs` (the sleeper, quick-task and task-end cells count `wakes=`).
+
 ## One runner budget
 
 **The budget also preempts a CPU loop under a host frame** (an FFI callback, a map/set probe hook;
@@ -330,7 +360,8 @@ until the loop ended (`os.exit` from a second executor's job landed after 23 s; 
   queues.
 - **The waker queues the woken thread only when the budget is full.** `ChannelCore::wake_all`
   reserves a FIFO ticket for each gated in-place channel waiter (listed once per wait by
-  `Vm::gated_register`), and `MnSched::notify_waiters` does the same for each gated idle worker,
+  `Vm::gated_register`), and every sched wake (`MnSched::reserve_gated_idle`, called by
+  `notify_waiters`, `notify_woken` and `notify_new_work`) does the same for each gated idle worker,
   before it notifies, but only when no permit is free beyond the queued tickets (`width::full`,
   TICKET-230). Then wake order is the waker's order, not the order the OS runs the woken threads
   in; with a free permit the woken thread takes it itself. At cap 1 a waker that holds the permit

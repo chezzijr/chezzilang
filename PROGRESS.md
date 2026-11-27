@@ -70,9 +70,12 @@ printed a false `deadlock` or hung in 9 of them at T=1 or 2); an `os.exit` or a 
 ends a nursery join that still waits (Go: nothing runs after the halt; it hung); one abort prints one
 OVER-MEMORY row (base printed a second `(executor job)` row in 29 of 150 runs at 4 workers); a
 cancelled sleep stops its timer, which no longer keeps its sched alive until the deadline.
-**Limit:** 2000 tasks sleeping 2 s cost 0.09 s of CPU at T=1 and 0.12 s at T=2, but ~2.4 s at the
-default count (28 workers): each of the 2000 wakes (`complete_offload` -> `notify_waiters`) wakes
-every idle worker. The 0.2 s goal is not met at the default count; that wake storm is the next plan.
+One ready task wakes one worker (2026-11-27, plan `2026-11-27-wake-storm`): a fiber made runnable
+wakes at most one idle worker (`MnSched::wake_idle`, Go's `wakep`) and a task's end wakes none
+unless it changes what a waiter reads. 2000 tasks sleeping 2 s: 0.085 s of CPU at T=1, 0.10 s at
+T=2, 0.33 s at the default count (28 workers; it was 2.2-2.5 s, 36,836 wakes -> ~5,200).
+**Limit:** the default count stays above the 0.2 s goal; the rest is the spinners' steal scan
+(`docs/contributing/benchmarks.md`).
 
 `spawn` outside `parallel:` is a daemon, as Go's `go f()` (2026-11-24, plan
 `2026-11-23-spawn-detached-executor-std`, Part A). A `spawn` directly in a `parallel:` block joins
@@ -140,9 +143,9 @@ first: the per-scope, per-sched and family judges, the lock-cycle and re-entry c
 `is_deadlock` error field are gone), and phase 1, every wait parks (2026-11-20: the nested
 walks, native callees, drains, json defaults and hard-halt drains as frames; the block table down
 to two contexts; the builder nursery, `pool.rs` and `runner_cache.rs` deleted), phase 2, a
-cancel is a wake (2026-11-23), and `spawn` as a daemon (2026-11-24, phase 4 Part A). Next in that
-model: the wake storm (one ready task wakes one worker), then phase 4 Part B (`Executor` in `std`),
-each with its own plan.
+cancel is a wake (2026-11-23), `spawn` as a daemon (2026-11-24, phase 4 Part A), and one ready task
+wakes one worker (2026-11-27). Next in that model: phase 4 Part B (`Executor` in `std`), with its
+own plan.
 
 ## What is next
 

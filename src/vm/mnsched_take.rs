@@ -33,8 +33,14 @@ impl MnSched {
         // TICKET-128 (W13-25) — a worker that had to spin before it found this fiber may itself be
         // the one that just consumed a periodic global pull ahead of its own `runnext` (step 0
         // below), or may simply mean other idle siblings should be nudged awake now that there was
-        // contention. Recruiting here is a cheap top-up on top of `handoff_wake`'s own recruit.
-        if spun && matches!(t, Take::Run(..)) && self.runnable.load(Ordering::Relaxed) > 0 {
+        // contention. Recruiting here is a cheap top-up on top of `handoff_wake`'s own recruit. A
+        // worker woken from `idle_cv` counts as spun too, so the wake chains (Go's `resetspinning`).
+        // A root worker recruits for a waiting Executor job too: `wake_host` subtracts the root's
+        // spinners from the jobs it wakes for, and a spinner may take a host fiber instead.
+        if spun
+            && matches!(t, Take::Run(..))
+            && (self.runnable.load(Ordering::Relaxed) > 0 || self.guest_job_waits())
+        {
             self.recruit();
         }
         t
@@ -202,21 +208,20 @@ impl MnSched {
                 let extra: Vec<Fiber> = (1..take).filter_map(|_| self.pop_global(&mut c)).collect();
                 drop(c);
                 if !extra.is_empty() {
+                    let n = extra.len();
                     {
                         let mut lq = self.lock_local(wid);
                         for f in extra {
                             lq.ring.push_back(f);
                         }
                     }
-                    // D4c — the surplus is now stealable by idle siblings, but it landed in a local
-                    // with no accompanying `notify_all` (unlike the global-queue requeue paths). The
-                    // surplus IS counted in `runnable` (the global→local move is net-zero), so under
-                    // D4e an idle sibling that races a park here observes `runnable > 0` and spins to
-                    // steal it rather than truly sleeping — this `notify_all` additionally wakes any
-                    // sibling that was already in a real `cv.wait` (parked when `runnable` was 0, e.g.
-                    // before this batch was produced) so it re-checks and steals promptly. Notify
-                    // after releasing the local lock (B) — `cv` is the core's, not held here.
-                    self.notify_waiters();
+                    // D4c — the surplus is now stealable by idle siblings. It IS counted in
+                    // `runnable` (the global→local move is net-zero), so under D4e an idle sibling
+                    // that races a park here observes `runnable > 0` and spins to steal it rather
+                    // than truly sleeping; this wake reaches a sibling already asleep (parked when
+                    // `runnable` was 0, before this batch was produced), one per stolen fiber, so
+                    // it re-checks and steals promptly. Notify after releasing the local lock (B).
+                    self.notify_woken(n);
                 }
                 return Take::Run(first, Slice::Fresh);
             }
@@ -286,9 +291,15 @@ impl MnSched {
                 c.release_runner(wid);
                 return Take::Stop;
             }
-            if scope_id != SENTINEL_SCOPE && c.owner_scope_done(scope_id) {
-                self.notify_waiters();
-                return Take::Stop;
+            if scope_id != SENTINEL_SCOPE {
+                // The owner may sleep below: from here the end that completes its family wakes it
+                // (`finish`). Set under the lock its own check reads, so that end is either before
+                // this check (seen here) or after the flag (seen there).
+                c.scopes[scope_id].owner_waits = true;
+                if c.owner_scope_done(scope_id) {
+                    self.notify_waiters();
+                    return Take::Stop;
+                }
             }
             // D4e — runnable-gated park (replaces the D4c bounded `wait_timeout` poll). `runnable`
             // counts every fiber queued in the global queue OR any worker local (batch-grab and steal
@@ -297,16 +308,16 @@ impl MnSched {
             // queue, not yet pushed to the next). So `runnable > 0` means work exists somewhere
             // reachable-now (in a local, stealable) or reachable-imminently (the in-hand window): do
             // NOT truly sleep — we must re-loop and re-steal/re-grab. But do NOT busy-spin either: a
-            // brief `wait_timeout` backoff (`SPIN_BACKOFF`) that any wake `notify_all` cuts short, then
-            // `continue`. Busy-spinning (`drop; yield_now; continue`) was the first cut, but the D4e
+            // brief `wait_timeout` backoff (`SPIN_BACKOFF`) on `spin_cv` that a state event cuts short
+            // (`notify_waiters`), then `continue`. Busy-spinning (`drop; yield_now; continue`) was the first cut, but the D4e
             // SRE review flagged that (W−1) idle workers in a fan-out-then-quiesce burst would then
             // hammer core lock A across the in-hand window, and on an oversubscribed host the spinners
             // would starve the very worker holding the surplus of CPU — *widening* the window. A
-            // sleeping waiter does neither, and the surplus-push `notify_all` (above) wakes it the
-            // instant the work lands, so there is no added latency on the common path; the timeout is
-            // only a backstop for a wake that fired just before we waited. `runnable == 0` means no
-            // fiber is queued anywhere: park for real on `cv` with NO timeout — a true sleep, woken
-            // only by a sibling's `send`/`yield`/`finish`/offload-complete `notify`.
+            // sleeping waiter does neither, and the surplus-push wake (above) reaches it the instant
+            // the work lands, so there is no added latency on the common path; the timeout is only a
+            // backstop for a wake that fired just before we waited. `runnable == 0` means no fiber is
+            // queued anywhere: park for real on `idle_cv` (below) — a true sleep, woken only by a
+            // sibling's `send`/`yield`/offload-complete wake or a state event.
             //
             // Lost-wakeup-free: every site that makes a fiber runnable does `runnable.fetch_add` while
             // holding THIS core lock and then `notify`s; this worker reads `runnable` under the same
@@ -322,10 +333,13 @@ impl MnSched {
                 self.spinning.fetch_add(1, Ordering::Relaxed);
                 *spun = true;
                 vm.wait_door(&[], |_| {
-                    let (guard, _) = self
-                        .cv
+                    let (guard, timeout) = self
+                        .spin_cv
                         .wait_timeout(c, SPIN_BACKOFF)
                         .unwrap_or_else(|e| e.into_inner());
+                    if !timeout.timed_out() {
+                        super::note_wake();
+                    }
                     drop(guard);
                 });
                 self.spinning.fetch_sub(1, Ordering::Relaxed);
@@ -344,24 +358,35 @@ impl MnSched {
             // read can miss it. A LISTED sleeper therefore never sleeps untimed: a ticket can land
             // without `c`. TICKET-230 - an unlisted sleeper can receive no ticket, so it sleeps
             // untimed on `idle_cv` as before TICKET-230, and every wake reaches it through
-            // `notify_waiters` or `recruit`.
+            // `notify_waiters`, `notify_woken` or `recruit`.
+            // A woken sleeper counts as `spun`: [`Self::wake_idle`] wakes it for a fiber the
+            // spinners did not cover, so when it takes one with more runnable it recruits the next
+            // (Go's M woken by `wakep` starts spinning, and `resetspinning` wakes the next).
             if !width::listed() {
                 vm.wait_door(&[], |_| {
                     self.idle_sleepers.fetch_add(1, Ordering::Relaxed);
                     let guard = self.idle_cv.wait(c).unwrap_or_else(|e| e.into_inner());
                     self.idle_sleepers.fetch_sub(1, Ordering::Relaxed);
+                    super::note_wake();
                     drop(guard);
                 });
+                *spun = true;
             } else if !width::reserved() {
+                let mut woken = false;
                 vm.wait_door(&[], |_| {
                     self.idle_sleepers.fetch_add(1, Ordering::Relaxed);
-                    let (guard, _) = self
+                    let (guard, timeout) = self
                         .idle_cv
                         .wait_timeout(c, DEMOTE_POLL_BACKOFF)
                         .unwrap_or_else(|e| e.into_inner());
                     self.idle_sleepers.fetch_sub(1, Ordering::Relaxed);
+                    woken = !timeout.timed_out();
+                    if woken {
+                        super::note_wake();
+                    }
                     drop(guard);
                 });
+                *spun |= woken;
             }
         }
     }
@@ -392,11 +417,12 @@ impl MnSched {
             return;
         }
         drop(c);
-        self.notify_waiters();
+        self.notify_woken(1);
     }
 
     /// TICKET-103 — requeue every join-parked owner whose joined family is now complete. Returns how
-    /// many it requeued; a caller that does not already notify must notify `cv` when nonzero.
+    /// many it requeued; a caller that does not already notify must wake that many workers
+    /// ([`Self::notify_woken`]).
     pub(super) fn wake_completed_joins(&self, c: &mut SchedCore) -> usize {
         let mut woken = 0;
         let mut i = 0;

@@ -354,15 +354,6 @@ fn ticks(stats: &str) -> Option<usize> {
         .ok()
 }
 
-/// `demotes=<n>` from the stats line (`None` if it is not there).
-fn demotes(stats: &str) -> Option<usize> {
-    stats
-        .split(' ')
-        .find_map(|f| f.strip_prefix("demotes="))?
-        .parse()
-        .ok()
-}
-
 /// What the cell `kind`/`source` must print, at every worker count.
 fn golden(kind: &str, source: &str) -> (i32, &'static str, &'static str) {
     let (_, _, code, out, err) = GOLDEN
@@ -392,7 +383,7 @@ fn check(k: &Kind, source: &str, threads: Option<&str>) -> Vec<String> {
         misses.push(format!("{name}: ticks={t:?}, expected Some(0)"));
     }
     // The cell tests the wait it names: a hooked wait demotes, a parked one does not.
-    let d = r.stats.as_deref().and_then(demotes);
+    let d = r.stats.as_deref().and_then(|s| stat(s, "demotes"));
     if d.map(|d| d > 0) != Some(k.hooked) {
         misses.push(format!(
             "{name}: demotes={d:?}, expected hooked={}",
@@ -447,17 +438,76 @@ fn a_cancel_wakes_every_wait_without_a_poll() {
     );
 }
 
-/// `deadlocks=<n>` from the stats line (`None` if it is not there).
-fn deadlocks(stats: &str) -> Option<usize> {
+/// `<key>=<n>` from the stats line (`None` if it is not there).
+fn stat(stats: &str, key: &str) -> Option<usize> {
     stats
         .split(' ')
-        .find_map(|f| f.strip_prefix("deadlocks="))?
+        .find_map(|f| f.strip_prefix(key)?.strip_prefix('='))?
         .parse()
         .ok()
 }
 
-/// 2000 tasks each sleeping 2 s, at T=1, 2 and unset: a sleep parks with one timer, so the run
-/// prints `done` with `ticks=0` (no 5 ms re-arm) and `deadlocks=0` (a sleeper counts awake).
+/// Runs `src` once per thread count in `threads`, in parallel, and collects `check`'s misses for
+/// each finished run (`<name>/T=<t>: ...`) plus a hang line for a run the watchdog killed.
+fn each_count(
+    name: &str,
+    src: &str,
+    threads: &[Option<&'static str>],
+    check: impl Fn(&Ran) -> Vec<String> + Sync,
+) -> Vec<String> {
+    std::thread::scope(|scope| {
+        let runs: Vec<_> = threads
+            .iter()
+            .map(|&t| {
+                let check = &check;
+                scope.spawn(move || {
+                    let at = format!("{name}/T={}", t.unwrap_or("unset"));
+                    let Some(r) = run(env!("CARGO_BIN_EXE_chezzi"), src, "main.chz", t) else {
+                        return vec![format!("{at}: hang (killed after 20 s)")];
+                    };
+                    check(&r)
+                        .into_iter()
+                        .map(|m| format!("{at}: {m}"))
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        runs.into_iter()
+            .flat_map(|h| h.join().expect("cell run"))
+            .collect()
+    })
+}
+
+/// The golden misses of one run: stdout `out`, exit 0, no stderr, `deadlocks=0`, and `wakes` at
+/// most `max_wakes` when given.
+fn golden_misses(r: &Ran, out: &str, max_wakes: Option<usize>) -> Vec<String> {
+    let mut m = Vec::new();
+    if (r.code, r.out.as_str(), r.err.as_str()) != (0, out, "") {
+        m.push(format!(
+            "golden mismatch: rc={} stdout={:?} stderr={:?}",
+            r.code, r.out, r.err
+        ));
+    }
+    let stats = r.stats.as_deref();
+    let d = stats.and_then(|s| stat(s, "deadlocks"));
+    if d != Some(0) {
+        m.push(format!("deadlocks={d:?}, expected Some(0)"));
+    }
+    if let Some(max) = max_wakes {
+        let w = stats.and_then(|s| stat(s, "wakes"));
+        if !w.is_some_and(|w| w <= max) {
+            m.push(format!("wakes={w:?}, expected at most {max}"));
+        }
+    }
+    m
+}
+
+/// 2000 tasks each sleeping 2 s, at T=1, 2, 28 and unset: a sleep parks with one timer, so the
+/// run prints `done` with `ticks=0` (no 5 ms re-arm) and `deadlocks=0` (a sleeper counts awake).
+/// Each task wakes at most three workers: its spawn and its timer each wake one idle worker at most
+/// (Go's `wakep`), and a spinner that takes it recruits one more (`resetspinning`). So `wakes`
+/// stays at most 3 x 2000 (measured 4,294-4,347 at T=28); a broadcast per timer and per end woke
+/// every idle worker (23,013-36,836 at T=28).
 /// Golden from the base binary (`615881a3`): stdout `done\n`, exit 0, no stderr.
 #[test]
 fn two_thousand_sleepers_wake_on_their_timer_without_a_poll() {
@@ -470,39 +520,132 @@ fn main():
     print(\"done\")
 main()
 ";
-    let misses: Vec<String> = std::thread::scope(|scope| {
-        let runs: Vec<_> = THREADS
-            .iter()
-            .map(|&t| {
-                scope.spawn(move || {
-                    let name = format!("sleepers/T={}", t.unwrap_or("unset"));
-                    let Some(r) = run(env!("CARGO_BIN_EXE_chezzi"), SRC, "main.chz", t) else {
-                        return vec![format!("{name}: hang (killed after 20 s)")];
-                    };
-                    let mut m = Vec::new();
-                    if (r.code, r.out.as_str(), r.err.as_str()) != (0, "done\n", "") {
-                        m.push(format!(
-                            "{name}: golden mismatch: rc={} stdout={:?} stderr={:?}",
-                            r.code, r.out, r.err
-                        ));
-                    }
-                    let stats = r.stats.as_deref();
-                    let t = stats.and_then(ticks);
-                    if t != Some(0) {
-                        m.push(format!("{name}: ticks={t:?}, expected Some(0)"));
-                    }
-                    let d = stats.and_then(deadlocks);
-                    if d != Some(0) {
-                        m.push(format!("{name}: deadlocks={d:?}, expected Some(0)"));
-                    }
-                    m
-                })
-            })
-            .collect();
-        runs.into_iter()
-            .flat_map(|h| h.join().expect("sleepers run"))
-            .collect()
+    let misses = each_count(
+        "sleepers",
+        SRC,
+        &[Some("1"), Some("2"), Some("28"), None],
+        |r| {
+            let mut m = golden_misses(r, "done\n", Some(3 * 2000));
+            let t = r.stats.as_deref().and_then(ticks);
+            if t != Some(0) {
+                m.push(format!("ticks={t:?}, expected Some(0)"));
+            }
+            m
+        },
+    );
+    assert!(misses.is_empty(), "{}", misses.join("\n"));
+}
+
+/// Thread counts of the wake cells: 1, 2, 4, 28 and the default.
+const WAKE_THREADS: &[Option<&str>] = &[Some("1"), Some("2"), Some("4"), Some("28"), None];
+
+/// 2000 tasks that return at once: a task's end changes nothing an idle worker reads (no
+/// terminate, no scope complete, no fiber made runnable), so it wakes none, as Go's `goexit`
+/// wakes no P. The spawns wake at most one worker each (`recruit`), so `wakes` stays at most
+/// 2 x 2000 (measured 2108-2142 at T=28); a broadcast per end woke every idle worker per task
+/// (19,501 at T=28).
+#[test]
+fn two_thousand_quick_tasks_wake_no_worker_per_end() {
+    const SRC: &str = "fn work(i: int) -> int:
+    return i + 1
+
+fn main():
+    parallel:
+        for i in 0..2000:
+            spawn: work(i)
+    print(\"done\")
+main()
+";
+    let misses = each_count("quick_tasks", SRC, WAKE_THREADS, |r| {
+        golden_misses(r, "done\n", Some(2 * 2000))
     });
+    assert!(misses.is_empty(), "{}", misses.join("\n"));
+}
+
+/// The ends a task's `finish` must still wake for, one program each: a fiber-owned nested nursery
+/// whose last child requeues the join-parked owner (TICKET-103), an `Executor(1)` whose job end
+/// starts the next held job, a nested `parallel:` in `main`, and a `parallel:` inside a native
+/// callback, whose owner joins inline on its thread (`join_nursery`: a fiber that cannot park).
+/// Each must print its golden at every worker count, with no hang.
+#[test]
+fn a_task_end_still_wakes_what_it_frees() {
+    const CELLS: &[(&str, &str, &str)] = &[
+        (
+            "join_parked_owner",
+            "import std.time
+
+fn main():
+    parallel:
+        for _ in 0..8:
+            spawn:
+                parallel:
+                    for _ in 0..4:
+                        spawn: time.sleep_ms(5)
+    print(\"done\")
+main()
+",
+            "done\n",
+        ),
+        (
+            "held_job",
+            "import std.time
+import Executor from std.concurrency
+
+fn job() -> int:
+    time.sleep_ms(10)
+    return 1
+
+fn main():
+    ex := Executor(1)
+    _a := ex.submit(job)
+    _b := ex.submit(job)
+    _c := ex.submit(job)
+    ex.shutdown()
+    print(\"done\")
+main()
+",
+            "done\n",
+        ),
+        (
+            "inline_owner",
+            "import std.time
+
+fn main():
+    parallel:
+        spawn: time.sleep_ms(20)
+        parallel:
+            for _ in 0..4:
+                spawn: time.sleep_ms(5)
+        print(\"inner\")
+    print(\"done\")
+main()
+",
+            "inner\ndone\n",
+        ),
+        (
+            "callback_owner",
+            "import std.time
+
+fn inner(x: int) -> int:
+    parallel:
+        for _ in 0..4:
+            spawn: time.sleep_ms(5)
+    return x
+
+fn main():
+    xs := [1, 2, 3, 4].map(inner)
+    print(xs)
+main()
+",
+            "[1, 2, 3, 4]\n",
+        ),
+    ];
+    let misses: Vec<String> = CELLS
+        .iter()
+        .flat_map(|&(name, src, out)| {
+            each_count(name, src, WAKE_THREADS, |r| golden_misses(r, out, None))
+        })
+        .collect();
     assert!(misses.is_empty(), "{}", misses.join("\n"));
 }
 

@@ -351,8 +351,7 @@ impl Vm {
         if self.guest_of.is_some() {
             return self.host_wants_thread(sched, false);
         }
-        self.quiesce.host().is_some_and(|h| Arc::ptr_eq(&h, sched))
-            && self.quiesce.runnable_guest(&mut Vec::new(), None).is_some()
+        sched.guest_job_waits()
     }
 
     /// D2b — a worker shell's lifetime: pull a runnable fiber, run it to its next park/finish, settle,

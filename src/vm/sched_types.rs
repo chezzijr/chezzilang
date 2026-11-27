@@ -802,13 +802,18 @@ pub(super) struct MnSched {
     /// broadcasts) so a rendezvous handoff can recruit exactly one idle sleeper (`recruit`) instead
     /// of broadcasting `cv` to every parked worker on every message.
     pub(super) idle_cv: Condvar,
+    /// The bounded `SPIN_BACKOFF` wait of a worker that found nothing while `runnable > 0` (D4e).
+    /// Split off `cv`, which every task end notifies for its joiners (`finish`): a spinner wakes
+    /// only on a state event (`notify_waiters`) or its timeout, and finds new fibers on its next
+    /// pass (`MnSched::wake_idle` wakes no spinner, as Go's `wakep`).
+    pub(super) spin_cv: Condvar,
     /// TICKET-128 (W13-25) — count of workers currently asleep on `idle_cv`. `recruit` only bothers
     /// `notify_one` when this is nonzero; `notify_waiters` only touches `idle_cv` at all when this is
     /// nonzero.
     pub(super) idle_sleepers: AtomicUsize,
     /// TICKET-128 (W13-25) — count of workers currently in the bounded `SPIN_BACKOFF` wait (D4e,
-    /// `runnable > 0` but nothing grabbed yet). `recruit` skips waking an idle sleeper while any
-    /// worker is already spinning — a spinner will pick up the work on its own next pass.
+    /// `runnable > 0` but nothing grabbed yet), on `spin_cv`. `wake_idle` wakes an idle sleeper
+    /// only for the fibers the spinners do not cover (Go's `nmspinning`).
     pub(super) spinning: AtomicUsize,
     /// Host workers visiting this Executor's sched now ([`Vm::visit_guest`]). A handoff wake
     /// recruits no host worker while one visits: the visitor takes the handed-off fiber, and it
@@ -848,6 +853,12 @@ pub(super) struct JoinScope {
     /// terminate the global sched (the body is live work the sched can't see). `JoinNursery` clears
     /// it. Always `false` for a lazy (queue-at-join) nursery.
     pub(super) body_open: bool,
+    /// `true` once this scope's inline owner has entered `MnSched::take_runnable` for it (its
+    /// join), where it may sleep: from then on the end that completes its family must wake it
+    /// (`SchedCore::waiting_owner_done`, read by `finish`). Before that the owner is running the
+    /// body, and a `done == total` is only the tasks spawned so far (Go's `WaitGroup.Done` wakes
+    /// only a waiter that is already there).
+    pub(super) owner_waits: bool,
     /// This scope's cancel token (the SAME `Arc` cloned onto fibers running in this scope; distinct
     /// per nursery so an inner fault cancels ONLY its scope, never an outer sibling — the structured-
     /// concurrency invariant). Read by `park`/`park_wait`'s gap re-check and the running fiber's

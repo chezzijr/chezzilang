@@ -439,9 +439,45 @@ base `615881a3` built in its own target dir. Program: a `parallel:` of 2000
 
 Go 1.27 `time.Sleep`, same shape (2026-11-21, 3 runs): 2.01 s wall, 0.01-0.02 s CPU.
 
-**The limit at the default worker count.** The 2000 simultaneous wakes still cost ~2.4 s of CPU,
-because `complete_offload` -> `notify_waiters` wakes every idle worker per wake. The 0.2 s goal is
-not met at the default count. Waking one worker per ready task (Go's `wakep`) is the next plan.
+At the default count each of the 2000 wakes (`complete_offload` -> `notify_waiters`) woke every
+idle worker; the next section fixes that.
+
+### One ready task wakes one worker (2026-11-27)
+
+Plan `2026-11-27-wake-storm`: a fiber made runnable wakes at most one idle worker and no spinner
+(`MnSched::wake_idle`, Go's `wakep`), spinners wait on their own `spin_cv`, and a task's end wakes
+no worker unless it latches `terminate`, ends the family of an owner already in its join, ends an
+Executor's last job, or makes fibers runnable (Go's `goexit` wakes no P). A worker woken from
+`idle_cv` that takes a fiber while more wait recruits the next (Go's `resetspinning`), and on the
+root a waiting Executor job counts. Same program and method as above, release, base main
+`cae0d9c7`, n=5 medians, loadavg ~10; `wakes` from `CHEZZI_SCHED_STATS=1`.
+
+| workers | base CPU | now CPU, wall | now `wakes` |
+|---|---|---|---|
+| 1 | 0.09 s | 0.085 s, 2.037 s | 7 |
+| 2 | 0.12 s | 0.100 s, 2.033 s | 58 |
+| default (28) | 2.21-2.50 s | 0.334 s, 2.058 s | 5,216 (base 36,836) |
+
+The woken-sleeper chain adds ~900 wakes at the default count (4,317 without it) and no CPU (0.330 s
+without it).
+
+The default count stays above the 0.2 s goal: `perf` puts the rest in `MnSched::take_runnable`
+(~24% self, the `try_steal` lock scan over every local queue) and `lock_contended` (~9%). Go's spin
+cap (spin only while fewer workers spin than run a fiber) measured no gain (0.333 s vs 0.329 s,
+n=10 interleaved) and was dropped. Waking a spinner per handoff `recruit` instead measured
+`rendezvous_pingpong` 2.36x and `send_one_channel` 1.70x slower, so `wake_idle` wakes none.
+
+`benches/sched/ab_pair.py`, base vs now, default count, n=5:
+
+| program | base ms (spread) | now ms (spread) | now/base |
+|---|---|---|---|
+| `guard_contend` | 116 (28) | 131 (23) | 1.13x |
+| `rendezvous_pingpong` | 2011 (350) | 1836 (402) | 0.91x |
+| `send_one_channel` | 1321 (215) | 1175 (140) | 0.89x |
+| `storm` | 120 (10) | 52 (3) | 0.43x |
+| `churn8` | 9438 (2825) | 3337 (726) | 0.35x |
+
+`guard_contend` is `ok` by the driver's rule (within the base spread) and stays the highest row.
 
 **Cancelled sleeps.** A loop that submits a job sleeping 1 h, cancels it and shuts the Executor
 down, at `CHEZZI_THREADS=1`, n=3, median CPU and peak RSS (2026-11-24). Control: the same loop

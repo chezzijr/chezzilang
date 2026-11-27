@@ -58,7 +58,7 @@ impl MnSched {
             fiber.state = FiberState::Ready;
             c.global.push_back(fiber);
             self.runnable.fetch_add(1, Ordering::Relaxed); // running → ready (requeued)
-            self.notify_waiters();
+            self.notify_woken(1);
         } else {
             fiber.state = FiberState::Blocked; // running → parked: runnable unchanged
             c.parked
@@ -92,7 +92,7 @@ impl MnSched {
             fiber.state = FiberState::Ready;
             c.global.push_back(fiber);
             self.runnable.fetch_add(1, Ordering::Relaxed); // running → ready (requeued)
-            self.notify_waiters();
+            self.notify_woken(1);
         } else {
             fiber.state = FiberState::Blocked; // running → parked: runnable unchanged
             c.parked
@@ -124,7 +124,7 @@ impl MnSched {
             fiber.state = FiberState::Ready;
             c.global.push_back(fiber);
             self.runnable.fetch_add(1, Ordering::Relaxed); // running → ready (requeued)
-            self.notify_waiters();
+            self.notify_woken(1);
         } else {
             fiber.state = FiberState::Blocked; // running → parked: runnable unchanged
             c.parked
@@ -204,7 +204,7 @@ impl MnSched {
                 c.global.push_back(fiber);
                 self.runnable.fetch_add(1, Ordering::Relaxed); // running → ready (requeued)
                 drop(c);
-                self.notify_waiters();
+                self.notify_woken(1);
                 return;
             }
             fiber.state = FiberState::Blocked; // running → parked: runnable unchanged
@@ -303,7 +303,7 @@ impl MnSched {
             } else {
                 drop(lq);
                 self.lock().global.push_back(f);
-                self.notify_waiters();
+                self.notify_woken(1);
             }
         } else {
             drop(c);
@@ -440,7 +440,7 @@ impl MnSched {
             fiber.state = FiberState::Ready;
             c.global.push_back(fiber);
             self.runnable.fetch_add(1, Ordering::Relaxed); // running → ready (requeued, re-polls)
-            self.notify_waiters();
+            self.notify_woken(1);
             return;
         }
         fiber.state = FiberState::Blocked; // running → parked: runnable unchanged
@@ -759,7 +759,9 @@ impl MnSched {
         self.notify_woken(n);
     }
 
-    /// THE wake after a bucket drain ([`Self::wake_bucket`]) that requeued `n` fibers: a drain
+    /// THE wake for `n` fibers made runnable: a bucket drain ([`Self::wake_bucket`]), a parker
+    /// that requeues itself, a finished offload ([`Self::complete_offload`]), a join-parked owner
+    /// requeued, a batch moved to a local queue. A drain
     /// that requeued none changes no `runnable`/`parked_n`/`global` a worker reads, so it wakes
     /// nobody. Live because every parker re-checks its channel under this same core lock (`park`,
     /// `park_send`, `park_wait`): a racing fiber is either in the bucket (`n > 0`) or sees the new
@@ -769,17 +771,15 @@ impl MnSched {
     /// ([`Vm::run_root`]) that herd took the core lock from the fibers doing the channel ops.
     /// A drain of `n` wakes at most `n` idle sleepers, as Go's `ready` wakes one P per goroutine:
     /// a broadcast woke every idle runner per Executor round trip (`trips` 1.3x at T=4, 1.7x at
-    /// T=8). Every state a sleeper waits on besides a runnable fiber (terminate, cancel, a scope
-    /// done) is published through [`Self::notify_waiters`], never here.
+    /// T=8), and a broadcast per timer woke every idle worker per sleeper (`wakes` ~36000 for
+    /// 2000 sleepers at T=28). Every state a sleeper waits on besides a runnable fiber
+    /// (terminate, cancel, a scope done) is published through [`Self::notify_waiters`], never here.
     pub(super) fn notify_woken(&self, n: usize) {
         if n == 0 {
             return;
         }
         self.reserve_gated_idle();
-        self.cv.notify_all();
-        for _ in 0..n.min(self.idle_sleepers.load(Ordering::Relaxed)) {
-            self.idle_cv.notify_one();
-        }
+        self.wake_idle(n);
         self.wake_host(true);
     }
 
