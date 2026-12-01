@@ -88,7 +88,16 @@ impl Checker {
         // TICKET-238 -- the same loop-back a generic call runs: a closure argument's body solves a
         // type param on this statement (`M(1, fn(x): x * 2)` is `M[int, int]`).
         self.recover_return_only_params(
-            name, &field_tys, &arg_tys, &passes, args, &field_tys, &tps, &mut sub, span,
+            name,
+            &field_tys,
+            &arg_tys,
+            &passes,
+            args,
+            &field_tys,
+            &tps,
+            first_optional,
+            &mut sub,
+            span,
         );
         let targs = tps
             .iter()

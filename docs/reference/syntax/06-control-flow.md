@@ -48,9 +48,13 @@ A range is a value of type `Range` (the struct of `std/prelude.chz`, in scope in
 | Form | Meaning |
 |---|---|
 | `a..b` `a..=b` `..b` `a..` `..` | the literal forms; `..` binds below `\|` and above `==`/`in` |
-| `Range(a, b)` `Range(a, b, step)` | the constructor, the only place for a step. A negative step counts down (`Range(3, 0, -1)` yields 3, 2, 1); a step of 0 faults |
+| `Range(a, b)` `Range(a, b, step)` `Range(a)` `Range()` | the constructor, the only place for a step. A negative step counts down (`Range(3, 0, -1)` yields 3, 2, 1); a step of 0 faults. `Range(a)` is `a..` and `Range()` is `..` |
 
-- Readable fields: `start: int?`, `end: int?`, `step: int = 1`, `inclusive: bool = false`.
+- Readable fields: `start: int? = None`, `end: int? = None`, `step: int = 1`,
+  `inclusive: bool = false`.
+- The constructor takes plain ints for `start`/`end` because both default to `None` and are `int?`:
+  §3's optional-parameter rule wraps them (`Range(0, 6, 2)`). Those defaults are what make the short
+  `Range(a)` / `Range()` forms possible.
 - `for i in 5..:` runs until a `break` (at the top of `int` it faults with `integer overflow in Add`).
   `3 in 5..` and `xs[5..]` work. `List.from_iter(5..)` runs until memory ends.
 - A range with no start (`..5`, `..`) cannot be iterated: `a range with no start cannot be iterated`,

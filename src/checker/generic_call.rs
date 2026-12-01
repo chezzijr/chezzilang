@@ -619,6 +619,7 @@ impl Checker {
             args,
             &sig.params,
             &sig.type_params,
+            sig.first_optional(),
             &mut subst_map,
             span,
         );
@@ -944,7 +945,16 @@ impl Checker {
         // unbound param-position param to `Unknown`. `expected` = arg slots (sans receiver); `params` =
         // the full list incl receiver for the param-position degrade.
         self.recover_return_only_params(
-            method, expected, &arg_tys, &passes, args, params, mtps, &mut mmap, span,
+            method,
+            expected,
+            &arg_tys,
+            &passes,
+            args,
+            params,
+            mtps,
+            first_optional,
+            &mut mmap,
+            span,
         );
         // M24 Task 5 — half two of the static-witness contract for a MEMBER-declared type param,
         // recorded LAST for the same reason the free-fn path does it last (`recover_return_only_params`
@@ -1037,14 +1047,19 @@ impl Checker {
         args: &[Expr],
         all_params: &[Ty],
         tps: &[TyParam],
+        // The optional-parameter boundary, an ARGUMENT index (`arg_decls`/`args` are receiver-free
+        // on the method path): from here on a slot with a default takes a plain `T`.
+        first_optional: usize,
         map: &mut HashMap<String, Ty>,
         span: Span,
     ) {
         // Snapshot the params bound after pass 1, so the loop-back below only re-enforces bounds on
         // params NEWLY bound from a refined arg (pass-1 bounds are enforced by the caller).
         let bound_after_pass1: std::collections::HashSet<String> = map.keys().cloned().collect();
-        for (decl, ((actual, arg), pass)) in
-            arg_decls.iter().zip(arg_tys.iter().zip(args).zip(passes))
+        for (i, (decl, ((actual, arg), pass))) in arg_decls
+            .iter()
+            .zip(arg_tys.iter().zip(args).zip(passes))
+            .enumerate()
         {
             let want = subst(decl, map);
             // For a closure whose UNANNOTATED body is a nested free generic call, the prepass return
@@ -1060,7 +1075,8 @@ impl Checker {
             } else {
                 actual.clone()
             };
-            let refined = self.check_generic_arg(name, &want, &fallback, arg, *pass);
+            let refined =
+                self.check_generic_arg(name, &want, &fallback, arg, *pass, i >= first_optional, i);
             // SOUNDNESS: when the closure's expected return is ALREADY concrete (a return-only `[U]`
             // pinned by a sibling value arg or an explicit slot), enforce it explicitly here against the
             // REFINED return — rejecting a genuinely wrong body while ACCEPTING a nested-generic-call

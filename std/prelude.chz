@@ -346,7 +346,8 @@ struct RecvError:
 
 # `Range` — a range of ints as a VALUE (TICKET-253). `a..b`, `a..=b`, `..b`, `a..` and `..` build one; so
 # does `Range(a, b)` / `Range(a, b, step)` (the constructor is the only place for a step; a negative step
-# counts down). It is an ordinary struct: `iter` makes it `Iterable[int]` (NOT an `Iterator`: one value
+# counts down), and the short `Range(a)` (= `a..`) and `Range()` (= `..`): `start`/`end` default to `None`.
+# It is an ordinary struct: `iter` makes it `Iterable[int]` (NOT an `Iterator`: one value
 # iterates any number of times), `contains` makes it `Contains[int]`, `hash` + structural `==` make it a
 # map key, `str` is the source form. A slice takes a `Range`: `xs[a..b]`, `xs[Range(0, 10, 2)]`.
 struct Range:

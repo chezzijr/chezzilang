@@ -424,8 +424,9 @@ slot that wraps.
 - A generic optional parameter infers: a plain argument of a known type sets `T` and wraps
   (`fn pick[T](x: T? = None)` then `pick(5)`: `T = int`, present); a carrier argument matches `T?`
   itself (`pick(y)` with `y: int?`, `pick(?5)`); `None` or leaving it out is absent. An argument
-  whose type is not known yet is rejected (`pick([])`); name the type (`pick[int](5)`) or annotate
-  the argument.
+  whose type is not known yet is rejected (`pick([])`) with ``cannot infer type parameter `T` of
+  argument 1 of 'pick': name it explicitly, e.g. `List[int]` ``; name the type at the turbofish
+  (`pick[List[int]]([])`) or annotate the argument.
 - An `if` / `match` value at an optional slot takes the hint: `f(1, if c: 5 else: None)` wraps the
   `5` branch.
 

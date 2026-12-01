@@ -301,6 +301,28 @@ impl Checker {
         }
     }
 
+    /// [`Self::slot_note`] for a VALUE at a directed slot. A closure literal with no written
+    /// return puts its body at the slot's return, so the return pair names the fix — but only when
+    /// the parameter lists already match: a wrong parameter is not fixed by a `?` on the value.
+    pub(crate) fn value_note(&self, value: &Expr, expected: &Ty, actual: &Ty) -> &'static str {
+        match (&value.kind, expected, actual) {
+            (
+                ExprKind::Closure { ret: None, .. },
+                Ty::Func {
+                    params: want_p,
+                    ret: want,
+                    ..
+                },
+                Ty::Func {
+                    params: got_p,
+                    ret: got,
+                    ..
+                },
+            ) if want_p == got_p => self.slot_note(want, got),
+            _ => self.slot_note(expected, actual),
+        }
+    }
+
     /// Would `actual` fit `expected` under one `?x`? [`Self::wrap_mode`] asked, with any type
     /// variable it binds rolled back.
     fn fits_one_wrap(&self, expected: &Ty, actual: &Ty) -> bool {

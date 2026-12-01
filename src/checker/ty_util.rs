@@ -627,11 +627,18 @@ pub(super) fn name_mismatch_text(
     )
 }
 
+/// The `?x` at a `None!E` slot's success has no value to carry, so its diagnostic names the bare
+/// `return`. Keyed on the carrier, not on a `Nil` payload alone: a `None?` slot is not a type
+/// (`'None?' is not a type`), so no source shape reaches `Option(Nil)` — the predicate is the grid.
+pub(super) fn none_bang_bare_return(carrier: Wrap, payload: &Ty) -> bool {
+    carrier == Wrap::Ok && *payload == Ty::Nil
+}
+
 impl Checker {
     /// The one text for a `?x` whose operand does not fit the payload of its carrier. A `None!E`
     /// success has no value, so the text names the bare `return`.
-    pub(super) fn wrap_payload_mismatch(&self, payload: &Ty, t: &Ty) -> String {
-        if *payload == Ty::Nil {
+    pub(super) fn wrap_payload_mismatch(&self, carrier: Wrap, payload: &Ty, t: &Ty) -> String {
+        if none_bang_bare_return(carrier, payload) {
             return "'?' has no value to wrap here: a None!E function succeeds with a bare `return`"
                 .to_string();
         }
@@ -968,5 +975,19 @@ pub(super) fn op_sym(op: BinaryOp) -> &'static str {
         Shr => ">>",
         In => "in",
         Lt | LtEq | Gt | GtEq | Eq | NotEq | And | Or => "?",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Only a `None!E` slot (`Wrap::Ok` over a `Nil` payload) gets the bare-return text. A `None?`
+    /// slot is not a type, so no source shape reaches it; the predicate is the proof.
+    #[test]
+    fn none_bang_bare_return_is_keyed_on_the_carrier() {
+        assert!(none_bang_bare_return(Wrap::Ok, &Ty::Nil));
+        assert!(!none_bang_bare_return(Wrap::Some, &Ty::Nil));
+        assert!(!none_bang_bare_return(Wrap::Ok, &Ty::Int));
     }
 }
