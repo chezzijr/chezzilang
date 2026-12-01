@@ -268,8 +268,9 @@ Rules for counting:
 ## Ledger
 
 [`docs/contributing/gaps.md`](docs/contributing/gaps.md) is a short ledger of open rows. Each row is
-re-verified on the release binary. **7 open rows** today: W8-19, W13-28, W15-4, W15-5, W15-10,
-W17-1, W23-1. All are P2/P3 or tracking rows. `tests/gaps_ledger_count.rs` checks this count.
+re-verified on the release binary. **9 open rows** today: W8-19, W13-28, W15-4, W15-5, W15-10,
+W17-1, W23-1, W24-1, W24-2. All are P2/P3 or tracking rows. `tests/gaps_ledger_count.rs` checks
+this count.
 After each merge, re-derive it with `grep -c '^| \*\*W' docs/contributing/gaps.md`: a merge can
 produce a wrong counter with no conflict marker. Closed rows are in git: `git log -S '<row id>'`.
 
