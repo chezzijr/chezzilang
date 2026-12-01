@@ -44,9 +44,10 @@ impl Checker {
                     // `fn mk() -> Heap[int]: return Heap([], fn(x, y): x < y)` pins `T=int`. `unify`
                     // no-ops on a `Nil` (void) ret, so setting it unconditionally is safe; pair with
                     // an immediate clear so a non-call return value never leaks the hint.
-                    // TICKET-227: a DECLARED return is a typed slot, so the value owns it and may
-                    // wrap (`Some(v)`/`Ok(v)`); an inferred return is a seed only. A default
-                    // provider's return is a slot like any other (its decl-site half wraps too).
+                    // TICKET-227: a DECLARED return is a typed slot, so the value owns it and its
+                    // mismatch names `?x`; a plain value never wraps. An inferred return is a seed
+                    // only. A default provider's return is a slot like any other (its decl-site
+                    // half reports the mismatch).
                     self.install_hint(e, ret.clone(), self.ret_declared);
                     let t = self.infer(e);
                     self.expected_hint = None;
@@ -72,14 +73,16 @@ impl Checker {
                     }
                 } else if ret == Ty::Nil {
                     self.error(e.span, "function returns nothing, cannot return a value");
-                } else if !self.assignable(&ret, &ty) {
+                } else if !self.assignable(&ret, &ty) && !self.in_default_provider {
+                    // A default provider's return IS the parameter's default: the decl-site check
+                    // (`check_fn_body`, *default value for parameter 'x': …*) owns its mismatch.
                     let note = self.protocol_note(&ret, &ty);
                     let [ret_s, ty_s] = Ty::render_distinct([&ret, &ty]);
                     self.error(
                         e.span,
                         format!(
                             "expected return type {ret_s}, found {ty_s}{note}{}",
-                            slot_note(&ret, &ty)
+                            self.slot_note(&ret, &ty)
                         ),
                     );
                 }
@@ -150,7 +153,7 @@ impl Checker {
                 e.span,
                 format!(
                     "expected yield type {elem_s}, found {ty_s}{note}{}",
-                    slot_note(&elem, &ty)
+                    self.slot_note(&elem, &ty)
                 ),
             );
         }
@@ -690,7 +693,7 @@ impl Checker {
                         format!(
                             "default value for parameter '{}': expected {ty_s}, found {actual_s}{note}{}",
                             param.name,
-                            slot_note(&ty, &actual)
+                            self.slot_note(&ty, &actual)
                         ),
                     );
                 }
@@ -722,7 +725,8 @@ impl Checker {
             ] = decl.body.as_slice()
         {
             let ret = sig.ret.clone();
-            // TICKET-227: a declared inline body is a typed slot; its value may wrap.
+            // TICKET-227: a declared inline body is a typed slot; a plain value is rejected with
+            // `?x`.
             let ty = self.infer_in_slot(e, decl.ret.is_some().then(|| ret.clone()));
             if ret == Ty::Nil {
                 // A NON-nil expr against `-> nil` is a void fn that actually returns a value —
@@ -732,8 +736,8 @@ impl Checker {
                     self.error(e.span, "function returns nothing, cannot return a value");
                 }
             } else {
-                // An inline-expr body implicitly returns its single expression; a wrapped value
-                // already has the slot's type.
+                // An inline-expr body implicitly returns its single expression; the slot compare
+                // reports a plain value (write `?x`).
                 if !self.assignable(&ret, &ty) {
                     let note = self.protocol_note(&ret, &ty);
                     let [ret_s, ty_s] = Ty::render_distinct([&ret, &ty]);
@@ -741,7 +745,7 @@ impl Checker {
                         e.span,
                         format!(
                             "expected return type {ret_s}, found {ty_s}{note}{}",
-                            slot_note(&ret, &ty)
+                            self.slot_note(&ret, &ty)
                         ),
                     );
                 }

@@ -462,7 +462,7 @@ impl Checker {
                 format!(
                     "cannot assign {val_s} to {target_s}{}{note}{}",
                     crate::checker::ty::fn_arity_note(target_ty, &val_ty),
-                    slot_note(target_ty, &val_ty)
+                    self.slot_note(target_ty, &val_ty)
                 ),
             );
         }

@@ -164,7 +164,7 @@ const KINDS: &[Kind] = &[
     Kind {
         name: "from_iter",
         fix: Fix::Task(3),
-        prelude: "struct It:\n    n: int\n    fn next(self) -> int?:\n        if self.n == 0:\n            return None\n        self.n -= 1\n        return self.n + w() - 7",
+        prelude: "struct It:\n    n: int\n    fn next(self) -> int?:\n        if self.n == 0:\n            return None\n        self.n -= 1\n        return ?(self.n + w() - 7)",
         act: "print(List.from_iter(It(1)))",
         out: "[0]\n",
         fault: None,

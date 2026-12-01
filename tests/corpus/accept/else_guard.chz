@@ -2,12 +2,12 @@
 fn parse(s: str) -> int!str:
     if s == "":
         return !"empty"
-    return s.len()
+    return ?s.len()
 
 fn first(xs: List[int]) -> int?:
     if xs.len() == 0:
         return None
-    return xs[0]
+    return ?xs[0]
 
 fn save(p: str) -> None!str:
     if p == "":
@@ -18,12 +18,12 @@ fn run(s: str) -> int!str:
         print("bad input: {e}")
         return !e
     m := first([n]) else:
-        return 0
+        return ?0
     save(s) else e:
         return !e
     _ := save(s) else e:
         panic(e)
-    return n + m
+    return ?(n + m)
 
 fn total(items: List[str]) -> int:
     sum := 0

@@ -1330,15 +1330,15 @@ fn a_failed_optchain_call_reports_once_and_names_no_temp() {
     let k = "import Into from std.convert\nstruct K:\n    n: int\n    fn into(self) -> int:\n        return self.n\n    fn into(self) -> str:\n        return \"k\"\n    fn get[U](self, u: U) -> U:\n        return u\n    fn put(self, x: int):\n        pass\n";
     let cells = [
         (
-            "    r: K? = K(1)\n    x := r?.into()\n    print(x)\n",
+            "    r: K? = ?K(1)\n    x := r?.into()\n    print(x)\n",
             "into on K needs a target type",
         ),
         (
-            "    r: K? = K(1)\n    xs := [10]\n    g := fn(): r?.get[xs[0]](3)\n    print(g())\n",
+            "    r: K? = ?K(1)\n    xs := [10]\n    g := fn(): r?.get[xs[0]](3)\n    print(g())\n",
             "'get' is a method",
         ),
         (
-            "    r: K? = K(1)\n    r?.put(\"s\")\n",
+            "    r: K? = ?K(1)\n    r?.put(\"s\")\n",
             "expected int, found str",
         ),
     ];
@@ -1396,7 +1396,7 @@ fn a_double_fault_under_optchain_reports_what_the_plain_call_reports() {
     let k = "struct K:\n    n: int\n";
     let run = |call: &str| {
         let src =
-            format!("{k}fn main():\n    r: K? = K(1)\n    x := {call}\n    print(x)\nmain()\n");
+            format!("{k}fn main():\n    r: K? = ?K(1)\n    x := {call}\n    print(x)\nmain()\n");
         let mut msgs: Vec<String> = check_desugared(&src)
             .into_iter()
             .map(|e| e.message)

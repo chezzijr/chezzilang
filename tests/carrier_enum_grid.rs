@@ -287,7 +287,7 @@ fn carrier_enum_grid() {
         c,
         "C18 the payload hint is a seed only",
         "x: Opt1[Opt1[int]] = Som(5)\n",
-        Some("fn have(n: int) -> int?:\n    return n\nx: int?? = have(5)\n"),
+        Some("fn have(n: int) -> int?:\n    return ?n\nx: int?? = have(5)\n"),
         RejectsAs(
             "cannot assign Opt1[int] to variable of type Opt1[Opt1[int]]",
             "cannot assign int? to variable of type int??",
@@ -472,7 +472,7 @@ fn carrier_enum_grid() {
         &[
             (
                 "main.chz",
-                "a: int? = 1\nb: int? = None\nc: int!str = 2\nd: int!str = !\"x\"\nprint(a, b, c, d)\nv: int? = ?3\nmatch v:\n    ?n: print(n)\n    None: print(0)\n",
+                "a: int? = ?1\nb: int? = None\nc: int!str = ?2\nd: int!str = !\"x\"\nprint(a, b, c, d)\nv: int? = ?3\nmatch v:\n    ?n: print(n)\n    None: print(0)\n",
             ),
             ("Option.chz", "fn helper() -> int:\n    return 7\n"),
             ("Result.chz", "fn helper() -> int:\n    return 8\n"),

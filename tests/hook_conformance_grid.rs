@@ -1373,7 +1373,7 @@ fn every_grid_hook_has_a_test() {
 fn every_iterand_source_feeds_every_consumer() {
     const E: &str = "(int, int)";
     let decls = format!(
-        "import Iterator, Iterable from std.iter\nstruct Bag:\n    xs: List[{E}]\n    fn iter(self) -> Iterator[{E}]:\n        return self.xs.iter()\nstruct Cur:\n    i: int\n    fn next(self) -> {E}?:\n        if self.i >= 2:\n            return None\n        self.i += 1\n        return (self.i, self.i * 10)\nfn drain[S: Iterable[T], T](s: S) -> List[T]:\n    return [q for q in s]\n"
+        "import Iterator, Iterable from std.iter\nstruct Bag:\n    xs: List[{E}]\n    fn iter(self) -> Iterator[{E}]:\n        return self.xs.iter()\nstruct Cur:\n    i: int\n    fn next(self) -> {E}?:\n        if self.i >= 2:\n            return None\n        self.i += 1\n        return ?(self.i, self.i * 10)\nfn drain[S: Iterable[T], T](s: S) -> List[T]:\n    return [q for q in s]\n"
     );
     const BAG: &str = "Bag([(1, 10), (2, 20)])";
     // (source, wrapper header or "" for a top-level use, the value the consumer iterates)
@@ -1496,9 +1496,9 @@ fn every_hook_consumer_gives_the_same_failure_path() {
         &'static [&'static str],
         [(&'static str, &'static str); 3],
     );
-    let fault_decl = "struct Bad:\n    n: int\n    fn next(self) -> int?:\n        xs := [1]\n        return xs[5]\n    fn eq(self, other: Bad) -> bool:\n        xs := [1]\n        return xs[5] == 0\n    fn add(self, other: Bad) -> Bad:\n        xs := [1]\n        return Bad(xs[5])\nfn use_it():\n";
+    let fault_decl = "struct Bad:\n    n: int\n    fn next(self) -> int?:\n        xs := [1]\n        return ?xs[5]\n    fn eq(self, other: Bad) -> bool:\n        xs := [1]\n        return xs[5] == 0\n    fn add(self, other: Bad) -> Bad:\n        xs := [1]\n        return Bad(xs[5])\nfn use_it():\n";
     let depth_decl = "struct R:\n    n: int\n    fn next(self) -> int?:\n        return self.next()\n    fn eq(self, other: R) -> bool:\n        return self == other\n    fn add(self, other: R) -> R:\n        return self + other\nfn use_it():\n";
-    let feed_decl = "fn take(c: Channel[int]) -> int:\n    v := c.recv() else: panic(\"c closed\")\n    return v\nstruct Feed:\n    c: Channel[int]\n    n: int\n    fn next(self) -> int?:\n        if self.n == 0:\n            return None\n        self.n = self.n - 1\n        return take(self.c)\n    fn eq(self, other: Feed) -> bool:\n        return take(self.c) + take(self.c) + take(self.c) == 3\n    fn add(self, other: Feed) -> Feed:\n        return Feed(self.c, take(self.c) + take(self.c) + take(self.c))\nc := Channel[int](0)\nfn use_it():\n";
+    let feed_decl = "fn take(c: Channel[int]) -> int:\n    v := c.recv() else: panic(\"c closed\")\n    return v\nstruct Feed:\n    c: Channel[int]\n    n: int\n    fn next(self) -> int?:\n        if self.n == 0:\n            return None\n        self.n = self.n - 1\n        return ?take(self.c)\n    fn eq(self, other: Feed) -> bool:\n        return take(self.c) + take(self.c) + take(self.c) == 3\n    fn add(self, other: Feed) -> Feed:\n        return Feed(self.c, take(self.c) + take(self.c) + take(self.c))\nc := Channel[int](0)\nfn use_it():\n";
     let slow_decl = "import std.time\nstruct Slow:\n    n: int\n    fn next(self) -> int?:\n        time.sleep_ms(200)\n        print(\"step\")\n        return None\n    fn eq(self, other: Slow) -> bool:\n        time.sleep_ms(200)\n        print(\"step\")\n        return true\n    fn add(self, other: Slow) -> Slow:\n        time.sleep_ms(200)\n        print(\"step\")\n        return self\nfn boom():\n    time.sleep_ms(50)\n    xs := [1]\n    print(xs[5])\nfn use_it():\n";
     let depth = |hook: &str, line: usize| -> String {
         format!(
@@ -1519,7 +1519,7 @@ fn every_hook_consumer_gives_the_same_failure_path() {
             [
                 (
                     "next",
-                    "before\nruntime error (5:16): index 5 out of bounds (len 1)\n  at next (called at 14)\n  at use_it (called at 15)\n",
+                    "before\nruntime error (5:17): index 5 out of bounds (len 1)\n  at next (called at 14)\n  at use_it (called at 15)\n",
                 ),
                 (
                     "eq",

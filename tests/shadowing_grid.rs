@@ -194,7 +194,7 @@ const CELLS: &[(&str, &str, &str)] = &[
     ),
     (
         "error-carrier-under-user-Error-struct",
-        "struct Error:\n    code: int\nfn f(x: int) -> int!:\n    return x\nprint(f(3) ?? 0)\n",
+        "struct Error:\n    code: int\nfn f(x: int) -> int!:\n    return ?x\nprint(f(3) ?? 0)\n",
         "3\n",
     ),
     (

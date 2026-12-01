@@ -156,8 +156,8 @@ b := Rat.from("ab")    # the str overload: Rat(2, 3)
 ```
 
 - `Type.from(x)` runs the one overload whose parameter takes `x`, with `x` checked under each
-  overload's parameter as one `from` checks it (an `int?` overload takes `3` and `None`, and
-  `R.from([1])` on `from(x: List[int?])` and `from(x: str)` runs the `List[int?]` one). There is no widening: `Rat.from(1.5)` is *type Rat has no from for float
+  overload's parameter as one `from` checks it (an `int?` overload takes `?3` and `None`, and
+  `R.from([?1])` on `from(x: List[int?])` and `from(x: str)` runs the `List[int?]` one). There is no widening: `Rat.from(1.5)` is *type Rat has no from for float
   (it has: int, str)*. An argument that fits two overloads (`[]` against `List[int]` and `List[str]`)
   is *type annotations needed*.
 - `Rat.from[S](x)` names the source instead: `Rat.from[str]("ab")` runs the `str` overload, on a
@@ -174,9 +174,12 @@ b := Rat.from("ab")    # the str overload: Rat(2, 3)
   fallible conversion is try_from*, and *an overloaded try_from returns Self!E, found Rat*.
 - A type may declare both `from` and `try_from` for one source: Chezzi has no blanket impl, so the
   two never clash (Rust's `E0119` comes from its blanket `TryFrom` of a `From`).
-- Two overloads may not overlap, that is, one value may not fit both: `int` and `int?` overlap (`3`),
-  `int?` and `str?` overlap (`None`), `int!str` and `int!int` overlap (`3` wraps into both), a
-  protocol overlaps a type that satisfies it (also as `Sq?`), and two protocols always overlap. The error names the first one: *conflicting from for int: from(x: int) at 3:8*.
+- Two overloads may not overlap, that is, one value may not fit both. A plain `int` never wraps into
+  `int?`, so `int` and `int?` no longer overlap, and neither do `Shape` and `Sq?`. `int?` and `str?`
+  still overlap by `None`; `int!str` and `int!int` by a written `?3` (reported as `?int`), and so do
+  `int?` and `int!str`; a protocol overlaps a concrete type that satisfies it (`Shape` and `Sq`), and
+  two protocols always overlap. The error names the fitted value: *conflicting from for int:
+  from(x: int) at 3:8*.
 - A repeated method name overloads when a parameterized protocol the declaring module declares or
   imports keys it ([protocols](../syntax/09-protocols.md#a-parameterized-protocol-keys-overloads)):
   `From[S]`'s `from` and `TryFrom[S]`'s `try_from` by the parameter, `Into[T]`'s `into` and
@@ -189,8 +192,9 @@ b := Rat.from("ab")    # the str overload: Rat(2, 3)
 - A bound is met by the declared signature, exactly (Rust `impl From<i32>`): `from(x: int)` meets
   `From[int]`, and `from(x: int?)` meets `From[int?]` but not `From[int]`, which is *type Rat does
   not satisfy From (method 'from' has the wrong signature)*, for one `from` or several. A direct
-  call is an ordinary call: `Rat.from(3)` on `from(x: int?)` wraps its argument as any `int?`
-  parameter does. On a set the bound's source picks the overload: `fn make[S, T: From[S]](x: S) ->
+  call is an ordinary call: `Rat.from(?3)` on `from(x: int?)`; a plain `3` is rejected (write `?3`),
+  since a `from` parameter has no default and so is never an optional parameter. On a set the
+  bound's source picks the overload: `fn make[S, T: From[S]](x: S) ->
   T` called as `r: Rat = make("ab")` runs the `str` overload, and `make([])` on a type with `str`
   and `List[int]` overloads runs the `List[int]` one (Rust's `make(vec![])` infers `Vec<i32>` the
   same way). A source that fits two overloads (`[]` against `List[int]` and `List[str]`) is *type

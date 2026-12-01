@@ -9,9 +9,10 @@
 //! static heads (`bool.zz`, `int8.zz`, an alias) and `from(x: int?)` against `int`, direct and
 //! through a bound. Owner decisions 2026-11-09/14: `T.from[X]` is a value (Rust
 //! `<T as From<X>>::from`); a bound is met by the declared signature, exact (`from(x: int?)` meets
-//! `From[int?]`, not `From[int]`), while a direct call is an ordinary call whose argument wraps; a
-//! fn value picks by fn assignability; `Any` and an open type var name no target; every builtin
-//! type name is a static head; a bare literal picks by the param slot.
+//! `From[int?]`, not `From[int]`), and a direct call is an ordinary call whose argument is never
+//! wrapped (`O1.from(?3)`; a plain `3` is rejected, `d_plain*`); a fn value picks by fn
+//! assignability; `Any` and an open type var name no target; every builtin type name is a static
+//! head; a bare literal picks by the param slot.
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -115,7 +116,7 @@ fn mk[T: From[int]](v: int) -> T:
     return T.from(v)
 fn get(b: bool) -> V2?:
     if b:
-        return V2(1)
+        return ?V2(1)
     return None
 fn id[T](v: T) -> T:
     return v
@@ -126,17 +127,17 @@ const ACCEPT: &[(&str, &str, &str)] = &[
     // Direct call, a bare literal: the param slot types it, for one decl and for two.
     (
         "d_list",
-        "print(L1.from([1]), L2.from([1]))",
+        "print(L1.from([?1]), L2.from([?1]))",
         "L1(n=1) L2(n=1)",
     ),
     (
         "d_map",
-        "print(M1.from({\"a\": 1}), M2.from({\"a\": 1}))",
+        "print(M1.from({\"a\": ?1}), M2.from({\"a\": ?1}))",
         "M1(n=1) M2(n=1)",
     ),
     (
         "d_tuple",
-        "print(T1.from((1, 2)), T2.from((1, 2)))",
+        "print(T1.from((1, ?2)), T2.from((1, ?2)))",
         "T1(n=1) T2(n=1)",
     ),
     (
@@ -151,7 +152,7 @@ const ACCEPT: &[(&str, &str, &str)] = &[
     ),
     (
         "d_typed_var",
-        "xs: List[int?] = [1]\nprint(L1.from(xs), L2.from(xs))",
+        "xs: List[int?] = [?1]\nprint(L1.from(xs), L2.from(xs))",
         "L1(n=1) L2(n=1)",
     ),
     (
@@ -160,15 +161,15 @@ const ACCEPT: &[(&str, &str, &str)] = &[
         "L2(n=2) O2(n=200)",
     ),
     (
-        "d_wrap",
-        "print(O1.from(3), O2.from(3), O2.from(None))",
+        "d_written",
+        "print(O1.from(?3), O2.from(?3), O2.from(None))",
         "O1(n=3) O2(n=3) O2(n=-1)",
     ),
-    ("d_annotated", "r: L2 = L2.from([1])\nprint(r)", "L2(n=1)"),
+    ("d_annotated", "r: L2 = L2.from([?1])\nprint(r)", "L2(n=1)"),
     // `T.from[X](x)`: the `[X]` names the source, the argument is checked under it.
     (
         "t_list",
-        "print(L1.from[List[int?]]([1]), L2.from[List[int?]]([1]))",
+        "print(L1.from[List[int?]]([?1]), L2.from[List[int?]]([?1]))",
         "L1(n=1) L2(n=1)",
     ),
     (
@@ -223,11 +224,11 @@ const ACCEPT: &[(&str, &str, &str)] = &[
         "print(get(true)?.into[str](), get(false)?.into[str]())",
         "v2 None",
     ),
-    // A bound `T: From[S]` picks by the direct call's relation: `int` wraps into `int?`.
+    // A bound `T: From[S]` picks by the direct call's relation: `int` never wraps into `int?`.
     // A bound is met by the declared param, exact: `from(x: int?)` meets `From[int?]`.
     (
         "b_opt",
-        "fn mko[T: From[int?]](v: int?) -> T:\n    return T.from(v)\nv: int? = 4\na: O1 = mko(?3)\nb: O2 = mko(None)\nc: O2 = mko(v)\nd: O2 = make(v)\nprint(a, b, c, d)",
+        "fn mko[T: From[int?]](v: int?) -> T:\n    return T.from(v)\nv: int? = ?4\na: O1 = mko(?3)\nb: O2 = mko(None)\nc: O2 = mko(v)\nd: O2 = make(v)\nprint(a, b, c, d)",
         "O1(n=3) O2(n=-1) O2(n=4) O2(n=4)",
     ),
     (
@@ -320,8 +321,19 @@ const REJECT: &[(&str, &str, &str)] = &[
         "protocol Mk:\n    fn from(x: int?) -> Self\nfn mkk[T: Mk](v: int?) -> T:\n    return T.from(v)\nr: I2 = mkk(None)",
         "type I2 does not satisfy Mk",
     ),
-    // A bound is met exactly: `from(x: int?)` is no `From[int]`, one decl or two (the direct
-    // call `O2.from(3)` wraps, `d_wrap`).
+    // A plain `int` at a `from(x: int?)` param is not wrapped: the direct call needs `?3`
+    // (`d_written`), one decl or two.
+    (
+        "d_plain1",
+        "print(O1.from(3))",
+        "argument 1 of 'from': expected int?, found int — write ?x (a plain value is never wrapped on its own)",
+    ),
+    (
+        "d_plain2",
+        "print(O2.from(3))",
+        "type O2 has no from for int (it has: int?, str)",
+    ),
+    // A bound is met exactly: `from(x: int?)` is no `From[int]`, one decl or two.
     (
         "b_wrap1",
         "c: O1 = mk(3)",
@@ -330,12 +342,12 @@ const REJECT: &[(&str, &str, &str)] = &[
     (
         "b_wrap2",
         "d: O2 = mk(4)",
-        "type O2 does not satisfy From (method 'from' has the wrong signature)",
+        "type O2 does not satisfy From (type O2 has no from for int (it has: int?, str))",
     ),
     (
         "b_wrap_make",
         "a: O2 = make(3)",
-        "type O2 does not satisfy From (method 'from' has the wrong signature)",
+        "type O2 does not satisfy From (type O2 has no from for int (it has: int?, str))",
     ),
     // Every builtin type name is a static head.
     (

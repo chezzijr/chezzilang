@@ -22,7 +22,7 @@ struct Rat:
     fn try_into(self) -> int!:
         if self.d != 1:
             return !"{self.n}/{self.d} is not an int"
-        return self.n
+        return ?self.n
 
 enum Sign:
     Pos
@@ -38,7 +38,7 @@ struct Box[T]:
         return self.v
 
 fn as_int(r: Rat) -> int!:
-    return r.try_into[int]()? + 1
+    return ?(r.try_into[int]()? + 1)
 
 test fn into_picks_the_overload_by_its_target():
     assert Rat(1, 2).into[float]() == 0.5

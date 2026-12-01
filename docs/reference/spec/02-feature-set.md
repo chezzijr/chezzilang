@@ -5,16 +5,18 @@
 (`List`/`Map`/`Set`/`T!E`).
 
 **Carriers.** `T?` and `T!E` are ordinary enums that the prelude declares. User code writes the types
-`T?` / `T!E`, the values `x`, `?x`, `!e`, `None` and the patterns `?v`, `!e`, `None`, so patterns and
+`T?` / `T!E`, the values `?x`, `!e`, `None` and the patterns `?v`, `!e`, `None`, so patterns and
 exhaustiveness treat them like a user enum. Any module can import the variants of its own enum with
 `import Red, Green from Color` ([`syntax.md` §12 "Variant import"](../syntax/16-imports.md)).
 - `T!E` has two params, and `T!` = `T!Error` (E defaults to the built-in `Error` protocol).
   Diagnostics print types in this sugar (`int?`, `str!IoErr`, `int!`, `None!E`).
 - `None` as a type means "returns nothing". A `None!E` fn (also written `!E`) succeeds by a bare
   `return` or by falling off the end.
-- A plain success value at ANY typed slot (binding, assignment, argument, field, element, return,
-  yield, default) wraps implicitly (`syntax.md` §9). Prefix `!e` builds an error value (`return !e`;
-  `e` must satisfy `Error`) and prefix `?x` a present/success value of the expected carrier.
+- A plain `T` at a typed slot (binding, assignment, argument, field, element, return, yield, default)
+  is rejected; code writes `?x`. The one exception is an argument to an optional `T?` parameter (a
+  parameter with a default), which wraps one layer (`syntax.md` §3). Prefix `!e` builds an error
+  value (`return !e`; `e` must satisfy `Error`) and prefix `?x` a present/success value of the
+  expected carrier.
 - A value that is already a carrier is never re-wrapped, there is no int→float step, and a slot that
   mentions an unpinned type parameter does not wrap.
 

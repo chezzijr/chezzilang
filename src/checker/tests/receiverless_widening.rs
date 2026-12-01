@@ -669,7 +669,12 @@ fn ticket_054_closure_float_return_neighbours() {
         "g := fn() -> float?: 3\nprint(g())\n",
         "closure body has type int, but its return type is float?",
     );
-    entry_ok("g := fn() -> int?: 3\nprint(g())\n");
+    // No implicit wrap: the sibling `int?` sink takes the written `?3` only.
+    entry_rejects(
+        "g := fn() -> int?: 3\nprint(g())\n",
+        &format!("closure body has type int, but its return type is int?{CARRIER_FIX_NOTE}"),
+    );
+    entry_ok("g := fn() -> int?: ?3\nprint(g())\n");
 }
 
 // TICKET-054 step 1: sink-3 neighbours the fix must NOT move. A typed int, a str, and a
@@ -1343,8 +1348,12 @@ fn bare_name_catch_all_ok_on_option_scrutinee() {
 }
 
 #[test]
-fn if_expr_success_coerces_at_option_return_sink() {
-    ok("fn opt(n: int) -> int?: (if n > 0: n else: None)\n\nfn main():\n    print(opt(2))\n");
+fn if_expr_success_never_coerces_at_option_return_sink() {
+    rejects(
+        "fn opt(n: int) -> int?: (if n > 0: n else: None)\n\nfn main():\n    print(opt(2))\n",
+        "branches have incompatible types: int and None — write ?x for the plain int",
+    );
+    ok("fn opt(n: int) -> int?: (if n > 0: ?n else: None)\n\nfn main():\n    print(opt(2))\n");
 }
 
 // TICKET-258 (U15): `List += List` rebinds like every compound form, so both guards reject it.
@@ -1418,36 +1427,65 @@ fn ticket_107_bare_variant_names_stay_rejected_on_enum_scrutinees() {
     );
 }
 
+// No implicit wrap: each plain branch beside a carrier one is rejected with the fix, and the
+// written `?n` joins.
 #[test]
-fn ticket_107_inline_if_expr_success_coerces_at_result_sink() {
-    ok("fn res(n: int) -> int!: (if n > 0: n else: !\"neg\")\n\nfn main():\n    print(res(2))\n");
-}
-
-#[test]
-fn ticket_107_match_expr_success_coerces_at_option_sink() {
-    ok(
-        "enum S:\n    C(int)\n    P\n\nfn g(s: S) -> int?:\n    return match s:\n        S.C(r): r\n        S.P: None\n\nfn main():\n    print(g(S.P))\n",
+fn ticket_107_inline_if_expr_success_never_coerces_at_result_sink() {
+    rejects(
+        "fn res(n: int) -> int!: (if n > 0: n else: !\"neg\")\n\nfn main():\n    print(res(2))\n",
+        "branches have incompatible types: int and int! — write ?x for the plain int",
     );
+    ok("fn res(n: int) -> int!: (if n > 0: ?n else: !\"neg\")\n\nfn main():\n    print(res(2))\n");
 }
 
 #[test]
-fn ticket_107_closure_if_expr_success_coerces_at_option_sink() {
-    ok("fn main():\n    g := fn(n: int) -> int?: if n > 0: n else: None\n    print(g(3))\n");
+fn ticket_107_match_expr_success_never_coerces_at_option_sink() {
+    let src = "enum S:\n    C(int)\n    P\n\nfn g(s: S) -> int?:\n    return match s:\n        S.C(r): r\n        S.P: None\n\nfn main():\n    print(g(S.P))\n";
+    rejects(
+        src,
+        "branches have incompatible types: int and None — write ?x for the plain int",
+    );
+    ok(&src.replace("S.C(r): r", "S.C(r): ?r"));
 }
 
 #[test]
-fn ticket_107_elif_chain_success_coerces_at_option_sink() {
-    ok(
+fn ticket_107_closure_if_expr_success_never_coerces_at_option_sink() {
+    rejects(
+        "fn main():\n    g := fn(n: int) -> int?: if n > 0: n else: None\n    print(g(3))\n",
+        "branches have incompatible types: int and None — write ?x for the plain int",
+    );
+    ok("fn main():\n    g := fn(n: int) -> int?: if n > 0: ?n else: None\n    print(g(3))\n");
+}
+
+#[test]
+fn ticket_107_elif_chain_success_never_coerces_at_option_sink() {
+    rejects(
         "fn f(n: int) -> int?:\n    return if n > 0: n elif n == 0: None else: 0 - n\n\nfn main():\n    print(f(0))\n",
+        "branches have incompatible types: None and int — write ?x for the plain int",
+    );
+    ok(
+        "fn f(n: int) -> int?:\n    return if n > 0: ?n elif n == 0: None else: ?(0 - n)\n\nfn main():\n    print(f(0))\n",
     );
 }
 
 #[test]
-fn ticket_107_mixed_branch_coercion_wraps_at_every_typed_slot() {
-    ok("fn main():\n    x: int? = if true: 1 else: None\n");
-    ok("fn t(x: int?) -> int:\n    return 0\n\nfn main():\n    print(t(if true: 1 else: None))\n");
-    // A literal `None` beside a value gives the inline body an `int?` (TICKET-234).
-    ok("fn f(c: bool): if c: 1 else: None\n");
+fn ticket_107_mixed_branch_coercion_wraps_at_no_typed_slot() {
+    rejects(
+        "fn main():\n    x: int? = if true: 1 else: None\n",
+        "branches have incompatible types: int and None — write ?x for the plain int",
+    );
+    ok("fn main():\n    x: int? = if true: ?1 else: None\n");
+    rejects(
+        "fn t(x: int?) -> int:\n    return 0\n\nfn main():\n    print(t(if true: 1 else: None))\n",
+        "branches have incompatible types: int and None — write ?x for the plain int",
+    );
+    ok("fn t(x: int?) -> int:\n    return 0\n\nfn main():\n    print(t(if true: ?1 else: None))\n");
+    // A literal `None` beside a plain value does not join (TICKET-234 superseded); `?1` does.
+    rejects(
+        "fn f(c: bool): if c: 1 else: None\n",
+        "branches have incompatible types: int and None — write ?x for the plain int",
+    );
+    ok("fn f(c: bool): if c: ?1 else: None\n");
     rejects(
         "fn f(c: bool) -> float?:\n    return if c: 1 else: None\n",
         "branches have incompatible types: int and None",
@@ -1461,7 +1499,7 @@ fn ticket_107_mixed_branch_coercion_wraps_at_every_typed_slot() {
         "branches have incompatible types: T and None",
     );
     rejects(
-        "fn have(n: int) -> int?:\n    return n\nfn f(c: bool) -> int??:\n    return if c: have(1) else: None\n",
+        "fn have(n: int) -> int?:\n    return ?n\nfn f(c: bool) -> int??:\n    return if c: have(1) else: None\n",
         "expected return type int??, found int?",
     );
 }

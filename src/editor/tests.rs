@@ -1323,7 +1323,7 @@ fn hover_and_diagnostics_name_no_removed_spelling() {
         ("xs := [1]\ny := xs.pop()\n", 1, 8, "fn() -> int?"),
         ("xs := [1]\ny := xs.pop()\n", 1, 0, "int?"),
         (
-            "fn f() -> int!str:\n    return 1\nz := f()\n",
+            "fn f() -> int!str:\n    return ?1\nz := f()\n",
             2,
             5,
             "fn() -> int!str",

@@ -40,11 +40,11 @@ fn send(a0: Channel[int]?, b0: Channel[int]?) -> int:  # Go: func Send(a, b chan
 test fn main_():
     a := Channel[int](1)
     b := Channel[int](1)
-    v := send(a, b)
+    v := send(?a, ?b)
     assert v == 2, "Send returned {v} != 2"
     av := a.recv() else: panic("a closed")
     bv := b.recv() else: panic("b closed")
     assert av | bv == 3, "bad values {av} {bv}"
-    v1 := send(a, None)  # Go: if v := Send(a, nil); v != 1 {
+    v1 := send(?a, None)  # Go: if v := Send(a, nil); v != 1 {
     assert v1 == 1, "Send returned {v1} != 1"
     assert counter == 10, "counter is {counter} != 10"

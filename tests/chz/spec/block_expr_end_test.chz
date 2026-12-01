@@ -12,7 +12,7 @@ struct Ctr:
 
 fn opt(n: int) -> int?:
     if n == 0: return None
-    return n
+    return ?n
 
 test fn some_arm_after_a_nested_match_arm_runs():
     fn f(n: int, m: int) -> int:

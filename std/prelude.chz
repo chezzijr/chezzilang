@@ -350,8 +350,8 @@ struct RecvError:
 # iterates any number of times), `contains` makes it `Contains[int]`, `hash` + structural `==` make it a
 # map key, `str` is the source form. A slice takes a `Range`: `xs[a..b]`, `xs[Range(0, 10, 2)]`.
 struct Range:
-    start: int?
-    end: int?
+    start: int? = None
+    end: int? = None
     step: int = 1
     inclusive: bool = false
 

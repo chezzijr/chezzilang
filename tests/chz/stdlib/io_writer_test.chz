@@ -174,7 +174,7 @@ fn unbuffered_round_trip(p: str) -> str!:
     second := io.read_file(p)?
     w.close()?
     a.close()?
-    return first + "|" + second
+    return ?(first + "|" + second)
 
 test fn create_and_append_writes_reach_the_file_before_flush_or_close():
     p := scratch("unbuffered")

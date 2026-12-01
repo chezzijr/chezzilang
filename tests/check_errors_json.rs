@@ -1227,3 +1227,28 @@ fn near_miss_help_names_no_removed_spelling() {
         "got: {stdout}"
     );
 }
+
+/// No implicit wrap: a plain value at a carrier slot is an error whose JSON message carries the
+/// `?x` fix-it, at the value's own span (the span a `?` goes in front of).
+#[test]
+fn plain_value_at_carrier_slot_carries_the_fix_it() {
+    let t = TmpDir::new();
+    let bad = t.write("bad.chz", "fn f() -> int?:\n    return 5\nprint(f())\n");
+    let out = Command::new(env!("CARGO_BIN_EXE_chezzi"))
+        .args(["check", "--errors=json", bad.to_str().unwrap()])
+        .output()
+        .expect("run chezzi check --errors=json");
+    assert!(
+        !out.status.success(),
+        "a plain return at int? must exit non-zero"
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        stdout.contains(
+            "\"line\":2,\"col\":12,\"end_line\":2,\"end_col\":13,\"severity\":\"error\",\
+             \"message\":\"expected return type int?, found int — write ?x (a plain value is \
+             never wrapped on its own)\"}"
+        ),
+        "got: {stdout}"
+    );
+}

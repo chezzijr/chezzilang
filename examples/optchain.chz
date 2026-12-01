@@ -17,7 +17,7 @@ struct User:
         return self.profile.name
 
 # --- null-coalescing: pick the inner value, or the fallback on None ---
-some_name: str? = "alice"
+some_name: str? = ?"alice"
 no_name: str? = None
 print(some_name ?? "anon")     # alice
 print(no_name ?? "anon")       # anon
@@ -28,7 +28,7 @@ b: int? = None
 print(a ?? b ?? 99)            # 99
 
 # --- optional chaining: field access through a `T?` value ---
-u: User? = User(Profile("bob", 30))
+u: User? = ?User(Profile("bob", 30))
 none_user: User? = None
 
 # u?.profile yields Profile?; chain again for the name, then default with ??.

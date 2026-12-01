@@ -36,16 +36,31 @@ fn from_overload_declaration_grid() {
         ),
         (
             "try_from overloads returning Rat!str",
-            rat("    fn try_from(x: int) -> Rat!str:\n        return Rat(x)\n    fn try_from(x: str) -> Rat!str:\n        return !\"no\"\n"),
+            rat("    fn try_from(x: int) -> Rat!str:\n        return ?Rat(x)\n    fn try_from(x: str) -> Rat!str:\n        return !\"no\"\n"),
         ),
         (
             "a from and a try_from of different sources",
-            rat(&format!("{to_int}    fn try_from(x: str) -> Rat!:\n        return Rat(x.to_int()?)\n")),
+            rat(&format!("{to_int}    fn try_from(x: str) -> Rat!:\n        return ?Rat(x.to_int()?)\n")),
         ),
         // No one owner per conversion pair: Chezzi has no blanket impl to make them clash.
         (
             "a from and a try_from of one source",
-            rat(&format!("{to_int}    fn try_from(x: int) -> Rat!:\n        return Rat(x)\n")),
+            rat(&format!("{to_int}    fn try_from(x: int) -> Rat!:\n        return ?Rat(x)\n")),
+        ),
+        // No implicit wrap: a plain `3` fits only `from(x: int)`, and `?3` / `None` only `int?`.
+        (
+            "int + int?",
+            rat(&format!(
+                "{to_int}    fn from(x: int?) -> Rat:\n        return Rat(0)\n"
+            )),
+        ),
+        // No implicit wrap: an `Sq` fits only `Shape`, and `?Sq(1)` / `None` only `Sq?`.
+        (
+            "a protocol param + an optional struct that satisfies it",
+            format!(
+                "{shape}{}",
+                rat("    fn from(x: Shape) -> Rat:\n        return Rat(x.area())\n    fn from(x: Sq?) -> Rat:\n        return Rat(0)\n")
+            ),
         ),
         (
             "int + str on an enum",
@@ -66,13 +81,6 @@ fn from_overload_declaration_grid() {
                     "{to_int}    fn from(x: C) -> Rat:\n        return Rat(x)\n"
                 ))
             ),
-            "conflicting from for int",
-        ),
-        (
-            "int + int?",
-            rat(&format!(
-                "{to_int}    fn from(x: int?) -> Rat:\n        return Rat(0)\n"
-            )),
             "conflicting from for int",
         ),
         (
@@ -97,22 +105,14 @@ fn from_overload_declaration_grid() {
             "conflicting from for a type that satisfies both Shape and Named",
         ),
         (
-            "int!str + int!int (3 wraps into both)",
+            "int!str + int!int (?3 fits both)",
             rat("    fn from(x: int!str) -> Rat:\n        return Rat(0)\n    fn from(x: int!int) -> Rat:\n        return Rat(1)\n"),
-            "conflicting from for int: from(x: int!str) at 4:8",
+            "conflicting from for ?int: from(x: int!str) at 4:8",
         ),
         (
-            "int? + int!str (3 wraps into both)",
+            "int? + int!str (?3 fits both)",
             rat("    fn from(x: int?) -> Rat:\n        return Rat(0)\n    fn from(x: int!str) -> Rat:\n        return Rat(1)\n"),
-            "conflicting from for int",
-        ),
-        (
-            "a protocol param + an optional struct that satisfies it",
-            format!(
-                "{shape}{}",
-                rat("    fn from(x: Shape) -> Rat:\n        return Rat(x.area())\n    fn from(x: Sq?) -> Rat:\n        return Rat(0)\n")
-            ),
-            "conflicting from for Sq",
+            "conflicting from for ?int: from(x: int?) at 4:8",
         ),
         (
             "an overload returning another type",
@@ -355,11 +355,11 @@ fn into_overload_grid() {
     };
     let to_float = "    fn into(self) -> float:\n        return 0.5\n";
     let to_str = "    fn into(self) -> str:\n        return \"r\"\n";
-    let to_int = "    fn try_into(self) -> int!:\n        return self.n\n";
+    let to_int = "    fn try_into(self) -> int!:\n        return ?self.n\n";
     let to_big = "    fn into(self) -> Big:\n        return Big(self.n)\n";
-    let try_to_big = "    fn try_into(self) -> Big!:\n        return Big(self.n)\n";
+    let try_to_big = "    fn try_into(self) -> Big!:\n        return ?Big(self.n)\n";
     let big_from = "    fn from(x: Rat) -> Big:\n        return Big(x.n)\n";
-    let big_try_from = "    fn try_from(x: Rat) -> Big!:\n        return Big(x.n)\n";
+    let big_try_from = "    fn try_from(x: Rat) -> Big!:\n        return ?Big(x.n)\n";
     let three = format!("{to_float}{to_str}{to_int}");
     let accept: Vec<(&str, String)> = vec![
         (
@@ -384,7 +384,7 @@ fn into_overload_grid() {
         ),
         (
             "one into returns T!",
-            src("    fn into(self) -> float!:\n        return 0.5\n", "", "f: float = r.into() ?? 0.0"),
+            src("    fn into(self) -> float!:\n        return ?0.5\n", "", "f: float = r.into() ?? 0.0"),
         ),
         (
             "one into satisfies a user protocol",
@@ -420,7 +420,7 @@ fn into_overload_grid() {
         ),
         (
             "into -> float and try_into -> float! on one type",
-            src(&format!("{to_float}    fn try_into(self) -> float!:\n        return 0.5\n"), "", "f := 1"),
+            src(&format!("{to_float}    fn try_into(self) -> float!:\n        return ?0.5\n"), "", "f := 1"),
         ),
     ];
     let reject: Vec<(&str, String, &str)> = vec![
@@ -451,12 +451,12 @@ fn into_overload_grid() {
         ),
         (
             "into returns T!",
-            src(&format!("{to_str}    fn into(self) -> float!:\n        return 0.5\n"), "", "f := 1"),
+            src(&format!("{to_str}    fn into(self) -> float!:\n        return ?0.5\n"), "", "f := 1"),
             "an overloaded into returns T, found float!; a fallible conversion is try_into",
         ),
         (
             "try_into returns T",
-            src("    fn try_into(self) -> int:\n        return 1\n    fn try_into(self) -> str!:\n        return \"\"\n", "", "f := 1"),
+            src("    fn try_into(self) -> int:\n        return 1\n    fn try_into(self) -> str!:\n        return ?\"\"\n", "", "f := 1"),
             "an overloaded try_into returns T!E, found int",
         ),
         (
@@ -643,7 +643,7 @@ fn slot_pick_grid() {
     let prog = |types: &str, stmt: &str| format!("{CONV}{types}fn main():\n    {stmt}\nmain()\n");
     let rat2 = "struct Rat:\n    n: int\n    fn from(x: int) -> Rat:\n        return Rat(x)\n    fn from(x: str) -> Rat:\n        return Rat(x.len())\n";
     let rat1 = "struct Rat:\n    n: int\n    fn from(x: int) -> Rat:\n        return Rat(x)\n";
-    let k = "struct K:\n    n: int\n    fn into(self) -> int:\n        return self.n\n    fn into(self) -> str:\n        return \"k\"\n    fn try_into(self) -> int!:\n        return self.n\n    fn try_into(self) -> str!:\n        return \"k\"\n";
+    let k = "struct K:\n    n: int\n    fn into(self) -> int:\n        return self.n\n    fn into(self) -> str:\n        return \"k\"\n    fn try_into(self) -> int!:\n        return ?self.n\n    fn try_into(self) -> str!:\n        return ?\"k\"\n";
     let bx = "struct Box[T]:\n    v: T\n    fn into(self) -> T:\n        return self.v\n";
     let parse = "protocol Parse[S]:\n    fn parse(x: S) -> Self\nstruct W:\n    n: int\n    fn parse(x: int) -> W:\n        return W(x)\n    fn make(x: int) -> W:\n        return W(x)\n";
     let mk = "protocol Mk[S]:\n    fn mk(n: int, x: S) -> Self\nstruct M:\n    n: int\n    fn mk(n: int, x: int) -> M:\n        return M(n + x)\n    fn mk(n: int, x: str) -> M:\n        return M(n + x.len())\n";
@@ -723,7 +723,7 @@ fn slot_pick_grid() {
         (
             "? picks an into -> int? beside into -> float",
             format!(
-                "{CONV}{opt_f}fn go(r: R) -> int?:\n    k: int = r.into()?\n    return k\nprint(go(R(1)))\n"
+                "{CONV}{opt_f}fn go(r: R) -> int?:\n    k: int = r.into()?\n    return ?k\nprint(go(R(1)))\n"
             ),
         ),
     ];
@@ -775,7 +775,7 @@ fn slot_pick_grid() {
         ),
         (
             "no target through ?.",
-            prog(k, "r: K? = K(1)\n    x := r?.into()"),
+            prog(k, "r: K? = ?K(1)\n    x := r?.into()"),
             "into on K needs a target type: write `.into[T]()`",
         ),
         (

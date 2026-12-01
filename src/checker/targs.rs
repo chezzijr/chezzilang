@@ -88,7 +88,7 @@ impl Checker {
                         span,
                         format!(
                             "{name}[{t_s}]() expected element type {t_s}, found {inferred_s}{note}{}",
-                            slot_note(&t, &inferred)
+                            self.slot_note(&t, &inferred)
                         ),
                     );
                 }
@@ -196,9 +196,10 @@ impl Checker {
     /// what is written before any argument is read: the explicit type arguments (`targs`, from
     /// [`Self::seed_targs`]) and what the expected type `hint` fixes in the declared result `ret`
     /// (`c: Box[int?] = Box(5)`), one carrier layer looked through; an argument whose slot is
-    /// concrete under it owns that slot and may wrap. `seed` holds the one case that guides but
-    /// never wraps: a bare-parameter result under a carrier annotation (`r: int? = g(?5)`), where
-    /// the value wraps at the binding. Declines unless the hint is concrete up to in-scope type
+    /// concrete under it owns that slot (a plain value there is rejected with `?x`; only an
+    /// optional parameter wraps). `seed` holds the one case that guides but never wraps: a
+    /// bare-parameter result under a carrier annotation (`r: int? = g(?5)`), where the binding still
+    /// rejects a plain result. Declines unless the hint is concrete up to in-scope type
     /// params (`ty_concrete_but` + `rigid_param`), so it never reads a partially-known annotation
     /// (DEC-054). It changes argument SLOTS only: the caller still solves its substitution from
     /// the arguments first.

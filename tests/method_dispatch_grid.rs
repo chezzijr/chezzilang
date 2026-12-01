@@ -13,7 +13,7 @@ use chezzi::vm::heap::Obj;
 use grid_cell::{Cell, Expect, run_grid};
 
 const CONC: &str = "import std.concurrency\nimport Atomic, AtomicInt, Executor, RwShared, Shared from std.concurrency\n";
-const DECLS: &str = "struct P:\n    x: int\n    f: fn(int) -> int\n    fn get(self) -> int:\n        return self.x\nenum E:\n    A\n    B\n    fn name(self) -> str:\n        return \"e\"\nfn dbl(x: int) -> int:\n    return x * 2\nfn noop():\n    pass\nfn ho() -> int?:\n    return 1\nfn hr() -> int!str:\n    return 1\nimport Iterator from std.iter\nfn gen() -> Iterator[int]:\n    yield 1\n    yield 2\n";
+const DECLS: &str = "struct P:\n    x: int\n    f: fn(int) -> int\n    fn get(self) -> int:\n        return self.x\nenum E:\n    A\n    B\n    fn name(self) -> str:\n        return \"e\"\nfn dbl(x: int) -> int:\n    return x * 2\nfn noop():\n    pass\nfn ho() -> int?:\n    return ?1\nfn hr() -> int!str:\n    return ?1\nimport Iterator from std.iter\nfn gen() -> Iterator[int]:\n    yield 1\n    yield 2\n";
 
 /// The kind of an `Obj`, by the name its cells use. Every variant is named; the inline scalars
 /// (`int`, `float`, `bool`, `None`) have no `Obj` and are listed in [`KINDS`] beside these.

@@ -637,7 +637,7 @@ fn procresult_chz_harvests_its_layout() {
 /// a field read on a `Match`/`ProcResult`/`FileInfo` handed over by another module types by its decl.
 #[test]
 fn a_harvested_native_struct_reads_without_its_import() {
-    let lib = "import std.regex\nimport std.process\nimport std.fs\nfn m() -> regex.Match!:\n    match regex.find(\"a\", \"a\")?:\n        ?x: return x\n        None: return !\"none\"\nfn p() -> process.ProcResult!:\n    return process.run(\"true\")\nfn f() -> fs.FileInfo!:\n    return fs.stat(\".\")\n";
+    let lib = "import std.regex\nimport std.process\nimport std.fs\nfn m() -> regex.Match!:\n    match regex.find(\"a\", \"a\")?:\n        ?x: return ?x\n        None: return !\"none\"\nfn p() -> process.ProcResult!:\n    return process.run(\"true\")\nfn f() -> fs.FileInfo!:\n    return fs.stat(\".\")\n";
     files_ok(&[
         ("lib.chz", lib),
         (

@@ -496,14 +496,14 @@ impl Checker {
         let ret_ty = match ret {
             Some(t) => {
                 let declared = self.resolve_ret_type(t, body.span);
-                // The body owned the declared return as its slot, so a wrapped body already has
-                // the declared type (TICKET-227).
+                // The body owned the declared return as its slot, so a plain body is not wrapped:
+                // the compare below names `?x` (TICKET-227).
                 if !self.assignable(&declared, &body_ty) {
                     self.error(
                         body.span,
                         format!(
                             "closure body has type {body_ty}, but its return type is {declared}{}",
-                            slot_note(&declared, &body_ty)
+                            self.slot_note(&declared, &body_ty)
                         ),
                     );
                 }

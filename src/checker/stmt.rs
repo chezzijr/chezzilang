@@ -53,7 +53,7 @@ impl Checker {
                                 format!(
                                     "cannot assign {val_s} to variable of type {expected_s}{}{note}{}",
                                     crate::checker::ty::fn_arity_note(&expected, &val_ty),
-                                    slot_note(&expected, &val_ty)
+                                    self.slot_note(&expected, &val_ty)
                                 ),
                             );
                         }
@@ -126,8 +126,9 @@ impl Checker {
                     // type too. Probe it speculatively (mark/rollback) so an lvalue read never
                     // double-diagnoses.
                     // TICKET-227: the target type is the value's slot, for every value kind, so a
-                    // plain value wraps into a carrier target; a tuple literal splits per element
-                    // (`x, y = 5, 0`). A compound operand is seeded with the slot, never wrapped (DEC-107).
+                    // plain value's mismatch names `?x` (no optional parameter here); a tuple
+                    // literal splits per element (`x, y = 5, 0`). A compound operand is seeded with
+                    // the slot, never wrapped (DEC-107).
                     let mark = self.diag_mark();
                     let target_ty = self.assign_slot_ty(target);
                     self.diag_rollback(mark);
@@ -294,7 +295,7 @@ impl Checker {
                                 format!(
                                     "default value for field '{}': expected {expected_s}, found {actual_s}{note}{}",
                                     field.name,
-                                    slot_note(&expected, &actual)
+                                    self.slot_note(&expected, &actual)
                                 ),
                             );
                         }

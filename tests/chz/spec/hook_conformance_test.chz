@@ -109,7 +109,7 @@ struct Both:
         if self.n <= 0:
             return None
         self.n -= 1
-        return self.n
+        return ?self.n
     fn iter(self) -> Iterator[str]:
         return ["a", "b"].iter()
 

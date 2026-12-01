@@ -18,8 +18,8 @@ fn text_of(m: regex.Match) -> str:
 
 fn first_run(pat: str, s: str) -> str!Error:
     match regex.find(pat, s)?:
-        ?m: return text_of(m)
-        None: return ""
+        ?m: return ?text_of(m)
+        None: return ?""
 
 test fn a_local_match_is_its_own_type_beside_regex_match():
     m := Match(5)

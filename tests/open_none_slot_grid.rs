@@ -1,7 +1,7 @@
 //! TICKET-234 -- a value meets a carrier slot whose payload is still open (`z := None`).
 //! One program per cell: site x spelling x outcome. The spellings are a plain value (`7`), the
-//! explicit `?7`, and an existing carrier (`w: int? = 5`); a conflict cell then writes a value of
-//! another payload type (`"hi"`, `?"hi"`, `ws: str? = "s"`). Every cell is RUN through the built
+//! explicit `?7`, and an existing carrier (`w: int? = ?5`); a conflict cell then writes a value of
+//! another payload type (`"hi"`, `?"hi"`, `ws: str? = ?"s"`). Every cell is RUN through the built
 //! binary. An accept cell reads the payload by `match` and prints it plus one (`8`, or `6` for the
 //! carrier), because printed text is not the oracle: `7` and `?7` print the same. A reject cell
 //! holds a fragment of the message.
@@ -67,6 +67,19 @@ const SPELLINGS: [(&str, &str, &str); 3] = [
     ("?x", "?7", r#"?"hi""#),
     ("carrier", "w", "ws"),
 ];
+
+// The rejections of a plain `7` at a carrier slot: a plain value is never wrapped on its own.
+const JOIN_NONE_INT: &str = "branches have incompatible types: None and int — write ?x for the plain int (a plain value is never wrapped on its own)";
+const JOIN_INT_NONE: &str = "branches have incompatible types: int and None — write ?x for the plain int (a plain value is never wrapped on its own)";
+const LIST_ELEM: &str =
+    "list element: expected int?, found int — write ?x (a plain value is never wrapped on its own)";
+const MAP_VALUE: &str =
+    "map value: expected int?, found int — write ?x (a plain value is never wrapped on its own)";
+const ASSIGN: &str =
+    "cannot assign int to int? — write ?x (a plain value is never wrapped on its own)";
+const RETURN: &str =
+    "expected return type int?, found int — write ?x (a plain value is never wrapped on its own)";
+const SET_ARG: &str = "argument 1 of 'set': expected int?, found int — write ?x (a plain value is never wrapped on its own)";
 
 const BARE: &str = "";
 
@@ -201,7 +214,7 @@ const SHOW_PICK: &str = r#"fn show(x: int?):
     match x:
         ?v: print(v + 1)
         None: print("none")
-fn pick(c: bool): if c: None else: 7
+fn pick(c: bool): if c: None else: ?7
 "#;
 
 // The site table: every accept cell reads the payload through `show`, so a missed wrap faults
@@ -212,8 +225,8 @@ const SITE_ROWS: &[Row] = &[
         "site/c_destr",
         SHOW,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     z := None
     y := 0
     z, y = {V}, 1
@@ -230,8 +243,8 @@ const SITE_ROWS: &[Row] = &[
         "site/c_destr_then_assign",
         SHOW,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     z := None
     y := 0
     z, y = {V}, 1
@@ -248,8 +261,8 @@ const SITE_ROWS: &[Row] = &[
         "site/s_assign",
         SHOW,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     z := None
     z = {V}
     show(z)
@@ -264,8 +277,8 @@ const SITE_ROWS: &[Row] = &[
         "site/s_coalesce",
         SHOW,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     z := None
     a := z ?? 5
     z = {V}
@@ -288,8 +301,8 @@ fn g(z: int? = None):
     show(z)
 "#,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     g({V})
     g()
 "#,
@@ -306,8 +319,8 @@ none"#),
         "site/s_destr",
         SHOW,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     z := None
     y := 0
     z, y = {V}, 1
@@ -324,20 +337,20 @@ none"#),
         "site/s_elif",
         SHOW,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     n := 3
     z := if n == 1: {V} elif n == 2: None else: {V}
     show(z)
 "#,
-        [P(r#"8"#), P(r#"8"#), P(r#"6"#)],
+        [R(JOIN_NONE_INT), P(r#"8"#), P(r#"6"#)],
     ),
     row(
         "site/s_extend",
         SHOW,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     xs := [None]
     xs.extend([{V}])
     show(xs[1])
@@ -356,8 +369,8 @@ none"#),
         None: print("none")
 z := None
 fn f():
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     z = {V}
 "#,
         r#"
@@ -374,8 +387,8 @@ fn f():
         "site/s_idx",
         SHOW,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     xs := [None]
     xs[0] = {V}
     show(xs[0])
@@ -390,25 +403,25 @@ fn f():
         "site/s_if",
         SHOW,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     c := false
     z := if c: None else: {V}
     show(z)
 "#,
-        [P(r#"8"#), P(r#"8"#), P(r#"6"#)],
+        [R(JOIN_NONE_INT), P(r#"8"#), P(r#"6"#)],
     ),
     row(
         "site/s_if_rev",
         SHOW,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     c := true
     z := if c: {V} else: None
     show(z)
 "#,
-        [P(r#"8"#), P(r#"8"#), P(r#"6"#)],
+        [R(JOIN_INT_NONE), P(r#"8"#), P(r#"6"#)],
     ),
     one(
         "site/s_inline_if",
@@ -424,8 +437,8 @@ none"#),
         "site/s_insert",
         SHOW,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     xs := [None]
     xs.insert(0, {V})
     show(xs[0])
@@ -440,15 +453,14 @@ none"#),
         "site/s_listlit",
         SHOW,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     xs := [None, {V}]
     show(xs[1])
     show(xs[0])
 "#,
         [
-            P(r#"8
-none"#),
+            R(LIST_ELEM),
             P(r#"8
 none"#),
             P(r#"6
@@ -459,17 +471,15 @@ none"#),
         "site/s_listlit3",
         SHOW,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     xs := [{V}, None, {V}]
     show(xs[0])
     show(xs[1])
     show(xs[2])
 "#,
         [
-            P(r#"8
-none
-8"#),
+            R(LIST_ELEM),
             P(r#"8
 none
 8"#),
@@ -482,30 +492,30 @@ none
         "site/s_listlit_rev",
         SHOW,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     xs := [{V}, None]
     show(xs[0])
 "#,
-        [P(r#"8"#), P(r#"8"#), P(r#"6"#)],
+        [R(LIST_ELEM), P(r#"8"#), P(r#"6"#)],
     ),
     row(
         "site/s_maplit",
         SHOW,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     m := {"a": None, "b": {V}}
     show(m["b"])
 "#,
-        [P(r#"8"#), P(r#"8"#), P(r#"6"#)],
+        [R(MAP_VALUE), P(r#"8"#), P(r#"6"#)],
     ),
     row(
         "site/s_mapset",
         SHOW,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     m := {"a": None}
     m["b"] = {V}
     show(m["b"])
@@ -521,22 +531,22 @@ none
         "site/s_match",
         SHOW,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     n := 2
     z := match n:
         1: None
         _: {V}
     show(z)
 "#,
-        [P(r#"8"#), P(r#"8"#), P(r#"6"#)],
+        [R(JOIN_NONE_INT), P(r#"8"#), P(r#"6"#)],
     ),
     row(
         "site/s_match3",
         SHOW,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     n := 3
     z := match n:
         1: {V}
@@ -544,14 +554,14 @@ none
         _: {V}
     show(z)
 "#,
-        [P(r#"8"#), P(r#"8"#), P(r#"6"#)],
+        [R(JOIN_INT_NONE), P(r#"8"#), P(r#"6"#)],
     ),
     row(
         "site/s_push",
         SHOW,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     xs := [None]
     xs.push({V})
     show(xs[1])
@@ -570,8 +580,8 @@ none
         ?v: print(v + 1)
         None: print("none")
 fn g(c: bool) -> int?:
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     z := None
     if c:
         z = {V}
@@ -591,8 +601,8 @@ fn g(c: bool) -> int?:
         "site/s_rewrap.plain",
         SHOW,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     z := None
     z = w
     show(z)
@@ -605,8 +615,8 @@ fn g(c: bool) -> int?:
         "site/s_rewrap.q",
         SHOW,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     z := None
     z = w
     show(z)
@@ -619,8 +629,8 @@ fn g(c: bool) -> int?:
         "site/s_rewrap.carrier",
         SHOW,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     z := None
     z = w
     show(z)
@@ -633,8 +643,8 @@ fn g(c: bool) -> int?:
         "site/s_tuple",
         SHOW,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     t := (None, 1)
     t = ({V}, 2)
     match t:
@@ -651,13 +661,13 @@ fn g(c: bool) -> int?:
         "site/s_typed",
         SHOW,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     z: int? = None
     z = {V}
     show(z)
 "#,
-        [P(r#"8"#), P(r#"8"#), P(r#"6"#)],
+        [R(ASSIGN), P(r#"8"#), P(r#"6"#)],
     ),
 ];
 
@@ -668,8 +678,8 @@ const CELLS_ROWS: &[Row] = &[
         "cells/assign",
         BARE,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     z := None
     z = {V}
     print(z)
@@ -684,8 +694,8 @@ const CELLS_ROWS: &[Row] = &[
         "cells/c_assign",
         BARE,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     z := None
     z = {V}
     z = {C}
@@ -701,8 +711,8 @@ const CELLS_ROWS: &[Row] = &[
         "cells/c_coalesce",
         BARE,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     z := None
     a := z ?? 5
     z = {C}
@@ -718,8 +728,8 @@ const CELLS_ROWS: &[Row] = &[
         "cells/c_extend",
         BARE,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     xs := [None]
     xs.extend([{V}])
     xs.extend([{C}])
@@ -735,8 +745,8 @@ const CELLS_ROWS: &[Row] = &[
         "cells/c_global",
         r#"z := None
 fn f():
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     z = {V}
     z = {C}
 "#,
@@ -754,8 +764,8 @@ fn f():
         "cells/c_idx",
         BARE,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     xs := [None]
     xs[0] = {V}
     xs[0] = {C}
@@ -771,15 +781,15 @@ fn f():
         "cells/c_ifexpr",
         BARE,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     c := true
     z := if c: None else: {V}
     z = {C}
     print(z)
 "#,
         [
-            R(r#"cannot assign str to int?"#),
+            R(JOIN_NONE_INT),
             R(r#"'?' value: expected int, found str"#),
             R(r#"cannot assign str? to int?"#),
         ],
@@ -788,8 +798,8 @@ fn f():
         "cells/c_insert",
         BARE,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     xs := [None]
     xs.insert(0, {V})
     xs.insert(0, {C})
@@ -805,8 +815,8 @@ fn f():
         "cells/c_listlit",
         BARE,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     xs := [None, {V}]
     xs.push({C})
     print(xs)
@@ -825,8 +835,8 @@ fn f():
         "cells/c_listlit_in",
         BARE,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     xs := [None, {V}, {C}]
     print(xs)
 "#,
@@ -840,8 +850,8 @@ fn f():
         "cells/c_maplit",
         BARE,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     m := {"a": None, "b": {V}}
     m["c"] = {C}
     print(m)
@@ -856,8 +866,8 @@ fn f():
         "cells/c_mapset",
         BARE,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     m := {"a": None}
     m["b"] = {V}
     m["c"] = {C}
@@ -873,8 +883,8 @@ fn f():
         "cells/c_match",
         BARE,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     n := 2
     z := match n:
         1: None
@@ -883,7 +893,7 @@ fn f():
     print(z)
 "#,
         [
-            R(r#"cannot assign str to int?"#),
+            R(JOIN_NONE_INT),
             R(r#"'?' value: expected int, found str"#),
             R(r#"cannot assign str? to int?"#),
         ],
@@ -892,8 +902,8 @@ fn f():
         "cells/c_push",
         BARE,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     xs := [None]
     xs.push({V})
     xs.push({C})
@@ -909,8 +919,8 @@ fn f():
         "cells/c_tuple",
         BARE,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     t := (None, 1)
     t = ({V}, 2)
     t = ({C}, 3)
@@ -926,8 +936,8 @@ fn f():
         "cells/coalesce",
         BARE,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     z := None
     a := z ?? 5
     z = {V}
@@ -946,8 +956,8 @@ fn f():
     print(z)
 "#,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     g({V})
 "#,
         [
@@ -962,8 +972,8 @@ fn f():
     print(z)
 "#,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     g({V})
 "#,
         [P(r#"7"#), P(r#"7"#), P(r#"5"#)],
@@ -972,20 +982,20 @@ fn f():
         "cells/elif",
         BARE,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     n := 3
     z := if n == 1: {V} elif n == 2: None else: {V}
     print(z)
 "#,
-        [P(r#"7"#), P(r#"7"#), P(r#"5"#)],
+        [R(JOIN_NONE_INT), P(r#"7"#), P(r#"5"#)],
     ),
     row(
         "cells/extend",
         BARE,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     xs := [None]
     xs.extend([{V}])
     print(xs)
@@ -1000,8 +1010,8 @@ fn f():
         "cells/global",
         r#"z := None
 fn f():
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     z = {V}
 "#,
         r#"
@@ -1018,8 +1028,8 @@ fn f():
         "cells/idxassign",
         BARE,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     xs := [None]
     xs[0] = {V}
     print(xs)
@@ -1034,40 +1044,41 @@ fn f():
         "cells/ifexpr",
         BARE,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     c := false
     z := if c: None else: {V}
     print(z)
 "#,
-        [P(r#"7"#), P(r#"7"#), P(r#"5"#)],
+        [R(JOIN_NONE_INT), P(r#"7"#), P(r#"5"#)],
     ),
     row(
         "cells/ifexpr_rev",
         BARE,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     c := true
     z := if c: {V} else: None
     print(z)
 "#,
-        [P(r#"7"#), P(r#"7"#), P(r#"5"#)],
+        [R(JOIN_INT_NONE), P(r#"7"#), P(r#"5"#)],
     ),
     row(
         "cells/ifread",
         BARE,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     c := false
     z := if c: None else: {V}
     match z:
         ?v: print(v + 1)
         None: print("none")
 "#,
-        [P(r#"8"#), P(r#"8"#), P(r#"6"#)],
+        [R(JOIN_NONE_INT), P(r#"8"#), P(r#"6"#)],
     ),
+    // The written `?7` twin of `inlinefn.plain` is `SHOW_PICK` (`site/s_inline_if`).
     one(
         "cells/inlinefn.plain",
         r#"fn pick(c: bool): if c: None else: 7
@@ -1075,7 +1086,7 @@ fn f():
         r#"
     print(pick(false))
 "#,
-        P(r#"7"#),
+        R(JOIN_NONE_INT),
     ),
     one(
         "cells/inlinefn_match.plain",
@@ -1086,14 +1097,25 @@ fn f():
         r#"
     print(pick(2))
 "#,
+        R(JOIN_NONE_INT),
+    ),
+    one(
+        "cells/inlinefn_match.written",
+        r#"fn pick(n: int): match n:
+    1: None
+    _: ?7
+"#,
+        r#"
+    print(pick(2))
+"#,
         P(r#"7"#),
     ),
     row(
         "cells/insert",
         BARE,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     xs := [None]
     xs.insert(0, {V})
     print(xs)
@@ -1108,69 +1130,65 @@ fn f():
         "cells/listlit",
         BARE,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     xs := [None, {V}]
     print(xs)
 "#,
-        [P(r#"[None, 7]"#), P(r#"[None, 7]"#), P(r#"[None, 5]"#)],
+        [R(LIST_ELEM), P(r#"[None, 7]"#), P(r#"[None, 5]"#)],
     ),
     row(
         "cells/listlit3",
         BARE,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     xs := [{V}, None, {V}]
     print(xs)
 "#,
-        [
-            P(r#"[7, None, 7]"#),
-            P(r#"[7, None, 7]"#),
-            P(r#"[5, None, 5]"#),
-        ],
+        [R(LIST_ELEM), P(r#"[7, None, 7]"#), P(r#"[5, None, 5]"#)],
     ),
     row(
         "cells/listlit_rev",
         BARE,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     xs := [{V}, None]
     print(xs)
 "#,
-        [P(r#"[7, None]"#), P(r#"[7, None]"#), P(r#"[5, None]"#)],
+        [R(LIST_ELEM), P(r#"[7, None]"#), P(r#"[5, None]"#)],
     ),
     row(
         "cells/listread",
         BARE,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     xs := [None, {V}]
     match xs[1]:
         ?v: print(v + 1)
         None: print("none")
 "#,
-        [P(r#"8"#), P(r#"8"#), P(r#"6"#)],
+        [R(LIST_ELEM), P(r#"8"#), P(r#"6"#)],
     ),
     row(
         "cells/maplit",
         BARE,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     m := {"a": None, "b": {V}}
     print(m["b"])
 "#,
-        [P(r#"7"#), P(r#"7"#), P(r#"5"#)],
+        [R(MAP_VALUE), P(r#"7"#), P(r#"5"#)],
     ),
     row(
         "cells/mapset",
         BARE,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     m := {"a": None}
     m["b"] = {V}
     print(m["b"])
@@ -1185,8 +1203,8 @@ fn f():
         "cells/match3",
         BARE,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     n := 3
     z := match n:
         1: {V}
@@ -1194,28 +1212,28 @@ fn f():
         _: {V}
     print(z)
 "#,
-        [P(r#"7"#), P(r#"7"#), P(r#"5"#)],
+        [R(JOIN_INT_NONE), P(r#"7"#), P(r#"5"#)],
     ),
     row(
         "cells/matchexpr",
         BARE,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     n := 2
     z := match n:
         1: None
         _: {V}
     print(z)
 "#,
-        [P(r#"7"#), P(r#"7"#), P(r#"5"#)],
+        [R(JOIN_NONE_INT), P(r#"7"#), P(r#"5"#)],
     ),
     row(
         "cells/matchread",
         BARE,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     z := None
     z = {V}
     match z:
@@ -1232,8 +1250,8 @@ fn f():
         "cells/push",
         BARE,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     xs := [None]
     xs.push({V})
     print(xs)
@@ -1247,8 +1265,8 @@ fn f():
     row(
         "cells/retdirect",
         r#"fn g(c: bool) -> int?:
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     if c:
         return {V}
     return None
@@ -1256,13 +1274,13 @@ fn f():
         r#"
     print(g(true))
 "#,
-        [P(r#"7"#), P(r#"7"#), P(r#"5"#)],
+        [R(RETURN), P(r#"7"#), P(r#"5"#)],
     ),
     row(
         "cells/retopen",
         r#"fn g(c: bool) -> int?:
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     z := None
     if c:
         z = {V}
@@ -1281,8 +1299,8 @@ fn f():
         "cells/setadd",
         BARE,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     s := {None}
     s.insert({V})
     print(s.len())
@@ -1303,8 +1321,8 @@ fn f():
         "cells/setlit",
         BARE,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     s := {None, {V}}
     print(s.len())
 "#,
@@ -1324,8 +1342,8 @@ fn f():
         "cells/tuple",
         BARE,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     t := (None, 1)
     t = ({V}, 2)
     print(t)
@@ -1340,13 +1358,13 @@ fn f():
         "cells/typed",
         BARE,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     z: int? = None
     z = {V}
     print(z)
 "#,
-        [P(r#"7"#), P(r#"7"#), P(r#"5"#)],
+        [R(ASSIGN), P(r#"7"#), P(r#"5"#)],
     ),
 ];
 
@@ -1367,7 +1385,7 @@ const READS_ROWS: &[Row] = &[
         "reads/carrier_plain",
         SHOW,
         r#"
-    w: int? = 5
+    w: int? = ?5
     xs := [w, 7]
     print(xs)
 "#,
@@ -1401,7 +1419,7 @@ const READS_ROWS: &[Row] = &[
         SHOW,
         r#"
     n := 3
-    z := if n == 1: 7 elif n == 2: None else: 8
+    z := if n == 1: ?7 elif n == 2: None else: ?8
     show(z)
 "#,
         P(r#"9"#),
@@ -1477,7 +1495,7 @@ none"#),
         "reads/listlit",
         SHOW,
         r#"
-    xs := [7, None, 8]
+    xs := [?7, None, ?8]
     show(xs[0])
     show(xs[1])
     show(xs[2])
@@ -1512,7 +1530,7 @@ none
         "reads/maplit",
         SHOW,
         r#"
-    m := {"a": None, "b": 7}
+    m := {"a": None, "b": ?7}
     show(m["b"])
 "#,
         P(r#"8"#),
@@ -1534,9 +1552,9 @@ none
         r#"
     n := 3
     z := match n:
-        1: 7
+        1: ?7
         2: None
-        _: 8
+        _: ?8
     show(z)
 "#,
         P(r#"9"#),
@@ -1593,7 +1611,7 @@ fn g(c: bool) -> int?:
         "reads/rewrap",
         SHOW,
         r#"
-    w: int? = 5
+    w: int? = ?5
     z := None
     z = w
     show(z)
@@ -1634,7 +1652,7 @@ const DEPTH_ROWS: &[Row] = &[
         "depth/assign.p0",
         DEPTH,
         r#"
-    w: int? = 5
+    w: int? = ?5
     ww: int?? = ?w
     z := None
     z = 7
@@ -1646,7 +1664,7 @@ const DEPTH_ROWS: &[Row] = &[
         "depth/assign.p1",
         DEPTH,
         r#"
-    w: int? = 5
+    w: int? = ?5
     ww: int?? = ?w
     z := None
     z = w
@@ -1658,7 +1676,7 @@ const DEPTH_ROWS: &[Row] = &[
         "depth/assign.p2",
         DEPTH,
         r#"
-    w: int? = 5
+    w: int? = ?5
     ww: int?? = ?w
     z := None
     z = ww
@@ -1670,7 +1688,7 @@ const DEPTH_ROWS: &[Row] = &[
         "depth/assign.q0",
         DEPTH,
         r#"
-    w: int? = 5
+    w: int? = ?5
     ww: int?? = ?w
     z := None
     z = ?7
@@ -1682,7 +1700,7 @@ const DEPTH_ROWS: &[Row] = &[
         "depth/assign.q1",
         DEPTH,
         r#"
-    w: int? = 5
+    w: int? = ?5
     ww: int?? = ?w
     z := None
     z = ?w
@@ -1694,7 +1712,7 @@ const DEPTH_ROWS: &[Row] = &[
         "depth/assign.q2",
         DEPTH,
         r#"
-    w: int? = 5
+    w: int? = ?5
     ww: int?? = ?w
     z := None
     z = ?ww
@@ -1706,19 +1724,19 @@ const DEPTH_ROWS: &[Row] = &[
         "depth/if.p0",
         DEPTH,
         r#"
-    w: int? = 5
+    w: int? = ?5
     ww: int?? = ?w
     c := false
     z := if c: None else: 7
     d1(z)
 "#,
-        P(r#"d1 8"#),
+        R(JOIN_NONE_INT),
     ),
     one(
         "depth/if.p1",
         DEPTH,
         r#"
-    w: int? = 5
+    w: int? = ?5
     ww: int?? = ?w
     c := false
     z := if c: None else: w
@@ -1730,7 +1748,7 @@ const DEPTH_ROWS: &[Row] = &[
         "depth/if.p2",
         DEPTH,
         r#"
-    w: int? = 5
+    w: int? = ?5
     ww: int?? = ?w
     c := false
     z := if c: None else: ww
@@ -1742,7 +1760,7 @@ const DEPTH_ROWS: &[Row] = &[
         "depth/if.q0",
         DEPTH,
         r#"
-    w: int? = 5
+    w: int? = ?5
     ww: int?? = ?w
     c := false
     z := if c: None else: ?7
@@ -1754,7 +1772,7 @@ const DEPTH_ROWS: &[Row] = &[
         "depth/if.q1",
         DEPTH,
         r#"
-    w: int? = 5
+    w: int? = ?5
     ww: int?? = ?w
     c := false
     z := if c: None else: ?w
@@ -1766,7 +1784,7 @@ const DEPTH_ROWS: &[Row] = &[
         "depth/if.q2",
         DEPTH,
         r#"
-    w: int? = 5
+    w: int? = ?5
     ww: int?? = ?w
     c := false
     z := if c: None else: ?ww
@@ -1778,20 +1796,19 @@ const DEPTH_ROWS: &[Row] = &[
         "depth/listlit.p0",
         DEPTH,
         r#"
-    w: int? = 5
+    w: int? = ?5
     ww: int?? = ?w
     xs := [None, 7]
     d1(xs[1])
     d1(xs[0])
 "#,
-        P(r#"d1 8
-d1 none"#),
+        R(LIST_ELEM),
     ),
     one(
         "depth/listlit.p1",
         DEPTH,
         r#"
-    w: int? = 5
+    w: int? = ?5
     ww: int?? = ?w
     xs := [None, w]
     d1(xs[1])
@@ -1804,7 +1821,7 @@ d1 none"#),
         "depth/listlit.p2",
         DEPTH,
         r#"
-    w: int? = 5
+    w: int? = ?5
     ww: int?? = ?w
     xs := [None, ww]
     d2(xs[1])
@@ -1817,7 +1834,7 @@ d2 none"#),
         "depth/listlit.q0",
         DEPTH,
         r#"
-    w: int? = 5
+    w: int? = ?5
     ww: int?? = ?w
     xs := [None, ?7]
     d1(xs[1])
@@ -1830,7 +1847,7 @@ d1 none"#),
         "depth/listlit.q1",
         DEPTH,
         r#"
-    w: int? = 5
+    w: int? = ?5
     ww: int?? = ?w
     xs := [None, ?w]
     d2(xs[1])
@@ -1843,7 +1860,7 @@ d2 none"#),
         "depth/listlit.q2",
         DEPTH,
         r#"
-    w: int? = 5
+    w: int? = ?5
     ww: int?? = ?w
     xs := [None, ?ww]
     d3(xs[1])
@@ -1856,18 +1873,18 @@ d3 none"#),
         "depth/listlit_rev.p0",
         DEPTH,
         r#"
-    w: int? = 5
+    w: int? = ?5
     ww: int?? = ?w
     xs := [7, None]
     d1(xs[0])
 "#,
-        P(r#"d1 8"#),
+        R(LIST_ELEM),
     ),
     one(
         "depth/listlit_rev.p1",
         DEPTH,
         r#"
-    w: int? = 5
+    w: int? = ?5
     ww: int?? = ?w
     xs := [w, None]
     d1(xs[0])
@@ -1878,7 +1895,7 @@ d3 none"#),
         "depth/listlit_rev.p2",
         DEPTH,
         r#"
-    w: int? = 5
+    w: int? = ?5
     ww: int?? = ?w
     xs := [ww, None]
     d2(xs[0])
@@ -1889,7 +1906,7 @@ d3 none"#),
         "depth/listlit_rev.q0",
         DEPTH,
         r#"
-    w: int? = 5
+    w: int? = ?5
     ww: int?? = ?w
     xs := [?7, None]
     d1(xs[0])
@@ -1900,7 +1917,7 @@ d3 none"#),
         "depth/listlit_rev.q1",
         DEPTH,
         r#"
-    w: int? = 5
+    w: int? = ?5
     ww: int?? = ?w
     xs := [?w, None]
     d2(xs[0])
@@ -1911,7 +1928,7 @@ d3 none"#),
         "depth/listlit_rev.q2",
         DEPTH,
         r#"
-    w: int? = 5
+    w: int? = ?5
     ww: int?? = ?w
     xs := [?ww, None]
     d3(xs[0])
@@ -1922,7 +1939,7 @@ d3 none"#),
         "depth/match.p0",
         DEPTH,
         r#"
-    w: int? = 5
+    w: int? = ?5
     ww: int?? = ?w
     n := 2
     z := match n:
@@ -1930,13 +1947,13 @@ d3 none"#),
         _: 7
     d1(z)
 "#,
-        P(r#"d1 8"#),
+        R(JOIN_NONE_INT),
     ),
     one(
         "depth/match.p1",
         DEPTH,
         r#"
-    w: int? = 5
+    w: int? = ?5
     ww: int?? = ?w
     n := 2
     z := match n:
@@ -1950,7 +1967,7 @@ d3 none"#),
         "depth/match.p2",
         DEPTH,
         r#"
-    w: int? = 5
+    w: int? = ?5
     ww: int?? = ?w
     n := 2
     z := match n:
@@ -1964,7 +1981,7 @@ d3 none"#),
         "depth/match.q0",
         DEPTH,
         r#"
-    w: int? = 5
+    w: int? = ?5
     ww: int?? = ?w
     n := 2
     z := match n:
@@ -1978,7 +1995,7 @@ d3 none"#),
         "depth/match.q1",
         DEPTH,
         r#"
-    w: int? = 5
+    w: int? = ?5
     ww: int?? = ?w
     n := 2
     z := match n:
@@ -1992,7 +2009,7 @@ d3 none"#),
         "depth/match.q2",
         DEPTH,
         r#"
-    w: int? = 5
+    w: int? = ?5
     ww: int?? = ?w
     n := 2
     z := match n:
@@ -2006,7 +2023,7 @@ d3 none"#),
         "depth/push.p0",
         DEPTH,
         r#"
-    w: int? = 5
+    w: int? = ?5
     ww: int?? = ?w
     xs := [None]
     xs.push(7)
@@ -2019,7 +2036,7 @@ d3 none"#),
         "depth/push.p1",
         DEPTH,
         r#"
-    w: int? = 5
+    w: int? = ?5
     ww: int?? = ?w
     xs := [None]
     xs.push(w)
@@ -2032,7 +2049,7 @@ d3 none"#),
         "depth/push.p2",
         DEPTH,
         r#"
-    w: int? = 5
+    w: int? = ?5
     ww: int?? = ?w
     xs := [None]
     xs.push(ww)
@@ -2045,7 +2062,7 @@ d3 none"#),
         "depth/push.q0",
         DEPTH,
         r#"
-    w: int? = 5
+    w: int? = ?5
     ww: int?? = ?w
     xs := [None]
     xs.push(?7)
@@ -2058,7 +2075,7 @@ d3 none"#),
         "depth/push.q1",
         DEPTH,
         r#"
-    w: int? = 5
+    w: int? = ?5
     ww: int?? = ?w
     xs := [None]
     xs.push(?w)
@@ -2071,7 +2088,7 @@ d3 none"#),
         "depth/push.q2",
         DEPTH,
         r#"
-    w: int? = 5
+    w: int? = ?5
     ww: int?? = ?w
     xs := [None]
     xs.push(?ww)
@@ -2084,7 +2101,7 @@ d3 none"#),
         "depth/x_deepen_after_plain",
         DEPTH,
         r#"
-    w: int? = 5
+    w: int? = ?5
     ww: int?? = ?w
     z := None
     z = 7
@@ -2097,7 +2114,7 @@ d3 none"#),
         "depth/x_deepen_after_w",
         DEPTH,
         r#"
-    w: int? = 5
+    w: int? = ?5
     ww: int?? = ?w
     z := None
     z = w
@@ -2110,7 +2127,7 @@ d3 none"#),
         "depth/x_none_only_if",
         DEPTH,
         r#"
-    w: int? = 5
+    w: int? = ?5
     ww: int?? = ?w
     c := true
     z := if c: None else: None
@@ -2124,7 +2141,7 @@ d3 none"#),
         "depth/x_none_only_list",
         DEPTH,
         r#"
-    w: int? = 5
+    w: int? = ?5
     ww: int?? = ?w
     xs := [None, None]
     print(xs)
@@ -2137,7 +2154,7 @@ d3 none"#),
         "depth/x_printed",
         DEPTH,
         r#"
-    w: int? = 5
+    w: int? = ?5
     ww: int?? = ?w
     z := None
     print(z)
@@ -2151,7 +2168,7 @@ d3 none"#),
         "depth/x_push_deepen",
         DEPTH,
         r#"
-    w: int? = 5
+    w: int? = ?5
     ww: int?? = ?w
     xs := [None]
     xs.push(7)
@@ -2164,7 +2181,7 @@ d3 none"#),
         "depth/x_read_ahead",
         DEPTH,
         r#"
-    w: int? = 5
+    w: int? = ?5
     ww: int?? = ?w
     z := None
     d1(z)
@@ -2176,7 +2193,7 @@ d3 none"#),
         "depth/x_shallow_after_deep",
         DEPTH,
         r#"
-    w: int? = 5
+    w: int? = ?5
     ww: int?? = ?w
     z := None
     z = ?w
@@ -2189,7 +2206,7 @@ d3 none"#),
         "depth/x_unused",
         DEPTH,
         r#"
-    w: int? = 5
+    w: int? = ?5
     ww: int?? = ?w
     z := None
     _ = w
@@ -2201,7 +2218,7 @@ d3 none"#),
         "depth/x_w_after_deep",
         DEPTH,
         r#"
-    w: int? = 5
+    w: int? = ?5
     ww: int?? = ?w
     z := None
     z = ?w
@@ -2243,7 +2260,7 @@ const TWINS_ROWS: &[Row] = &[
     xs.extend([7])
     print(xs)
 "#,
-        P(r#"[None, 7]"#),
+        R(LIST_ELEM),
     ),
     one(
         "twins/extendvar",
@@ -2274,7 +2291,7 @@ const TWINS_ROWS: &[Row] = &[
     xs[0] = 7
     print(xs)
 "#,
-        P(r#"[7]"#),
+        R(ASSIGN),
     ),
     one(
         "twins/mapset",
@@ -2284,7 +2301,7 @@ const TWINS_ROWS: &[Row] = &[
     m["b"] = 7
     print(m)
 "#,
-        P(r#"{'a': None, 'b': 7}"#),
+        R(ASSIGN),
     ),
     one(
         "twins/nested",
@@ -2374,7 +2391,7 @@ const TWINS_ROWS: &[Row] = &[
     t = (7, 2)
     print(t)
 "#,
-        P(r#"(7, 2)"#),
+        R(r#"cannot assign (int, int) to (int?, int)"#),
     ),
     one(
         "twins/open_note",
@@ -2404,8 +2421,8 @@ const FIELD_ROWS: &[Row] = &[
         "field/c_cap_nested",
         BOX_SHOW,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     z := None
     fn f():
         z = {V}
@@ -2423,8 +2440,8 @@ const FIELD_ROWS: &[Row] = &[
         "field/c_cap_outer",
         BOX_SHOW,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     z := None
     fn f():
         print(z)
@@ -2444,8 +2461,8 @@ const FIELD_ROWS: &[Row] = &[
         "field/c_cap_spawn",
         BOX_SHOW,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     z := None
     parallel:
         spawn:
@@ -2463,8 +2480,8 @@ const FIELD_ROWS: &[Row] = &[
         "field/c_field",
         BOX_SHOW,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     b := Box(None)
     b.v = {V}
     b.v = {C}
@@ -2480,8 +2497,8 @@ const FIELD_ROWS: &[Row] = &[
         "field/c_nfield",
         BOX_SHOW,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     b := Box([None])
     b.v.push({V})
     b.v.push({C})
@@ -2497,8 +2514,8 @@ const FIELD_ROWS: &[Row] = &[
         "field/c_pluseq",
         BOX_SHOW,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     xs := [None]
     xs += [{V}]
     xs += [{C}]
@@ -2514,8 +2531,8 @@ const FIELD_ROWS: &[Row] = &[
         "field/cap_nested",
         BOX_SHOW,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     z := None
     fn f():
         z = {V}
@@ -2532,8 +2549,8 @@ const FIELD_ROWS: &[Row] = &[
         "field/cap_outer",
         BOX_SHOW,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     z := None
     fn f():
         print(z)
@@ -2553,8 +2570,8 @@ const FIELD_ROWS: &[Row] = &[
         "field/cap_spawn",
         BOX_SHOW,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     z := None
     parallel:
         spawn:
@@ -2571,8 +2588,8 @@ const FIELD_ROWS: &[Row] = &[
         "field/field",
         BOX_SHOW,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     b := Box(None)
     b.v = {V}
     show(b.v)
@@ -2587,8 +2604,8 @@ const FIELD_ROWS: &[Row] = &[
         "field/fieldread",
         BOX_SHOW,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     b := Box(None)
     b.v = {V}
     show(b.v)
@@ -2607,8 +2624,8 @@ const FIELD_ROWS: &[Row] = &[
         "field/nfield",
         BOX_SHOW,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     b := Box([None])
     b.v.push({V})
     show(b.v[1])
@@ -2623,8 +2640,8 @@ const FIELD_ROWS: &[Row] = &[
         "field/pluseq",
         BOX_SHOW,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     xs := [None]
     xs += [{V}]
     show(xs[1])
@@ -2879,7 +2896,7 @@ const TWIN3_ROWS: &[Row] = &[
     xs += [7]
     print(xs)
 "#,
-        P("[None, 7]"),
+        R(LIST_ELEM),
     ),
 ];
 
@@ -2889,8 +2906,8 @@ const METH_ROWS: &[Row] = &[
         "meth/atomic",
         METH_CONC,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     s := Atomic(None)
     s.store({V})
     show(s.load())
@@ -2905,8 +2922,8 @@ const METH_ROWS: &[Row] = &[
         "meth/box_alias_set",
         METH,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     b := Box(None)
     c := b
     b.set({V})
@@ -2923,8 +2940,8 @@ const METH_ROWS: &[Row] = &[
         "meth/box_get_first",
         METH,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     b := Box(None)
     show(b.get())
     b.set({V})
@@ -2941,8 +2958,8 @@ const METH_ROWS: &[Row] = &[
         "meth/box_set",
         METH,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     b := Box(None)
     b.set({V})
     show(b.v)
@@ -2957,20 +2974,20 @@ const METH_ROWS: &[Row] = &[
         "meth/box_typed",
         METH,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     b: Box[int?] = Box(None)
     b.set({V})
     show(b.v)
 "#,
-        [P(r#"8"#), P(r#"8"#), P(r#"6"#)],
+        [R(SET_ARG), P(r#"8"#), P(r#"6"#)],
     ),
     row(
         "meth/c_box_set",
         METH,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     b := Box(None)
     b.set({V})
     b.set({C})
@@ -2986,8 +3003,8 @@ const METH_ROWS: &[Row] = &[
         "meth/c_put",
         METH,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     b := Box(None)
     put(b, {V})
     put(b, {C})
@@ -3003,8 +3020,8 @@ const METH_ROWS: &[Row] = &[
         "meth/c_rw",
         METH_CONC,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     s := RwShared(None)
     s.set({V})
     s.set({C})
@@ -3020,8 +3037,8 @@ const METH_ROWS: &[Row] = &[
         "meth/c_shared",
         METH_CONC,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     s := Shared(None)
     s.set({V})
     s.set({C})
@@ -3037,8 +3054,8 @@ const METH_ROWS: &[Row] = &[
         "meth/c_shared_list",
         METH_CONC,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     s := Shared([None])
     s.set([{V}])
     s.set([{C}])
@@ -3054,8 +3071,8 @@ const METH_ROWS: &[Row] = &[
         "meth/c_takes",
         METH,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     b := Box(None)
     takes(b)
     b.set({C})
@@ -3071,8 +3088,8 @@ const METH_ROWS: &[Row] = &[
         "meth/contains",
         METH,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     xs := [None]
     print(xs.contains({V}))
     xs.push({C})
@@ -3132,8 +3149,8 @@ const METH_ROWS: &[Row] = &[
         "meth/enum_same",
         METH,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     e := E.Wrap(None)
     print(e.same({V}))
     print(e.same({C}))
@@ -3148,8 +3165,8 @@ const METH_ROWS: &[Row] = &[
         "meth/eq",
         METH,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     z := None
     print(z == {V})
     z = {C}
@@ -3165,8 +3182,8 @@ const METH_ROWS: &[Row] = &[
         "meth/map_get_or",
         METH,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     m := {"a": None}
     print(m.get_or("z", {V}))
     m["b"] = {C}
@@ -3182,8 +3199,8 @@ const METH_ROWS: &[Row] = &[
         "meth/map_has",
         METH,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     m := {"a": None}
     print(m.contains("a"))
     m["b"] = {V}
@@ -3200,8 +3217,8 @@ const METH_ROWS: &[Row] = &[
         "meth/nested_box_set",
         METH,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     bs := [Box(None)]
     bs[0].set({V})
     bs[0].set({C})
@@ -3217,8 +3234,8 @@ const METH_ROWS: &[Row] = &[
         "meth/o_b_set",
         METH,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     o := Out(Box(None))
     o.b.set({V})
     o.b.set({C})
@@ -3234,8 +3251,8 @@ const METH_ROWS: &[Row] = &[
         "meth/pair_none_first",
         METH,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     z := pair(None, {V})
     show(z)
 "#,
@@ -3249,8 +3266,8 @@ const METH_ROWS: &[Row] = &[
         "meth/pair_none_last",
         METH,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     z := pair({V}, None)
     show(z)
 "#,
@@ -3264,8 +3281,8 @@ const METH_ROWS: &[Row] = &[
         "meth/put",
         METH,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     b := Box(None)
     put(b, {V})
     show(b.v)
@@ -3280,8 +3297,8 @@ const METH_ROWS: &[Row] = &[
         "meth/put_place",
         METH,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     o := Out(Box(None))
     put(o.b, {V})
     put(o.b, {C})
@@ -3297,8 +3314,8 @@ const METH_ROWS: &[Row] = &[
         "meth/remove",
         METH,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     xs := [None]
     xs.remove({V})
     xs.push({C})
@@ -3314,8 +3331,8 @@ const METH_ROWS: &[Row] = &[
         "meth/rw",
         METH_CONC,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     s := RwShared(None)
     s.set({V})
     show(s.get())
@@ -3330,8 +3347,8 @@ const METH_ROWS: &[Row] = &[
         "meth/shared",
         METH_CONC,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     s := Shared(None)
     s.set({V})
     show(s.get())
@@ -3346,8 +3363,8 @@ const METH_ROWS: &[Row] = &[
         "meth/shared_alias",
         METH_CONC,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     s := Shared(None)
     t := s
     s.set({V})
@@ -3364,8 +3381,8 @@ const METH_ROWS: &[Row] = &[
         "meth/shared_list",
         METH_CONC,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     s := Shared([None])
     s.set([{V}])
     show(s.get()[0])
@@ -3380,20 +3397,20 @@ const METH_ROWS: &[Row] = &[
         "meth/shared_typed",
         METH_CONC,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     s: Shared[int?] = Shared(None)
     s.set({V})
     show(s.get())
 "#,
-        [P(r#"8"#), P(r#"8"#), P(r#"6"#)],
+        [R(SET_ARG), P(r#"8"#), P(r#"6"#)],
     ),
     row(
         "meth/shared_upd",
         METH_CONC,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     s := Shared(None)
     s.update(fn(x) => {V})
     show(s.get())
@@ -3408,8 +3425,8 @@ const METH_ROWS: &[Row] = &[
         "meth/shared_upd_typed",
         METH_CONC,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     s := Shared(None)
     s.set({V})
     s.update(fn(x: int?) => x)
@@ -3425,8 +3442,8 @@ const METH_ROWS: &[Row] = &[
         "meth/x_concat",
         METH,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     xs := [None]
     ys := xs.concat([{V}])
     xs.push({C})
@@ -3442,8 +3459,8 @@ const METH_ROWS: &[Row] = &[
         "meth/x_ctor",
         METH,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     b := Box(None)
     p := Two(b, {V})
     q := Two(b, {C})
@@ -3459,8 +3476,8 @@ const METH_ROWS: &[Row] = &[
         "meth/x_ctor_none",
         METH,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     p := Two(Box(None), {V})
     show(p.x)
 "#,
@@ -3474,8 +3491,8 @@ const METH_ROWS: &[Row] = &[
         "meth/x_depth_set",
         METH_CONC,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     s := Shared(None)
     s.set(?w)
     s.set({V})
@@ -3502,8 +3519,8 @@ const METH_ROWS: &[Row] = &[
         "meth/x_map_update",
         METH,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     m := {"a": None}
     m.update({"b": {V}})
     m.update({"c": {C}})
@@ -3519,8 +3536,8 @@ const METH_ROWS: &[Row] = &[
         "meth/x_put2",
         METH,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     b := Box(None)
     put2({V}, b)
     put2({C}, b)
@@ -3536,8 +3553,8 @@ const METH_ROWS: &[Row] = &[
         "meth/x_spawn_set",
         METH_CONC,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     s := Shared(None)
     parallel:
         spawn:
@@ -3555,8 +3572,8 @@ const METH_ROWS: &[Row] = &[
         "meth/x_spawn_show",
         METH_CONC,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     s := Shared(None)
     parallel:
         spawn:
@@ -3573,8 +3590,8 @@ const METH_ROWS: &[Row] = &[
         "meth/x_static",
         METH,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     b := Box(None)
     Box.fill(b, {V})
     Box.fill(b, {C})
@@ -3590,8 +3607,8 @@ const METH_ROWS: &[Row] = &[
         "meth/x_static2",
         METH,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     b := Box(None)
     Box.fill(b, {V})
     b.set({C})
@@ -3611,8 +3628,8 @@ const CLO_ROWS: &[Row] = &[
         "clo/box_apply",
         CLO,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     b := Box(None)
     b.apply(fn(x): {V})
     show(b.v)
@@ -3627,8 +3644,8 @@ const CLO_ROWS: &[Row] = &[
         "clo/box_apply_c",
         CLO,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     b := Box(None)
     b.apply(fn(x): {V})
     b.apply(fn(x): {C})
@@ -3655,8 +3672,8 @@ const CLO_ROWS: &[Row] = &[
         "clo/ident_upd",
         CLO,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     s := Shared(None)
     s.update(fn(x): x)
     s.set({V})
@@ -3673,8 +3690,8 @@ const CLO_ROWS: &[Row] = &[
         "clo/list_upd_c",
         CLO,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     s := Shared([None])
     s.update(fn(xs): [{V}])
     s.update(fn(xs): [{C}])
@@ -3690,8 +3707,8 @@ const CLO_ROWS: &[Row] = &[
         "clo/named_upd_c",
         CLO,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     s := Shared(None)
     fn k(x: int?) -> int?:
         return {V}
@@ -3709,8 +3726,8 @@ const CLO_ROWS: &[Row] = &[
         "clo/none_upd",
         CLO,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     s := Shared(None)
     s.update(fn(x): None)
     s.set({V})
@@ -3726,8 +3743,8 @@ const CLO_ROWS: &[Row] = &[
         "clo/place_upd_c",
         CLO,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     bs := [Box(None)]
     bs[0].apply(fn(x): {V})
     bs[0].apply(fn(x): {C})
@@ -3743,8 +3760,8 @@ const CLO_ROWS: &[Row] = &[
         "clo/rw_write",
         CLO,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     s := RwShared(None)
     s.write(fn(x): {V})
     show(s.get())
@@ -3759,8 +3776,8 @@ const CLO_ROWS: &[Row] = &[
         "clo/rw_write_c",
         CLO,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     s := RwShared(None)
     s.write(fn(x): {V})
     s.write(fn(x): {C})
@@ -3776,8 +3793,8 @@ const CLO_ROWS: &[Row] = &[
         "clo/set_then_upd_c",
         CLO,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     s := Shared(None)
     s.set({V})
     s.update(fn(x): {C})
@@ -3793,8 +3810,8 @@ const CLO_ROWS: &[Row] = &[
         "clo/shared_upd",
         CLO,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     s := Shared(None)
     s.update(fn(x): {V})
     show(s.get())
@@ -3809,8 +3826,8 @@ const CLO_ROWS: &[Row] = &[
         "clo/shared_upd_c",
         CLO,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     s := Shared(None)
     s.update(fn(x): {V})
     s.update(fn(x): {C})
@@ -3826,8 +3843,8 @@ const CLO_ROWS: &[Row] = &[
         "clo/spawn_upd_c",
         CLO,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     s := Shared(None)
     parallel:
         spawn:
@@ -3845,44 +3862,56 @@ const CLO_ROWS: &[Row] = &[
         "clo/typed_box",
         CLO,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     b: Box[int?] = Box(None)
     b.apply(fn(x): {V})
     show(b.v)
 "#,
-        [P(r#"8"#), P(r#"8"#), P(r#"6"#)],
+        [
+            R(r#"argument 1 of 'apply': expected fn(int?) -> int?, found fn(int?) -> int"#),
+            P(r#"8"#),
+            P(r#"6"#),
+        ],
     ),
     row(
         "clo/typed_rw",
         CLO,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     s: RwShared[int?] = RwShared(None)
     s.write(fn(x): {V})
     show(s.get())
 "#,
-        [P(r#"8"#), P(r#"8"#), P(r#"6"#)],
+        [
+            R(r#"argument 1 of 'write': expected fn(int?) -> int?, found fn(int?) -> int"#),
+            P(r#"8"#),
+            P(r#"6"#),
+        ],
     ),
     row(
         "clo/typed_shared",
         CLO,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     s: Shared[int?] = Shared(None)
     s.update(fn(x): {V})
     show(s.get())
 "#,
-        [P(r#"8"#), P(r#"8"#), P(r#"6"#)],
+        [
+            R(r#"argument 1 of 'update': expected fn(int?) -> int?, found fn(int?) -> int"#),
+            P(r#"8"#),
+            P(r#"6"#),
+        ],
     ),
     row(
         "clo/typed_shared_c",
         CLO,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     s: Shared[int?] = Shared(None)
     s.update(fn(x): {C})
 "#,
@@ -3896,20 +3925,24 @@ const CLO_ROWS: &[Row] = &[
         "clo/typed_upd",
         CLO,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     b: Box[int?] = Box(None)
     upd(b, fn(x): {V})
     show(b.v)
 "#,
-        [P(r#"8"#), P(r#"8"#), P(r#"6"#)],
+        [
+            R(r#"closure argument to 'upd' returns int, expected int?"#),
+            P(r#"8"#),
+            P(r#"6"#),
+        ],
     ),
     row(
         "clo/upd",
         CLO,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     b := Box(None)
     upd(b, fn(x): {V})
     show(b.v)
@@ -3924,8 +3957,8 @@ const CLO_ROWS: &[Row] = &[
         "clo/upd_c",
         CLO,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     b := Box(None)
     upd(b, fn(x): {V})
     upd(b, fn(x): {C})
@@ -3941,8 +3974,8 @@ const CLO_ROWS: &[Row] = &[
         "clo/upd_then_set_c",
         CLO,
         r#"
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     s := Shared(None)
     s.update(fn(x): {V})
     s.set({C})
@@ -4079,8 +4112,8 @@ const REC_ROWS: &[Row] = &[
     c := false
     d := true
     n := 1
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     r: int?!Error = recover: {V}
     match r:
         ?v: show(v)
@@ -4099,14 +4132,14 @@ const REC_ROWS: &[Row] = &[
     c := false
     d := true
     n := 1
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     r := recover: if c: None else: {V}
     match r:
         ?v: show(v)
         !e: print("err")
 "#,
-        [P(r#"8"#), P(r#"8"#), P(r#"6"#)],
+        [R(JOIN_NONE_INT), P(r#"8"#), P(r#"6"#)],
     ),
     one(
         "rec/rif_none",
@@ -4127,12 +4160,12 @@ const REC_ROWS: &[Row] = &[
     c := false
     d := true
     n := 1
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     r := recover: if c: None else: {V}
     print(r)
 "#,
-        [P(r#"7"#), P(r#"7"#), P(r#"5"#)],
+        [R(JOIN_NONE_INT), P(r#"7"#), P(r#"5"#)],
     ),
     row(
         "rec/rif_rev",
@@ -4141,14 +4174,14 @@ const REC_ROWS: &[Row] = &[
     c := false
     d := true
     n := 1
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     r := recover: if d: {V} else: None
     match r:
         ?v: show(v)
         !e: print("err")
 "#,
-        [P(r#"8"#), P(r#"8"#), P(r#"6"#)],
+        [R(JOIN_INT_NONE), P(r#"8"#), P(r#"6"#)],
     ),
     row(
         "rec/xmatch_bind",
@@ -4157,14 +4190,14 @@ const REC_ROWS: &[Row] = &[
     c := false
     d := true
     n := 1
-    w: int? = 5
-    ws: str? = "s"
+    w: int? = ?5
+    ws: str? = ?"s"
     z := match n:
         0: None
         k: {V}
     show(z)
 "#,
-        [P(r#"8"#), P(r#"8"#), P(r#"6"#)],
+        [R(JOIN_NONE_INT), P(r#"8"#), P(r#"6"#)],
     ),
     one(
         "rec/xmatch_bindk",
@@ -4175,7 +4208,7 @@ const REC_ROWS: &[Row] = &[
     n := 1
     z := match n:
         0: None
-        k: k + 6
+        k: ?(k + 6)
     show(z)
 "#,
         P(r#"8"#),

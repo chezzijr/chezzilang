@@ -437,7 +437,7 @@ fn extra_cells() -> Vec<Cell> {
         ),
         p(
             "compare/result-fn",
-            "fn f() -> int!:\n    return 2\nprint(?2 == f())\n".to_string(),
+            "fn f() -> int!:\n    return ?2\nprint(?2 == f())\n".to_string(),
             "true",
         ),
         p(

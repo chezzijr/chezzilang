@@ -204,28 +204,35 @@ impl Checker {
         slots
     }
 
-    /// Does a value of type `arg` fit a parameter of type `param`? Assignable, or a plain value the
-    /// slot implicitly wraps (`3` into `int?`, as `meet_slot` decides). The one relation the
-    /// overlap check and the overload pick share.
+    /// Does a value of type `arg` fit a parameter of type `param`? Assignable: a `from` parameter
+    /// has no default, so no plain value wraps into it. The one relation the overlap check and the
+    /// overload pick share.
     pub(super) fn fits(&self, param: &Ty, arg: &Ty) -> bool {
-        self.assignable(param, arg) || self.wrap_mode(param, arg).is_some()
+        self.assignable(param, arg)
     }
 
     /// Do two overload params overlap (one value fits both)? `Some(what)` names that value. The
-    /// candidates: each param's own type (one fits the other; an alias is the same type), each
-    /// param's carrier payload (a plain value the wrap rule puts into both: `3` into `int!str` and
-    /// `int!int`), and `None`; else both are protocols (a type may satisfy both).
+    /// candidates: each param's own type (one fits the other; an alias is the same type), a written
+    /// `?x` whose payload fits both carriers' payloads (it takes its carrier from the slot: `?3`
+    /// into `int!str` and `int!int`), and `None`; else both are protocols (a type may satisfy both).
     fn overlap(&self, a: &Ty, b: &Ty) -> Option<String> {
         let payload = |t: &Ty| t.carrier_parts().map(|(_, p, _)| p.clone());
-        let none = Ty::Option(Box::new(Ty::Unknown));
-        let candidates = [Some(b.clone()), Some(a.clone()), payload(a), payload(b)];
-        if let Some(v) = candidates
+        if let Some(v) = [b, a]
             .into_iter()
-            .flatten()
-            .chain([none])
             .find(|v| self.fits(a, v) && self.fits(b, v))
         {
             return Some(v.to_string());
+        }
+        if let (Some(pa), Some(pb)) = (payload(a), payload(b))
+            && let Some(p) = [&pa, &pb]
+                .into_iter()
+                .find(|p| self.fits(&pa, p) && self.fits(&pb, p))
+        {
+            return Some(format!("?{p}"));
+        }
+        let none = Ty::Option(Box::new(Ty::Unknown));
+        if self.fits(a, &none) && self.fits(b, &none) {
+            return Some(none.to_string());
         }
         match (a, b) {
             (Ty::Protocol(..), Ty::Protocol(..)) => {
@@ -652,26 +659,30 @@ impl Checker {
         name: &str,
         input: PickInput,
     ) -> Result<usize, String> {
+        // An argument no overload takes names the fix one overload's key would take (`?3` at
+        // `from(x: int?)`), as a one-decl call does.
+        let mut note = "";
         let (fitting, shown) = match input {
             PickInput::Target(t, payload) => {
                 (self.fitting_overloads(set, slot, &t, payload), Some(t))
             }
             PickInput::Arg(arg) => {
                 let (fitting, t) = self.arg_fitting(set, slot, arg);
+                if fitting.is_empty() {
+                    note = set
+                        .iter()
+                        .filter_map(|s| slot.key(s))
+                        .map(|k| self.slot_note(k, &t))
+                        .find(|n| !n.is_empty())
+                        .unwrap_or("");
+                }
                 (fitting, Some(t))
             }
             PickInput::FnType(want) => self.fn_type_fitting(set, slot, want),
         };
         match fitting.as_slice() {
             [k] => Ok(*k),
-            _ => Err(overload_misfit(
-                set,
-                slot,
-                &fitting,
-                tname,
-                name,
-                shown.as_ref(),
-            )),
+            _ => Err(overload_misfit(set, slot, &fitting, tname, name, shown.as_ref()) + note),
         }
     }
 
@@ -976,7 +987,7 @@ impl Checker {
     /// operand of `?`, `??` or `else:`) when an overload's carrier payload is it (`k: int =
     /// r.into() ?? 7` picks `into(self) -> int?`); else the hint itself when an overload returns
     /// it, else a carrier hint's payload (`n: int! = k.try_into()` picks `try_into(self) -> int!`;
-    /// a plain `int` wraps into `int!`), else the hint, for the misfit message. `None` with no
+    /// a plain `int` does not wrap into `int!`), else the hint, for the misfit message. `None` with no
     /// hint or one that names no target ([`Self::names_target`]: `print`'s `Any`, an open `T`).
     fn hint_target(&self, set: &[FnSig], hint: Option<&Ty>) -> Option<(Ty, bool)> {
         let h = hint.filter(|h| self.names_target(h))?;

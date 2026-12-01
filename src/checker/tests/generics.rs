@@ -423,19 +423,19 @@ fn d3_an_annotation_reaches_through_a_collection_literal() {
         "list element: expected int, found str",
     );
 
-    // The hint must reach through a `T?` / `T!E` sink too — a bare literal there coerces to
-    // `Some(v)`/`Ok(v)` (W8-21), so the carrier's PAYLOAD is the literal's real expected type.
+    // The hint must reach through a `T?` / `T!E` sink too — a `?[...]` literal there is the
+    // success value, so the carrier's PAYLOAD is the literal's real expected type.
     // Measured before the unwrap, check-clean at rc=0 and faulting at run time:
     rejects(
         &format!(
-            "{EMPTY}fn mk() -> List[List[int]]?:\n    return [empty_list(), [\"x\"]]\nfn go() -> int?:\n    xs := mk()?\n    return xs[1][0] + 1\n"
+            "{EMPTY}fn mk() -> List[List[int]]?:\n    return ?[empty_list(), [\"x\"]]\nfn go() -> int?:\n    xs := mk()?\n    return ?(xs[1][0] + 1)\n"
         ),
         "list element: expected int, found str",
     );
     // …and it un-breaks a FALSE REJECTION that predates the propagation: a protocol element slot
     // behind a carrier was *list elements differ: C vs S* where the bare slot accepts it.
     ok(
-        "protocol Shape:\n    fn area(self) -> int\nstruct C:\n    fn area(self) -> int:\n        return 1\nstruct S:\n    fn area(self) -> int:\n        return 2\nfn opt() -> List[Shape]?:\n    return [C(), S()]\n",
+        "protocol Shape:\n    fn area(self) -> int\nstruct C:\n    fn area(self) -> int:\n        return 1\nstruct S:\n    fn area(self) -> int:\n        return 2\nfn opt() -> List[Shape]?:\n    return ?[C(), S()]\n",
     );
 
     // CEILING CLOSED (TICKET-032 A2): the hint used to reach only an element that CONSUMES it, so
@@ -2307,7 +2307,7 @@ struct GH[T]:
         return true
 fn k[T: Hashable](x: T) -> int:
     return 1
-opt: int? = 1
+opt: int? = ?1
 ";
 
 const RUSTC: &str = "rustc 1.98.1";

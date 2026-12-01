@@ -49,16 +49,16 @@ fn ol(v: List[int]) -> int:
 ";
 
 /// The protocol positions; `X` is the generic expression. A nullable protocol (`Any?`,
-/// `Stringable?`) is a protocol position too.
+/// `Stringable?`) is a protocol position too: the written `?X` hands its payload hint to `X`.
 const PROTOCOL_POSITIONS: [(&str, &str); 6] = [
     ("print-pack", "print(X)"),
     ("any-param", "print(oa(X))"),
     ("stringable-param", "print(os(X))"),
     ("any-let", "y: Any = X\n    print(y)"),
-    ("nullable-any-param", "print(oo(X))"),
+    ("nullable-any-param", "print(oo(?X))"),
     (
         "nullable-stringable-let",
-        "y: Stringable? = X\n    print(y)",
+        "y: Stringable? = ?X\n    print(y)",
     ),
 ];
 
