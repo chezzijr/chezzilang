@@ -323,7 +323,13 @@ fn sleep_synchronised_tests() -> BTreeSet<String> {
 /// rejected it (the walk returns 68). Obtain it by compiling once with an empty array and copying
 /// the "sleeps but is not listed" list `no_new_rust_test_sleeps_to_order_two_events` reports,
 /// verbatim, the same way `stack_trace_reports_call_chain`'s golden was obtained.
-const SLEEP_SYNCHRONISED_TESTS: [&str; 123] = [
+const SLEEP_SYNCHRONISED_TESTS: [&str; 124] = [
+    // `tests/cancel_wake_grid.rs`, the wake-one perf change. Every `time.sleep_ms` of this test is
+    // inside a fixture .chz program's SOURCE STRING: the child work that must still be in flight
+    // when a task's end frees a join-parked owner, a held job slot, an inline owner or a callback
+    // owner. None orders two events in this Rust test's own control flow; the edge is each
+    // program's golden stdout at every worker count (DEC-050).
+    "a_task_end_still_wakes_what_it_frees",
     // `tests/timer_wait_count.rs`. Its `time.sleep_ms(50)` is inside the fixture .chz program's
     // SOURCE STRING: the sender waits so the `wait:` parks with its timer arm armed before the recv
     // arm wins (the shape under test is a timer left armed with no waiter). The Rust test orders
