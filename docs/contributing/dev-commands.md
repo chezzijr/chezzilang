@@ -1,6 +1,6 @@
 # Development commands
 
-The full command reference, moved out of `CLAUDE.md` (which every agent turn reads). `CLAUDE.md` keeps the core build/test/lint lines.
+The full command reference, moved out of `AGENTS.md` (which every agent turn reads). `AGENTS.md` keeps the core build/test/lint lines.
 
 ```sh
 cargo build --release    # compile (release; the VM is only fast optimized)

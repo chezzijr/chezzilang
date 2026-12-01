@@ -1,7 +1,7 @@
 # Owner index
 
 Look up a fact here BEFORE you grep. Each fact has ONE owner. Read the owner, call it, and never
-write a second copy next to it (CLAUDE.md "Derive, don't mirror").
+write a second copy next to it (AGENTS.md "Derive, don't mirror").
 
 - **Owner**: the one function, table or type that decides the fact, written `` `name` (`path`) ``.
   Paths are `src/`-relative. `cargo test --test source_layout` checks that each named file exists

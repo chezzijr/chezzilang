@@ -1,6 +1,6 @@
 # Code conventions
 
-The full text of every convention, moved out of `CLAUDE.md` (which every agent turn reads). `CLAUDE.md` keeps one line per rule. Read the entry for the area you touch before you change it.
+The full text of every convention, moved out of `AGENTS.md` (which every agent turn reads). `AGENTS.md` keeps one line per rule. Read the entry for the area you touch before you change it.
 
 - Commits: single-line conventional (`feat:`, `fix:`, `chore:`, `docs:`, `test:`). No body.
 - The phases are `lexer` → `parser` → `ast` → `desugar` → `checker` → `compiler` → `vm` (the engine
