@@ -259,7 +259,7 @@ the statement that creates it. Inference never reads a later statement (a `push`
 |---|---|
 | `xs := []`, `m := {}`, `s := Set()`, `z := None`, `h := [None]`, `t := ([], 1)`, `c := Cell(None)`, `v := Box.new()`, `e := Bx.Empty`, `ys := id([])` | error on that line |
 | `xs: List[int] = []`, `xs := List[int]()`, `z: int? = None`, `Box[int].new()`, `Bx[int].Empty`, `f([])` into a typed parameter, `return []` in a typed fn, a typed field or element slot | accepted: the same statement supplies the type |
-| `xs := [1, 2]`, `[None, 7]` (`List[int?]`), `if c: None else: 7`, `z := ?5` (`int?`), lambdas, `id(5)` | accepted: same-line inference |
+| `xs := [1, 2]`, `[None, ?7]` (`List[int?]`), `if c: None else: ?7`, `z := ?5` (`int?`), lambdas, `id(5)` | accepted: same-line inference |
 | `print(None)`, `print([])`, `[] == []`, `for x in []:`, `[].len()` | accepted: the open value is consumed, never stored |
 
 The error names the binding and both fixes:

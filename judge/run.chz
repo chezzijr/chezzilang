@@ -170,7 +170,7 @@ fn lc_problem(slug: str) -> Problem?:
     if not sh_ok("cd {LC_ROOT} && ulimit -s unlimited && python3 generate.py -p {slug} > /dev/null 2>&1"):
         return None
     ins := glob_strs("{dir}/in/*.in")
-    return Problem(slug, "judge/lc/{slug}/solution.chz", ins, "{dir}/out", "{dir}/checker")
+    return ?Problem(slug, "judge/lc/{slug}/solution.chz", ins, "{dir}/out", "{dir}/checker")
 
 fn find_problems(only: str, samples_only: bool) -> List[Problem]:
     out: List[Problem] = []

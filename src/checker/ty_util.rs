@@ -628,6 +628,19 @@ pub(super) fn name_mismatch_text(
 }
 
 impl Checker {
+    /// The one text for a `?x` whose operand does not fit the payload of its carrier. A `None!E`
+    /// success has no value, so the text names the bare `return`.
+    pub(super) fn wrap_payload_mismatch(&self, payload: &Ty, t: &Ty) -> String {
+        if *payload == Ty::Nil {
+            return "'?' has no value to wrap here: a None!E function succeeds with a bare `return`"
+                .to_string();
+        }
+        format!(
+            "'?' value: expected {payload}, found {t}{}",
+            self.slot_note(payload, t)
+        )
+    }
+
     /// Does a struct method `actual` match a protocol method `proto` (with `Self` bound to `self_ty`)?
     pub(super) fn method_matches(&self, proto: &FnSig, actual: &FnSig, self_ty: &Ty) -> bool {
         if proto.params.len() != actual.params.len() {
@@ -787,14 +800,6 @@ pub(super) fn mask_closure_ret(actual: &Ty) -> Ty {
         | other @ Ty::Unknown
         | other @ Ty::Var(_) => other.clone(),
     }
-}
-
-/// The one text for a `?x` whose operand does not fit the payload of its carrier.
-pub(super) fn wrap_payload_mismatch(payload: &Ty, t: &Ty) -> String {
-    format!(
-        "'?' value: expected {payload}, found {t}{}",
-        slot_note(payload, t)
-    )
 }
 
 pub(super) fn unify(decl: &Ty, actual: &Ty, map: &mut HashMap<String, Ty>) {

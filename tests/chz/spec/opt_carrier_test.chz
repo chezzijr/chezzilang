@@ -140,7 +140,7 @@ test fn result_carrier_named_args_and_omitted_default():
     assert "{tag_dot_both_named()}" == "{tag_spaced_both_named()}"
 
 test fn option_carrier_named_args_and_omitted_default():
-    ob: Box? = Box(10)
+    ob: Box? = ?Box(10)
     # a `T?` value mode: the access is applied to the payload and RE-WRAPPED, so the result is a `T?` value.
     match ob?.tag(n=5):
         ?v: assert v == "p15"
@@ -168,7 +168,7 @@ struct Holder:
     maybe: int?
 
 test fn option_carrier_some_and_none():
-    ob: Box? = Box(4)
+    ob: Box? = ?Box(4)
     match ob?.v:
         ?v: assert v == 4
         _: assert false, "wrong shape"
@@ -180,28 +180,28 @@ test fn option_carrier_some_and_none():
     assert "{nb?.get()}" == "None"
 
 test fn option_carrier_chains():
-    o: Outer? = Outer(Inner(7))
+    o: Outer? = ?Outer(?Inner(7))
     match o?.b:
         ?(?v): assert v.c == 7
         _: assert false, "wrong shape"
-    empty: Outer? = Outer(None)
+    empty: Outer? = ?Outer(None)
     match empty?.b:
         ?None: assert true
         _: assert false, "wrong shape"
 
 test fn option_of_option_is_not_flattened():
-    h: Holder? = Holder(1)
+    h: Holder? = ?Holder(?1)
     r: int?? = h?.maybe
     match r:
         ?(?v): assert v == 1
         _: assert false, "wrong shape"
-    n: Holder? = Holder(None)
+    n: Holder? = ?Holder(None)
     match n?.maybe:
         ?None: assert true
         _: assert false, "wrong shape"
 
 test fn null_coalesce_on_option_unwraps_or_falls_back():
-    o: int? = 5
+    o: int? = ?5
     assert (o ?? 0) == 5
     n: int? = None
     assert (n ?? 0) == 0
@@ -395,11 +395,11 @@ struct Outer2:
 test fn mixed_option_then_result_chain():
     # The reverse mix: `a` is a `T?` value, `a.b` is a `T!E` value. The single `?.` link is a `T?` value-mode, so
     # the `T!E` value is re-wrapped, NOT unwrapped — `(…!)?`, consistent with "no flattening".
-    o: Outer2? = Outer2(Inner(3))
+    o: Outer2? = ?Outer2(?Inner(3))
     match o?.b:
         ?(?v): assert v.c == 3
         _: assert false, "wrong shape"
-    bad: Outer2? = Outer2(!"nope")
+    bad: Outer2? = ?Outer2(!"nope")
     match bad?.b:
         ?(!e): assert e == "nope"
         _: assert false, "wrong shape"
@@ -435,7 +435,7 @@ test fn two_result_carrier_fragments_in_one_literal():
     assert "{interp_two_frags_dot()}" == "{interp_two_frags_spaced()}"
 
 test fn option_carrier_inside_interpolation():
-    o: str? = "abc"
+    o: str? = ?"abc"
     match o?.len():
         ?v: assert v == 3
         _: assert false, "wrong shape"
@@ -473,7 +473,7 @@ test fn result_carrier_method_argument_is_a_closure():
     assert "{capturing_closure_arg_dot(3)}" == "{capturing_closure_arg_spaced(3)}"
 
 test fn option_carrier_method_argument_is_a_capturing_closure():
-    ob: Box? = Box(10)
+    ob: Box? = ?Box(10)
     k := 4
     match ob?.apply(fn(n: int) -> int: n * k):
         ?v: assert v == 40
@@ -530,7 +530,7 @@ test fn a_carrier_typed_before_its_operand_is_known_still_lowers():
 
 test fn a_carrier_inside_a_closure_argument_still_lowers():
     # (b) the closure param is Unknown during the generic-arg pre-pass
-    xs: List[str?] = ["ab", "cde"]
+    xs: List[str?] = [?"ab", ?"cde"]
     assert xs.map(fn(a): a?.len()) == [?2, ?3], "got {xs.map(fn(a): a?.len())}"
 
 # ---- 15: a `None` binding carries the payload type its annotation gives it ----
@@ -565,13 +565,13 @@ struct Fns:
     fs: List[fn(int) -> int]
 
 fn rat_ok() -> Rat!:
-    return Rat(1, 2)
+    return ?Rat(1, 2)
 
 fn rat_err() -> Rat!:
     return !"no rat"
 
 fn rat_text(f: fn() -> Rat!) -> str!:
-    return f()?.into[str]()
+    return ?f()?.into[str]()
 
 test fn an_optchain_call_takes_type_arguments():
     r: Rat? = ?Rat(1, 2)

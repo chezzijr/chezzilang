@@ -457,9 +457,11 @@ impl Checker {
         }
     }
 
-    /// W8-21 / TICKET-227 (D3) — which implicit wrap (if any) a plain value of type `ty` gets at a
-    /// typed slot of type `ret`. `None` means "no wrap" — the slot keeps its existing `assignable`
-    /// diagnostic unchanged. Called only by [`Self::meet_slot`].
+    /// W8-21 / TICKET-227 — which carrier layer a plain value of type `ty` would take at a typed
+    /// slot of type `ret`. `None` means "no wrap" — the slot keeps its existing `assignable`
+    /// diagnostic unchanged. [`Self::meet_slot`] reads it for an optional parameter's slot only
+    /// (and wraps only its `Some`); `differ_by_carrier` (the join note) and `slot_note` (the `?x`
+    /// fix-it) ask it as a predicate only.
     ///
     /// Order matters: `assignable` first (rule a — an already-legal value is never wrapped), then
     /// "already a carrier" (never re-wrap `Option[Option[T]]`/`Result[Option[T],E]`), then

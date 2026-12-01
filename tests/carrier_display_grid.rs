@@ -14,10 +14,10 @@ const LIB: &str = "fn save(n: int) -> None!str:
     if n > 0:
         return
     return !\"full\"
-x: int? = 5
+x: int? = ?5
 n: int? = None
-s: str? = \"hi\"
-r: int!str = 5
+s: str? = ?\"hi\"
+r: int!str = ?5
 e: int!str = !\"boom\"
 some_none: int?? = ?n
 some_some: int?? = ?x

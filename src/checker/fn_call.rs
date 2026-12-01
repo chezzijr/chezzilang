@@ -47,9 +47,10 @@ impl Checker {
         };
         let args: &[Expr] = &bound;
         let field_tys: Vec<Ty> = fields.iter().map(|(_, t)| t.clone()).collect();
+        let first_optional = super::args::first_defaulted(slots.as_deref(), field_tys.len());
         if tps.is_empty() {
             // Struct ctor float fields are coerced per-field by the `NewStruct` site.
-            self.check_args(name, &field_tys, args, span);
+            self.check_args_opt(name, &field_tys, first_optional, args, span);
             return Ty::strukt(key);
         }
         // Generic struct: type arguments come from explicit call-site args (`S[int](…)`)
@@ -57,7 +58,8 @@ impl Checker {
         // contain the struct's `Ty::Param`s) against the argument types.
         let mut sub = self.seed_targs(name, &tps, targs, span);
         let (owned, seed) = self.slot_seed(&sub, hint, &Ty::Struct(key.clone(), param_shape(&tps)));
-        let (arg_tys, passes) = self.infer_generic_arg_tys(args, &field_tys, &owned, &seed, &tps);
+        let (arg_tys, passes) =
+            self.infer_generic_arg_tys(args, &field_tys, &owned, &seed, &tps, first_optional);
         self.check_ctor_arity(name, &tps, &fields, &defaulted, targs, args, span);
         for (decl, actual) in field_tys.iter().zip(&arg_tys) {
             self.unify_arg(decl, actual, &mut sub);
@@ -156,7 +158,7 @@ impl Checker {
         if sig.c_variadic {
             self.check_c_variadic_args(name, &sig.params, args, span);
         } else {
-            self.check_args_range(name, &sig.params, sig.min_params, args, span);
+            self.check_args_sig(name, &sig, args, span);
         }
         sig.ret
     }
@@ -333,12 +335,13 @@ impl Checker {
                 // The harvest strips `self` and the receiver is prepended just above, so the
                 // declaration's own minimum shifts by one to match `params`.
                 sig.min_params.saturating_add(1),
+                sig.first_optional(),
                 name_span,
                 span,
                 hint,
             ));
         }
-        self.check_args_range(method, &sig.params, sig.min_params, args, span);
+        self.check_args_sig(method, &sig, args, span);
         NativeHandleMethod::Concrete(Box::new(sig), args.to_vec())
     }
 

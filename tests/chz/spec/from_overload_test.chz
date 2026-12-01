@@ -48,19 +48,19 @@ struct Pos:
     fn try_from(x: int) -> Pos!str:
         if x < 0:
             return !"negative"
-        return Pos(x)
+        return ?Pos(x)
     fn try_from(x: str) -> Pos!str:
         if x == "":
             return !"empty"
-        return Pos(x.len())
+        return ?Pos(x.len())
 
 fn pos_of_int(n: int) -> int!str:
     p := Pos.try_from(n)?
-    return p.v
+    return ?p.v
 
 fn pos_of_str(s: str) -> int!str:
     p := Pos.try_from(s)?
-    return p.v
+    return ?p.v
 
 fn text(r: int!str) -> str:
     match r:
@@ -96,9 +96,9 @@ test fn each_enum_overload_runs_its_own_body():
     assert Sign.from(false) == Sign.Neg
     assert Sign.from(true) == Sign.Pos
 
-test fn an_optional_overload_takes_none_and_a_plain_value():
+test fn an_optional_overload_takes_none_and_a_written_value():
     assert Opt.from(None).v == -1
-    assert Opt.from(5).v == 5, "`5` fits `int?`, not `str`"
+    assert Opt.from(?5).v == 5, "`?5` fits `int?`, not `str`"
     assert Opt.from("ab").v == 200
 
 test fn a_try_from_overload_propagates_with_try():
@@ -242,7 +242,7 @@ test fn a_source_type_argument_picks_the_overload():
     assert a.n == 3 and a.d == 1, "the int body"
     b := Rat.from[str]("abcd")
     assert b.n == 4 and b.d == 3, "the str body"
-    assert Opt.from[int?](5).v == 5, "`[int?]` names the optional overload"
+    assert Opt.from[int?](?5).v == 5, "`[int?]` names the optional overload"
     assert Sign.from[bool](false) == Sign.Neg
     assert One.from[int](2).v == 1002, "a single from takes `[int]` too"
 

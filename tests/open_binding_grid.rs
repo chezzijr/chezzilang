@@ -269,7 +269,7 @@ const FAMILY_A: [(&str, usize, &str); 19] = [
     (
         "f4",
         1,
-        "struct Cell[T]:\n    v: T?\nfn main():\n    c := Cell(None)\n    a: Cell[int] = c\n    b: Cell[str] = c\n    a.v = 5\n    match b.v:\n        ?s: print(s.upper())\n        None: print(\"none\")\nmain()\n",
+        "struct Cell[T]:\n    v: T?\nfn main():\n    c := Cell(None)\n    a: Cell[int] = c\n    b: Cell[str] = c\n    a.v = ?5\n    match b.v:\n        ?s: print(s.upper())\n        None: print(\"none\")\nmain()\n",
     ),
     (
         "f4b",
@@ -377,7 +377,7 @@ fn single_cells(out: &mut Vec<Cell>) {
     add(
         "(f) a lambda param does not close the statement frame",
         in_main(
-            "fn mk() -> int!:\n    return 2\nfn pick(f: fn(int) -> int!) -> int!:\n    return f(1)\n",
+            "fn mk() -> int!:\n    return ?2\nfn pick(f: fn(int) -> int!) -> int!:\n    return f(1)\n",
             "    r := mk()\n    print(?2 == pick(fn(x: int): r))\n",
         ),
         p("true"),

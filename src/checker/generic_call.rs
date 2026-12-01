@@ -456,8 +456,14 @@ impl Checker {
             self.seed_targs(name, &sig.type_params, targs, span);
         let (hint, hint_ret) = self.hint_shape(hint, &sig.ret);
         let (owned, seed) = self.slot_seed(&subst_map, hint, hint_ret);
-        let (mut arg_tys, passes) =
-            self.infer_generic_arg_tys(args, &sig.params, &owned, &seed, &sig.type_params);
+        let (mut arg_tys, passes) = self.infer_generic_arg_tys(
+            args,
+            &sig.params,
+            &owned,
+            &seed,
+            &sig.type_params,
+            sig.first_optional(),
+        );
         // Bare generic-fn args this pass could not pin YET — re-pinned once everything else has had
         // its turn (see the second pass below).
         let mut deferred_fn_args: Vec<usize> = Vec::new();
@@ -733,6 +739,10 @@ impl Checker {
         // receiver slot. `usize::MAX` for a caller with no signature to hand over (a synthesized
         // builtin sig), which collapses to the exact-arity check below.
         min_params: usize,
+        // The optional-parameter boundary, an ARGUMENT index (the receiver excluded): from here on
+        // a slot with a default takes a plain `T`. Not `min_params - 1`: a variadic pack or a
+        // witness set inflates the arity minimum but never removes a slot's own default.
+        first_optional: usize,
         key_span: Span,
         span: Span,
         // The enclosing `let`/annotation's expected type, same role as on the free-fn path: it pins
@@ -772,7 +782,8 @@ impl Checker {
         let mut mmap: HashMap<String, Ty> = self.seed_targs(method, mtps, targs, span);
         // This path has no return hint to pre-seed from: the slots come from the type args only.
         let (owned, seed) = self.slot_seed(&mmap, None, &Ty::Nil);
-        let (mut arg_tys, passes) = self.infer_generic_arg_tys(args, dec_args, &owned, &seed, mtps);
+        let (mut arg_tys, passes) =
+            self.infer_generic_arg_tys(args, dec_args, &owned, &seed, mtps, first_optional);
         // Every other param in the instantiated signature is the CALLER's (a receiver arg `Box[B]`
         // inside `fn go[A, B]`), rigid here: pin it to itself so neither an argument nor the hint
         // can bind it (`r: (A, A) = b.pair(a)` must not turn the caller's `B` into `A`).
@@ -1064,7 +1075,10 @@ impl Checker {
                 let [got_s, want_s] = Ty::render_distinct([got_ret, want_ret]);
                 self.error(
                     arg.span,
-                    format!("closure argument to '{name}' returns {got_s}, expected {want_s}"),
+                    format!(
+                        "closure argument to '{name}' returns {got_s}, expected {want_s}{}",
+                        self.slot_note(want_ret, got_ret)
+                    ),
                 );
             }
             // LOOP-BACK (INTERLEAVED per-arg): a closure re-inferred WITH its expected param types has a

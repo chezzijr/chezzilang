@@ -16,7 +16,7 @@ fn k() -> int!str:
     return !\"bad\"
 fn ok1() -> int!str:
     print(\"k\")
-    return 1
+    return ?1
 t := true
 f := false
 x := 0
@@ -36,7 +36,7 @@ fn pl() -> List[int]:
     return [1]
 fn pr() -> int!str:
     print(\"pr\")
-    return 1
+    return ?1
 fn po() -> int?:
     print(\"po\")
     return None
@@ -554,7 +554,7 @@ fn mixed_branch_types_grid() {
         ),
         (
             "`?` in a branch",
-            "fn h(c: bool) -> int!str:\n    if c: pr()? else: ps()\n    return 2\nprint(h(true))\nprint(h(false))",
+            "fn h(c: bool) -> int!str:\n    if c: pr()? else: ps()\n    return ?2\nprint(h(true))\nprint(h(false))",
             "=pr\n2\nps\n2",
         ),
         (

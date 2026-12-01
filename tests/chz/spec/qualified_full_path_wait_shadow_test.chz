@@ -15,7 +15,7 @@ fn read_limit(ch: Channel[Conf]) -> int!RecvError:
     got := 0
     wait:
         qualified_path_pkg := ch.recv(): got = qualified_path_pkg?.deep.limit
-    return got
+    return ?got
 
 test fn wait_recv_bind_hides_the_full_path():
     ch: Channel[Conf] = Channel(1)

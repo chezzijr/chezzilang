@@ -1,9 +1,11 @@
-//! TICKET-227 (D3) — implicit wrap at every typed slot, one program per (carrier, slot, value).
+//! No implicit wrap (reverses D3): one program per (carrier, slot, value). A plain `T` never turns
+//! into a `T?` / `T!E` / `T??` on its own: the code writes `?x`, `!e` or `None`. The one exception
+//! is a call argument whose parameter (or struct field) has a default and whose type is `T?` (an
+//! optional parameter): there a plain `T` wraps one layer. A defaulted `T!E` or `T??` does not.
 //! Every accept cell RUNS and is read through a generated `fn show(x: C)` that matches each layer
 //! by pattern (`?v`, `!e`, `None`) and uses the payload at its own type. Printed text is not the
 //! oracle: a carrier prints as the user writes it, so `5` and `?5` print the same. A missed wrap
-//! faults in `show` (`cannot match on int`); a double wrap faults there too (`cannot apply Add to
-//! enum and int`).
+//! faults in `show` (`cannot match on int`); a double wrap faults there too.
 
 #[path = "support/grid_cell.rs"]
 mod grid_cell;
@@ -39,24 +41,11 @@ struct Slot {
     tail: bool,
 }
 
-// The `assignable` caller class (## Digest of TICKET-227) each row exercises — the completeness walk:
-//   typed let                       -> typed let `sig.rs` (check_let)
-//   assignment, multi-target        -> assignment (ident / tuple element)
-//   field / list / map index assign -> assignment (field, index), index key
-//   user index-set                  -> user index-set (set_index value)
-//   positional / keyword / method / native method / channel send / wait send / Shared set -> arg
-//   variadic arg                    -> list element (the synthesized variadic list)
-//   generic arg / generic variant / generic static method -> generic arg
-//   ctor field / variant payload    -> arg (ctor)
-//   wait recv-assign                -> assignment (`wait` recv-assign, an ordinary assignment)
-//   Shared / RwShared ctor          -> box ctor
-//   list element / map value        -> list/set/map element
-//   tuple element                   -> assignment of a tuple-typed let (tuple element hint)
-//   list / map conversion           -> conversion ctor element
-//   list / map comprehension        -> comprehension element (projected, DEC-032)
-//   return / inline body / yield    -> return / inline body / yield
-//   annotated closure / closure in a typed slot -> annotated closure / closure body slot
-//   param default / field default   -> param default / field default
+/// A static rejection: the checker's summary line. A runtime fault (a missed or double wrap)
+/// prints `runtime error`, so it never matches.
+const TYPE_ERROR: &str = "type error";
+
+// The slots where a plain value is REJECTED: every typed slot that is not an optional parameter.
 const SLOTS: &[Slot] = &[
     Slot {
         name: "typed_let",
@@ -122,8 +111,8 @@ const SLOTS: &[Slot] = &[
         tail: false,
     },
     Slot {
-        name: "keyword_arg",
-        decls: "fn k(a: int, b: {C} = {SEED}):\n    show(b)\n",
+        name: "keyword_arg_required",
+        decls: "fn k(a: int, b: {C}):\n    show(b)\n",
         body: "k(0, b={v})",
         reject: "argument 2 of 'k'",
         tail: false,
@@ -168,6 +157,20 @@ const SLOTS: &[Slot] = &[
         decls: "struct M:\n    k: int\n    fn put(self, x: {C}):\n        show(x)\n",
         body: "M(0).put({v})",
         reject: "argument 1 of 'put'",
+        tail: false,
+    },
+    Slot {
+        name: "static_method_arg",
+        decls: "struct M:\n    k: int\n    fn mk(x: {C}):\n        show(x)\n",
+        body: "M.mk({v})",
+        reject: "argument 1 of 'mk'",
+        tail: false,
+    },
+    Slot {
+        name: "fn_value_arg",
+        decls: "fn t(x: {C}):\n    show(x)\n",
+        body: "h := t\nh({v})",
+        reject: "argument 1 of 'h'",
         tail: false,
     },
     Slot {
@@ -303,6 +306,103 @@ const SLOTS: &[Slot] = &[
         reject: "default value for field",
         tail: false,
     },
+    Slot {
+        name: "if_branch",
+        decls: "e := true\n",
+        body: "x: {C} = if e: {v} else: {SEED}\nshow(x)",
+        reject: TYPE_ERROR,
+        tail: false,
+    },
+    Slot {
+        name: "match_branch",
+        decls: "e := true\n",
+        body: "x: {C} = match e:\n    true: {v}\n    false: {SEED}\nshow(x)",
+        reject: TYPE_ERROR,
+        tail: false,
+    },
+];
+
+// The OPTIONAL-parameter slots: a call argument whose parameter or struct field has a default.
+// One per call path (fn, keyword, method, static, struct field, fn value, generic fn, generic
+// method, generic static, generic struct field). A protocol method declares no default.
+const OPTIONAL_SLOTS: &[Slot] = &[
+    Slot {
+        name: "opt_fn",
+        decls: "fn t(n: int, x: {C} = {SEED}):\n    show(x)\n",
+        body: "t(0, {v})",
+        reject: "argument 2 of 't'",
+        tail: false,
+    },
+    Slot {
+        name: "opt_keyword",
+        decls: "fn k(a: int, b: {C} = {SEED}):\n    show(b)\n",
+        body: "k(0, b={v})",
+        reject: "argument 2 of 'k'",
+        tail: false,
+    },
+    Slot {
+        name: "opt_method",
+        decls: "struct M:\n    k: int\n    fn put(self, x: {C} = {SEED}):\n        show(x)\n",
+        body: "M(0).put({v})",
+        reject: "argument 1 of 'put'",
+        tail: false,
+    },
+    Slot {
+        name: "opt_static",
+        decls: "struct M:\n    k: int\n    fn mk(x: {C} = {SEED}):\n        show(x)\n",
+        body: "M.mk({v})",
+        reject: "argument 1 of 'mk'",
+        tail: false,
+    },
+    Slot {
+        name: "opt_field",
+        decls: "struct S:\n    k: int\n    n: {C} = {SEED}\n",
+        body: "show(S(0, {v}).n)",
+        reject: "argument 2 of 'S'",
+        tail: false,
+    },
+    Slot {
+        name: "opt_field_keyword",
+        decls: "struct S:\n    k: int\n    n: {C} = {SEED}\n",
+        body: "show(S(k=0, n={v}).n)",
+        reject: "argument 2 of 'S'",
+        tail: false,
+    },
+    Slot {
+        name: "opt_fn_value",
+        decls: "fn t(n: int, x: {C} = {SEED}):\n    show(x)\n",
+        body: "h := t\nh(0, {v})",
+        reject: "argument 2 of 'h'",
+        tail: false,
+    },
+    Slot {
+        name: "opt_generic_fn",
+        decls: "fn t[T](a: T, x: {C} = {SEED}):\n    show(x)\n",
+        body: "t(0, {v})",
+        reject: "argument to 't'",
+        tail: false,
+    },
+    Slot {
+        name: "opt_generic_method",
+        decls: "struct M:\n    k: int\n    fn put[T](self, a: T, x: {C} = {SEED}):\n        show(x)\n",
+        body: "M(0).put(0, {v})",
+        reject: "argument to 'put'",
+        tail: false,
+    },
+    Slot {
+        name: "opt_generic_static",
+        decls: "struct H[T]:\n    v: T\n    fn mk(a: T, x: {C} = {SEED}):\n        show(x)\n",
+        body: "H.mk(0, {v})",
+        reject: "argument to 'mk'",
+        tail: false,
+    },
+    Slot {
+        name: "opt_generic_field",
+        decls: "struct G[T]:\n    a: T\n    n: {C} = {SEED}\n",
+        body: "show(G(0, {v}).n)",
+        reject: "argument to 'G'",
+        tail: false,
+    },
 ];
 
 /// The structural readers, one per carrier type: each names every layer by pattern and uses the
@@ -320,8 +420,8 @@ enum Out {
     Rejects(&'static str),
 }
 
-const HAVE_OPT: &str = "fn have(n: int) -> int?:\n    return n\n";
-const HAVE_RES: &str = "fn have(n: int) -> int!str:\n    return n\n";
+const HAVE_OPT: &str = "fn have(n: int) -> int?:\n    return ?n\n";
+const HAVE_RES: &str = "fn have(n: int) -> int!str:\n    return ?n\n";
 const HAVE_VOID: &str = "fn have() -> None!str:\n    return\n";
 
 struct Carrier {
@@ -332,15 +432,15 @@ struct Carrier {
     /// void success. For `int??` it returns `int?`, one layer short of the slot.
     have: &'static str,
     seed: &'static str,
-    /// `ALT` of the branch values: the other branch's carrier-shaped value.
-    alt: &'static str,
-    /// `(value, outcome)`, in the order 5, None, ?5, !"e", an existing carrier, `BR`.
-    values: [(&'static str, Out); 6],
-    /// The FIT6 of the branch shapes, and the text a branch shape prints (`None` = no shapes).
-    shapes: Option<(&'static str, &'static str)>,
+    /// `(value, outcome at a plain slot, outcome at an optional-parameter slot)`. `BR` is a branch
+    /// of a plain `5` and the carrier's other value; `BRQ` the same branch with the value written.
+    values: &'static [(&'static str, Out, Out)],
+    /// The `?`-written branch shapes (`None` = no shapes): the carrier-typed branch value, the
+    /// other branch value, and the text a shape prints.
+    shapes: Option<(&'static str, &'static str, &'static str)>,
 }
 
-const BR_INCOMPATIBLE: Out = Out::Rejects("branches have incompatible types");
+const ANY_REJECT: Out = Out::Rejects(TYPE_ERROR);
 
 const CARRIERS: &[Carrier] = &[
     Carrier {
@@ -348,46 +448,49 @@ const CARRIERS: &[Carrier] = &[
         show: SHOW_OPT,
         have: HAVE_OPT,
         seed: "None",
-        alt: "None",
-        values: [
-            ("5", Out::Prints("some 5")),
-            ("None", Out::Prints("none")),
-            ("?5", Out::Prints("some 5")),
-            ("!\"e\"", Out::SlotRejects),
-            ("have(5)", Out::Prints("some 5")),
-            ("BR", Out::Prints("some 5")),
+        values: &[
+            ("5", Out::SlotRejects, Out::Prints("some 5")),
+            ("None", Out::Prints("none"), Out::Prints("none")),
+            ("?5", Out::Prints("some 5"), Out::Prints("some 5")),
+            ("!\"e\"", Out::SlotRejects, Out::SlotRejects),
+            ("have(5)", Out::Prints("some 5"), Out::Prints("some 5")),
+            ("BRQ", Out::Prints("some 5"), Out::Prints("some 5")),
+            ("BR", ANY_REJECT, Out::Prints("some 5")),
         ],
-        shapes: Some(("have(6)", "some 5")),
+        shapes: Some(("have(6)", "None", "some 5")),
     },
     Carrier {
         ty: "int!str",
         show: SHOW_RES,
         have: HAVE_RES,
         seed: "!\"s\"",
-        alt: "!\"e\"",
-        values: [
-            ("5", Out::Prints("ok 5")),
-            ("None", Out::SlotRejects),
-            ("?5", Out::Prints("ok 5")),
-            ("!\"e\"", Out::Prints("err E")),
-            ("have(5)", Out::Prints("ok 5")),
-            ("BR", Out::Prints("ok 5")),
+        values: &[
+            ("5", Out::SlotRejects, Out::SlotRejects),
+            ("None", Out::SlotRejects, Out::SlotRejects),
+            ("?5", Out::Prints("ok 5"), Out::Prints("ok 5")),
+            ("!\"e\"", Out::Prints("err E"), Out::Prints("err E")),
+            ("have(5)", Out::Prints("ok 5"), Out::Prints("ok 5")),
+            ("BRQ", Out::Prints("ok 5"), Out::Prints("ok 5")),
+            ("BR", ANY_REJECT, ANY_REJECT),
         ],
-        shapes: Some(("have(6)", "ok 5")),
+        shapes: Some(("have(6)", "!\"e\"", "ok 5")),
     },
     Carrier {
         ty: "None!str",
         show: SHOW_VOID,
         have: HAVE_VOID,
         seed: "have()",
-        alt: "!\"e\"",
-        values: [
-            ("5", Out::SlotRejects),
-            ("None", Out::SlotRejects),
-            ("?5", Out::Rejects("'?' value: expected")),
-            ("!\"e\"", Out::Prints("err E")),
-            ("have()", Out::Prints("ok")),
-            ("BR", BR_INCOMPATIBLE),
+        values: &[
+            ("5", Out::SlotRejects, Out::SlotRejects),
+            ("None", Out::SlotRejects, Out::SlotRejects),
+            (
+                "?5",
+                Out::Rejects("'?' has no value to wrap here"),
+                Out::Rejects("'?' has no value to wrap here"),
+            ),
+            ("!\"e\"", Out::Prints("err E"), Out::Prints("err E")),
+            ("have()", Out::Prints("ok"), Out::Prints("ok")),
+            ("BR", ANY_REJECT, ANY_REJECT),
         ],
         shapes: None,
     },
@@ -396,18 +499,51 @@ const CARRIERS: &[Carrier] = &[
         show: SHOW_OPT2,
         have: HAVE_OPT,
         seed: "None",
-        alt: "None",
-        values: [
-            ("5", Out::SlotRejects),
-            ("None", Out::Prints("none")),
-            ("?5", Out::Prints("some some 5")),
-            ("!\"e\"", Out::SlotRejects),
-            ("have(5)", Out::SlotRejects),
-            ("BR", BR_INCOMPATIBLE),
+        values: &[
+            ("5", Out::SlotRejects, Out::SlotRejects),
+            ("None", Out::Prints("none"), Out::Prints("none")),
+            (
+                "?5",
+                Out::Rejects("'?' value: expected int?, found int"),
+                Out::Rejects("'?' value: expected int?, found int"),
+            ),
+            (
+                "??5",
+                Out::Prints("some some 5"),
+                Out::Prints("some some 5"),
+            ),
+            ("?None", Out::Prints("some none"), Out::Prints("some none")),
+            ("!\"e\"", Out::SlotRejects, Out::SlotRejects),
+            ("have(5)", Out::SlotRejects, Out::SlotRejects),
+            (
+                "BRQ",
+                Out::Prints("some some 5"),
+                Out::Prints("some some 5"),
+            ),
+            ("BR", ANY_REJECT, ANY_REJECT),
         ],
         shapes: None,
     },
 ];
+
+/// The source of value `v` at carrier `c`: a branch for `BR` / `BRQ`, else `v` in parens.
+fn value_src(c: &Carrier, v: &str) -> String {
+    let (plain, written) = match c.ty {
+        "int?" => ("5", "?5"),
+        "int!str" => ("5", "?5"),
+        "None!str" => ("5", "have()"),
+        _ => ("5", "??5"),
+    };
+    let alt = match c.ty {
+        "int!str" | "None!str" => "!\"e\"",
+        _ => "None",
+    };
+    match v {
+        "BR" => format!("(if c: {plain} else: {alt})"),
+        "BRQ" => format!("(if c: {written} else: {alt})"),
+        v => format!("({v})"),
+    }
+}
 
 /// Substitute `{C}`, `{SEED}` and `{v}` into `tmpl`; a multi-line `v` continues at the indent of
 /// the line it lands on.
@@ -448,35 +584,33 @@ fn expect(out: Out, slot: &Slot) -> Expect {
     }
 }
 
-fn slot_cells(cells: &mut Vec<Cell>) {
-    for slot in SLOTS {
+fn slot_cells(cells: &mut Vec<Cell>, slots: &[Slot], optional: bool) {
+    for slot in slots {
         for c in CARRIERS {
-            for (v, out) in c.values {
-                let (src, flags) = match v {
-                    "BR" => (format!("(if c: 5 else: {})", c.alt), (true, false)),
-                    v => (format!("({v})"), (true, false)),
-                };
+            for &(v, plain_out, opt_out) in c.values {
+                let out = if optional { opt_out } else { plain_out };
                 cells.push(main_only(
                     format!("{}/{}/{v}", slot.name, c.ty),
-                    program(slot, c, &src, flags),
+                    program(slot, c, &value_src(c, v), (true, false)),
                     expect(out, slot),
                 ));
             }
-            if let Some((fit6, shown)) = c.shapes {
+            // Branch shapes with every branch value written: each accepts at every slot.
+            if let Some((fit6, alt, shown)) = c.shapes {
                 let shapes = [
                     (
                         "ELIF",
-                        format!("(if c: {fit6} elif d: 5 else: 7)"),
+                        format!("(if c: {fit6} elif d: ?5 else: ?7)"),
                         (false, true),
                     ),
                     (
                         "NEST_ELSE",
-                        format!("(if c: {fit6} else: (if c: 7 else: 5))"),
+                        format!("(if c: {fit6} else: (if c: ?7 else: ?5))"),
                         (false, false),
                     ),
                     (
                         "NEST_THEN",
-                        format!("(if c: (if c: 5 else: {}) else: 6)", c.alt),
+                        format!("(if c: (if c: ?5 else: {alt}) else: ?6)"),
                         (true, false),
                     ),
                 ];
@@ -488,11 +622,17 @@ fn slot_cells(cells: &mut Vec<Cell>) {
                     ));
                 }
                 if slot.tail {
-                    let src = format!("match c:\n    true: 5\n    false: {}", c.alt);
+                    let src = format!("match c:\n    true: ?5\n    false: {alt}");
                     cells.push(main_only(
                         format!("{}/{}/MATCH", slot.name, c.ty),
                         program(slot, c, &src, (true, false)),
                         prints(shown),
+                    ));
+                    let src = format!("match c:\n    true: 5\n    false: {alt}");
+                    cells.push(main_only(
+                        format!("{}/{}/MATCH_PLAIN", slot.name, c.ty),
+                        program(slot, c, &src, (true, false)),
+                        Expect::Rejects(TYPE_ERROR),
                     ));
                 }
             }
@@ -500,7 +640,8 @@ fn slot_cells(cells: &mut Vec<Cell>) {
     }
 }
 
-/// A `wait` arm binds `T!RecvError`; its element, unwrapped, is assigned into the target.
+/// A `wait` arm binds `T!RecvError`; its element, unwrapped, is a plain `int`: assigned into a
+/// carrier target it is rejected.
 fn wait_recv_assign_cells(cells: &mut Vec<Cell>) {
     let slot = Slot {
         name: "wait_recv_assign",
@@ -510,78 +651,61 @@ fn wait_recv_assign_cells(cells: &mut Vec<Cell>) {
         tail: false,
     };
     for c in CARRIERS {
-        let out = c.values[0].1;
         cells.push(main_only(
             format!("wait_recv_assign/{}", c.ty),
             program(&slot, c, "", (true, false)),
-            expect(out, &slot),
+            expect(Out::SlotRejects, &slot),
         ));
     }
 }
 
 /// `T[C].from_iter([v])` is no typed slot: the argument's elements keep their own type, which must
 /// be `C` itself, so a plain `5` never wraps into `int?` (Rust E0271 on the same program). A value
-/// of type `C` reaches the conversion and runs. One row per carrier, in the order of
-/// [`Carrier::values`] and then, for a carrier with branch shapes, `ELIF`, `NEST_ELSE`, `NEST_THEN`
-/// (the last three outcomes of a carrier without shapes are unused).
+/// of type `C` reaches the conversion and runs.
 fn conversion_cells(cells: &mut Vec<Cell>) {
     const ELEM: Out = Out::Rejects("iterator element type");
-    const NEEDS_ANNOTATION: Out = Out::Rejects("a `!` value needs its type from an annotation");
-    let rows: [(&str, [Out; 9]); 4] = [
+    let rows: [(&str, &[(&str, Out)]); 4] = [
         (
             "int?",
-            [
-                ELEM,
-                Out::Prints("none"),
-                Out::Prints("some 5"),
-                ELEM,
-                Out::Prints("some 5"),
-                Out::Prints("some 5"),
-                BR_INCOMPATIBLE,
-                BR_INCOMPATIBLE,
-                BR_INCOMPATIBLE,
+            &[
+                ("5", ELEM),
+                ("None", Out::Prints("none")),
+                ("?5", Out::Prints("some 5")),
+                ("!\"e\"", ELEM),
+                ("have(5)", Out::Prints("some 5")),
+                ("BR", ANY_REJECT),
             ],
         ),
         (
             "int!str",
-            [
-                ELEM,
-                ELEM,
-                Out::Prints("ok 5"),
-                Out::Prints("err E"),
-                Out::Prints("ok 5"),
-                NEEDS_ANNOTATION,
-                BR_INCOMPATIBLE,
-                BR_INCOMPATIBLE,
-                NEEDS_ANNOTATION,
+            &[
+                ("5", ELEM),
+                ("None", ELEM),
+                ("?5", Out::Prints("ok 5")),
+                ("!\"e\"", Out::Prints("err E")),
+                ("have(5)", Out::Prints("ok 5")),
+                ("BR", ANY_REJECT),
             ],
         ),
         (
             "None!str",
-            [
-                ELEM,
-                ELEM,
-                Out::Rejects("'?' value: expected"),
-                Out::Prints("err E"),
-                Out::Prints("ok"),
-                NEEDS_ANNOTATION,
-                ELEM,
-                ELEM,
-                ELEM,
+            &[
+                ("5", ELEM),
+                ("None", ELEM),
+                ("?5", Out::Rejects("'?' has no value to wrap here")),
+                ("!\"e\"", Out::Prints("err E")),
+                ("have()", Out::Prints("ok")),
             ],
         ),
         (
             "int??",
-            [
-                ELEM,
-                Out::Prints("none"),
-                Out::Rejects("'?' value: expected int?, found int"),
-                ELEM,
-                ELEM,
-                ELEM,
-                ELEM,
-                ELEM,
-                ELEM,
+            &[
+                ("5", ELEM),
+                ("None", Out::Prints("none")),
+                ("?5", Out::Rejects("'?' value: expected int?, found int")),
+                ("??5", Out::Prints("some some 5")),
+                ("!\"e\"", ELEM),
+                ("have(5)", ELEM),
             ],
         ),
     ];
@@ -605,39 +729,10 @@ fn conversion_cells(cells: &mut Vec<Cell>) {
         };
         for (ty, outs) in rows {
             let c = CARRIERS.iter().find(|c| c.ty == ty).expect("a carrier row");
-            let mut srcs: Vec<(String, String, (bool, bool))> = c
-                .values
-                .iter()
-                .map(|(v, _)| match *v {
-                    "BR" => (
-                        v.to_string(),
-                        format!("(if c: 5 else: {})", c.alt),
-                        (true, false),
-                    ),
-                    v => (v.to_string(), format!("({v})"), (true, false)),
-                })
-                .collect();
-            if let Some((fit6, _)) = c.shapes {
-                srcs.push((
-                    "ELIF".into(),
-                    format!("(if c: {fit6} elif d: 5 else: 7)"),
-                    (false, true),
-                ));
-                srcs.push((
-                    "NEST_ELSE".into(),
-                    format!("(if c: {fit6} else: (if c: 7 else: 5))"),
-                    (false, false),
-                ));
-                srcs.push((
-                    "NEST_THEN".into(),
-                    format!("(if c: (if c: 5 else: {}) else: 6)", c.alt),
-                    (true, false),
-                ));
-            }
-            for ((v, src, flags), out) in srcs.into_iter().zip(outs) {
+            for &(v, out) in outs {
                 cells.push(main_only(
                     format!("{name}/{ty}/{v}"),
-                    program(&slot, c, &src, flags),
+                    program(&slot, c, &value_src(c, v), (true, false)),
                     expect(out, &slot),
                 ));
             }
@@ -662,7 +757,7 @@ fn hashable_cells(cells: &mut Vec<Cell>) {
         ),
     ];
     for c in &CARRIERS[..2] {
-        for v in ["5", "?5"] {
+        for v in ["?5"] {
             for (i, (shape, needle)) in shapes.iter().enumerate() {
                 let body = shape
                     .replace("{{v}", &format!("{{{v}"))
@@ -676,6 +771,80 @@ fn hashable_cells(cells: &mut Vec<Cell>) {
             }
         }
     }
+}
+
+/// The generic optional parameter `x: T? = None`: a plain argument of a known type sets `T` and
+/// wraps; a carrier argument matches `T?` itself and never wraps; an argument whose type is not
+/// known yet is rejected.
+fn generic_optional_cells(cells: &mut Vec<Cell>) {
+    const PICK: &str = "fn pick[T](x: T? = None) -> str:\n    match x:\n        ?_:\n            return \"present\"\n        None:\n            return \"absent\"\n";
+    const PAIR: &str = "fn f[T](a: T, x: T? = None) -> str:\n    match x:\n        ?v:\n            return \"{a} {v}\"\n        None:\n            return \"{a} absent\"\n";
+    let m = |name: &str, decls: &str, body: &str, e: Expect| {
+        main_only(name.to_string(), format!("{decls}{body}\n"), e)
+    };
+    cells.extend([
+        m("pick/plain", PICK, "print(pick(5))", prints("present")),
+        m(
+            "pick/plain_pins_t",
+            PICK,
+            "fn take[T](x: T? = None) -> T?:\n    return x\nr := take(5)\nmatch r:\n    ?v:\n        print(v + 1)\n    None:\n        print(\"absent\")",
+            prints("6"),
+        ),
+        m(
+            "pick/optional_var",
+            PICK,
+            "y: int? = None\nprint(pick(y))",
+            prints("absent"),
+        ),
+        m("pick/written", PICK, "print(pick(?5))", prints("present")),
+        m("pick/none", PICK, "print(pick(None))", prints("absent")),
+        m("pick/omitted", PICK, "print(pick())", prints("absent")),
+        m(
+            "pick/turbofish",
+            PICK,
+            "print(pick[int](5))",
+            prints("present"),
+        ),
+        m(
+            "pick/unknown_type",
+            PICK,
+            "print(pick([]))",
+            Expect::Rejects("argument to 'pick'"),
+        ),
+        m("pair/plain", PAIR, "print(f(1, 2))", prints("1 2")),
+        m("pair/written", PAIR, "print(f(1, ?2))", prints("1 2")),
+        m("pair/omitted", PAIR, "print(f(1))", prints("1 absent")),
+        m(
+            "pair/conflict",
+            PAIR,
+            "print(f(\"s\", 2))",
+            Expect::Rejects("argument to 'f'"),
+        ),
+        // A generic `T?` that is not an optional parameter takes no plain `T`.
+        m(
+            "required_generic",
+            "fn need[T](x: T?) -> str:\n    return \"ok\"\n",
+            "print(need(5))",
+            Expect::Rejects("argument to 'need'"),
+        ),
+        // A witness-taking generic keeps its declared optional slot: `min_params` becomes
+        // `params.len()` when witness params exist, but the slot's own `= None` still makes it
+        // optional, so a supplied plain argument wraps.
+        m(
+            "pick/witness_optional",
+            "protocol Mk:\n    fn mk() -> int\nstruct Sq:\n    fn mk() -> int:\n        return 7\nfn pick[T: Mk](x: int? = None) -> int:\n    match x:\n        ?v:\n            return v\n        None:\n            return T.mk()\n",
+            "print(pick[Sq](5))",
+            prints("5"),
+        ),
+        // A default before the variadic pack: the pack raises `min_params`, but `b` still has its
+        // own default, so the supplied plain argument wraps.
+        m(
+            "default_before_variadic",
+            "fn dv(a: int, b: int? = None, ...rest: int) -> int:\n    match b:\n        ?v:\n            return a + v\n        None:\n            return a\n",
+            "print(dv(1, 5))",
+            prints("6"),
+        ),
+    ]);
 }
 
 fn extra_cells(cells: &mut Vec<Cell>) {
@@ -695,24 +864,49 @@ fn extra_cells(cells: &mut Vec<Cell>) {
         m("bang_unpinned_top", "w := !\"disk\"\nprint(w)", r("a `!` value needs its type from an annotation")),
         m("bang_not_error", "fn f() -> int!:\n    return !5\nprint(f())", r("int does not satisfy Error")),
         ms("bang_whole_operand", SHOW_RES, "fn wrap(s: str) -> str:\n    return s + \"!\"\nfn f() -> int!str:\n    return !wrap(\"x\")\nshow(f())", prints("err X!")),
-        ms("bang_in_list", SHOW_RES, "rs: List[int!str] = [1, !\"disk\", 3]\nfor r in rs:\n    show(r)", prints("ok 1\nerr DISK\nok 3")),
+        ms("bang_in_list", SHOW_RES, "rs: List[int!str] = [?1, !\"disk\", ?3]\nfor r in rs:\n    show(r)", prints("ok 1\nerr DISK\nok 3")),
+        m("plain_in_bang_list", "rs: List[int!str] = [1, !\"disk\"]\nprint(rs)", r("list element")),
+        // A `None!E` fn succeeds by falling off the end or by a bare `return`: control flow, no wrap.
         ms("none_bang_falls_off", SHOW_VOID, "fn save(p: str) -> None!str:\n    if p == \"\":\n        return !\"empty\"\n    pass\nshow(save(\"a\"))", prints("ok")),
+        ms("none_bang_bare_return", SHOW_VOID, "fn save(p: str) -> None!str:\n    if p == \"\":\n        return !\"empty\"\n    return\nshow(save(\"a\"))\nshow(save(\"\"))", prints("ok\nerr EMPTY")),
         m("none_bang_is_not_a_value", "fn save() -> None!str:\n    return\nfn main():\n    x := save()?\nmain()", r("cannot be used as a value")),
         m("generic_slot_declines", "fn f[T](x: T) -> T?:\n    return x\nprint(f(1))", r("expected return type")),
         m("no_int_float", "fn f() -> float?:\n    return 1\nprint(f())", r("expected return type")),
-        ms("operands_never_wrap", SHOW_OPT, "x: int? = 1 + 2\nshow(x)", prints("some 3")),
-        ms("default_list", SHOW_OPT, "fn f(xs: List[int?] = [5]):\n    show(xs[0])\nf()", prints("some 5")),
-        ms("default_provider_param", SHOW_OPT, "fn g() -> int:\n    return 5\nfn f(x: int? = g()):\n    show(x)\nf()", prints("some 5")),
-        ms("default_provider_field", SHOW_OPT, "fn g() -> int:\n    return 5\nstruct S:\n    n: int? = g()\nshow(S().n)", prints("some 5")),
+        m("no_int_float_optional", "fn f(x: float? = None):\n    print(x)\nf(1)", r("argument 1 of 'f'")),
+        m("operands_never_wrap", "x: int? = 1 + 2\nprint(x)", r("cannot assign")),
+        ms("operands_written", SHOW_OPT, "x: int? = ?(1 + 2)\nshow(x)", prints("some 3")),
+        m("default_list", "fn f(xs: List[int?] = [5]):\n    print(xs)\nf()", r("list element")),
+        ms("default_list_written", SHOW_OPT, "fn f(xs: List[int?] = [?5]):\n    show(xs[0])\nf()", prints("some 5")),
+        m("default_provider_param", "fn g() -> int:\n    return 5\nfn f(x: int? = g()):\n    print(x)\nf()", r("default value for parameter")),
+        m("default_provider_field", "fn g() -> int:\n    return 5\nstruct S:\n    n: int? = g()\nprint(S().n)", r("default value for field")),
+        // A non-`None` default, left out: the callee fills its written value.
         ms("default_q", SHOW_OPT, "fn f(x: int? = ?5):\n    show(x)\nf()", prints("some 5")),
+        ms("default_q_given", SHOW_OPT, "fn f(x: int? = ?5):\n    show(x)\nf(7)", prints("some 7")),
+        ms("default_q_field", SHOW_OPT, "struct S:\n    n: int? = ?5\nshow(S().n)", prints("some 5")),
         ms("default_bang", SHOW_RES, "fn f(x: int!str = !\"e\"):\n    show(x)\nf()", prints("err E")),
-        m("interp_arg", "fn t(x: int?) -> str:\n    match x:\n        ?v:\n            return \"some {v + 0}\"\n        None:\n            return \"none\"\nprint(\"{t(5)}\")", prints("some 5")),
-        ms("coalesce_option", SHOW_OPT, "o: int? = 5\nx: int? = o ?? 0\nshow(x)", prints("some 5")),
-        ms("coalesce_result", SHOW_RES, "o: int? = 5\nx: int!str = o ?? 0\nshow(x)", prints("ok 5")),
+        m("interp_arg", "fn t(x: int?) -> str:\n    match x:\n        ?v:\n            return \"some {v + 0}\"\n        None:\n            return \"none\"\nprint(\"{t(5)}\")", r("argument 1 of 't'")),
+        m("interp_optional_arg", "fn t(x: int? = None) -> str:\n    match x:\n        ?v:\n            return \"some {v + 0}\"\n        None:\n            return \"none\"\nprint(\"{t(5)}\")", prints("some 5")),
+        // `??` sides: the right side is the left's payload type, and it never wraps.
+        m("coalesce_option", "o: int? = ?5\nx: int? = o ?? 0\nprint(x)", r("cannot assign")),
+        m("coalesce_result", "o: int? = ?5\nx: int!str = o ?? 0\nprint(x)", r("cannot assign")),
+        m("coalesce_side_plain", "w: int?? = None\nx: int? = w ?? 5\nprint(x)", r("'??' sides have incompatible types")),
+        ms("coalesce_side_written", SHOW_OPT, "w: int?? = None\nx: int? = w ?? ?5\nshow(x)", prints("some 5")),
+        ms("coalesce_side_none", SHOW_OPT, "w: int?? = None\nx: int? = w ?? None\nshow(x)", prints("none")),
         m("coalesce_none_arm", "fn f(o: int?) -> int?:\n    return o ?? None\nprint(f(None))", r("'??' sides have incompatible types")),
         m("comprehension_barrier", "ys: List[int] = [y for xs in [[1, 2], [3]] for y in xs]\nprint(ys)", prints("[1, 2, 3]")),
-        m("inferred_return_not_a_slot", "fn f(c: bool): if c: 1 else: None\nprint(f(true))", prints("1")),
+        m("inferred_return_not_a_slot", "fn f(c: bool): if c: 1 else: None\nprint(f(true))", r(TYPE_ERROR)),
+        m("none_join_plain", "c := true\nx := if c: 5 else: None\nprint(x)", r(TYPE_ERROR)),
+        m("none_join_list", "xs: List[int?] = [None, 7]\nprint(xs)", r("list element")),
+        ms("none_join_written", SHOW_OPT, "c := true\nx := if c: ?5 else: None\nshow(x)", prints("some 5")),
         m("tuple_call_does_not_split", "fn g() -> (int, int):\n    return (5, 0)\nx: int? = None\ny := 0\nx, y = g()\nprint(x)", r("cannot assign")),
+        m("closure_into_optional_fn", "cb: (fn(int) -> int)? = fn(a): a + 1\nprint(cb)", r(TYPE_ERROR)),
+        m("closure_written_optional_fn", "cb: (fn(int) -> int)? = ?fn(a): a + 1\nmatch cb:\n    ?f:\n        print(f(1))\n    None:\n        print(\"none\")", prints("2")),
+        m("double_layer_written", "x: int?? = ?5\nprint(x)", r("'?' value: expected int?, found int")),
+        // `Range.start` / `Range.end` are optional fields: `Range(0, 6, 2)` takes plain ints.
+        m("range_ctor_step", "xs := [0, 1, 2, 3, 4, 5]\nprint(xs[Range(0, 6, 2)])", prints("[0, 2, 4]")),
+        m("range_ctor_iter", "for i in Range(1, 4):\n    print(i)", prints("1\n2\n3")),
+        m("range_ctor_written", "xs := [0, 1, 2, 3, 4, 5]\nprint(xs[Range(?1, None, 2)])", prints("[1, 3, 5]")),
+        m("range_syntax", "xs := [0, 1, 2, 3, 4, 5]\nprint(xs[..4])\nprint(xs[1..])\nprint((..4).start)", prints("[0, 1, 2, 3]\n[1, 2, 3, 4, 5]\nNone")),
     ]);
     // A default compiles as the declaration's node: called across a module boundary too.
     cells.push(cell(
@@ -720,7 +914,7 @@ fn extra_cells(cells: &mut Vec<Cell>) {
         vec![
             (
                 "lib.chz",
-                format!("{SHOW_OPT}fn f(xs: List[int?] = [5]):\n    show(xs[0])\n"),
+                format!("{SHOW_OPT}fn f(xs: List[int?] = [?5]):\n    show(xs[0])\n"),
             ),
             ("main.chz", "import lib\nlib.f()\n".to_string()),
         ],
@@ -731,9 +925,40 @@ fn extra_cells(cells: &mut Vec<Cell>) {
         vec![
             (
                 "lib.chz",
-                format!("{SHOW_OPT}fn f(x: int? = 5):\n    show(x)\n"),
+                format!("{SHOW_OPT}fn f(x: int? = ?5):\n    show(x)\n"),
             ),
             ("main.chz", "import lib\nlib.f()\n".to_string()),
+        ],
+        prints("some 5"),
+    ));
+    // The optional-parameter rule through a module-qualified call and a `from` import.
+    for (name, main) in [
+        ("opt_module_fn", "import lib\nlib.f(0, 5)\n"),
+        ("opt_from_import", "import f from lib\nf(0, 5)\n"),
+    ] {
+        cells.push(cell(
+            name.to_string(),
+            vec![
+                (
+                    "lib.chz",
+                    format!("{SHOW_OPT}fn f(n: int, x: int? = None):\n    show(x)\n"),
+                ),
+                ("main.chz", main.to_string()),
+            ],
+            prints("some 5"),
+        ));
+    }
+    cells.push(cell(
+        "opt_module_struct".to_string(),
+        vec![
+            (
+                "lib.chz",
+                "struct S:\n    k: int\n    n: int? = None\n".to_string(),
+            ),
+            (
+                "main.chz",
+                format!("import lib\n{SHOW_OPT}show(lib.S(0, 5).n)\n"),
+            ),
         ],
         prints("some 5"),
     ));
@@ -742,102 +967,89 @@ fn extra_cells(cells: &mut Vec<Cell>) {
 #[test]
 fn carrier_slot_grid() {
     let mut cells = Vec::new();
-    slot_cells(&mut cells);
+    slot_cells(&mut cells, SLOTS, false);
+    slot_cells(&mut cells, OPTIONAL_SLOTS, true);
     conversion_cells(&mut cells);
     wait_recv_assign_cells(&mut cells);
     hashable_cells(&mut cells);
+    generic_optional_cells(&mut cells);
     extra_cells(&mut cells);
     run_grid("carrier-slot", &cells, &[]);
 }
 
-/// An `if` whose branches are a plain value and an unpinned `!e` (`if c: 5 else: !"e"`) has no
-/// carrier type, and nothing wraps its `5`. A later compare in the same statement must not fill
-/// its open success slot: a generic bound's element recovery, a list or `if` sibling of type
-/// `T!E`. Each such cell rejects with the annotation error; the annotated binding wraps and runs.
-/// The `?` rows pin the neighbour: `if c: 5 else: ?6` rejects at its own join today.
+/// An `if` whose branches are a plain value and a carrier (`if c: 5 else: !"e"`, `if c: 5 else:
+/// ?6`) has no carrier type, and nothing wraps its `5`, under any expected type: each such cell
+/// rejects. The `?`-written twin (`if c: ?5 else: !"e"`) joins and runs.
 /// [`hint_source_cells`] adds the axis of where the expected type comes from.
 #[test]
 fn open_carrier_join_grid() {
-    const NEEDS: &str = "a `!` value needs its type from an annotation: add `-> T!E` to the function, or annotate the binding, e.g. `w: int!str = !e`";
-    const Q_JOIN: &str = "branches have incompatible types: int and int?";
     const DECLS: &str = "import Iterable from std.iter\nstruct Bx[T]:\n    v: List[T]\n    fn from2[S: Iterable[T]](xs: S) -> Bx[T]:\n        out := List[T]()\n        for x in xs:\n            out.push(x)\n        return Bx(out)\nfn f[S: Iterable[T], T](xs: S) -> List[T]:\n    out := List[T]()\n    for x in xs:\n        out.push(x)\n    return out\nc := true\n";
-    // (carrier, its reader, the carrier branch beside a plain `5`, that join's rejection)
-    let kinds: [(&str, &str, &str, &str); 2] = [
-        ("int!str", SHOW_RES, "!\"e\"", NEEDS),
-        ("int?", SHOW_OPT, "?6", Q_JOIN),
-    ];
-    // (site, program body with `{C}` / `{v}`, accepts)
-    let sites: [(&str, &str, bool); 6] = [
+    // (carrier, its reader, the carrier branch beside a plain `5`)
+    let kinds: [(&str, &str, &str); 2] =
+        [("int!str", SHOW_RES, "!\"e\""), ("int?", SHOW_OPT, "?6")];
+    // (site, program body with `{C}` / `{v}`)
+    let sites: [(&str, &str); 6] = [
         (
             "bound_static",
             "for x in Bx[{C}].from2([{v}]).v:\n    show(x)",
-            false,
         ),
         (
             "bound_free_fn",
             "b: List[{C}] = f([{v}])\nfor x in b:\n    show(x)",
-            false,
         ),
-        (
-            "list_sibling",
-            "w: {C} = 9\nfor x in [{v}, w]:\n    show(x)",
-            false,
-        ),
-        (
-            "if_sibling",
-            "w: {C} = 9\nx := if c: {v} else: w\nshow(x)",
-            false,
-        ),
+        ("list_sibling", "w: {C} = ?9\nxs := [{v}, w]\nshow(xs[0])"),
+        ("if_sibling", "w: {C} = ?9\nx := if c: {v} else: w\nshow(x)"),
         (
             "annotated",
             "xs: List[{C}] = [{v}]\nfor x in xs:\n    show(x)",
-            true,
         ),
-        ("unannotated", "x := {v}\nshow(x)", false),
+        ("unannotated", "x := {v}\nshow(x)"),
     ];
     let mut cells = Vec::new();
-    for (ty, show, carrier, reject) in kinds {
+    for (ty, show, carrier) in kinds {
+        let ok = if ty == "int?" { "some 5" } else { "ok 5" };
         let shapes = [
-            ("if", format!("(if c: 5 else: {carrier})"), "", reject),
-            (
-                "nested_if",
-                format!("(if c: (if c: 5 else: {carrier}) else: 6)"),
-                "",
-                reject,
-            ),
+            ("if", "(if c: {P} else: {K})", ""),
+            ("nested_if", "(if c: (if c: {P} else: {K}) else: ?6)", ""),
             // A multi-line `match` is a block value: it reaches a slot through a binding.
             (
                 "match",
-                "m".to_string(),
-                "m := match c:\n    true: 5\n    false: {K}\n",
-                reject,
+                "m",
+                "m := match c:\n    true: {P}\n    false: {K}\n",
             ),
         ];
-        for (shape, v, pre, shape_reject) in &shapes {
-            for (site, body, accepts) in sites {
-                let pre = pre.replace("{K}", carrier);
-                let src = format!(
-                    "{DECLS}{show}{pre}{}\n",
-                    body.replace("{C}", ty).replace("{v}", v)
-                );
-                let expect = if accepts && pre.is_empty() {
-                    prints(if ty == "int?" { "some 5" } else { "ok 5" })
-                } else {
-                    Expect::Rejects(shape_reject)
-                };
-                cells.push(main_only(format!("{ty}/{shape}/{site}"), src, expect));
+        for (shape, v, pre) in shapes {
+            for (site, body) in sites {
+                for (plain, p) in [("plain", "5"), ("written", "?5")] {
+                    let pre = pre.replace("{K}", carrier).replace("{P}", p);
+                    let v = v.replace("{K}", carrier).replace("{P}", p);
+                    let src = format!(
+                        "{DECLS}{show}{pre}{}\n",
+                        body.replace("{C}", ty).replace("{v}", &v)
+                    );
+                    let expect = if plain == "plain" {
+                        Expect::Rejects(TYPE_ERROR)
+                    } else {
+                        prints(ok)
+                    };
+                    cells.push(main_only(
+                        format!("{ty}/{shape}/{site}/{plain}"),
+                        src,
+                        expect,
+                    ));
+                }
             }
         }
-        // The annotated twin of the `match` row: the written type wraps the plain arm.
+        // The annotated binding of the `match` row: the written type does not wrap the plain arm.
         cells.push(main_only(
             format!("{ty}/match/annotated_binding"),
             format!(
                 "{DECLS}{show}m: {ty} = match c:\n    true: 5\n    false: {carrier}\nfor x in Bx[{ty}].from2([m]).v:\n    show(x)\n"
             ),
-            prints(if ty == "int?" { "some 5" } else { "ok 5" }),
+            Expect::Rejects(TYPE_ERROR),
         ));
     }
-    hint_source_cells(&mut cells, DECLS, NEEDS);
+    hint_source_cells(&mut cells, DECLS);
     seed_join_and_report_cells(&mut cells);
     run_grid("open-carrier-join", &cells, &[]);
 }
@@ -909,88 +1121,51 @@ fn seed_join_and_report_cells(cells: &mut Vec<Cell>) {
         // A seed never joins `int` and an unpinned `?6` (its default `int?`): no hint rejects it too.
         m(
             "seed_join/q_default",
-            "o: int? = 5\nprint((if c: 5 else: ?6) == o)",
+            "o: int? = ?5\nprint((if c: 5 else: ?6) == o)",
             "branches have incompatible types: int and int?",
         ),
     ]);
 }
 
 /// The hint-source axis of [`open_carrier_join_grid`]: one `if` of a plain `5` and a carrier arm
-/// under each source of an expected type. An owned slot (binding, param, return, collection
-/// element, an `Any` slot) wraps the `5` and prints its annotated twin's value. A seed (a generic
-/// `T`, an operand of `==` / `!=` / `in`, under any outer type) wraps nothing: a `!e` arm rejects
-/// with the annotation error, and a `None` arm takes its sibling's optional, as with no hint.
-fn hint_source_cells(cells: &mut Vec<Cell>, decls: &str, needs: &'static str) {
+/// under each source of an expected type. No source wraps the `5`: an owned slot (binding, param,
+/// return, collection element), a seed (a generic `T`, an operand of `==` / `!=` / `in`) and no
+/// hint at all reject alike. Only an `Any` slot, which needs no wrap, takes the join.
+fn hint_source_cells(cells: &mut Vec<Cell>, decls: &str) {
     const G: &str = "fn g[T](x: T) -> T:\n    return x\n";
-    // (carrier, its reader, the `if`, the generic-seed verdict, the `Any` slot output)
-    let kinds: [(&str, &str, &str, Expect, &str); 2] = [
-        (
-            "int!str",
-            SHOW_RES,
-            "(if c: 5 else: !\"e\")",
-            Expect::Rejects("branches have incompatible types: int and int!str"),
-            "5",
-        ),
-        (
-            "int?",
-            SHOW_OPT,
-            "(if c: 5 else: None)",
-            prints("some 5"),
-            "5",
-        ),
+    // (carrier, its reader, the `if`)
+    let kinds: [(&str, &str, &str); 2] = [
+        ("int!str", SHOW_RES, "(if c: 5 else: !\"e\")"),
+        ("int?", SHOW_OPT, "(if c: 5 else: None)"),
     ];
-    for (ty, show, v, seed, any) in kinds {
-        let ok = if ty == "int?" { "some 5" } else { "ok 5" };
-        let bang = ty == "int!str";
+    for (ty, show, v) in kinds {
+        let rej = || Expect::Rejects(TYPE_ERROR);
         // (source, program body with `{C}` / `{v}`, verdict)
-        let op = |out: &'static str| {
-            if bang {
-                Expect::Rejects(needs)
-            } else {
-                prints(out)
-            }
-        };
         let sources: Vec<(&str, &str, Expect)> = vec![
-            ("binding", "x: {C} = {v}\nshow(x)", prints(ok)),
-            ("param", "show({v})", prints(ok)),
+            ("binding", "x: {C} = {v}\nshow(x)", rej()),
+            ("param", "show({v})", rej()),
             (
                 "declared_return",
                 "fn k() -> {C}:\n    return {v}\nshow(k())",
-                prints(ok),
+                rej(),
             ),
-            (
-                "list_element",
-                "xs: List[{C}] = [{v}]\nshow(xs[0])",
-                prints(ok),
-            ),
-            ("any_slot", "x: Any = {v}\nprint(x)", prints(any)),
-            ("generic_seed", "y: {C} = g({v})\nshow(y)", seed.clone()),
+            ("list_element", "xs: List[{C}] = [{v}]\nshow(xs[0])", rej()),
+            ("any_slot", "x: Any = {v}\nprint(x)", prints("5")),
+            ("generic_seed", "y: {C} = g({v})\nshow(y)", rej()),
             (
                 "eq_under_bool",
-                "w: {C} = 5\nb: bool = {v} == w\nprint(b)",
-                op("true"),
+                "w: {C} = ?5\nb: bool = {v} == w\nprint(b)",
+                rej(),
             ),
-            ("eq_under_print", "w: {C} = 5\nprint({v} == w)", op("true")),
-            (
-                "eq_right_operand",
-                "w: {C} = 5\nprint(w == {v})",
-                op("true"),
-            ),
-            (
-                "eq_unhinted",
-                "w: {C} = 5\nb := {v} == w\nprint(b)",
-                op("true"),
-            ),
+            ("eq_under_print", "w: {C} = ?5\nprint({v} == w)", rej()),
+            ("eq_right_operand", "w: {C} = ?5\nprint(w == {v})", rej()),
+            ("eq_unhinted", "w: {C} = ?5\nb := {v} == w\nprint(b)", rej()),
             (
                 "ne_under_bool",
-                "w: {C} = 5\nb: bool = {v} != w\nprint(b)",
-                op("false"),
+                "w: {C} = ?5\nb: bool = {v} != w\nprint(b)",
+                rej(),
             ),
-            (
-                "in_under_print",
-                "w: {C} = 5\nprint({v} in [w])",
-                op("true"),
-            ),
+            ("in_under_print", "w: {C} = ?5\nprint({v} in [w])", rej()),
         ];
         for (source, body, expect) in sources {
             let src = format!(

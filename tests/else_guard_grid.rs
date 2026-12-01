@@ -12,11 +12,11 @@ use grid_cell::{Cell, Expect, run_grid};
 const LIB: &str = "import std.os
 fn o(n: int) -> int?:
     if n > 0:
-        return n
+        return ?n
     return None
 fn r(n: int) -> int!str:
     if n > 0:
-        return n
+        return ?n
     return !\"bad\"
 fn save(n: int) -> None!str:
     if n > 0:
@@ -24,7 +24,7 @@ fn save(n: int) -> None!str:
     return !\"full\"
 fn deep(n: int) -> int?!str:
     if n > 1:
-        x: int? = n
+        x: int? = ?n
         return ?x
     if n == 1:
         y: int? = None
@@ -71,7 +71,7 @@ fn else_guard_grid() {
         ),
         prints(
             "fn T!E return !e, inline block",
-            "fn f(n: int) -> int!str:\n    v := r(n) else e: return !e\n    return v + 1\nmatch f(0):\n    ?v:\n        print(v)\n    !e:\n        print(e)\nmatch f(1):\n    ?v:\n        print(v)\n    !e:\n        print(e)",
+            "fn f(n: int) -> int!str:\n    v := r(n) else e: return !e\n    return ?(v + 1)\nmatch f(0):\n    ?v:\n        print(v)\n    !e:\n        print(e)\nmatch f(1):\n    ?v:\n        print(v)\n    !e:\n        print(e)",
             "bad\n2",
         ),
         prints(
@@ -219,11 +219,11 @@ fn else_guard_grid() {
 /// The tuple carriers of the destructuring rows, appended to [`LIB`].
 const LIB2: &str = "fn o2(n: int) -> (int, int)?:
     if n > 0:
-        return (n, n + 1)
+        return ?(n, n + 1)
     return None
 fn r2(n: int) -> (int, int)!str:
     if n > 0:
-        return (n, n + 1)
+        return ?(n, n + 1)
     return !\"bad\"
 ";
 

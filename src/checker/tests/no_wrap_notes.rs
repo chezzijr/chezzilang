@@ -1,0 +1,164 @@
+//! Checker tests: the fix-it a plain value gets where a carrier is expected (no implicit wrap).
+
+use super::*;
+
+/// The messages `src` reports, in order.
+fn messages(src: &str) -> Vec<String> {
+    check_src(src).into_iter().map(|e| e.message).collect()
+}
+
+/// A plain value at a carrier slot names `?x` (`??x` for a `T??`), at every kind of slot; a
+/// `?x` at a `None!E` slot says the function succeeds with a bare `return`.
+#[test]
+fn plain_value_at_carrier_slot_names_the_fix() {
+    let fix = " — write ?x (a plain value is never wrapped on its own)";
+    let fix2 = " — write ??x (a plain value is never wrapped on its own)";
+    let cases: &[(&str, String)] = &[
+        (
+            "fn f() -> int?:\n    return 5\nprint(f())\n",
+            format!("expected return type int?, found int{fix}"),
+        ),
+        (
+            "x: int!str = 5\nprint(x)\n",
+            format!("cannot assign int to variable of type int!str{fix}"),
+        ),
+        (
+            "fn g(x: int?):\n    print(x)\ng(5)\n",
+            format!("argument 1 of 'g': expected int?, found int{fix}"),
+        ),
+        (
+            "xs: List[int?] = [None, 7]\nprint(xs)\n",
+            format!("list element: expected int?, found int{fix}"),
+        ),
+        (
+            "x: int?? = 5\nprint(x)\n",
+            format!("cannot assign int to variable of type int??{fix2}"),
+        ),
+        (
+            "x: int?? = ?5\nprint(x)\n",
+            format!("'?' value: expected int?, found int{fix}"),
+        ),
+        (
+            "c := true\nx: int? = if c: 5 else: None\nprint(x)\n",
+            "branches have incompatible types: int and None — write ?x for the plain int (a plain \
+             value is never wrapped on its own)"
+                .to_string(),
+        ),
+        (
+            "y: int? = None\nxs := [y, 7]\nprint(xs)\n",
+            "list elements differ: int? vs int — write ?x for the plain int (a plain value is \
+             never wrapped on its own)"
+                .to_string(),
+        ),
+        (
+            "fn s() -> None!str:\n    return ?None\nprint(s())\n",
+            "'?' has no value to wrap here: a None!E function succeeds with a bare `return`"
+                .to_string(),
+        ),
+        (
+            "fn f[T](a: T, x: T? = None):\n    print(a)\nf(\"s\", 2)\n",
+            "argument to 'f' has type int, expected str?".to_string(),
+        ),
+    ];
+    let wrong: Vec<String> = cases
+        .iter()
+        .filter_map(|(src, want)| {
+            let got = messages(src);
+            (got != [want.clone()]).then(|| format!("{src}\n  want: {want:?}\n  got:  {got:?}"))
+        })
+        .collect();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The fix-it at the slots whose message has its own shape: a collection mutator's argument (the
+/// collection hint stays), a set element, a closure whose body is the plain value at a `T?` return
+/// (generic and non-generic callee), and an overloaded `from` where one overload takes `?3`. A
+/// nested mismatch, which a `?` on the whole value does not fix, names no fix-it.
+#[test]
+fn plain_value_names_the_fix_at_every_message_shape() {
+    let fix = " — write ?x (a plain value is never wrapped on its own)";
+    let o2 = "import From from std.convert\nstruct O2:\n    n: int\n    fn from(x: int?) -> O2:\n        return O2(x ?? -1)\n    \
+              fn from(x: str) -> O2:\n        return O2(x.len())\n";
+    let clo = "struct Box[T]:\n    v: T\nfn upd[T](b: Box[T], f: fn(T) -> T):\n    b.v = f(b.v)\n\
+               fn take(f: fn(int?) -> int?):\n    print(f(None))\nfn h(x: int?) -> int:\n    \
+               return 1\n";
+    let cases: &[(String, String)] = &[
+        (
+            "xs: List[int?] = []\nxs.push(7)\nprint(xs)\n".to_string(),
+            format!(
+                "argument 1 of 'push': expected int?, found int (the collection's element type is \
+                 int?, fixed where the binding is declared; annotate the binding, e.g. \
+                 `List[<protocol>] = []`, for a mixed/protocol collection){fix}"
+            ),
+        ),
+        (
+            "t: Set[int?] = {7}\nprint(t)\n".to_string(),
+            format!("set element: expected int?, found int{fix}"),
+        ),
+        (
+            format!("{clo}b: Box[int?] = Box(None)\nupd(b, fn(x): 7)\n"),
+            format!("closure argument to 'upd' returns int, expected int?{fix}"),
+        ),
+        (
+            format!("{clo}take(fn(x): 7)\n"),
+            format!("argument 1 of 'take': expected fn(int?) -> int?, found fn(int?) -> int{fix}"),
+        ),
+        (
+            format!("{o2}print(O2.from(3))\n"),
+            format!("type O2 has no from for int (it has: int?, str){fix}"),
+        ),
+        // Nested mismatches: no fix-it.
+        (
+            format!("{clo}take(h)\n"),
+            "argument 1 of 'take': expected fn(int?) -> int?, found fn(int?) -> int".to_string(),
+        ),
+        (
+            "struct B[T]:\n    v: T\nb: B[int?] = B(1)\nprint(b.v)\n".to_string(),
+            "cannot assign B[int] to variable of type B[int?]".to_string(),
+        ),
+        (
+            "t: (int?, int) = (1, 2)\nprint(t)\n".to_string(),
+            "cannot assign (int, int) to variable of type (int?, int)".to_string(),
+        ),
+        (
+            "xs := [1]\nys: List[int?] = xs\nprint(ys)\n".to_string(),
+            "cannot assign List[int] to variable of type List[int?]".to_string(),
+        ),
+    ];
+    let wrong: Vec<String> = cases
+        .iter()
+        .filter_map(|(src, want)| {
+            let got = messages(src);
+            (!got.contains(want)).then(|| format!("{src}\n  want: {want:?}\n  got:  {got:?}"))
+        })
+        .collect();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// A wrong-typed provider default reports once, at the parameter's default (the decl-site check),
+/// never again as the synthesized provider's return.
+#[test]
+fn a_wrong_provider_default_reports_once() {
+    let fix = " — write ?x (a plain value is never wrapped on its own)";
+    let cases: &[(&str, String)] = &[
+        (
+            "fn g() -> int:\n    return 1\nfn f(x: int? = g()):\n    print(x)\nf()\n",
+            format!("default value for parameter 'x': expected int?, found int{fix}"),
+        ),
+        (
+            "fn h() -> str:\n    return \"s\"\nfn f(x: int = h()):\n    print(x)\nf()\n",
+            "default value for parameter 'x': expected int, found str".to_string(),
+        ),
+    ];
+    let wrong: Vec<String> = cases
+        .iter()
+        .filter_map(|(src, want)| {
+            let got: Vec<String> = check_desugared(src)
+                .into_iter()
+                .map(|e| e.message)
+                .collect();
+            (got != [want.clone()]).then(|| format!("{src}\n  want: {want:?}\n  got:  {got:?}"))
+        })
+        .collect();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}

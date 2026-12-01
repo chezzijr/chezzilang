@@ -12,5 +12,5 @@ fn opt_push(r: Channel[str], acc: List[int]?):
 test fn fresh_list_under_optional_param_is_writable():
     r := Channel[str](1)
     parallel:
-        spawn opt_push(r, [])
+        spawn opt_push(r, ?[])
     assert r.recv() == ?"ok"

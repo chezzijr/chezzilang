@@ -944,8 +944,11 @@ fn optional_shorthand_accepts_some_and_none() {
 }
 
 #[test]
-fn optional_shorthand_wraps_a_bare_value() {
-    ok("x: int? = 5\n");
+fn optional_shorthand_never_wraps_a_bare_value() {
+    rejects(
+        "x: int? = 5\n",
+        &format!("cannot assign int to variable of type int?{CARRIER_FIX_NOTE}"),
+    );
 }
 
 // ===== 9d. expression-valued match / if (Part 3) =====

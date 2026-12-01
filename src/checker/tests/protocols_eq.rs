@@ -32,8 +32,8 @@ fn eq_is_satisfied_by_every_type_whose_equality_is_structural() {
     for (prelude, lit) in [
         ("", "[1]"),
         ("", "(1, 2)"),
-        ("fn ho() -> int?:\n    return 1\n", "ho()"),
-        ("fn hr() -> int!str:\n    return 1\n", "hr()"),
+        ("fn ho() -> int?:\n    return ?1\n", "ho()"),
+        ("fn hr() -> int!str:\n    return ?1\n", "hr()"),
         ("", "b\"ab\""),
         ("", "bytearray.from_iter(b\"ab\")"),
         ("", "{\"k\": 1}"),
@@ -423,7 +423,7 @@ struct Box[T]:
 fn g(x: int) -> int:
     return x
 fn ho() -> int?:
-    return 1
+    return ?1
 ";
     for payload in [
         "[1,2]", "(1,2)", "P(1)", "b\"ab\"", "ho()",

@@ -156,7 +156,8 @@ impl Checker {
     /// decider of "can a name still reach this object", recursive over the expression. A
     /// constructor-like node is fresh and each child is judged by the same rule: a list, tuple,
     /// set or map literal, a comprehension, a struct or variant constructor, a carrier wrap
-    /// (explicit, or the implicit one `WrapTable` records), and a zero-argument `.copy()` on a
+    /// (explicit `?x` / `!e`, or the optional-parameter wrap `WrapTable` records), and a
+    /// zero-argument `.copy()` on a
     /// List/Map/Set/bytearray (its own level only, DEC-160). A name, a field read, an index and
     /// any other call result stay `Marked` (`id(xs)` returns the caller's own list). A map with a
     /// key that is not fresh is never `All`: a struct with a mutable field is a legal key. Below
@@ -330,8 +331,8 @@ impl Checker {
             | ExprKind::Recover(..)
             | ExprKind::ElseGuard { .. } => Fresh::Marked,
         };
-        // The implicit wrap at a typed slot is one more object around the value. The compiler
-        // emits it from this same record.
+        // The optional-parameter wrap is one more object around the value. The compiler emits it
+        // from this same record.
         if self.wraps.contains_key(&(self.graph_module_idx, e.id.0)) {
             Fresh::at(vec![shape])
         } else {

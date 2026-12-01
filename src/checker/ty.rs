@@ -158,10 +158,10 @@ pub enum RetCoerce {
 
 pub type RetCoerceTable = HashMap<CarrierKey, RetCoerce>;
 
-/// TICKET-227 (D3) -- the implicit wrap a value node gets at a typed slot: a plain `T` flowing into
-/// a `T?` slot becomes `Some(v)`, into a `T!E` slot `Ok(v)`. Decided ONLY by `Checker::infer`, for
-/// the node that owns its expected-type hint (`meet_slot`), and applied ONLY by the compiler's
-/// `compile_expr`.
+/// TICKET-227 (D3, now no-implicit-wrap) -- the ONE wrap a value node can get: a plain `T` at an
+/// optional `T?` parameter (a parameter with a default) becomes `Some(v)`. Nothing else wraps a
+/// plain value (a `T!E` / `T??` parameter included). Decided ONLY by `Checker::infer`, for the node
+/// that owns its expected-type hint (`meet_slot`), and applied ONLY by the compiler's `compile_expr`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Wrap {
     Some,

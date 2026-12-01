@@ -25,7 +25,7 @@ fn recv(c: Channel[int]) -> int?:
     wait:
         r := c.recv():
             v := r else: panic("c closed")
-            return v
+            return ?v
         _ := done.recv(): return None
 
 # Send odd numbers, starting from 5, on out.

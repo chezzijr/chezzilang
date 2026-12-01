@@ -208,9 +208,14 @@ impl Checker {
     }
 
     /// TICKET-227 — infer `e` in value position as the value of a typed slot `slot`: `e` owns the
-    /// slot's type and wraps into it where [`Self::meet_slot`] says so.
+    /// slot's type and meets it in [`Self::meet_slot`].
     pub(super) fn infer_value_in(&mut self, e: &Expr, slot: &Ty) -> Ty {
-        self.install_hint(e, slot.clone(), true);
+        self.infer_value_owning(e, Hint::plain(slot.clone()))
+    }
+
+    /// [`Self::infer_value_in`] with the slot's whole [`Hint`] (an optional parameter's included).
+    pub(super) fn infer_value_owning(&mut self, e: &Expr, hint: Hint) -> Ty {
+        self.install_whole_hint(e, hint, true);
         let t = self.infer_value(e);
         self.expected_hint = None;
         self.hint_owner = None;
@@ -233,7 +238,10 @@ impl Checker {
         // no child ever sees the owner.
         let owner = self.hint_owner.take();
         let slot = match owner {
-            Some(o) if o.0 == expr.id.0 => self.expected_hint.as_ref().map(|h| h.ty.clone()),
+            Some(o) if o.0 == expr.id.0 => self
+                .expected_hint
+                .as_ref()
+                .map(|h| (h.ty.clone(), h.optional)),
             _ => None,
         };
         self.hint_owned = slot.is_some();
@@ -260,22 +268,28 @@ impl Checker {
             self.hover_record_expr(expr, &ty);
         }
         match &slot {
-            Some(s) => self.meet_slot(s, expr, ty),
+            Some((s, optional)) => self.meet_slot(s, *optional, expr, ty),
             None => ty,
         }
     }
 
-    /// TICKET-227 (D3) — THE one place an implicit wrap is decided: the value `value` of type `ty`
-    /// meets the typed slot `slot` it owns. A plain `T` at a `T?`/`T!E` slot records a wrap and
-    /// takes the slot's type; anything else keeps its own type, and the slot's `assignable` compare
-    /// reports a misfit. Called only by [`Self::infer`].
-    fn meet_slot(&mut self, slot: &Ty, value: &Expr, ty: Ty) -> Ty {
+    /// THE one place an implicit wrap is decided: the value `value` of type `ty` meets the typed
+    /// slot `slot` it owns. No slot wraps a plain value but an OPTIONAL parameter's (`optional`: a
+    /// call argument whose parameter or struct field has a default): there a plain `T` at a `T?`
+    /// slot records a `Some` wrap and takes the slot's type. A defaulted `T!E` or `T??` does not
+    /// wrap. Anything else keeps its own type, and the slot's `assignable` compare reports a
+    /// misfit. Called by [`Self::infer`] and, for a generic `T?` whose `T` the argument itself
+    /// sets, by `infer_generic_arg_tys`.
+    pub(super) fn meet_slot(&mut self, slot: &Ty, optional: bool, value: &Expr, ty: Ty) -> Ty {
+        if !optional {
+            return ty;
+        }
         match self.wrap_mode(slot, &ty) {
-            Some(w) => {
+            Some(w @ crate::checker::Wrap::Some) => {
                 self.record_wrap(value.id, w, value.span);
                 slot.clone()
             }
-            None => ty,
+            Some(crate::checker::Wrap::Ok) | None => ty,
         }
     }
 
@@ -395,6 +409,7 @@ impl Checker {
                 ChildHint::Unwrap => Some(Hint {
                     ty: payload,
                     payload: true,
+                    optional: false,
                 }),
                 // `recover: x` builds the node's carrier: `x` is its payload (under a payload
                 // hint the node's value is that carrier, and `h.ty` is already its `T`).
@@ -415,8 +430,8 @@ impl Checker {
     /// `None` from `infer_kind`, which reads `expected_hint`; an assignment passes its target type,
     /// which no hint carries (`infer` reads an lvalue as its scalar). Skipped while inferring a
     /// return (DEC-183) or in the generic-arg prepass; one report per span.
-    /// A constant that wraps into a carrier slot (`o: int8? = 300`) meets the payload's width; one
-    /// layer, as `wrap_mode` wraps one layer.
+    /// A constant at an optional parameter's carrier slot (`f(300)` on `o: int8? = None`) meets the
+    /// payload's width; one layer, as `wrap_mode` wraps one layer.
     pub(super) fn const_meets_slot(&mut self, expr: &Expr, slot: Option<&Ty>) {
         use crate::ast::consteval::{Const, Fold};
         if self.inferring_ret
@@ -455,7 +470,7 @@ impl Checker {
     }
 
     /// TICKET-225 / TICKET-227: infer `e` as the value of the typed slot `slot` (a constant meets
-    /// the slot's width; a plain value wraps into a carrier slot); `None` infers with no hint. For
+    /// the slot's width); `None` infers with no hint. For
     /// value sites with a statement-tail slot (yield, inline body, closure body).
     pub(super) fn infer_in_slot(&mut self, e: &Expr, slot: Option<Ty>) -> Ty {
         match slot {
@@ -590,7 +605,8 @@ impl Checker {
             }
             ExprKind::Closure { params, ret, body } => {
                 // The closure reads its expected `fn` type from the hint like a list literal
-                // does, through one carrier layer; `meet_slot` wraps it. With no `fn` slot the
+                // does, through one carrier layer; `meet_slot` wraps it only at an optional
+                // parameter (elsewhere the code writes `?fn(..)`). With no `fn` slot the
                 // free-closure inference (sources #2/#3) and the ambiguity check happen inside
                 // `infer_closure`.
                 let hint = self.expected_hint.take().map(|h| h.ty);

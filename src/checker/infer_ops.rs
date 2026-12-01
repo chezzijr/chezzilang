@@ -259,7 +259,7 @@ impl Checker {
                         item.span,
                         format!(
                             "list element: expected {e_s}, found {t_s}{note}{}",
-                            slot_note(e, t)
+                            self.slot_note(e, t)
                         ),
                     );
                 }
@@ -324,7 +324,11 @@ impl Checker {
                 Some(x) => {
                     if !et.is_unknown() && !self.assignable(x, &et) {
                         let [x_s, et_s] = Ty::render_distinct([x, &et]);
-                        self.error(e.span, format!("set element: expected {x_s}, found {et_s}"));
+                        let note = self.slot_note(x, &et);
+                        self.error(
+                            e.span,
+                            format!("set element: expected {x_s}, found {et_s}{note}"),
+                        );
                     }
                 }
                 None => {
@@ -441,7 +445,7 @@ impl Checker {
                             v_expr.span,
                             format!(
                                 "map value: expected {ve_s}, found {vt_s}{}",
-                                slot_note(ve, &vt)
+                                self.slot_note(ve, &vt)
                             ),
                         );
                     }
@@ -488,7 +492,7 @@ impl Checker {
         // `List[List[int]]` value). Measured on a scratch implementation of this fix: with the take,
         // that program is `ok: no type errors`.
         // TICKET-227: after every clause, the hint's ELEMENT payload (never the whole
-        // type) is the element expression's slot, so a plain element wraps into a carrier.
+        // type) is the element expression's slot, so a plain element is rejected with `?x`.
         let outer_hint = self
             .expected_hint
             .take()
@@ -632,10 +636,7 @@ impl Checker {
         };
         let t = self.infer_value_in(inner, &payload);
         if !t.is_unknown() && !self.assignable(&payload, &t) {
-            self.error(
-                inner.span,
-                crate::checker::wrap_payload_mismatch(&payload, &t),
-            );
+            self.error(inner.span, self.wrap_payload_mismatch(&payload, &t));
         }
         self.record_wrap(node.id, w, node.span);
         if !crate::checker::ty_fully_concrete(&payload) && !t.is_unknown() {

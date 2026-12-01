@@ -645,6 +645,7 @@ mod hashable_keys;
 mod hint_forwarding_grid;
 mod late_bounds;
 mod names;
+mod no_wrap_notes;
 mod none_carriers;
 mod protocols_eq;
 mod receiverless_widening;

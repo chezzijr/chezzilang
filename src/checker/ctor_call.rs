@@ -124,7 +124,7 @@ impl Checker {
             if !targs.is_empty() {
                 self.error(span, format!("'{tname}' takes no type arguments"));
             }
-            self.check_args(method, &sig.params, args, span);
+            self.check_args_opt(method, &sig.params, sig.first_optional(), args, span);
             return sig.ret;
         }
         // Generic: ONE by-name substitution map over BOTH the enclosing type's params and the
@@ -139,8 +139,14 @@ impl Checker {
         }
         let all_tps: Vec<TyParam> = tps.iter().chain(sig.type_params.iter()).cloned().collect();
         let (owned, seed) = self.slot_seed(&sub, hint, &sig.ret);
-        let (arg_tys, passes) =
-            self.infer_generic_arg_tys(args, &sig.params, &owned, &seed, &all_tps);
+        let (arg_tys, passes) = self.infer_generic_arg_tys(
+            args,
+            &sig.params,
+            &owned,
+            &seed,
+            &all_tps,
+            sig.first_optional(),
+        );
         if arg_tys.len() != sig.params.len() {
             self.check_arity(method, sig.params.len(), args, span);
         }
@@ -260,7 +266,9 @@ impl Checker {
             hint,
             &Ty::enum_ty(v.enum_name.clone(), param_shape(&tps)),
         );
-        let (arg_tys, passes) = self.infer_generic_arg_tys(args, &v.payload, &owned, &seed, &tps);
+        // A variant payload has no default: no argument is an optional parameter's.
+        let (arg_tys, passes) =
+            self.infer_generic_arg_tys(args, &v.payload, &owned, &seed, &tps, v.payload.len());
         if arg_tys.len() != v.payload.len() {
             self.check_arity(name, v.payload.len(), args, span);
         }
@@ -358,18 +366,21 @@ impl Checker {
             return Ty::Unknown;
         };
         let args: &[Expr] = &bound;
+        let first_optional =
+            super::args::first_defaulted(info.field_slots.as_deref(), field_tys.len());
         if tps.is_empty() {
             if !targs.is_empty() {
                 self.error(span, format!("'{name}' takes no type arguments"));
             }
             // Struct ctor float fields are coerced per-field by the backend's `NewStruct` site.
-            self.check_args(name, &field_tys, args, span);
+            self.check_args_opt(name, &field_tys, first_optional, args, span);
             return Ty::strukt(key.to_string());
         }
         let mut sub = self.seed_targs(name, &tps, targs, span);
         let (owned, seed) =
             self.slot_seed(&sub, hint, &Ty::Struct(key.to_string(), param_shape(&tps)));
-        let (arg_tys, passes) = self.infer_generic_arg_tys(args, &field_tys, &owned, &seed, &tps);
+        let (arg_tys, passes) =
+            self.infer_generic_arg_tys(args, &field_tys, &owned, &seed, &tps, first_optional);
         self.check_ctor_arity(
             name,
             &tps,

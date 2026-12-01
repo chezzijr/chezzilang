@@ -170,7 +170,7 @@ fn spec(protocol: &str, owner: Owner) -> Spec {
             bound: "Iterator[int]".into(),
             methods: method(
                 &format!("{m}(self) -> int?"),
-                "if self.n == 0:\n            return None\n        self.n -= 1\n        return self.n",
+                "if self.n == 0:\n            return None\n        self.n -= 1\n        return ?self.n",
             ),
             op: Some(("for q in S(2):\n    print(q)".into(), "1\n0".into())),
             struct_call: (p(&format!("a.{m}()")), "S(2), S(2)".into(), "1".into()),

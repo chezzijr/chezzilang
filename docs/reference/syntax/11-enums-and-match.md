@@ -340,8 +340,10 @@ x.to_float())` (the same for `match`).
   declared return) take it: `x: Sh = if true: Sq(2) else: Tr(9)` with a protocol `Sh`. Without one,
   `x := if true: Sq(2) else: Tr(9)` is `branches have incompatible types: Sq and Tr`.
 - The expected type never allows int-to-float: `x: float = if c: 1 else: 2` is an error.
-- At a typed `T?`/`T!E` slot, bare and wrapped branches may mix
-  (`x: int? = if n > 0: n else: None`); each bare branch wraps (§3, Success-coercion).
+- At a typed `T?`/`T!E` slot, every branch must already have that type: write `?` on a plain branch
+  (`x: int? = if n > 0: ?n else: None`). A plain branch is an error that names `?x` (§3, "No
+  implicit wrap"). The one exception is an optional parameter, where the hint reaches the branches:
+  `f(1, if n > 0: n else: None)` wraps the `n`.
 - An unannotated if/match expression never rewrites an error type: two `int!str` branches give
   `int!str`, and `x := if c: ?1 else: ?2` is `int?`. An annotation (`x: int!DbErr = …`) types every branch.
 - Statement forms (`match s:` / `if c:` with indented blocks) are unchanged. Loops and multiline

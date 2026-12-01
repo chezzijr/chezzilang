@@ -408,7 +408,7 @@ fn intrinsic_grants_all_have_vm_arms() {
         ),
         r(
             RecvKind::Option,
-            "fn ho() -> int?:\n    return 1\n",
+            "fn ho() -> int?:\n    return ?1\n",
             "ho()",
             "-",
             "-",
@@ -419,7 +419,7 @@ fn intrinsic_grants_all_have_vm_arms() {
         ),
         r(
             RecvKind::Result,
-            "fn hr() -> int!str:\n    return 1\n",
+            "fn hr() -> int!str:\n    return ?1\n",
             "hr()",
             "-",
             "-",

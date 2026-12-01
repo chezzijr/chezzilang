@@ -73,18 +73,25 @@ fn d3_widen_int_default_into_float_param_rejected() {
     ok("fn g(a: float = 3.0) -> float:\n    return a\n");
 }
 
-/// TICKET-025 / W8-21: implicit success-coercion at a declared `T?`/`T!E` sink is not implemented
-/// yet, so a bare success value at those sinks is still a type error instead of coercing to
-/// `Some(v)`/`Ok(v)`.
+/// No implicit wrap: a bare success value at a declared `T?` return sink is a type error that
+/// names the fix; the written `?1` is the success value.
 #[test]
-fn bare_value_coerces_at_option_sink() {
-    ok("fn f() -> int?:\n    return 1\nfn main():\n    pass\n");
+fn bare_value_never_coerces_at_option_sink() {
+    rejects(
+        "fn f() -> int?:\n    return 1\nfn main():\n    pass\n",
+        &format!("expected return type int?, found int{CARRIER_FIX_NOTE}"),
+    );
+    ok("fn f() -> int?:\n    return ?1\nfn main():\n    pass\n");
 }
 
-/// W8-21 — the same coercion on the `T!E` (Result) side of a declared sink.
+/// The same on the `T!E` side of a declared sink.
 #[test]
-fn bare_value_coerces_at_result_sink() {
-    ok("fn f() -> int!:\n    return 1\nfn main():\n    pass\n");
+fn bare_value_never_coerces_at_result_sink() {
+    rejects(
+        "fn f() -> int!:\n    return 1\nfn main():\n    pass\n",
+        &format!("expected return type int!, found int{CARRIER_FIX_NOTE}"),
+    );
+    ok("fn f() -> int!:\n    return ?1\nfn main():\n    pass\n");
 }
 
 /// W8-21 — a bare `return` at a `Result[nil, E]` sink coerces to DEC-017's zero-arg `Ok()`.
@@ -93,12 +100,20 @@ fn bare_return_coerces_at_result_nil_sink() {
     ok("fn f() -> None!str:\n    return\nfn main():\n    pass\n");
 }
 
-/// W8-21 — the coercion applies at a closure's declared return sink too, both for a closure literal
-/// and for a fn's own inline-expr body.
+/// No wrap at a closure's declared return sink either, both for a closure literal and for a fn's own
+/// inline-expr body.
 #[test]
-fn bare_value_coerces_at_a_closure_sink() {
-    ok("c := fn() -> int?: 1\nprint(c())\n");
-    ok("fn f() -> int?: 1\nprint(f())\n");
+fn bare_value_never_coerces_at_a_closure_sink() {
+    rejects(
+        "c := fn() -> int?: 1\nprint(c())\n",
+        &format!("closure body has type int, but its return type is int?{CARRIER_FIX_NOTE}"),
+    );
+    rejects(
+        "fn f() -> int?: 1\nprint(f())\n",
+        &format!("expected return type int?, found int{CARRIER_FIX_NOTE}"),
+    );
+    ok("c := fn() -> int?: ?1\nprint(c())\n");
+    ok("fn f() -> int?: ?1\nprint(f())\n");
 }
 
 /// W8-21 exclusion — a value that is ALREADY a carrier is never re-wrapped.
@@ -137,20 +152,36 @@ fn success_coercion_keeps_explicit_carriers() {
     );
 }
 
-/// W8-21 exclusion — the coercion fires ONLY at return sinks, never at a `let`, an argument, or a
-/// struct field default.
+/// No implicit wrap at any typed slot: a `let`, a non-optional argument, a struct field default, a
+/// parameter default. Each error names the fix.
 #[test]
-fn success_coercion_wraps_at_every_typed_slot() {
-    ok("x: int? = 1\nprint(x)\n");
-    ok("fn t(x: int?) -> int:\n    return 0\nt(1)\n");
-    ok("struct S:\n    n: int? = 1\nfn main():\n    pass\n");
-    ok("fn f(x: int? = 1) -> int:\n    return 0\n");
+fn success_coercion_wraps_at_no_typed_slot() {
+    rejects(
+        "x: int? = 1\nprint(x)\n",
+        &format!("cannot assign int to variable of type int?{CARRIER_FIX_NOTE}"),
+    );
+    rejects(
+        "fn t(x: int?) -> int:\n    return 0\nt(1)\n",
+        &format!("argument 1 of 't': expected int?, found int{CARRIER_FIX_NOTE}"),
+    );
+    rejects(
+        "struct S:\n    n: int? = 1\nfn main():\n    pass\n",
+        &format!("default value for field 'n': expected int?, found int{CARRIER_FIX_NOTE}"),
+    );
+    rejects(
+        "fn f(x: int? = 1) -> int:\n    return 0\n",
+        &format!("default value for parameter 'x': expected int?, found int{CARRIER_FIX_NOTE}"),
+    );
     rejects(
         "fn f(x: float? = 1) -> int:\n    return 0\n",
         "default value for parameter",
     );
-    // Operands never own the slot: the sum wraps once, the operands never.
-    ok("fn main():\n    x: int? = 1 + 2\n    print(x)\n");
+    // A sum is one plain value: it is rejected as a whole; `?(1 + 2)` wraps it once.
+    rejects(
+        "fn main():\n    x: int? = 1 + 2\n    print(x)\n",
+        &format!("cannot assign int to variable of type int?{CARRIER_FIX_NOTE}"),
+    );
+    ok("fn main():\n    x: int? = ?(1 + 2)\n    print(x)\n");
     // An existing carrier is never re-wrapped into a deeper slot.
     rejects(
         "fn have(n: int) -> int?:\n    return n\nx: int?? = have(5)\n",
@@ -158,11 +189,15 @@ fn success_coercion_wraps_at_every_typed_slot() {
     );
 }
 
-/// TICKET-227 (DEC-025 superseded) — a default provider is a typed slot like any other: both halves
-/// of a default wrap together.
+/// TICKET-227 (DEC-025 superseded) — a default provider is a typed slot like any other: a plain
+/// default is rejected, and a written `?g()` is accepted.
 #[test]
-fn success_coercion_wraps_in_a_default_provider() {
-    ok("fn g() -> int:\n    return 5\nfn f(x: int? = g()) -> int:\n    return 0\nf()\n");
+fn success_coercion_wraps_in_no_default_provider() {
+    rejects(
+        "fn g() -> int:\n    return 5\nfn f(x: int? = g()) -> int:\n    return 0\nf()\n",
+        &format!("default value for parameter 'x': expected int?, found int{CARRIER_FIX_NOTE}"),
+    );
+    ok("fn g() -> int:\n    return 5\nfn f(x: int? = ?g()) -> int:\n    return 0\nf()\n");
 }
 
 /// W8-21 regression — a nested ANNOTATED fn inside an un-annotated one is body-checked on every
@@ -175,7 +210,7 @@ fn success_coercion_wraps_in_a_default_provider() {
 #[test]
 fn success_coercion_survives_a_speculative_return_inference_pass() {
     let out = crate::compiler::run_for_tests::run_capture(
-        "fn outer():\n    fn g() -> int?:\n        return h()\n    match g():\n        ?v:\n            print(\"some {v + 0}\")\n        None:\n            print(\"none\")\n\nfn h(): 1\n\nouter()\n",
+        "fn outer():\n    fn g() -> int?:\n        return ?h()\n    match g():\n        ?v:\n            print(\"some {v + 0}\")\n        None:\n            print(\"none\")\n\nfn h(): 1\n\nouter()\n",
     )
     .expect("should run clean, not hit the return-coercion table conflict");
     assert_eq!(out, "some 1\n");

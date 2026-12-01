@@ -155,7 +155,7 @@ fn unused_local_warn_table_stays_silent() {
     );
     no_warn("fn f():\n    c := 0\n    c += 1\nf()\n");
     no_warn(
-        "fn f():\n    o: int? = 1\n    match o:\n        ?x:\n            print(\"s\")\n        None:\n            pass\nf()\n",
+        "fn f():\n    o: int? = ?1\n    match o:\n        ?x:\n            print(\"s\")\n        None:\n            pass\nf()\n",
     );
     no_warn("struct P:\n    a: int\nfn f():\n    p := P(1)\n    p.a = 2\nf()\n");
     no_warn("fn f():\n    w := 5\n    s := \"x\"\n    print(\"{s:<{w}}\")\nf()\n");

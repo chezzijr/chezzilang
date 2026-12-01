@@ -197,12 +197,14 @@ Param types are required. With no `-> T` the body shape decides:
   `g() -> int!str` is `-> int!str`.
 
 **A `!e` value takes its type from an annotation or an expected type**, never from sibling `return`s
-or branches. `fn f(c: bool) -> int!str:` returning `1` and `!"bad"`, `x: int!str = if c: 1 else: !"bad"`
-and `take(!"bad")` are typed by the written type. With neither, the `!e` reports once:
+or branches. `fn f(c: bool) -> int!str:` returns `?1` and `!"bad"`, both typed by the written return
+type; `x: int!str = if c: ?1 else: !"bad"` and `take(!"bad")` are typed the same way. With neither,
+the `!e` reports once:
 ``a `!` value needs its type from an annotation: add `-> T!E` to the function, or annotate the binding, e.g. `w: int!str = !e` ``.
-A later operand of the same statement does not type it: a `T!E` sibling (`[(if c: 1 else: !"bad"), r]`),
-a generic bound (`Bx[int!str].from2([(if c: 1 else: !"bad")])`) and a compare
-(`(if c: 1 else: !"bad") == r`) report the same error, because nothing wraps the `1`.
+A later operand of the same statement does not type it: a `T!E` sibling
+(`[(if c: ?1 else: !"bad"), r]`), a generic bound
+(`Bx[int!str].from2([(if c: ?1 else: !"bad")])`) and a compare
+(`(if c: ?1 else: !"bad") == r`) report the same error, because a later operand does not type the `!e`.
 
 Methods follow the same rules. A method's return type reaches call sites and protocol satisfaction (a
 `compare(self, o)` returning `bool` fails `Comparable`, which requires `-> int`).
@@ -307,6 +309,14 @@ Rules:
   Its decl is `native fn print(...args: Any, sep: str = " ", end: str = "\n") -> None`.
 - A static method (no `self`) takes defaults; `S.mk()` fills them.
 - Closures and enum variant constructors take no defaults (enum methods do).
+- **An optional `T?` parameter is the one implicit wrap.** A parameter with a default whose type is
+  `T?` takes a plain `T` and wraps it one layer: `fn f(n: int, t: int? = None)` then `f(1, 5)` /
+  `f(1, t=5)` pass `?5`, and `x: int? = ?5` still takes `f(1, 7)`. An inferred fn value keeps the
+  default (`h := f` then `h(1, 5)`); a written fn type does not (`g: fn(int, int?) -> int = f` then
+  `g(1, 5)` is rejected; write `g(1, ?5)`). A required `int?` parameter does not wrap
+  (`fn g(x: int?)` then `g(5)` is rejected; write `g(?5)`), and neither does a defaulted `T!E` or
+  `T??`. A generic optional parameter infers `T` from a plain argument (`pick(5)`). This is the only
+  slot that wraps a plain value (§3, "No implicit wrap").
 
 **Where a default is compiled.** A non-literal default is compiled once, as a hidden zero-arg function
 in the declaring module; an omitting call calls it. A self-contained literal (`= 1`, `= -1`, `= 1 + 2`,

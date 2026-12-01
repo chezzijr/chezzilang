@@ -1977,8 +1977,12 @@ fn none_is_the_void_type_name() {
 }
 
 #[test]
-fn multi_target_assignment_wraps_each_element() {
-    ok("x: int? = None\ny := 0\nx, y = 5, 0\n");
+fn multi_target_assignment_wraps_no_element() {
+    rejects(
+        "x: int? = None\ny := 0\nx, y = 5, 0\n",
+        &format!("cannot assign int to int?{CARRIER_FIX_NOTE}"),
+    );
+    ok("x: int? = None\ny := 0\nx, y = ?5, 0\n");
     rejects(
         "fn g() -> (int, int):\n    return (5, 0)\nx: int? = None\ny := 0\nx, y = g()\n",
         "cannot assign int to",
@@ -1986,11 +1990,11 @@ fn multi_target_assignment_wraps_each_element() {
 }
 
 /// D2: a recv arm gives `int!RecvError`, which does not fit an `int?` target; bind it, unwrap,
-/// then the plain assignment wraps the `int` into the optional.
+/// then assign the written `?n` to the optional.
 #[test]
-fn wait_recv_bind_then_assign_wraps_into_an_optional_target() {
+fn wait_recv_bind_then_assign_fits_an_optional_target() {
     ok(
-        "fn main():\n    ch := Channel[int](1)\n    ch.send(5)\n    x: int? = None\n    wait:\n        r := ch.recv():\n            n := r else: panic(\"ch closed\")\n            x = n\n            print(x)\n",
+        "fn main():\n    ch := Channel[int](1)\n    ch.send(5)\n    x: int? = None\n    wait:\n        r := ch.recv():\n            n := r else: panic(\"ch closed\")\n            x = ?n\n            print(x)\n",
     );
     rejects(
         "fn main():\n    ch := Channel[int](1)\n    ch.send(5)\n    x: int? = None\n    wait:\n        x = ch.recv():\n            print(x)\n",

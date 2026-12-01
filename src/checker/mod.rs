@@ -272,16 +272,42 @@ fn no_value_where_value(expected: &Ty, actual: &Ty) -> bool {
     matches!((expected, actual), (Ty::Result(q, _), Ty::Result(p, _)) if **p == Ty::Nil && **q != Ty::Nil)
 }
 
-/// The note a DIRECTED slot mismatch (an `expected` slot, an `actual` value) appends when the cause is
-/// an int where a `float` is expected, or a `!` where a `T!` is expected. Empty for every other
-/// mismatch. The note is chosen from the two types only.
-pub(crate) fn slot_note(expected: &Ty, actual: &Ty) -> &'static str {
-    if int_where_float(expected, actual) {
-        FLOAT_FIX_NOTE
-    } else if no_value_where_value(expected, actual) {
-        NO_VALUE_NOTE
-    } else {
-        ""
+/// A plain value never wraps into a carrier on its own: the fix a diagnostic names.
+pub(crate) const CARRIER_FIX_NOTE: &str = " — write ?x (a plain value is never wrapped on its own)";
+
+/// [`CARRIER_FIX_NOTE`] for a plain `T` where a `T??` is expected.
+pub(crate) const CARRIER2_FIX_NOTE: &str =
+    " — write ??x (a plain value is never wrapped on its own)";
+
+impl Checker {
+    /// The note a DIRECTED slot mismatch (an `expected` slot, an `actual` value) appends when the
+    /// cause is an int where a `float` is expected, a `!` where a `T!` is expected, or a plain value
+    /// where a carrier one or two layers above it is expected. Empty for every other mismatch. It
+    /// never decides what is accepted.
+    pub(crate) fn slot_note(&self, expected: &Ty, actual: &Ty) -> &'static str {
+        if int_where_float(expected, actual) {
+            FLOAT_FIX_NOTE
+        } else if no_value_where_value(expected, actual) {
+            NO_VALUE_NOTE
+        } else if self.fits_one_wrap(expected, actual) {
+            CARRIER_FIX_NOTE
+        } else if expected
+            .carrier_parts()
+            .is_some_and(|(_, p, _)| self.fits_one_wrap(p, actual))
+        {
+            CARRIER2_FIX_NOTE
+        } else {
+            ""
+        }
+    }
+
+    /// Would `actual` fit `expected` under one `?x`? [`Self::wrap_mode`] asked, with any type
+    /// variable it binds rolled back.
+    fn fits_one_wrap(&self, expected: &Ty, actual: &Ty) -> bool {
+        let m = self.tyvars.borrow().mark();
+        let fits = self.wrap_mode(expected, actual).is_some();
+        self.tyvars.borrow_mut().rollback(m);
+        fits
     }
 }
 
@@ -296,22 +322,27 @@ pub(crate) fn float_fix_note_join(a: &Ty, b: &Ty) -> &'static str {
 }
 
 /// TICKET-239 (owner, 2026-10-10) — the note for a failed join of a carrier `k` (`T?` or `T!E`,
-/// read through [`Ty::carrier_parts`]) beside exactly its plain payload, in either order: a plain
-/// value wraps only into a type that is written, so the message names the annotation. Empty for
-/// every other pair. It never decides what is accepted.
+/// read through [`Ty::carrier_parts`]) beside exactly its plain payload, or of a bare `None` beside
+/// any plain value, in either order: the plain side never wraps, so the message names `?x`. Empty
+/// for every other pair. It never decides what is accepted.
 pub(crate) fn carrier_join_note(a: &Ty, b: &Ty) -> String {
-    let pair = |k: &Ty, p: &Ty| k.carrier_parts().is_some_and(|c| c.1 == p);
-    let (k, p) = if pair(a, b) {
-        (a, b)
+    let pair = |k: &Ty, p: &Ty| {
+        if let Ty::Option(q) = k
+            && q.is_unknown()
+        {
+            p.carrier_parts().is_none() && !p.is_unknown() && !matches!(p, Ty::Nil | Ty::Var(_))
+        } else {
+            k.carrier_parts().is_some_and(|c| c.1 == p)
+        }
+    };
+    let p = if pair(a, b) {
+        b
     } else if pair(b, a) {
-        (b, a)
+        a
     } else {
         return String::new();
     };
-    format!(
-        " — a plain {p} joins {k} only under a written type: annotate the binding \
-         (x: {k} = ..., xs: List[{k}] = [...])"
-    )
+    format!(" — write ?x for the plain {p} (a plain value is never wrapped on its own)")
 }
 
 /// A short, surface-faithful label for a return-only extern `Type` in a marshallability error
@@ -397,12 +428,20 @@ struct Hint {
     /// `T?`, its carrier not yet known, whose `T` is `ty`. Set only by `with_child_hint`;
     /// `infer_call` copies it into its `CallCtx`.
     payload: bool,
+    /// The slot is an OPTIONAL parameter's: a call argument whose parameter (or struct field) has
+    /// a default, read from the signature. Only there does a plain `T` wrap into a `T?` slot
+    /// (`Checker::meet_slot`). Set only by `Checker::infer_arg_at`.
+    optional: bool,
 }
 
 impl Hint {
     /// A plain expected type: a slot's type or a seed.
     fn plain(ty: Ty) -> Self {
-        Hint { ty, payload: false }
+        Hint {
+            ty,
+            payload: false,
+            optional: false,
+        }
     }
 }
 
@@ -564,6 +603,19 @@ impl FnSig {
         sig.variadic = sig.variadic.and_then(|v| v.checked_sub(1));
         sig.min_params = sig.min_params.saturating_sub(1);
         sig
+    }
+
+    /// The first call-argument index whose parameter has a default (the optional-parameter
+    /// boundary). Read from the declaration's call-binding slots, which exclude the receiver, so
+    /// it is the same index the argument list uses. `min_params` for a native or synthetic sig (its
+    /// defaults are the trailing run, and nothing inflates it), and `params.len()` when no slot has
+    /// a default. This is NOT the arity minimum: witness params force `min_params` to `params.len()`
+    /// and a variadic pack raises it, but neither removes a slot's own default.
+    fn first_optional(&self) -> usize {
+        match self.slots.as_deref() {
+            Some(slots) => args::first_defaulted(Some(slots), self.params.len()),
+            None => self.min_params,
+        }
     }
 
     /// A non-generic signature (the common case): every param is required (`min_params == params.len()`).
