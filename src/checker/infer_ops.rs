@@ -636,7 +636,7 @@ impl Checker {
         };
         let t = self.infer_value_in(inner, &payload);
         if !t.is_unknown() && !self.assignable(&payload, &t) {
-            self.error(inner.span, self.wrap_payload_mismatch(&payload, &t));
+            self.error(inner.span, self.wrap_payload_mismatch(w, &payload, &t));
         }
         self.record_wrap(node.id, w, node.span);
         if !crate::checker::ty_fully_concrete(&payload) && !t.is_unknown() {

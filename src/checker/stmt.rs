@@ -53,7 +53,7 @@ impl Checker {
                                 format!(
                                     "cannot assign {val_s} to variable of type {expected_s}{}{note}{}",
                                     crate::checker::ty::fn_arity_note(&expected, &val_ty),
-                                    self.slot_note(&expected, &val_ty)
+                                    self.value_note(value, &expected, &val_ty)
                                 ),
                             );
                         }

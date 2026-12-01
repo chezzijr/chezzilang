@@ -809,7 +809,25 @@ fn generic_optional_cells(cells: &mut Vec<Cell>) {
             "pick/unknown_type",
             PICK,
             "print(pick([]))",
-            Expect::Rejects("argument to 'pick'"),
+            Expect::Rejects(
+                "cannot infer type parameter `T` of argument 1 of 'pick': name it explicitly",
+            ),
+        ),
+        m("pick/known_list", PICK, "print(pick([1]))", prints("present")),
+        // A closure at a GENERIC optional fn-typed slot wraps like its non-generic twin.
+        m(
+            "generic_optional_closure",
+            "fn g[T](cb: (fn(int) -> T)? = None) -> str:\n    match cb:\n        ?f:\n            return \"ok\"\n        None:\n            return \"none\"\n",
+            "print(g(fn(a): a + 1))",
+            prints("ok"),
+        ),
+        // `T` already pinned by a sibling argument: the slot is concrete, and an annotated closure
+        // still wraps (it must not be re-wrapped or checked against its unwrapped twin).
+        m(
+            "generic_optional_closure_pinned",
+            "fn g[T](other: T, cb: (fn(int) -> T)? = None) -> str:\n    match cb:\n        ?f:\n            return \"ok\"\n        None:\n            return \"none\"\n",
+            "print(g(1, fn(a: int) -> int: a + 1))",
+            prints("ok"),
         ),
         m("pair/plain", PAIR, "print(f(1, 2))", prints("1 2")),
         m("pair/written", PAIR, "print(f(1, ?2))", prints("1 2")),

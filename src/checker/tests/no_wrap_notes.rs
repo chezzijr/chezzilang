@@ -135,6 +135,36 @@ fn plain_value_names_the_fix_at_every_message_shape() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// A closure with no written return at a fn-typed slot names `?x` at a binding and an assignment,
+/// not only at an argument: one note (`Checker::value_note`), three callers.
+#[test]
+fn a_plain_closure_at_a_fn_slot_names_the_fix_at_a_binding_and_an_assignment() {
+    let fix = " — write ?x (a plain value is never wrapped on its own)";
+    let cases: &[(&str, String)] = &[
+        (
+            "g: fn(int?) -> int? = fn(x): 3\n",
+            format!("cannot assign fn(int?) -> int to variable of type fn(int?) -> int?{fix}"),
+        ),
+        (
+            "g: fn(int?) -> int? = fn(x): ?3\ng = fn(x): 3\n",
+            format!("cannot assign fn(int?) -> int to fn(int?) -> int?{fix}"),
+        ),
+        // A wrong PARAMETER list is not a return wrap: no `?x` note (a `?3` would not fix it).
+        (
+            "g: fn(int) -> int? = fn(s: str): 3\n",
+            "cannot assign fn(str) -> int to variable of type fn(int) -> int?".to_string(),
+        ),
+    ];
+    let wrong: Vec<String> = cases
+        .iter()
+        .filter_map(|(src, want)| {
+            let got = messages(src);
+            (got != [want.clone()]).then(|| format!("{src}\n  want: {want:?}\n  got:  {got:?}"))
+        })
+        .collect();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// A wrong-typed provider default reports once, at the parameter's default (the decl-site check),
 /// never again as the synthesized provider's return.
 #[test]

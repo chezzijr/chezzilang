@@ -705,8 +705,9 @@ impl Checker {
                 | z @ Ty::Protocol(..)
                 | z @ Ty::Module(_)
                 | z @ Ty::Unknown => {
+                    let carrier = z.carrier_parts().map_or(Wrap::Some, |(w, _, _)| w);
                     let p = z.slot_payload().clone();
-                    self.error(c.span, self.wrap_payload_mismatch(&p, &t))
+                    self.error(c.span, self.wrap_payload_mismatch(carrier, &p, &t))
                 }
             },
             CarrierKind::Error => {

@@ -178,7 +178,15 @@ impl Checker {
             sig.params.iter().zip(arg_tys.iter().zip(args)).enumerate()
         {
             let expected = subst(decl, &sub);
-            self.check_generic_arg(method, &expected, actual, arg, passes[i]);
+            self.check_generic_arg(
+                method,
+                &expected,
+                actual,
+                arg,
+                passes[i],
+                i >= sig.first_optional(),
+                i,
+            );
         }
         self.enforce_bounds(&tps, &all_tps, &sub, span);
         self.enforce_bounds(&sig.type_params, &all_tps, &sub, span);
@@ -297,7 +305,8 @@ impl Checker {
         for (i, (decl, (actual, arg))) in v.payload.iter().zip(arg_tys.iter().zip(args)).enumerate()
         {
             let expected = subst(decl, &sub);
-            self.check_generic_arg(name, &expected, actual, arg, passes[i]);
+            // A variant payload has no default: no argument is an optional parameter's.
+            self.check_generic_arg(name, &expected, actual, arg, passes[i], false, i);
         }
         self.enforce_bounds(&tps, &tps, &sub, span);
         let targs_out = tps
@@ -420,7 +429,15 @@ impl Checker {
         for (i, (decl, (actual, arg))) in field_tys.iter().zip(arg_tys.iter().zip(args)).enumerate()
         {
             let expected = subst(decl, &sub);
-            self.check_generic_arg(name, &expected, actual, arg, passes[i]);
+            self.check_generic_arg(
+                name,
+                &expected,
+                actual,
+                arg,
+                passes[i],
+                i >= first_optional,
+                i,
+            );
         }
         self.enforce_bounds(&tps, &tps, &sub, span);
         let targs_out = tps

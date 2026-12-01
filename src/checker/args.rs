@@ -4,6 +4,35 @@
 use super::expr::ArgPass;
 use super::*;
 
+/// The still-free type parameter a slot names: the slot itself (`x: T`) or one optional carrier
+/// layer over it (`x: T? = None`). `None` for every other shape — a `T!E` slot needs `?x`, and a
+/// compound slot (`fn() -> T`) names an arity/shape defect.
+fn unbound_slot_param(t: &Ty) -> Option<&str> {
+    if let Ty::Param(n) = t {
+        return Some(n);
+    }
+    if let Ty::Option(p) = t
+        && let Ty::Param(n) = &**p
+    {
+        return Some(n);
+    }
+    None
+}
+
+/// The fix-it for a generic argument whose PLAIN value has a hole at a bare type-parameter slot:
+/// `?x` cannot supply an element type, so the fix is an explicit type argument, not a wrap.
+/// `pick([])` names `List[int]` — the argument's own type with its holes shown by a concrete
+/// stand-in. No call spelling is given: a method's turbofish follows its receiver.
+fn cannot_infer_arg_text(name: &str, index: usize, param: &str, own: &Ty) -> String {
+    let targs =
+        super::tyvar::map_ty(own, &mut |t| matches!(t, Ty::Unknown).then_some(Ty::Int)).to_string();
+    format!(
+        "cannot infer type parameter `{param}` of argument {} of '{name}': name it explicitly, \
+         e.g. `{targs}`",
+        index + 1
+    )
+}
+
 impl Checker {
     /// TICKET-124 (W13-13): infer the single argument, reaching an expected type that is
     /// concrete up to in-scope type params (`ty_concrete_but` + `rigid_param`) into it, so `Some([A()])` under an
@@ -306,6 +335,7 @@ impl Checker {
     /// pass (the loop-back), so a return-position type param bound ONLY from a closure body (e.g. `map`'s
     /// `U`) resolves concretely instead of leaking a `Ty::Param`. The free-fn/ctor path
     /// ([`Checker::infer_generic_call`]) ignores the return (its behavior is unchanged).
+    #[allow(clippy::too_many_arguments)] // slot + first-pass type + arg + pass + optional + index
     pub(super) fn check_generic_arg(
         &mut self,
         name: &str,
@@ -313,8 +343,10 @@ impl Checker {
         fallback: &Ty,
         arg: &Expr,
         pass: ArgPass,
+        optional: bool,
+        index: usize,
     ) -> Ty {
-        let refined = if pass.deferred() {
+        let (refined, wrapped) = if pass.deferred() {
             // Re-infer the closure in checking-mode against the substituted expected type: this binds
             // its unannotated params and re-reports its body errors (which `infer_generic_arg_tys`
             // suppressed). The assignability check below still uses the first-pass `fallback`
@@ -322,11 +354,28 @@ impl Checker {
             // bound ONLY from this closure's body (e.g. `Mapped`'s `U`, recovered from the closure's
             // return) doesn't spuriously fail against an unbound `Ty::Param`. The param binding + body
             // re-check is the real enforcement; the `fallback` check still catches an arity or
-            // annotated-return mismatch. The re-inferred type (`fn(int) -> int`) is RETURNED for the
-            // caller's loop-back unify.
-            self.infer_arg(arg, Some(expected))
+            // annotated-return mismatch (unless an optional `T?` slot wrapped the value: that wrap
+            // IS the check, so the assignability compare is skipped below). The re-inferred type
+            // (`fn(int) -> int`) is RETURNED for the caller's loop-back unify. `optional` is the
+            // slot's own flag: a generic optional fn-typed parameter wraps a plain closure exactly
+            // like the non-generic twin.
+            let r = self.infer_arg_at(arg, Some(expected), optional);
+            // A generic optional slot (`(fn(int) -> T)? = None`) is not concrete until the argument
+            // itself sets `T`, so `meet_slot` declines it. Bind `T` from the re-inferred value
+            // exactly as the first pass does for a non-deferred argument ([`Self::meet_generic_optional`])
+            // — the slot then wraps the closure.
+            match (optional, expected) {
+                (true, Ty::Option(payload)) => {
+                    let met = self.meet_generic_optional(payload, arg, r);
+                    // `infer_arg_at` already wrapped a concrete `T?` slot; `meet_generic_optional`
+                    // wraps a param-bearing one. Either way the value now meets the slot.
+                    let wrapped = met.carrier_parts().is_some();
+                    (met, wrapped)
+                }
+                _ => (r, false),
+            }
         } else {
-            fallback.clone()
+            (fallback.clone(), false)
         };
         // A deferred overloaded value has no first-pass type: its re-inferred one is checked,
         // once its slot is known (a still-free return is the loop-back's to bind).
@@ -338,13 +387,31 @@ impl Checker {
                 fallback
             }
         };
-        if !self.assignable(expected, fallback) {
+        // A wrapped value fits its slot BY CONSTRUCTION (`infer_arg_at` / `meet_generic_optional`
+        // accepted the payload and recorded the wrap); only a still-free `T` would look like a
+        // mismatch here.
+        if !wrapped && !self.assignable(expected, fallback) {
             // A wrapped argument is named by its own, plain type.
             let own = if let (ArgPass::Wrapped, Ty::Option(p)) = (pass, fallback) {
                 &**p
             } else {
                 fallback
             };
+            // A hole in a PLAIN value's type at a bare type-parameter slot is a cannot-infer, not
+            // a wrong type: `?x` cannot supply an element type, and no message may print an open
+            // type. Name the type parameter instead. Only an OPTIONAL `T?` slot wraps (a `T!E`
+            // slot needs `?x`, which stays its own diagnostic), a concrete slot shape
+            // (`fn() -> T`) names an arity/shape defect, and a closure's hole is its unannotated
+            // parameter's own message.
+            if own.has_hole()
+                && own.carrier_parts().is_none()
+                && !matches!(own, Ty::Func { .. })
+                && let Some(param) = unbound_slot_param(expected)
+            {
+                let text = cannot_infer_arg_text(name, index, param, own);
+                self.error(arg.span, text);
+                return refined;
+            }
             // A sibling may have pinned `T` to the int (`Pair(1, 2.5)`), so the float note is
             // asked both ways.
             let note = match float_fix_note_join(own, expected) {
@@ -615,17 +682,7 @@ impl Checker {
                     };
                     format!("{coll}{}", self.slot_note(pt, &at))
                 } else {
-                    // A closure literal with no written return: its body is the value at the
-                    // slot's return, so the return pair names the fix.
-                    match (&arg.kind, pt, &at) {
-                        (
-                            ExprKind::Closure { ret: None, .. },
-                            Ty::Func { ret: want, .. },
-                            Ty::Func { ret: got, .. },
-                        ) => self.slot_note(want, got),
-                        _ => self.slot_note(pt, &at),
-                    }
-                    .to_string()
+                    self.value_note(arg, pt, &at).to_string()
                 };
                 self.error(
                     arg.span,
@@ -934,4 +991,23 @@ pub(super) fn first_defaulted(slots: Option<&[crate::desugar::SlotSpec]>, n: usi
     slots
         .and_then(|s| s.iter().position(|s| s.default.is_some()))
         .unwrap_or(n)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The unknown-argument text names a copyable type argument (the value's own type, its holes
+    /// shown as `int`) and never prints an open type.
+    #[test]
+    fn cannot_infer_arg_text_names_a_turbofish() {
+        let own = Ty::List(Box::new(Ty::Unknown));
+        let text = cannot_infer_arg_text("pick", 0, "T", &own);
+        assert_eq!(
+            text,
+            "cannot infer type parameter `T` of argument 1 of 'pick': name it explicitly, e.g. \
+             `List[int]`"
+        );
+        assert!(!text.contains('?'));
+    }
 }
