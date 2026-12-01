@@ -199,42 +199,6 @@ requirement's `FnSig`. Now a slot is `{name, protocol key, slot}` behind an `Arc
 modules filter one per-process table (`std_slot_table`, a `OnceLock`). The remainder is that table's
 one-time derivation (~15k) and the prelude `int`/`float` slots.
 
-### Callbacks as frames (2026-11-07)
-
-Plan `2026-11-07-frame-reentry` (Tasks 2-6: hooks, HOF callbacks, sorts, box closures and
-generators run as frames with a `RetAction`). Release, `perf stat -e instructions:u`, median of 5,
-after Task 6, base `97012a20` built in its own worktree and target dir. Budget: +3% per bench.
-
-| bench | change vs base |
-|---|---|
-| `benches/chz/hof.chz` | −2.75% |
-| `benches/chz/hook_dispatch.chz` | −4.51% |
-| `benches/chz/struct.chz` | −1.19% |
-| `benches/chz/list.chz` | −0.49% |
-| `benches/chz/many_list.chz` | +0.96% |
-| `print(1)` | −0.12% |
-| `sort_by` loop (scratch bench) | −0.02% |
-| generator loop (scratch bench) | −1.72% |
-| `s.update` loop (scratch bench, after Task 5) | −6.73% |
-
-### `defer` drain as frames (2026-11-07)
-
-Plan `2026-11-07-defer-drain-frames`: a `defer` drain is a trampoline frame (`src/vm/defer_drain.rs`).
-Release, `perf stat -e instructions:u`, median of 5 interleaved single runs, base `fb8edf37` built
-in its own worktree and target dir. Budget: +3% per bench.
-
-| bench | change vs base |
-|---|---|
-| `benches/chz/hof.chz` | −0.54% |
-| `benches/chz/hook_dispatch.chz` | −0.75% |
-| `benches/chz/struct.chz` | −1.19% |
-| `print(1)` | −0.07% |
-| `benches/chz/defer.chz` (new) | +2.71% |
-| `benches/sched/rendezvous_pingpong.chz` (cap-0 send) | +0.50% |
-
-2000 tasks that each wait in a `defer` at `--threads=2` (`tests/defer_park_scale.rs`): 5 OS threads
-and 0.47 s, `demotes=0`; before, 2005 threads and 38.3 s.
-
 ### One global deadlock check (2026-11-18)
 
 Plan `2026-11-17-checkdead`: a run-wide awake count (one atomic add per start, park, wake and end)
