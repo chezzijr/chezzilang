@@ -27,7 +27,7 @@ import std.concurrency
 import std.cancel
 
 # `t.get()`'s error when the job was dropped before it started (`t.cancel()` or `ex.cancel()`).
-struct TaskCancelled:
+struct TaskCancelled(Error, Stringable):
     fn error(self) -> str:
         return "task cancelled"
 

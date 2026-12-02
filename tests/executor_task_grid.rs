@@ -961,8 +961,11 @@ fn submit_cell(form: &str, outcome: &str, step: &str) -> (String, Vec<String>) {
     m += &format!("ex := Executor.new({slots})\n");
     let mut want: Vec<String> = Vec::new();
     if held {
-        // Every slot is full before J (DEC-050).
+        // Every slot is full before J (DEC-050). The handshake matters now: a std-pool job starts
+        // when a worker CLAIMS it, not at `submit`, so without `started.recv()` the worker may still
+        // be free when `J` is submitted and claim it before the cancel.
         m += "_ := ex.submit(fn(_): at_recv(started, gate))\n";
+        m += "started.recv()\n";
     }
     if tcancel {
         m += "s := ex.submit(fn(_): sib(sib_gate))\n";
