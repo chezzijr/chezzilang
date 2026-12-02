@@ -122,7 +122,8 @@ fn fiber_owned_nursery_scope_id_is_stable_under_child_fault_at_threads_4() {
 }
 
 const TWO_DEEP_CHILD_FAULT: &str = r#"import std.concurrency
-import AtomicInt, Executor from std.concurrency
+import AtomicInt from std.concurrency
+import Executor from std.concurrency.executor
 fn core(c: Channel[int], started: Channel[int]):
     parallel:
         spawn:
@@ -225,24 +226,31 @@ fn h1_program(nest: &str, cancel: &str) -> (String, &'static str) {
         "for _v in c:\n    pass"
     };
     let rounds = if cancel == "exit" { 1 } else { 50 };
-    let run_body = if nest == "job" || cancel == "executor_cancel" {
-        let stop = if cancel == "executor_cancel" {
-            "_ := started.recv()\n_r2 := recover: ex.cancel()"
-        } else {
-            "_r2 := recover: ex.shutdown()"
-        };
-        // A job's own fault stays in its Task; the job cell still recovers inside the job, so the
-        // cell's scope fault is the only fault under test.
-        let job = if nest == "job" { "guarded" } else { "outer" };
+    let run_body = if cancel == "executor_cancel" {
+        // The old Executor's cancel CUT the running job, so its nursery scope was torn down from
+        // outside. A std pool's cancel is cooperative: trip the job's token and let the job act. The
+        // job watches `tok.done()` in a sibling of `outer` and faults, which cancels `outer`'s
+        // nursery while its spinner still runs -- the same H1 shape (a scope cancelled from outside
+        // the fibers it holds), and it leaves no spinning daemon per round.
+        "c := Channel[int](0)\n\
+         started := Channel[int](1)\n\
+         ex := Executor.new(1)\n\
+         _ := ex.submit(fn(tok): cancel_by_token(tok, c, started))\n\
+         _ := started.recv()\n\
+         _r2 := recover: ex.cancel()\n\
+         _r3 := recover: ex.shutdown()"
+            .to_string()
+    } else if nest == "job" {
+        let job = "guarded";
         format!(
-            "c := Channel[int](0)\nstarted := Channel[int](1)\nex := Executor()\n_ := ex.submit(fn(): {job}(c, started))\n{stop}"
+            "c := Channel[int](0)\nstarted := Channel[int](1)\nex := Executor.new(1)\n_ := ex.submit(fn(_): {job}(c, started))\n_r2 := recover: ex.shutdown()"
         )
     } else {
         "c := Channel[int](0)\nstarted := Channel[int](1)\n_r := recover: outer(c, started)"
             .to_string()
     };
     let mut src = String::from(
-        "import std.concurrency\nimport AtomicInt, Executor from std.concurrency\nimport std.os\n",
+        "import std.concurrency\nimport AtomicInt from std.concurrency\nimport Executor from std.concurrency.executor\nimport std.cancel\nimport std.os\n",
     );
     src += "fn core(c: Channel[int], started: Channel[int]):\n    parallel:\n        spawn:\n";
     src += "            while true:\n                c.send(1)\n        spawn:\n";
@@ -252,6 +260,9 @@ fn h1_program(nest: &str, cancel: &str) -> (String, &'static str) {
     src += "        spawn:\n";
     src += &indent(recv, 12);
     src += "fn guarded(c: Channel[int], started: Channel[int]):\n    _r := recover: outer(c, started)\n";
+    src += "fn cancel_by_token(tok: cancel.Token, c: Channel[int], started: Channel[int]):\n";
+    src += "    parallel:\n        spawn:\n            outer(c, started)\n";
+    src += "        wait:\n            _ := tok.done().recv():\n                panic(\"cancel boom\")\n";
     src += "fn run():\n";
     src += &indent(&run_body, 4);
     src += &format!("fn main():\n    for _k in 0..{rounds}:\n        run()\n");
@@ -324,7 +335,7 @@ fn h2_program(place: &str, cap: &str) -> String {
         _ => unreachable!(),
     };
     let mut src = String::from(
-        "import std.concurrency\nimport AtomicInt, Executor from std.concurrency\nfn main():\n",
+        "import std.concurrency\nimport AtomicInt from std.concurrency\nimport Executor from std.concurrency.executor\nfn main():\n",
     );
     src += &format!("    c := {chan}\n    stop := AtomicInt(0)\n");
     src += &indent(&body, 4);

@@ -1,9 +1,9 @@
-import Executor from std.concurrency
+import Executor from std.concurrency.executor
 fn main():
     ch := Channel[int](0)
-    ex := Executor()
+    ex := Executor.new(1)
     for i in 0..6:
-        _ := ex.submit(fn(): ch.send(i))
+        _ := ex.submit(fn(_): ch.send(i))
     for _ in 0..6:
         print(ch.recv())
     ex.shutdown()

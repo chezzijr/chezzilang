@@ -704,7 +704,7 @@ impl Checker {
                         match self.infer_value(a) {
                             Ty::Bytes | Ty::ByteArray | Ty::Unknown => {}
                             Ty::List(elem) if matches!(elem.scalar(), Ty::Int | Ty::Unknown) => {}
-                            other @ Ty::Int | other @ Ty::Float | other @ Ty::Bool | other @ Ty::Str | other @ Ty::Nil | other @ Ty::List(_) | other @ Ty::Map(..) | other @ Ty::Set(_) | other @ Ty::Func { .. } | other @ Ty::Tuple(_) | other @ Ty::Struct(..) | other @ Ty::Enum(..) | other @ Ty::Param(_) | other @ Ty::Result(..) | other @ Ty::Option(_) | other @ Ty::Channel(_) | other @ Ty::Shared(_) | other @ Ty::Atomic(_) | other @ Ty::AtomicInt | other @ Ty::RwShared(_) | other @ Ty::Executor | other @ Ty::Socket | other @ Ty::Listener | other @ Ty::Writer | other @ Ty::Reader | other @ Ty::Ptr | other @ Ty::Width(_) | other @ Ty::Protocol(..) | other @ Ty::Module(_) | other @ Ty::Var(_) => self.error(
+                            other @ Ty::Int | other @ Ty::Float | other @ Ty::Bool | other @ Ty::Str | other @ Ty::Nil | other @ Ty::List(_) | other @ Ty::Map(..) | other @ Ty::Set(_) | other @ Ty::Func { .. } | other @ Ty::Tuple(_) | other @ Ty::Struct(..) | other @ Ty::Enum(..) | other @ Ty::Param(_) | other @ Ty::Result(..) | other @ Ty::Option(_) | other @ Ty::Channel(_) | other @ Ty::Shared(_) | other @ Ty::Atomic(_) | other @ Ty::AtomicInt | other @ Ty::RwShared(_) | other @ Ty::Socket | other @ Ty::Listener | other @ Ty::Writer | other @ Ty::Reader | other @ Ty::Ptr | other @ Ty::Width(_) | other @ Ty::Protocol(..) | other @ Ty::Module(_) | other @ Ty::Var(_) => self.error(
                                 a.span,
                                 format!("extend() expects a bytes, a bytearray, or a List[int], got {other}"),
                             ),
@@ -1013,7 +1013,6 @@ impl Checker {
                     | Ty::Atomic(_)
                     | Ty::AtomicInt
                     | Ty::RwShared(_)
-                    | Ty::Executor
                     | Ty::Socket
                     | Ty::Listener
                     | Ty::Writer
@@ -1134,37 +1133,6 @@ impl Checker {
                     NativeHandleMethod::Miss => {
                         self.infer_all(args);
                         let names = self.method_set_names(&obj_ty);
-                        self.error_help(
-                            name_span,
-                            format!("type {obj_ty} has no method '{method}'"),
-                            suggest::did_you_mean(method, &names),
-                        );
-                        Ty::Unknown
-                    }
-                }
-            }
-            Ty::Executor => {
-                // `shutdown()->nil`, `cancel()->nil` and the bodied generic `submit[T](f) -> Task[T]`
-                // (C5 escape hatch). No element type to substitute (`&[]`). The generic `submit`
-                // routes through the helper's generic solver (infer T from the closure return);
-                // the inner `self._submit_settled(..)` that its body emits is the `Concrete` path.
-                match self.resolve_native_handle_method(
-                    BuiltinType::Executor.name(),
-                    method,
-                    &[],
-                    name_span,
-                    &obj_ty,
-                    type_args,
-                    args,
-                    span,
-                    hint,
-                ) {
-                    NativeHandleMethod::Generic(t) => t,
-                    NativeHandleMethod::Concrete(sig, _) => sig.ret,
-                    NativeHandleMethod::Miss => {
-                        self.infer_all(args);
-                        let mut names = self.method_set_names(&obj_ty);
-                        names.retain(|n| !self.std_internal_hidden(n));
                         self.error_help(
                             name_span,
                             format!("type {obj_ty} has no method '{method}'"),

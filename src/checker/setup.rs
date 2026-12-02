@@ -264,7 +264,6 @@ impl Checker {
             | Ty::Atomic(_)
             | Ty::AtomicInt
             | Ty::RwShared(_)
-            | Ty::Executor
             | Ty::Socket
             | Ty::Listener
             | Ty::Writer
@@ -351,7 +350,6 @@ impl Checker {
             | Ty::Atomic(_)
             | Ty::AtomicInt
             | Ty::RwShared(_)
-            | Ty::Executor
             | Ty::Socket
             | Ty::Listener
             | Ty::Writer
@@ -399,7 +397,6 @@ impl Checker {
             | Ty::Atomic(_)
             | Ty::AtomicInt
             | Ty::RwShared(_)
-            | Ty::Executor
             | Ty::Socket
             | Ty::Listener
             | Ty::Writer
@@ -563,7 +560,6 @@ impl Checker {
                 | Ty::Atomic(_)
                 | Ty::AtomicInt
                 | Ty::RwShared(_)
-                | Ty::Executor
                 | Ty::Socket
                 | Ty::Listener
                 | Ty::Writer
@@ -819,7 +815,6 @@ pub(super) fn c_vararg_ctype(ty: &Ty) -> Option<CType> {
         | Ty::Atomic(_)
         | Ty::AtomicInt
         | Ty::RwShared(_)
-        | Ty::Executor
         | Ty::Socket
         | Ty::Listener
         | Ty::Writer
@@ -883,7 +878,6 @@ pub(super) fn alias_type_head(name: &str, spelled: String, body: Ty) -> Option<T
         | other @ Ty::Atomic(_)
         | other @ Ty::AtomicInt
         | other @ Ty::RwShared(_)
-        | other @ Ty::Executor
         | other @ Ty::Socket
         | other @ Ty::Listener
         | other @ Ty::Writer
@@ -958,7 +952,6 @@ pub(super) fn open_binding_message(name: &str, t: &Ty, site: BindSite) -> String
             | other @ Ty::Nil
             | other @ Ty::Param(_)
             | other @ Ty::AtomicInt
-            | other @ Ty::Executor
             | other @ Ty::Socket
             | other @ Ty::Listener
             | other @ Ty::Writer
@@ -994,7 +987,6 @@ pub(super) fn open_binding_message(name: &str, t: &Ty, site: BindSite) -> String
         | Ty::Tuple(_)
         | Ty::Param(_)
         | Ty::AtomicInt
-        | Ty::Executor
         | Ty::Socket
         | Ty::Listener
         | Ty::Writer

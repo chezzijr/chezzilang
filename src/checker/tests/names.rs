@@ -134,7 +134,7 @@ fn pk(out: Channel[int], ...rest: List[int]):\n    rest.push([9])\n    out.send(
 struct K:\n    n: int\n\n    fn w(xs: List[int], out: Channel[int]):\n        xs.push(3)\n        out.send(xs.len())\n";
     let graph = |cell: &str| {
         format!(
-            "import Atomic, AtomicInt, Executor, RwShared, Shared from std.concurrency\nimport g1lib as lib\nfn main():\n    xs := [1]\n    out := Channel[int](8)\n    parallel:\n        {cell}\n    print(xs)\nmain()\n"
+            "import Atomic, AtomicInt, RwShared, Shared from std.concurrency\nimport g1lib as lib\nfn main():\n    xs := [1]\n    out := Channel[int](8)\n    parallel:\n        {cell}\n    print(xs)\nmain()\n"
         )
     };
     // (cell, graph program?, expected: None = ok, Some(needle) = rejected)
@@ -184,11 +184,11 @@ struct K:\n    n: int\n\n    fn w(xs: List[int], out: Channel[int]):\n        xs
         wrong.len(),
         wrong.join("\n")
     );
-    // Executor has no `map` (`std/concurrency.chz` declares submit/cancel/shutdown).
+    // Executor has no `map` (`std/concurrency/executor.chz` declares submit/cancel/shutdown).
     files_reject(
         &[(
             "main.chz",
-            "import Executor from std.concurrency\nfn main():\n    ex := Executor()\n    print(ex.map(fn(x: int) -> int: x, [1]))\nmain()\n",
+            "import Executor from std.concurrency.executor\nfn main():\n    ex := Executor.new(1)\n    print(ex.map(fn(x: int) -> int: x, [1]))\nmain()\n",
         )],
         "has no method 'map'",
     );
@@ -201,7 +201,7 @@ fn executor_has_no_submit_outcome() {
     files_reject(
         &[(
             "main.chz",
-            "import Executor from std.concurrency\nfn main():\n    ex := Executor()\n    out := Channel[int!](1)\n    ex.submit_outcome(fn() -> int: 7, out)\nmain()\n",
+            "import Executor from std.concurrency.executor\nfn main():\n    ex := Executor.new(1)\n    out := Channel[int!](1)\n    ex.submit_outcome(fn(_) -> int: 7, out)\nmain()\n",
         )],
         "has no method 'submit_outcome'",
     );
@@ -235,7 +235,7 @@ fn module_export_grid() {
     const RE_Y: &str = "cannot reassign 'Y' — it is declared const in module 'lib'";
     let par = |i: &str, c: &str| {
         format!(
-            "import Atomic, AtomicInt, Executor, RwShared, Shared from std.concurrency\n{i}\nfn main():\n    xs := [1]\n    out := Channel[int](8)\n    parallel:\n        {c}\n    print(xs)\nmain()\n"
+            "import Atomic, AtomicInt, RwShared, Shared from std.concurrency\n{i}\nfn main():\n    xs := [1]\n    out := Channel[int](8)\n    parallel:\n        {c}\n    print(xs)\nmain()\n"
         )
     };
     let cells: Vec<(&str, String, String, Option<&str>)> = vec![
@@ -1135,25 +1135,27 @@ fn multi_arg_turbofish_is_a_value() {
     );
 }
 
-/// TICKET-213: `Executor(n)` caps the running jobs; the checker accepts zero arguments or one `int`.
+/// `Executor.new(n)` needs exactly one `int`; the pool itself is an ordinary std struct.
 #[test]
 fn executor_accepts_a_worker_limit() {
     entry_ok(
-        "import Executor from std.concurrency\nfn main():\n    ex := Executor(2)\n    ex.shutdown()\nmain()\n",
+        "import Executor from std.concurrency.executor\nfn main():\n    ex := Executor.new(2)\n    ex.shutdown()\nmain()\n",
     );
 }
 
 #[test]
 fn executor_rejects_a_bad_worker_limit() {
     entry_rejects(
-        "import Executor from std.concurrency\nex := Executor(\"x\")\n",
-        "argument 1 of 'Executor': expected int, found str",
+        "import Executor from std.concurrency.executor\nex := Executor.new(\"x\")\n",
+        "argument 1 of 'new': expected int, found str",
     );
     entry_rejects(
-        "import Executor from std.concurrency\nex := Executor(1, 2)\n",
-        "'Executor' expects 0–1 argument(s), got 2",
+        "import Executor from std.concurrency.executor\nex := Executor.new(1, 2)\n",
+        "'new' expects 1 argument(s), got 2",
     );
-    entry_ok("import Executor from std.concurrency\nex := Executor()\nex.shutdown()\n");
+    entry_ok(
+        "import Executor from std.concurrency.executor\nex := Executor.new(1)\nex.shutdown()\n",
+    );
 }
 
 #[test]

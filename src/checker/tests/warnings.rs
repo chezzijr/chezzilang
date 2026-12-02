@@ -532,10 +532,10 @@ fn d4_spawn_named_callee_write() {
 #[test]
 fn d4_executor_submit_named_capture_write_and_read_only() {
     entry_ok(
-        "import Executor from std.concurrency\nfn main():\n    xs := [1]\n    fn bump():\n        xs.push(2)\n    ex := Executor()\n    ex.submit(bump)\n    ex.shutdown()\nmain()\n",
+        "import Executor from std.concurrency.executor\nimport std.cancel\nfn main():\n    xs := [1]\n    fn bump(_: cancel.Token):\n        xs.push(2)\n    ex := Executor.new(1)\n    ex.submit(bump)\n    ex.shutdown()\nmain()\n",
     );
     entry_ok(
-        "import Executor from std.concurrency\nfn main():\n    xs := [1]\n    fn read():\n        print(xs.len())\n    ex := Executor()\n    ex.submit(read)\n    ex.shutdown()\nmain()\n",
+        "import Executor from std.concurrency.executor\nimport std.cancel\nfn main():\n    xs := [1]\n    fn read(_: cancel.Token):\n        print(xs.len())\n    ex := Executor.new(1)\n    ex.submit(read)\n    ex.shutdown()\nmain()\n",
     );
 }
 
@@ -725,10 +725,10 @@ fn d4_rule3_writing_closure_crossing_a_task_checks_clean() {
         "fn f():\n    xs := [1]\n    g := fn(): xs.push(2)\n    parallel:\n        spawn g()\nf()\n",
     );
     entry_ok(
-        "import Executor from std.concurrency\nfn f():\n    xs := [1]\n    ex := Executor()\n    ex.submit(fn(): xs.push(3))\n    ex.shutdown()\nf()\n",
+        "import Executor from std.concurrency.executor\nfn f():\n    xs := [1]\n    ex := Executor.new(1)\n    ex.submit(fn(_): xs.push(3))\n    ex.shutdown()\nf()\n",
     );
     entry_ok(
-        "import Executor from std.concurrency\nfn f():\n    xs := [1]\n    g := fn(): xs.push(3)\n    ex := Executor()\n    ex.submit(g)\n    ex.shutdown()\nf()\n",
+        "import Executor from std.concurrency.executor\nimport std.cancel\nfn f():\n    xs := [1]\n    g := fn(_: cancel.Token): xs.push(3)\n    ex := Executor.new(1)\n    ex.submit(g)\n    ex.shutdown()\nf()\n",
     );
     // M3.1: a closure that writes a module global writes the run's one copy, so it is legal.
     ok("G := [1]\ng := fn(): G.push(2)\nparallel:\n    spawn:\n        g()\n");
@@ -750,7 +750,7 @@ fn d4_rule3_declines() {
         no_warn(src);
     }
     entry_no_warn(
-        "import Atomic, Executor from std.concurrency\nfn f():\n    seen := Atomic(0)\n    ex := Executor()\n    _ := ex.submit(fn(): seen.add(3))\n    ex.shutdown()\nf()\n",
+        "import Atomic from std.concurrency\nimport Executor from std.concurrency.executor\nfn f():\n    seen := Atomic(0)\n    ex := Executor.new(1)\n    _ := ex.submit(fn(_): seen.add(3))\n    ex.shutdown()\nf()\n",
     );
 }
 
@@ -760,7 +760,7 @@ fn d4_rule3_declines() {
 #[test]
 fn a_module_global_written_in_a_task_is_legal_where_a_received_closure_reads_it() {
     ok(
-        "import Atomic, AtomicInt, Executor, RwShared, Shared from std.concurrency\ng: List[int] = [1]\nfn main():\n    c := Channel[fn() -> str](1)\n    parallel:\n        spawn:\n            g.push(2)\n            c.send(fn() -> str: \"{g}\")\n    f := c.recv() else: panic(\"c closed\")\n    print(\"{f()} {g}\")\nmain()\n",
+        "import Atomic, AtomicInt, RwShared, Shared from std.concurrency\ng: List[int] = [1]\nfn main():\n    c := Channel[fn() -> str](1)\n    parallel:\n        spawn:\n            g.push(2)\n            c.send(fn() -> str: \"{g}\")\n    f := c.recv() else: panic(\"c closed\")\n    print(\"{f()} {g}\")\nmain()\n",
     );
 }
 
@@ -1345,32 +1345,34 @@ fn a_parent_side_mutator_after_a_task_write_checks_clean() {
 /// bare key and `StructOrigin::Builtin`.
 #[test]
 fn an_unused_task_warns_like_an_unused_carrier() {
-    let pre = "import Executor, Task from std.concurrency\nfn seven() -> int:\n    return 7\nfn start(ex: Executor) -> Task[int]:\n    return ex.submit(seven)\n";
+    let pre = "import Executor, Task from std.concurrency.executor\nimport std.cancel\nfn seven(_: cancel.Token) -> int:\n    return 7\nfn start(ex: Executor) -> Task[int]:\n    return ex.submit(seven)\n";
     let needle = "the `Task[int]` value returned by 'submit' is discarded";
     entry_warns(
-        &format!("{pre}fn f(ex: Executor):\n    ex.submit(seven)\nf(Executor())\n"),
+        &format!("{pre}fn f(ex: Executor):\n    ex.submit(seven)\nf(Executor.new(1))\n"),
         needle,
     );
     entry_warns(
-        &format!("{pre}ex := Executor()\nex.submit(seven)\n"),
+        &format!("{pre}ex := Executor.new(1)\nex.submit(seven)\n"),
         needle,
     );
     entry_warns(
         &format!(
-            "{pre}fn f(ex: Executor, c: bool):\n    if c:\n        ex.submit(seven)\n    else:\n        ex.submit(seven)\nf(Executor(), true)\n"
+            "{pre}fn f(ex: Executor, c: bool):\n    if c:\n        ex.submit(seven)\n    else:\n        ex.submit(seven)\nf(Executor.new(1), true)\n"
         ),
         needle,
     );
     entry_warns(
-        &format!("{pre}ex := Executor()\nstart(ex)\n"),
+        &format!("{pre}ex := Executor.new(1)\nstart(ex)\n"),
         "returned by 'start' is discarded",
     );
     entry_no_warn(&format!(
-        "{pre}ex := Executor()\nt := ex.submit(seven)\nprint(t.get())\n"
+        "{pre}ex := Executor.new(1)\nt := ex.submit(seven)\nprint(t.get())\n"
     ));
-    entry_no_warn(&format!("{pre}ex := Executor()\n_ := ex.submit(seven)\n"));
     entry_no_warn(&format!(
-        "{pre}ex := Executor()\nprint(ex.submit(seven).get())\n"
+        "{pre}ex := Executor.new(1)\n_ := ex.submit(seven)\n"
+    ));
+    entry_no_warn(&format!(
+        "{pre}ex := Executor.new(1)\nprint(ex.submit(seven).get())\n"
     ));
     entry_no_warn("struct Task:\n    n: int\nfn mine() -> Task:\n    return Task(n=1)\nmine()\n");
 }

@@ -219,7 +219,10 @@ impl Cause {
             | Cause::MainBody
             | Cause::MainDeferInUpdate
             | Cause::NurseryJoinInUpdate => Expect::Fatal,
-            Cause::CancelBody | Cause::ExecCancelBody => Expect::Kept,
+            Cause::CancelBody => Expect::Kept,
+            // A cancelled pool job is never cut: its token trips, but a job that ignores it runs to
+            // its end (the plan's "a running job is never cut"), so `xs.push(2)` lands.
+            Cause::ExecCancelBody => Expect::Completed,
             Cause::OsExit => Expect::Exit,
         }
     }
@@ -235,6 +238,8 @@ enum Expect {
     FatalGuard,
     /// Q4 (out of scope): a cancel of a holder outside a `defer` publishes its partial change
     Kept,
+    /// A running pool job is never cut: it finished, so its second push also landed
+    Completed,
     /// `os.exit(3)` ends the run with its own status
     Exit,
 }
@@ -266,7 +271,8 @@ fn prog(r: Res, c: Cause) -> String {
     let ret = if ht == "int" { "return 0" } else { "return xs" };
     let usev = if ht == "int" { "_ := " } else { "" };
     let mut head = String::from(
-        "import @IMP@, Executor from std.concurrency
+        "import @IMP@ from std.concurrency
+import Executor from std.concurrency.executor
 import sleep_ms from std.time
 import exit from std.os
 s := @CTOR@
@@ -337,7 +343,7 @@ fn waiter():
         )),
         Cause::ExecCancelBody => executor_cell(&format!("fn job():\n    {usev}{hold}(slowc)\n")),
         Cause::ExecCancelDeferMain => format!(
-            "fn job():\n    defer {hold}(stuck)\n    sleep_ms(1000)\nex := Executor()\nt := ex.submit(job)\nsleep_ms(20)\nex.cancel()\nex.shutdown()\nprint(\"job\", t.get())\nwaiter()\nprint(\"end\")\n"
+            "fn job():\n    defer {hold}(stuck)\n    sleep_ms(1000)\nex := Executor.new(1)\nt := ex.submit(fn(_): job())\nsleep_ms(20)\nex.cancel()\nex.shutdown()\nprint(\"job\", t.get())\nwaiter()\nprint(\"end\")\n"
         ),
         Cause::OsExit => format!(
             "parallel:\n    spawn:\n        {usev}{hold}(stuck)\n    spawn:\n        sleep_ms(50)\n        exit(3)\n    spawn waiter()\nprint(\"end\")\n"
@@ -389,7 +395,7 @@ fn waiter():
 /// The `Executor` cells: `job` is cancelled 20 ms in, while the waiter waits for the box.
 fn executor_cell(job: &str) -> String {
     format!(
-        "{job}ex := Executor()\nt := ex.submit(job)\nparallel:\n    spawn:\n        sleep_ms(20)\n        ex.cancel()\n        ex.shutdown()\n        print(\"job\", t.get())\n    spawn waiter()\nprint(\"end\")\n"
+        "{job}ex := Executor.new(1)\nt := ex.submit(fn(_): job())\nparallel:\n    spawn:\n        sleep_ms(20)\n        ex.cancel()\n        ex.shutdown()\n        print(\"job\", t.get())\n    spawn waiter()\nprint(\"end\")\n"
     )
 }
 
@@ -513,6 +519,7 @@ fn check(e: Expect, rc: Option<i32>, stdout: &str, stderr: &str) -> bool {
         Expect::Fatal => fatal,
         Expect::FatalGuard => fatal && lists_a_guard_wait(stderr),
         Expect::Kept => rc == Some(0) && stdout.contains("C sees [0, 1]"),
+        Expect::Completed => rc == Some(0) && stdout.contains("C sees [0, 1, 2]"),
         Expect::Exit => rc == Some(3),
     }
 }
@@ -908,8 +915,34 @@ impl Join {
     }
 }
 
+/// The std pool's own frames are not the fixture's contract: `t.get()`/`shutdown()` park on a
+/// channel in `std/concurrency/executor.chz`, whose line numbers move with the std file. Name the
+/// wait once and drop the pool's internal frame lines.
+fn normalize_pool(s: &str) -> String {
+    let mut out = String::new();
+    for line in s.lines() {
+        if line.trim_start().starts_with("at ") && line.contains("std/concurrency/executor.chz") {
+            continue;
+        }
+        if line.contains("recv() on an empty channel")
+            && line.contains("std/concurrency/executor.chz")
+        {
+            if let Some(at) = line.find("recv() on an empty channel") {
+                out.push_str(&line[..at]);
+                out.push_str("waiting for a pool task at the pool wait");
+            } else {
+                out.push_str(line);
+            }
+        } else {
+            out.push_str(line);
+        }
+        out.push('\n');
+    }
+    out
+}
+
 /// An `Executor` job that re-enters its own guard blocks; main blocks at its join (`t.get()` or
-/// `shutdown()`), so every task is asleep and the one fatal report lists main at its Executor join
+/// `shutdown()`), so every task is asleep and the one fatal report lists main at its pool wait
 /// and the job at its guard wait, however main joins it (Go twin: fatal, all asleep).
 #[test]
 fn an_executor_job_reentry_is_fatal_whichever_way_it_is_joined() {
@@ -930,7 +963,7 @@ fn an_executor_job_reentry_is_fatal_whichever_way_it_is_joined() {
                     Res::RwRead => "_ := s.read(fn(x: int) -> int: set_in(x))",
                 };
                 let program = format!(
-                    "import {imp}, Executor from std.concurrency\ns := {imp}(0)\nfn set_in(x: int) -> int:\n    s.set(x)\n    return x\nfn job() -> int:\n    {call}\n    return 1\nex := Executor()\nt := ex.submit(job)\n{}",
+                    "import {imp} from std.concurrency\nimport Executor from std.concurrency.executor\ns := {imp}(0)\nfn set_in(x: int) -> int:\n    s.set(x)\n    return x\nfn job() -> int:\n    {call}\n    return 1\nex := Executor.new(1)\nt := ex.submit(fn(_): job())\n{}",
                     j.tail()
                 );
                 let path = dir.join(format!("{r:?}_{j:?}.chz"));
@@ -943,10 +976,10 @@ fn an_executor_job_reentry_is_fatal_whichever_way_it_is_joined() {
                 };
                 let out = cmd.output().expect("run chezzi");
                 let stdout = String::from_utf8_lossy(&out.stdout);
-                let stderr = String::from_utf8_lossy(&out.stderr);
+                let stderr = normalize_pool(&String::from_utf8_lossy(&out.stderr));
                 if out.status.code() != Some(1)
                     || !stderr.contains(HEADER)
-                    || !stderr.contains("task 1: waiting for an Executor join at ")
+                    || !stderr.contains("task 1: waiting for a pool task")
                     || !lists_a_guard_wait(&stderr)
                     || stderr.contains("recv() on an empty channel")
                     || stdout.contains("r ")

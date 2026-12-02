@@ -456,8 +456,7 @@ impl Checker {
                             | BuiltinType::Reader
                             | BuiltinType::Ptr
                             | BuiltinType::OwnedStr
-                            | BuiltinType::AtomicInt
-                            | BuiltinType::Executor => {}
+                            | BuiltinType::AtomicInt => {}
                         }
                         b.applied_ty(resolved)
                             .expect("generic_arm checked the argument count")

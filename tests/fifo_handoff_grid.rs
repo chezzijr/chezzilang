@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 const LIMIT: Duration = Duration::from_secs(60);
 
 const PRELUDE: &str = "import std.io as io
-import Executor from std.concurrency
+import Executor from std.concurrency.executor
 
 fn must[T](r: T!) -> T:
     match r:
@@ -100,8 +100,8 @@ const EXEC_WRITE_FULL: &str = "fn writer(path: str):
     _ := must(w.write(\"x\".repeat(200000)))
     close_it(w)
 
-ex := Executor()
-ex.submit(fn(): writer(\"@FIFO@\"))
+ex := Executor.new(1)
+ex.submit(fn(_): writer(\"@FIFO@\"))
 n := drain(must(io.open(\"@FIFO@\")))
 ex.shutdown()
 print(\"reader got\", n)

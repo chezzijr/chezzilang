@@ -1,2 +1,1 @@
-main() done; executor never shut down
-all 3 units of work finished before exit
+main() done; the pool was never shut down

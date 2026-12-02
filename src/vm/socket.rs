@@ -38,7 +38,6 @@ impl Vm {
             | Obj::RwShared(_)
             | Obj::Atomic(_)
             | Obj::AtomicInt(_)
-            | Obj::Executor(_)
             | Obj::Listener(_)
             | Obj::Writer(_)
             | Obj::Reader(_)

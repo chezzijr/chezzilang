@@ -391,8 +391,8 @@ fn sample(kind: RecvKind) -> Sample {
             ..plain
         },
         RecvKind::Handle => Sample {
-            prelude: "import Executor from std.concurrency\n",
-            value: "Executor()",
+            prelude: "import std.io\n",
+            value: "io.stdout()",
             ..plain
         },
     }

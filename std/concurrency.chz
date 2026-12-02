@@ -1,26 +1,25 @@
-# std.concurrency — the cross-task box + executor primitives, declared in Chezzi (phase 4c-concurrency).
+# std.concurrency — the cross-task box primitives, declared in Chezzi (phase 4c-concurrency).
 #
 # FILE-BACKED native module (like std/net.chz). Its native TYPES (`Shared`/`RwShared`/`Atomic`/
-# `AtomicInt`/`Executor`) are ordinary members: `concurrency.Shared` after `import std.concurrency`, or
+# `AtomicInt`) are ordinary members: `concurrency.Shared` after `import std.concurrency`, or
 # `import Shared from std.concurrency` (an alias works). The resolver loads this real file (keeping
 # the `native` marker), and the checker harvests the `native struct` declarations below as the module's
 # SIGNATURE source — retiring the hand-built `native_module_sig` concurrency arm AND the bespoke
-# `shared_method_sig`/`rwshared_method_sig`/`atomic_method_sig`/`executor_method_sig` method arms (their
+# `shared_method_sig`/`rwshared_method_sig`/`atomic_method_sig` method arms (their
 # sigs now come from the `native fn` methods below, harvested into each type's method table — the
 # phase-4c native-method-binding capability, EXTENDED here to GENERIC native structs).
 #
-# Every declaration is BODY-LESS: `Shared`/`RwShared`/`Atomic`/`Executor` stay the opaque VM handles
-# `Ty::Shared`/`Ty::RwShared`/`Ty::Atomic`/`Ty::Executor` (NOT nominal structs — no field layout), and a
+# Every declaration is BODY-LESS: `Shared`/`RwShared`/`Atomic` stay the opaque VM handles
+# `Ty::Shared`/`Ty::RwShared`/`Ty::Atomic` (NOT nominal structs — no field layout), and a
 # ctor call (bare, aliased or qualified) resolves to `Resolution::Builtin` and lowers to
-# `Op::NewShared`/`NewRwShared`/`NewAtomic`/`NewExecutor` (NOT off-heap host natives). The method calls stay VM-
+# `Op::NewShared`/`NewRwShared`/`NewAtomic` (NOT off-heap host natives). The method calls stay VM-
 # intercepted at runtime by name. The backends compile NOTHING for a `native fn`/`native struct` — the
 # front-end reads ONLY the signature.
 #
-# TWO method sigs a plain harvested sig cannot express (ported as post-harvest metadata in the checker's
+# ONE method sig a plain harvested sig cannot express (ported as post-harvest metadata in the checker's
 # `attach_native_module_metadata`): `RwShared.read(f)` recovers its return type R from the closure
 # argument's return type (`read(fn(T) -> R) -> R`), so `f` is declared UNANNOTATED and the metadata step
-# retypes it to `fn(T) -> ?` (any return); `Executor.submit(f)` accepts any zero-arg closure regardless
-# of its return, so `f` is declared UNANNOTATED and retyped to `fn() -> ?`. `Atomic.add`/`sub` exist
+# retypes it to `fn(T) -> ?` (any return). `Atomic.add`/`sub` exist
 # only for a numeric `T` — a dispatch-time constraint the `Ty::Atomic` arm keeps as a residual gate.
 
 # `Shared[T]` holds ONE value by handle behind one guard (Go `struct { mu sync.Mutex; v T }`), one
@@ -84,98 +83,3 @@ native struct AtomicInt(Eq, Stringable):
     native fn cas(self, expected: int, new: int) -> bool
     native fn add(self, v: int) -> int
     native fn sub(self, v: int) -> int
-
-native struct Executor(Eq, Stringable):
-    native fn shutdown(self) -> None
-    # Cancel every held and running job and mark the Executor shut. It does not wait: a held job
-    # never starts, a running job is cut at its next wait or loop back-edge, and each cut job's
-    # `defer`s run. Each cut job's Task settles `!"task cancelled: cancel() stopped it before it
-    # finished"`. `ex.cancel()` then `ex.shutdown()` waits for the cut jobs to end.
-    native fn cancel(self) -> None
-    # A std internal (TICKET-219): submit `f` as a handle job whose result channel is `out`. The
-    # job transition seals `out` with the cancel `!e` when it drops or cuts the job. Its only
-    # caller is `submit`, with the fresh cap-1 channel it created.
-    native fn _submit_settled(self, f: fn() -> None, out) -> None
-    # A BODIED generic method (the first on a native struct): submit `f` and hand back its `Task[T]`.
-    # `t.get()` is the only place the job's outcome appears: `?value`, or `!message` for exactly what
-    # `recover:` catches, or the cancel text. The job itself never faults, so `shutdown()` raises
-    # nothing for it, the run does not end, and its siblings keep running (CPython `Future.result()`).
-    # A submit on a shut-down Executor returns a Task already settled with the refusal.
-    fn submit[T](self, f: fn() -> T) -> Task[T]:
-        ch := Channel[T!](1)
-        self._submit_settled(fn(): _run_outcome(f, ch), ch)
-        return Task(_ch=ch, _ex=self)
-
-# Chezzi closures are single-expression only, so a multi-statement job body must be a named
-# top-level fn the lambda calls.
-#
-# `recover:` decides what becomes an `!e`; there is no second list. What it cannot catch
-# (`os.exit`, `--timeout`, `--max-heap`, a deadlock verdict) ends the run with its own report.
-#
-# A handle job's outcome is written ONCE into its channel by a seal (TICKET-219); the first writer
-# wins under the channel's lock. Two writers exist:
-# 1. this body, for the value of `recover: f()`;
-# 2. the job transition (`SchedCore::job_event`), for the cancel `!e` when it drops a held job
-#    or a job ends cut: by `cancel()`, `t.cancel()` or a creator cancel, or ends on a fault
-#    `recover:` cannot catch, after which every `defer` still runs and may read the handle (CPython
-#    `shutdown(cancel_futures=True)`). An `os.exit` settles nothing: it runs no `defer`, and no
-#    reader runs after it.
-# A slot never carries a job's return value, so the body is the value's writer. `_submit_settled`
-# and `_settle` are std internals; the only channel they seal is the fresh cap-1 one
-# `submit` creates.
-fn _run_outcome[T](f: fn() -> T, out: Channel[T!]):
-    r := recover: f()
-    _settle(out, r)
-
-# A std internal (TICKET-219): seal the handle channel `ch` with the outcome `v`. The first seal
-# wins; a later one changes nothing. Called only by `_run_outcome`.
-native fn _settle(ch, v) -> None
-
-# A std internal (TICKET-289): cancel the one job of `ex` whose Task channel is `ch`. A held job
-# never starts; a running job is cut at its next wait or loop back-edge. A job that already ended
-# keeps its outcome. Called only by `Task.cancel`. A module fn, not an `Executor` method: a std
-# file checked as the entry has no method table for its own native structs.
-native fn _cancel_job(ex: Executor, ch) -> None
-
-# True once the handle channel `ch` holds its outcome. Never blocks, and never reads false after
-# true: a sealed channel stays sealed. `Task.done()` reads it.
-native fn is_settled(ch) -> bool
-
-# A future handle for one `Executor.submit` job.
-# `get()` is the ONLY place a job's fault or cancel appears; `shutdown()`, the run end and a test end
-# raise none. `_ch` is the sealed cap-1 channel that holds the outcome; `_ex` is the submitting
-# Executor (for `cancel()`). The `_` fields are std internals:
-# user code cannot read or write them.
-#
-# MODEL (TICKET-219): the channel is written once by a seal: the job body seals the value of
-# `recover: f()`, or the job transition seals the cancel `!e` (or the message of a fault `recover:`
-# cannot catch) when it drops or cuts the job. A sealed channel's receive reads the one outcome
-# (by handle, M3.2) and takes nothing, so `get()` is `_ch.recv()?` and every copy of the handle and
-# every second waiter reads the same outcome: one future, many readers (CPython `Future`). `done()` never blocks and
-# never reads false after true. The work STARTS at the submit and is waited for by `shutdown()` (or
-# the program-exit join). The canonical shape: submit every task, `shutdown()`, then `get()` each.
-#
-# DETERMINISM: a Task's VALUE is `f()`; only when it runs varies. Await the tasks in a fixed
-# (submission) order. There is deliberately no select-on-completion API.
-#
-# IDENTITY: the outcome is one object (M3.3): every `get()`, in every task that holds the handle,
-# returns it (CPython `Future.result()`).
-struct Task[T]:
-    _ch: Channel[T!]
-    _ex: Executor
-
-    # Block until the outcome is available, then return it: `?value`, or `!message` when the job
-    # faulted or `cancel()` cut it (a `T!E` in place of a raise). Idempotent.
-    fn get(self) -> T!:
-        return self._ch.recv()?
-
-    # True once the job has finished, faulted or been cancelled. Never blocks, and never reads
-    # false after true.
-    fn done(self) -> bool:
-        return is_settled(self._ch)
-
-    # Cancel this one job. A held job never starts; a running job is cut at its next wait or loop
-    # back-edge and its `defer`s run; `get()` then gives the cancel `!e`. It does not wait, and its
-    # siblings are untouched. A job that already ended keeps its outcome.
-    fn cancel(self):
-        _cancel_job(self._ex, self._ch)

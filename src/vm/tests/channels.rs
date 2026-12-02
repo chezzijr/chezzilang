@@ -398,7 +398,7 @@ fn pmap_limited_matches_pmap() {
 /// threads. The thread count replaced a wall-time test of `nested_closed`
 /// (`nested_nursery_in_spawned_task_uses_all_workers`), which failed 1 run in 10 under CPU load.
 ///
-/// TICKET-230 — every shape, plus two Executors, an Executor beside a `parallel:`, an Executor
+/// TICKET-230 — every shape, plus two pools, a pool beside a `parallel:`, a pool
 /// beside a busy main and a body that blocks once then burns (W15-9), at T {1, 2, 4, 8}: the run's
 /// peak runner permit holders is at least 1 (main holds one from `Vm::run`) and at most T. The
 /// thread assertion above stays on the first 8 shapes at T >= 2.
@@ -498,19 +498,19 @@ parallel:
         (
             "exec_closed",
             "
-import Executor from std.concurrency
-ex := Executor()
-ex.submit(fn(): fan())
+import Executor from std.concurrency.executor
+ex := Executor.new(1)
+ex.submit(fn(_): fan())
 ex.shutdown()
 ",
         ),
         (
             "exec_open",
             "
-import Executor from std.concurrency
+import Executor from std.concurrency.executor
 done := Channel[int](1)
-ex := Executor()
-ex.submit(fn(): fan_send(done))
+ex := Executor.new(1)
+ex.submit(fn(_): fan_send(done))
 done.recv()
 ex.shutdown()
 ",
@@ -518,12 +518,12 @@ ex.shutdown()
         (
             "two_executors",
             "
-import Executor from std.concurrency
-a := Executor()
-b := Executor()
+import Executor from std.concurrency.executor
+a := Executor.new(1)
+b := Executor.new(1)
 for _ in 0..4:
-    a.submit(fn(): burn())
-    b.submit(fn(): burn())
+    a.submit(fn(_): burn())
+    b.submit(fn(_): burn())
 a.shutdown()
 b.shutdown()
 ",
@@ -531,10 +531,10 @@ b.shutdown()
         (
             "exec_and_parallel",
             "
-import Executor from std.concurrency
-ex := Executor()
+import Executor from std.concurrency.executor
+ex := Executor.new(4)
 for _ in 0..4:
-    ex.submit(fn(): burn())
+    ex.submit(fn(_): burn())
 parallel:
     for _ in 0..4:
         spawn burn()
@@ -544,10 +544,10 @@ ex.shutdown()
         (
             "exec_busy_main",
             "
-import Executor from std.concurrency
-ex := Executor()
+import Executor from std.concurrency.executor
+ex := Executor.new(4)
 for _ in 0..4:
-    ex.submit(fn(): burn())
+    ex.submit(fn(_): burn())
 for _ in 0..4:
     burn()
 ex.shutdown()
@@ -704,15 +704,15 @@ fn pmap_limited_bounds_in_flight() {
 /// byte-identical serial vs M:N (the value is deterministic; only timing varies).
 #[test]
 fn task_submit_get_submission_order() {
-    let src = "import Executor, Task from std.concurrency\n\
+    let src = "import Executor, Task from std.concurrency.executor\n\
                fn work(n: int) -> int:\n\
                \x20   return n * n\n\
                fn main():\n\
-               \x20   ex := Executor()\n\
+               \x20   ex := Executor.new(4)\n\
                \x20   ts: List[Task[int]] = []\n\
                \x20   for i in 1..6:\n\
                \x20       x := i\n\
-               \x20       ts.push(ex.submit(fn() -> int: work(x)))\n\
+               \x20       ts.push(ex.submit(fn(_) -> int: work(x)))\n\
                \x20   ex.shutdown()\n\
                \x20   for t in ts:\n\
                \x20       match t.get():\n\
@@ -726,10 +726,10 @@ fn task_submit_get_submission_order() {
 /// one-shot channel again, which would block forever). `.done()` is true once the result is in hand.
 #[test]
 fn task_get_idempotent_and_done() {
-    let src = "import Executor from std.concurrency\n\
+    let src = "import Executor from std.concurrency.executor\n\
                fn main():\n\
-               \x20   ex := Executor()\n\
-               \x20   t := ex.submit(fn() -> int: 42)\n\
+               \x20   ex := Executor.new(4)\n\
+               \x20   t := ex.submit(fn(_) -> int: 42)\n\
                \x20   ex.shutdown()\n\
                \x20   print(t.done())\n\
                \x20   match t.get():\n\
@@ -848,7 +848,7 @@ main()
 }
 
 /// D2b: an M:N fiber carries its own per-task SIDE state too — `out`/`stderr` (Decision-F output
-/// buffers) and the `executors` roots (each a `GcRef` in the run's one heap). A task
+/// buffers). A task
 /// switch (`swap_task`) round-trips all of them
 /// for a context with `owns_side`. A task owns its output stream, so `swap_task` moves
 /// `out`/`stderr` for every task context, `owns_side` or not; the `owns_side: false` side state is
@@ -858,8 +858,6 @@ fn swap_task_round_trips_output_and_owns_side_state() {
     let mut vm = Vm::new(Arc::new(empty_program()));
     vm.out.extend_from_slice(b"host-out");
     vm.stderr.extend_from_slice(b"host-err");
-    let host_exec = vm.heap.alloc(Obj::Str("host-exec".into()));
-    vm.executors = vec![host_exec];
     // M19 Phase 3 — the intern cache holds the context's own strings; it must round-trip.
     let host_str = vm.heap.alloc(Obj::Str("host-str".into()));
     vm.str_intern.insert(0x10, host_str);
@@ -870,13 +868,11 @@ fn swap_task_round_trips_output_and_owns_side_state() {
         .unwrap()
         .insert(FnKey::Proto(0), host_fn);
 
-    let fib_exec = vm.heap.alloc(Obj::Str("fiber-exec".into()));
     let fib_str = vm.heap.alloc(Obj::Str("fiber-str".into()));
     let mut ctx = FiberCtx {
         owns_side: true,
         out: b"fiber-out".to_vec(),
         stderr: b"fiber-err".to_vec(),
-        executors: vec![fib_exec],
         str_intern: fxhash::FxHashMap::from_iter([(0x20usize, fib_str)]),
         ..FiberCtx::default()
     };
@@ -885,7 +881,6 @@ fn swap_task_round_trips_output_and_owns_side_state() {
     vm.swap_task(&mut ctx);
     assert_eq!(vm.out, b"fiber-out");
     assert_eq!(vm.stderr, b"fiber-err");
-    assert_eq!(vm.executors, vec![fib_exec]);
     assert_eq!(vm.str_intern.get(&0x20), Some(&fib_str));
     assert_eq!(vm.str_intern.get(&0x10), None);
     assert_eq!(ctx.out, b"host-out");
@@ -899,7 +894,6 @@ fn swap_task_round_trips_output_and_owns_side_state() {
     vm.swap_task(&mut ctx);
     assert_eq!(vm.out, b"host-out");
     assert_eq!(vm.stderr, b"host-err");
-    assert_eq!(vm.executors, vec![host_exec]);
     assert_eq!(vm.str_intern.get(&0x10), Some(&host_str));
     assert_eq!(ctx.out, b"fiber-out");
     assert_eq!(ctx.str_intern.get(&0x20), Some(&fib_str));
@@ -986,16 +980,14 @@ fn swap_ctx_moves_neither_the_module_table_nor_out_without_owns_side() {
 }
 
 /// M1.6 — a context with `owns_side: false` owns no side state, so `swap_ctx`
-/// leaves the shell's `executors`, `str_intern`, `pending_connect` and `poll_*`
+/// leaves the shell's `str_intern`, `pending_connect` and `poll_*`
 /// fields on the shell, and the context's own fields stay empty.
 #[test]
 fn swap_ctx_leaves_side_state_on_the_shell_without_owns_side() {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind loopback");
     let stream = std::net::TcpStream::connect(listener.local_addr().unwrap()).expect("connect");
     let mut vm = Vm::new(Arc::new(empty_program()));
-    let host_exec = vm.heap.alloc(Obj::Str("host-exec".into()));
     let host_str = vm.heap.alloc(Obj::Str("host-str".into()));
-    vm.executors = vec![host_exec];
     vm.str_intern.insert(0x10, host_str);
     vm.pending_connect = Some(ConnectInProgress {
         stream,
@@ -1012,14 +1004,13 @@ fn swap_ctx_leaves_side_state_on_the_shell_without_owns_side() {
     assert!(!ctx.owns_side);
     for _ in 0..2 {
         vm.swap_ctx(&mut ctx);
-        assert_eq!(vm.executors, vec![host_exec]);
         assert_eq!(vm.str_intern.get(&0x10), Some(&host_str));
         assert_eq!(vm.pending_connect.as_ref().map(|c| c.key), Some(7));
         assert!(vm.poll_timed_out);
         assert_eq!(vm.poll_deadline, Some(deadline));
         assert_eq!(vm.poll_partial, Some(2));
         assert_eq!(vm.poll_written, Some(3));
-        assert!(ctx.executors.is_empty() && ctx.str_intern.is_empty());
+        assert!(ctx.str_intern.is_empty());
         assert!(ctx.pending_connect.is_none());
         assert!(!ctx.poll_timed_out.load(Ordering::Relaxed));
         assert!(ctx.poll_deadline.is_none() && ctx.poll_partial.is_none());
@@ -1048,7 +1039,8 @@ fn swap_ctx_leaves_side_state_on_the_shell_without_owns_side() {
 /// in the window where the pin is the only root.
 #[test]
 fn a_value_held_only_by_a_core_survives_a_stop() {
-    let src = r#"import Atomic, Executor from std.concurrency
+    let src = r#"import Atomic from std.concurrency
+import Executor from std.concurrency.executor
 
 fn churn() -> int:
     s := 0
@@ -1146,8 +1138,8 @@ fn main():
         spawn take_offer(rv2, ready, done)
     got2 := out2.recv() else: panic("out2 closed")
     print("offer", got2)
-    ex := Executor()
-    t := ex.submit(fn(): job_value())
+    ex := Executor.new(1)
+    t := ex.submit(fn(_): job_value())
     ex.shutdown()
     _ := churn()
     match t.get():
@@ -1155,8 +1147,8 @@ fn main():
         !e: print(e.error())
     cc := Channel[Channel[Map[str, int]]](1)
     gate := Channel[int](1)
-    ex2 := Executor()
-    _t2 := ex2.submit(fn(): door_job(cc, gate))
+    ex2 := Executor.new(1)
+    _t2 := ex2.submit(fn(_): door_job(cc, gate))
     rv3 := cc.recv() else: panic("cc closed")
     r3 := rv3.recv() else: panic("rv3 closed")
     _ := gate.recv()

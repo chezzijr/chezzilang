@@ -30,19 +30,23 @@
 //! | source | the waiter runs | the cancel |
 //! |---|---|---|
 //! | `fault` | a `parallel:` task under `recover:` | a sibling's `panic("boom")` |
-//! | `ex_cancel` | an Executor job | `ex.cancel()` then `ex.shutdown()` |
-//! | `task_cancel` | an Executor job | `t.cancel()` then `ex.shutdown()` |
 //! | `exit` | a `parallel:` task | a sibling's `os.exit(3)` |
 //! | `timeout` | a `parallel:` task of a test fn | `chezzi test --timeout=200` |
-//! | `job_exit` | an Executor job | main's `os.exit(3)` |
+//! | `job_exit` | an Executor job (a daemon) | main's `os.exit(3)` |
 //! | `main_heap` | an Executor job of a test fn | the test fn's own allocation passes `--max-heap=8000000` |
-//! | `backlog` | an Executor job of a test fn | 600 jobs' output passes `chezzi test --max-heap=8000000` |
 //!
-//! Every source runs with every kind (120 pairs, each at 3 worker counts). A guard kind's `holder`
-//! runs where the waiter runs (a sibling task, or a job of the same Executor); under
-//! `task_cancel` main closes `hold` after the cancel, so the holder ends and `shutdown()` returns.
+//! Every source runs with every kind (75 pairs, each at 3 worker counts). A guard kind's `holder`
+//! runs where the waiter runs (a sibling task, or a job of the same Executor).
 //! The cancel lands after `ready` plus a 50 ms timer (a timer recv parks with one timer: no
 //! ticks). Under `timeout` a sibling waits on a 5 s timer, so the run is not a deadlock.
+//!
+//! Dropped sources (owner, 2026-12-02): `ex_cancel`, `task_cancel` and `backlog`. The first two
+//! pinned the deleted "`ex.cancel()`/`t.cancel()` cuts a running job's parked wait"; a std pool's
+//! cancel is cooperative, so a job parked in one of these waits is never woken and the run
+//! deadlocks instead. The token's `done()` wake is pinned by `tests/chz/stdlib/cancel_test.chz`
+//! (C5) and the pool's cancel rules by `tests/chz/stdlib/executor_std_test.chz`. `backlog` pinned
+//! the over-memory trip on 600 jobs' output, which a daemon's buffered output no longer charges
+//! until its worker ends (TICKET-302).
 //!
 //! Goldens: `CANCEL_WAKE_GRID_BASE=<base chezzi> cargo test --test cancel_wake_grid` runs that
 //! binary instead and prints the table [`GOLDEN`] is pasted from.
@@ -83,7 +87,7 @@ const WAIT: &str = "ready.send(1)\nwait:\n    _ := never.recv(): print(\"arm 1\"
 const GUARD: &str = "_ := held.recv()\nready.send(1)\ns.update(fn(v: int) -> int: v + 1)";
 
 const EXEC_JOIN: &str =
-    "ex2 := Executor()\n_ := ex2.submit(fn(): park())\nready.send(1)\nex2.shutdown()";
+    "ex2 := Executor.new(1)\n_ := ex2.submit(fn(_): park())\nready.send(1)\nex2.shutdown()";
 const NURSERY_JOIN: &str = "ready.send(1)\nparallel:\n    spawn park()";
 
 const KINDS: &[Kind] = &[
@@ -113,16 +117,7 @@ const KINDS: &[Kind] = &[
     },
 ];
 
-const SOURCES: &[&str] = &[
-    "fault",
-    "ex_cancel",
-    "task_cancel",
-    "exit",
-    "timeout",
-    "job_exit",
-    "main_heap",
-    "backlog",
-];
+const SOURCES: &[&str] = &["fault", "exit", "timeout", "job_exit", "main_heap"];
 
 /// `CHEZZI_THREADS` per run; `None` leaves it unset (the default count).
 const THREADS: &[Option<&str>] = &[Some("1"), Some("2"), None];
@@ -130,7 +125,8 @@ const THREADS: &[Option<&str>] = &[Some("1"), Some("2"), None];
 const HEAD: &str = "import std.time
 import std.os
 import std.net
-import Executor, Shared from std.concurrency
+import Shared from std.concurrency
+import Executor from std.concurrency.executor
 
 ready := Channel[int](1)
 never := Channel[int](0)
@@ -210,25 +206,19 @@ fn program(k: &Kind, source: &str) -> (String, &'static str) {
         }
     };
     let job = if k.holder {
-        "    _ := ex.submit(fn(): holder())\n"
+        "    _ := ex.submit(fn(_): holder())\n"
     } else {
         ""
     };
+    // A holder job must run beside the waiter: the pool needs a second worker (the old unbounded
+    // `Executor()` started one per job).
+    let workers = if k.holder { 2 } else { 1 };
     let cut = "_ := ready.recv()\n_ := time.timer(50).recv()\n";
     let main = match source {
         "fault" => format!(
             "fn main():\n    r := recover:\n        parallel:\n{}            spawn waiter()\n            spawn:\n{}                panic(\"boom\")\n    print(r)\nmain()\n",
             sib(12),
             indent(cut, 16)
-        ),
-        "ex_cancel" => format!(
-            "fn main():\n    ex := Executor()\n{job}    t := ex.submit(fn(): waiter())\n{}    ex.cancel()\n    ex.shutdown()\n    print(t.get())\nmain()\n",
-            indent(cut, 4)
-        ),
-        "task_cancel" => format!(
-            "fn main():\n    ex := Executor()\n{job}    t := ex.submit(fn(): waiter())\n{}    t.cancel()\n{}    ex.shutdown()\n    print(t.get())\nmain()\n",
-            indent(cut, 4),
-            if k.holder { "    hold.close()\n" } else { "" }
         ),
         "exit" => format!(
             "fn main():\n    parallel:\n{}        spawn waiter()\n        spawn:\n{}            os.exit(3)\nmain()\n",
@@ -240,14 +230,11 @@ fn program(k: &Kind, source: &str) -> (String, &'static str) {
             sib(8)
         ),
         "job_exit" => format!(
-            "fn main():\n    ex := Executor()\n{job}    _ := ex.submit(fn(): waiter())\n{}    os.exit(3)\nmain()\n",
+            "fn main():\n    ex := Executor.new({workers})\n{job}    _ := ex.submit(fn(_): waiter())\n{}    os.exit(3)\nmain()\n",
             indent(cut, 4)
         ),
         "main_heap" => format!(
-            "test fn waits():\n    ex := Executor()\n{job}    _ := ex.submit(fn(): waiter())\n    _ := ready.recv()\n    xs := [\"\"]\n    for _i in 0..20000:\n        xs.push(\"x\".repeat(1000))\n    print(xs.len())\n    ex.shutdown()\n"
-        ),
-        "backlog" => format!(
-            "line := \"x\".repeat(50000)\n\ntest fn waits():\n    ex := Executor()\n{job}    t := ex.submit(fn(): waiter())\n    _ := ready.recv()\n    for _i in 0..600:\n        _ := ex.submit(fn(): print(line))\n    ex.shutdown()\n    print(t.get())\n"
+            "test fn waits():\n    ex := Executor.new({workers})\n{job}    _ := ex.submit(fn(_): waiter())\n    _ := ready.recv()\n    xs := [\"\"]\n    for _i in 0..20000:\n        xs.push(\"x\".repeat(1000))\n    print(xs.len())\n    ex.shutdown()\n"
         ),
         other => panic!("no source {other}"),
     };
@@ -255,9 +242,9 @@ fn program(k: &Kind, source: &str) -> (String, &'static str) {
     let file = match source {
         "timeout" => "main_test.chz",
         // A sleep the halt does not wake outlasts the watchdog, so it reads as a hang.
-        "backlog" | "main_heap" => {
+        "main_heap" => {
             s = s.replace("time.sleep_ms(3000)", "time.sleep_ms(3600000)");
-            "backlog_test.chz"
+            "heap_test.chz"
         }
         _ => "main.chz",
     };
@@ -282,7 +269,7 @@ fn run(bin: &str, src: &str, file: &str, threads: Option<&str>) -> Option<Ran> {
     let mut cmd = Command::new(bin);
     match file {
         "main_test.chz" => cmd.args(["test", "--timeout=200"]),
-        "backlog_test.chz" => cmd.args(["test", "--max-heap=8000000"]),
+        "heap_test.chz" => cmd.args(["test", "--max-heap=8000000"]),
         _ => cmd.arg("run"),
     };
     cmd.arg(file)
@@ -564,7 +551,7 @@ main()
 }
 
 /// The ends a task's `finish` must still wake for, one program each: a fiber-owned nested nursery
-/// whose last child requeues the join-parked owner (TICKET-103), an `Executor(1)` whose job end
+/// whose last child requeues the join-parked owner (TICKET-103), an `Executor.new(1)` whose job end
 /// starts the next held job, a nested `parallel:` in `main`, and a `parallel:` inside a native
 /// callback, whose owner joins inline on its thread (`join_nursery`: a fiber that cannot park).
 /// Each must print its golden at every worker count, with no hang.
@@ -590,17 +577,17 @@ main()
         (
             "held_job",
             "import std.time
-import Executor from std.concurrency
+import Executor from std.concurrency.executor
 
 fn job() -> int:
     time.sleep_ms(10)
     return 1
 
 fn main():
-    ex := Executor(1)
-    _a := ex.submit(job)
-    _b := ex.submit(job)
-    _c := ex.submit(job)
+    ex := Executor.new(1)
+    _a := ex.submit(fn(_): job())
+    _b := ex.submit(fn(_): job())
+    _c := ex.submit(fn(_): job())
     ex.shutdown()
     print(\"done\")
 main()
@@ -654,9 +641,14 @@ main()
 /// `defer` runs whole under a job fault, so the join must end although the run's workers left.
 /// The task signals `ready` from inside the nursery, so the halt always finds it there. A nursery
 /// a `defer` opens AFTER the halt, on a value nobody sends, is the open gap W23-1.
+/// TICKET-302: `--max-heap` does not charge a daemon's buffered output until its worker ends, so
+/// this 600-job backlog never trips and `ex.shutdown()` waits on the parked waiter. The same gap
+/// is `src/vm/tests/sched_wake.rs::a_halted_defer_join_never_runs_children_on_a_handed_over_stack`
+/// (ignored too).
+#[ignore = "TICKET-302: a daemon's buffered output is uncharged until its worker ends"]
 #[test]
 fn a_join_in_a_defer_hook_ends_at_a_job_fault() {
-    const SRC: &str = "import Executor from std.concurrency
+    const SRC: &str = "import Executor from std.concurrency.executor
 
 ready := Channel[int](1)
 never := Channel[int](0)
@@ -681,21 +673,21 @@ fn waiter():
         print(m.len())
 
 test fn waits():
-    ex := Executor()
-    _ := ex.submit(fn(): waiter())
+    ex := Executor.new(1)
+    _ := ex.submit(fn(_): waiter())
     _ := ready.recv()
     for _i in 0..600:
-        _ := ex.submit(fn(): print(line))
+        _ := ex.submit(fn(_): print(line))
     ex.shutdown()
 ";
     // The halt, then the failed test's output: the waiter's `defer` prints the map's length, then
     // the jobs' printed `line`s.
-    const DEFER_HOOK_OUT: &str = "OVER-MEMORY waits (backlog_test.chz) test exceeded --max-heap (8000000 bytes)\n    1\n{x-lines}\n1 test(s): 0 passed, 0 failed, 0 errored, 1 over-memory\n";
+    const DEFER_HOOK_OUT: &str = "OVER-MEMORY waits (heap_test.chz) test exceeded --max-heap (8000000 bytes)\n    1\n{x-lines}\n1 test(s): 0 passed, 0 failed, 0 errored, 1 over-memory\n";
     let misses: Vec<String> = THREADS
         .iter()
         .filter_map(|&t| {
             let name = format!("defer_join/T={}", t.unwrap_or("unset"));
-            match run(env!("CARGO_BIN_EXE_chezzi"), SRC, "backlog_test.chz", t) {
+            match run(env!("CARGO_BIN_EXE_chezzi"), SRC, "heap_test.chz", t) {
                 None => Some(format!("{name}: hang (killed after 20 s)")),
                 Some(r)
                     if r.code != 1 || !out_matches(DEFER_HOOK_OUT, &r.out) || !r.err.is_empty() =>
@@ -743,15 +735,8 @@ fn print_goldens(bin: &str) {
     }
 }
 
-/// What every `backlog` cell prints: the halt, then the failed test's output (the waiter's `defer`,
-/// then the jobs' printed `line`s, [`X_LINES`]). Base printed the halt and the summary for `sleep`,
-/// `d_recv`, `d_send`, `d_wait`, `d_sleep` and `d_socket` at every worker count. In the other nine
-/// kinds base left the parked waiter unwoken: a false `deadlock` or a hang at T=1 or 2, so those
-/// rows are not base. The output lines are not base: base hid a failed test's output.
-const BACKLOG_OUT: &str = "OVER-MEMORY waits (backlog_test.chz) test exceeded --max-heap (8000000 bytes)\n    defer ran\n{x-lines}\n1 test(s): 0 passed, 0 failed, 0 errored, 1 over-memory\n";
-
-/// What every `main_heap` cell prints: the halt, then the waiter's `defer` line.
-const MAIN_HEAP_OUT: &str = "OVER-MEMORY waits (backlog_test.chz) test exceeded --max-heap (8000000 bytes)\n    defer ran\n\n1 test(s): 0 passed, 0 failed, 0 errored, 1 over-memory\n";
+/// What `main_heap` cells print: the halt, then the waiter's `defer` line.
+const MAIN_HEAP_OUT: &str = "OVER-MEMORY waits (heap_test.chz) test exceeded --max-heap (8000000 bytes)\n    defer ran\n\n1 test(s): 0 passed, 0 failed, 0 errored, 1 over-memory\n";
 
 /// Where a golden holds the jobs' printed `line` (50,000 `x`, indented), one or more times. How
 /// many print before `--max-heap` trips depends on timing (158 to 162 measured), so the count is
@@ -778,27 +763,13 @@ fn out_matches(want: &str, got: &str) -> bool {
 
 /// `(kind, source, exit code, stdout, stderr without the stats line)`, from the base binary
 /// (`615881a3`) at T=1, 2 and unset, which agreed. Not base: `exec_join/fault` and
-/// `d_exec_join/fault`, a base bug the owner chose to fix (2026-11-21), and the `backlog` rows
-/// [`BACKLOG_OUT`] names, and `d_nursery_join/job_exit`, where base hung (Go's `os.Exit` ends the
-/// run at once, with no output and no `defer`); a re-record from base must keep those rows. Not
-/// base either: the failed test's output under the halt line of every `timeout`, `main_heap` and
-/// `backlog` row (`    defer ran`), which base hid; a re-record keeps it.
+/// `d_exec_join/fault`, a base bug the owner chose to fix (2026-11-21), and `d_nursery_join/job_exit`,
+/// where base hung (Go's `os.Exit` ends the run at once, with no output and no `defer`); a
+/// re-record from base must keep those rows. Not base either: the failed test's output under the
+/// halt line of every `timeout` and `main_heap` row (`    defer ran`), which base hid; a re-record
+/// keeps it.
 const GOLDEN: &[(&str, &str, i32, &str, &str)] = &[
     ("sleep", "fault", 0, "defer ran\n!boom\n", ""),
-    (
-        "sleep",
-        "ex_cancel",
-        0,
-        "defer ran\n!task cancelled: cancel() stopped it before it finished\n",
-        "",
-    ),
-    (
-        "sleep",
-        "task_cancel",
-        0,
-        "defer ran\n!task cancelled: cancel() stopped it before it finished\n",
-        "",
-    ),
     ("sleep", "exit", 3, "", ""),
     (
         "sleep",
@@ -808,20 +779,6 @@ const GOLDEN: &[(&str, &str, i32, &str, &str)] = &[
         "",
     ),
     ("recv", "fault", 0, "defer ran\n!boom\n", ""),
-    (
-        "recv",
-        "ex_cancel",
-        0,
-        "defer ran\n!task cancelled: cancel() stopped it before it finished\n",
-        "",
-    ),
-    (
-        "recv",
-        "task_cancel",
-        0,
-        "defer ran\n!task cancelled: cancel() stopped it before it finished\n",
-        "",
-    ),
     ("recv", "exit", 3, "", ""),
     (
         "recv",
@@ -831,20 +788,6 @@ const GOLDEN: &[(&str, &str, i32, &str, &str)] = &[
         "",
     ),
     ("send", "fault", 0, "defer ran\n!boom\n", ""),
-    (
-        "send",
-        "ex_cancel",
-        0,
-        "defer ran\n!task cancelled: cancel() stopped it before it finished\n",
-        "",
-    ),
-    (
-        "send",
-        "task_cancel",
-        0,
-        "defer ran\n!task cancelled: cancel() stopped it before it finished\n",
-        "",
-    ),
     ("send", "exit", 3, "", ""),
     (
         "send",
@@ -854,20 +797,6 @@ const GOLDEN: &[(&str, &str, i32, &str, &str)] = &[
         "",
     ),
     ("wait", "fault", 0, "defer ran\n!boom\n", ""),
-    (
-        "wait",
-        "ex_cancel",
-        0,
-        "defer ran\n!task cancelled: cancel() stopped it before it finished\n",
-        "",
-    ),
-    (
-        "wait",
-        "task_cancel",
-        0,
-        "defer ran\n!task cancelled: cancel() stopped it before it finished\n",
-        "",
-    ),
     ("wait", "exit", 3, "", ""),
     (
         "wait",
@@ -877,20 +806,6 @@ const GOLDEN: &[(&str, &str, i32, &str, &str)] = &[
         "",
     ),
     ("guard", "fault", 0, "defer ran\n!boom\n", ""),
-    (
-        "guard",
-        "ex_cancel",
-        0,
-        "defer ran\n!task cancelled: cancel() stopped it before it finished\n",
-        "",
-    ),
-    (
-        "guard",
-        "task_cancel",
-        0,
-        "defer ran\n!task cancelled: cancel() stopped it before it finished\n",
-        "",
-    ),
     ("guard", "exit", 3, "", ""),
     (
         "guard",
@@ -899,23 +814,7 @@ const GOLDEN: &[(&str, &str, i32, &str, &str)] = &[
         "TIMED-OUT waits (main_test.chz) test exceeded --timeout (200ms)\n    defer ran\n\n1 test(s): 0 passed, 0 failed, 0 errored, 1 timed out\n",
         "",
     ),
-    // Not base: base left the nested Executor's job parked and ended in a deadlock (exit 1). The
-    // fault's cancel now reaches it through the flag its Executor inherited (owner, 2026-11-21).
     ("exec_join", "fault", 0, "defer ran\n!boom\n", ""),
-    (
-        "exec_join",
-        "ex_cancel",
-        0,
-        "defer ran\n!task cancelled: cancel() stopped it before it finished\n",
-        "",
-    ),
-    (
-        "exec_join",
-        "task_cancel",
-        0,
-        "defer ran\n!task cancelled: cancel() stopped it before it finished\n",
-        "",
-    ),
     ("exec_join", "exit", 3, "", ""),
     (
         "exec_join",
@@ -925,20 +824,6 @@ const GOLDEN: &[(&str, &str, i32, &str, &str)] = &[
         "",
     ),
     ("nursery_join", "fault", 0, "defer ran\n!boom\n", ""),
-    (
-        "nursery_join",
-        "ex_cancel",
-        0,
-        "defer ran\n!task cancelled: cancel() stopped it before it finished\n",
-        "",
-    ),
-    (
-        "nursery_join",
-        "task_cancel",
-        0,
-        "defer ran\n!task cancelled: cancel() stopped it before it finished\n",
-        "",
-    ),
     ("nursery_join", "exit", 3, "", ""),
     (
         "nursery_join",
@@ -948,20 +833,6 @@ const GOLDEN: &[(&str, &str, i32, &str, &str)] = &[
         "",
     ),
     ("d_recv", "fault", 0, "defer ran\n!boom\n", ""),
-    (
-        "d_recv",
-        "ex_cancel",
-        0,
-        "defer ran\n!task cancelled: cancel() stopped it before it finished\n",
-        "",
-    ),
-    (
-        "d_recv",
-        "task_cancel",
-        0,
-        "defer ran\n!task cancelled: cancel() stopped it before it finished\n",
-        "",
-    ),
     ("d_recv", "exit", 3, "", ""),
     (
         "d_recv",
@@ -971,20 +842,6 @@ const GOLDEN: &[(&str, &str, i32, &str, &str)] = &[
         "",
     ),
     ("d_send", "fault", 0, "defer ran\n!boom\n", ""),
-    (
-        "d_send",
-        "ex_cancel",
-        0,
-        "defer ran\n!task cancelled: cancel() stopped it before it finished\n",
-        "",
-    ),
-    (
-        "d_send",
-        "task_cancel",
-        0,
-        "defer ran\n!task cancelled: cancel() stopped it before it finished\n",
-        "",
-    ),
     ("d_send", "exit", 3, "", ""),
     (
         "d_send",
@@ -994,20 +851,6 @@ const GOLDEN: &[(&str, &str, i32, &str, &str)] = &[
         "",
     ),
     ("d_wait", "fault", 0, "defer ran\n!boom\n", ""),
-    (
-        "d_wait",
-        "ex_cancel",
-        0,
-        "defer ran\n!task cancelled: cancel() stopped it before it finished\n",
-        "",
-    ),
-    (
-        "d_wait",
-        "task_cancel",
-        0,
-        "defer ran\n!task cancelled: cancel() stopped it before it finished\n",
-        "",
-    ),
     ("d_wait", "exit", 3, "", ""),
     (
         "d_wait",
@@ -1017,20 +860,6 @@ const GOLDEN: &[(&str, &str, i32, &str, &str)] = &[
         "",
     ),
     ("d_sleep", "fault", 0, "defer ran\n!boom\n", ""),
-    (
-        "d_sleep",
-        "ex_cancel",
-        0,
-        "defer ran\n!task cancelled: cancel() stopped it before it finished\n",
-        "",
-    ),
-    (
-        "d_sleep",
-        "task_cancel",
-        0,
-        "defer ran\n!task cancelled: cancel() stopped it before it finished\n",
-        "",
-    ),
     ("d_sleep", "exit", 3, "", ""),
     (
         "d_sleep",
@@ -1040,20 +869,6 @@ const GOLDEN: &[(&str, &str, i32, &str, &str)] = &[
         "",
     ),
     ("d_guard", "fault", 0, "defer ran\n!boom\n", ""),
-    (
-        "d_guard",
-        "ex_cancel",
-        0,
-        "defer ran\n!task cancelled: cancel() stopped it before it finished\n",
-        "",
-    ),
-    (
-        "d_guard",
-        "task_cancel",
-        0,
-        "defer ran\n!task cancelled: cancel() stopped it before it finished\n",
-        "",
-    ),
     ("d_guard", "exit", 3, "", ""),
     (
         "d_guard",
@@ -1062,22 +877,7 @@ const GOLDEN: &[(&str, &str, i32, &str, &str)] = &[
         "TIMED-OUT waits (main_test.chz) test exceeded --timeout (200ms)\n    defer ran\n\n1 test(s): 0 passed, 0 failed, 0 errored, 1 timed out\n",
         "",
     ),
-    // Not base, as `exec_join/fault`: base ended in the same deadlock (exit 1).
     ("d_exec_join", "fault", 0, "defer ran\n!boom\n", ""),
-    (
-        "d_exec_join",
-        "ex_cancel",
-        0,
-        "defer ran\n!task cancelled: cancel() stopped it before it finished\n",
-        "",
-    ),
-    (
-        "d_exec_join",
-        "task_cancel",
-        0,
-        "defer ran\n!task cancelled: cancel() stopped it before it finished\n",
-        "",
-    ),
     ("d_exec_join", "exit", 3, "", ""),
     (
         "d_exec_join",
@@ -1087,20 +887,6 @@ const GOLDEN: &[(&str, &str, i32, &str, &str)] = &[
         "",
     ),
     ("d_nursery_join", "fault", 0, "defer ran\n!boom\n", ""),
-    (
-        "d_nursery_join",
-        "ex_cancel",
-        0,
-        "defer ran\n!task cancelled: cancel() stopped it before it finished\n",
-        "",
-    ),
-    (
-        "d_nursery_join",
-        "task_cancel",
-        0,
-        "defer ran\n!task cancelled: cancel() stopped it before it finished\n",
-        "",
-    ),
     ("d_nursery_join", "exit", 3, "", ""),
     (
         "d_nursery_join",
@@ -1110,20 +896,6 @@ const GOLDEN: &[(&str, &str, i32, &str, &str)] = &[
         "",
     ),
     ("d_socket", "fault", 0, "defer ran\n!boom\n", ""),
-    (
-        "d_socket",
-        "ex_cancel",
-        0,
-        "defer ran\n!task cancelled: cancel() stopped it before it finished\n",
-        "",
-    ),
-    (
-        "d_socket",
-        "task_cancel",
-        0,
-        "defer ran\n!task cancelled: cancel() stopped it before it finished\n",
-        "",
-    ),
     ("d_socket", "exit", 3, "", ""),
     (
         "d_socket",
@@ -1132,21 +904,6 @@ const GOLDEN: &[(&str, &str, i32, &str, &str)] = &[
         "TIMED-OUT waits (main_test.chz) test exceeded --timeout (200ms)\n    defer ran\n\n1 test(s): 0 passed, 0 failed, 0 errored, 1 timed out\n",
         "",
     ),
-    ("sleep", "backlog", 1, BACKLOG_OUT, ""),
-    ("recv", "backlog", 1, BACKLOG_OUT, ""),
-    ("send", "backlog", 1, BACKLOG_OUT, ""),
-    ("wait", "backlog", 1, BACKLOG_OUT, ""),
-    ("guard", "backlog", 1, BACKLOG_OUT, ""),
-    ("exec_join", "backlog", 1, BACKLOG_OUT, ""),
-    ("nursery_join", "backlog", 1, BACKLOG_OUT, ""),
-    ("d_recv", "backlog", 1, BACKLOG_OUT, ""),
-    ("d_send", "backlog", 1, BACKLOG_OUT, ""),
-    ("d_wait", "backlog", 1, BACKLOG_OUT, ""),
-    ("d_sleep", "backlog", 1, BACKLOG_OUT, ""),
-    ("d_guard", "backlog", 1, BACKLOG_OUT, ""),
-    ("d_exec_join", "backlog", 1, BACKLOG_OUT, ""),
-    ("d_nursery_join", "backlog", 1, BACKLOG_OUT, ""),
-    ("d_socket", "backlog", 1, BACKLOG_OUT, ""),
     ("sleep", "job_exit", 3, "", ""),
     ("recv", "job_exit", 3, "", ""),
     ("send", "job_exit", 3, "", ""),

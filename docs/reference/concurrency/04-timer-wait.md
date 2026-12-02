@@ -20,7 +20,7 @@ level can be `recv`'d inside a spawned task. A fiber receiver parks and a backgr
 netpoller timer thread) `send`s `true` at the deadline, accounted so it can't trip a false deadlock. A timer keeps the run
 awake only while a task waits on it, as in Go 1.23: after a `wait:` whose other arm won, the pending
 timer does not hide a later deadlock (`deadlock: every task is blocked` at once). Every waiter is a
-fiber (`main`, a task, an `Executor` job), so a live timer arm is one more bucket of its park, and a
+fiber (`main`, a task, a pool job), so a live timer arm is one more bucket of its park, and a
 sibling value that arrives first wins.
 
 ---
@@ -173,7 +173,7 @@ is **not** exhaustive (it's a runtime race, not a type match); ≥1 recv or send
 
 | waiter | untimed `wait:` | `wait:` with a live timer arm |
 |---|---|---|
-| a fiber (`main`, a spawned task, an `Executor` job), inside any callback that runs as a frame too (a `Shared.update` closure, a list HOF, a hook or a nested `==`/`str`/`<` walk, a sort comparator, a generator, a `json.decode` default, a `defer` drain) | parks on every arm's channel | parks; the timer is one more bucket |
+| a fiber (`main`, a spawned task, a pool job), inside any callback that runs as a frame too (a `Shared.update` closure, a list HOF, a hook or a nested `==`/`str`/`<` walk, a sort comparator, a generator, a `json.decode` default, a `defer` drain) | parks on every arm's channel | parks; the timer is one more bucket |
 | a fiber under a host frame (an FFI callback, a hook reached from a map/set probe) | demotes and blocks in place | demotes; the deadline bounds the wait |
 
 - A value that arrives before the deadline wins the wait; the deadline wins only if nothing else did.

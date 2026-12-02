@@ -265,9 +265,9 @@ fn w_call(r: Channel[str], tag: str, d: int, x: List[List[List[int]]]? = ?mk_l()
             Pack => "spawn w_@S(r, \"@G\", @D, @I, @I)",
             Receiver => "spawn Box_@S(@I).go(r, \"@G\", @D)",
             GenFrame => unreachable!("built by `cell`"),
-            Submit => "_ := ex.submit(fn(): poke_@S(r, \"@G\", @D, @I))",
-            SubmitResult => "_ := ex.submit(fn(): poke_@S(r, \"@G\", @D, @I))",
-            SubmitTask => "_ := ex.submit(fn(): poke_@S(r, \"@G\", @D, @I))",
+            Submit => "_ := ex.submit(fn(_): poke_@S(r, \"@G\", @D, @I))",
+            SubmitResult => "_ := ex.submit(fn(_): poke_@S(r, \"@G\", @D, @I))",
+            SubmitTask => "_ := ex.submit(fn(_): poke_@S(r, \"@G\", @D, @I))",
             ChannelSend => "spawn w_@S(r, \"@G\", @D, c@N)",
         }
     }
@@ -279,7 +279,7 @@ fn expect(_w: Wrapper, _i: Inner, _d: usize) -> &'static str {
 }
 
 const PRELUDE: &str =
-    "import std.concurrency\nimport Iterator from std.iter\nimport Executor from std.concurrency
+    "import std.concurrency\nimport Iterator from std.iter\nimport Executor from std.concurrency.executor
 
 struct N:
     kids: List[List[int]]
@@ -472,7 +472,7 @@ fn program(w: Wrapper, cells: &[(Inner, usize)]) -> (String, String) {
         want.push(format!("{i:?} {d} {}", expect(w, i, d)));
     }
     src += "fn main():\n    named: List[List[List[int]]] = [[[0]]]\n    nn := N([[0]])\n";
-    src += "    r := Channel[str](64)\n    ex := Executor(2)\n";
+    src += "    r := Channel[str](64)\n    ex := Executor.new(2)\n";
     src += &pre;
     if !par.is_empty() {
         src += "    parallel:\n";

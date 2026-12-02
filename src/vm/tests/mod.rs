@@ -106,7 +106,6 @@ fn mk_fiber(task_index: usize) -> Fiber {
         park_site: None,
         park_deadline: None,
         timer_wait: None,
-        job_cancel: None,
         cut: None,
         cancel_unwind_faulted: false,
     }
@@ -135,7 +134,6 @@ fn mk_pending_fiber(task_index: usize) -> Fiber {
         park_site: None,
         park_deadline: None,
         timer_wait: None,
-        job_cancel: None,
         cut: None,
         cancel_unwind_faulted: false,
     }
@@ -328,7 +326,7 @@ mod autodrain;
 mod channels;
 mod defaults_witness;
 mod executor_cut;
-mod executor_deadlock;
+mod executor_std;
 mod extern_mnsched;
 mod gc_door;
 mod goldens_display;

@@ -11,7 +11,9 @@
 # past a waiting writer) ends `fatal error: all goroutines are asleep - deadlock!`. Fix round 2:
 # `rr33/gostarve` (3 back-to-back writers x 300, one reader) prints `reader saw 20..22 of 900`
 # (GOMAXPROCS=2) and `15..22` (GOMAXPROCS=4), 10/10 runs each.
-import Executor, RwShared, Shared, Task from std.concurrency
+import RwShared, Shared from std.concurrency
+import Executor from std.concurrency.executor
+import Task from std.concurrency.executor
 import Broadcast from std.concurrency.broadcast
 import memoize1 from std.memoize
 import std.time as time
@@ -144,8 +146,8 @@ fn write_task_result(t: Task[Map[str, int]]):
         !_: pass
 
 test fn task_get_is_one_object_in_the_owner_and_a_spawned_task():
-    ex := Executor(1)
-    t := ex.submit(result_map)
+    ex := Executor.new(1)
+    t := ex.submit(fn(_): result_map())
     ex.shutdown()
     parallel:
         spawn write_task_result(t)

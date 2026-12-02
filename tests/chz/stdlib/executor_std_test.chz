@@ -1,0 +1,110 @@
+# tests/chz/stdlib/executor_std_test.chz — the std Executor pool (phase 4 Part B).
+#
+# `Executor` is plain Chezzi in `std/concurrency/executor.chz`, built on daemons and channels.
+# These are Acceptance 1-5 of the Part B plan, plus the refused submit. Acceptance 8 (a job that
+# `get()`s a job it submitted to a one-worker pool) ends the run with the fatal deadlock report,
+# so it cannot be a passing `test fn`; its subprocess test lives in Rust.
+#
+# Run: `chezzi test tests/chz/stdlib/executor_std_test.chz`
+
+import std.concurrency
+import std.cancel
+import std.time
+import Executor from std.concurrency.executor
+
+fn square(i: int) -> int:
+    return i * i
+
+fn boom() -> int:
+    panic("boom")
+
+fn nap() -> int:
+    time.sleep_ms(500)
+    return 7
+
+globals_probe: List[int] = [1]
+
+fn show_globals() -> str:
+    return "{globals_probe}"
+
+fn count_until_cancelled(tok: cancel.Token, started: Channel[bool]) -> int:
+    started.send(true)
+    n := 0
+    while not tok.cancelled():
+        n += 1
+        time.sleep_ms(1)
+    return n
+
+test fn a_pool_runs_every_job_and_shutdown_joins():
+    ex := Executor.new(4)
+    ts := [ex.submit(fn(_): square(i)) for i in 0..100]
+    ex.shutdown()
+    total := 0
+    for t in ts:
+        match t.get():
+            ?v: total += v
+            !e: assert false, "a job failed: {e.error()}"
+    assert total == 328350, "sum of squares 0..99, got {total}"
+
+test fn a_pool_needs_at_least_one_worker():
+    r := recover: Executor.new(0)
+    match r:
+        ?_: assert false, "Executor.new(0) must fault"
+        !e: assert e.error().contains("Executor.new(n) needs n >= 1"), e.error()
+
+test fn one_jobs_fault_does_not_end_the_run():
+    ex := Executor.new(2)
+    bad := ex.submit(fn(_): boom())
+    good := ex.submit(fn(_): 21)
+    ex.shutdown()
+    match bad.get():
+        ?_: assert false, "a faulting job must not return a value"
+        !e: assert e.error().contains("boom"), e.error()
+    match good.get():
+        ?v: assert v == 21, "a sibling must still return, got {v}"
+        !e: assert false, "the sibling was cut: {e.error()}"
+
+test fn cancelling_a_queued_task_settles_it_as_task_cancelled():
+    ex := Executor.new(1)
+    a := ex.submit(fn(_): nap())
+    b := ex.submit(fn(_): 2)
+    b.cancel()
+    match b.get():
+        ?_: assert false, "a dropped job must not yield a value"
+        !e: assert e.error() == "task cancelled", e.error()
+    ex.shutdown()
+    match a.get():
+        ?v: assert v == 7, "the running sibling must finish, got {v}"
+        !e: assert false, "the running sibling failed: {e.error()}"
+
+test fn cancelling_a_running_task_trips_its_token():
+    ex := Executor.new(1)
+    started := Channel[bool](1)
+    t := ex.submit(fn(tok): count_until_cancelled(tok, started))
+    _ := started.recv()
+    t.cancel()
+    ex.shutdown()
+    match t.get():
+        ?n: assert n >= 0, "the job's early return is its value: {n}"
+        !e: assert false, "a running job decides after its token trips: {e.error()}"
+
+test fn submit_after_shutdown_returns_a_refused_task():
+    ex := Executor.new(1)
+    ex.shutdown()
+    t := ex.submit(fn(_): 1)
+    match t.get():
+        ?_: assert false, "a shut-down pool must not run a job"
+        !e: assert e.error().contains("shut-down Executor"), e.error()
+
+# A job reads the run's globals as of its own submit: the write main makes between the two submits
+# is visible to the second job, as a spawned task would see it (M3.4).
+test fn a_job_sees_globals_as_of_its_own_submit():
+    globals_probe = [1]
+    out := Channel[str](2)
+    ex := Executor.new(1)
+    _ := ex.submit(fn(_): out.send("job1 " + show_globals()))
+    assert (out.recv() ?? "") == "job1 [1]"
+    globals_probe.push(2)
+    _ := ex.submit(fn(_): out.send("job2 " + show_globals()))
+    assert (out.recv() ?? "") == "job2 [1, 2]"
+    ex.shutdown()

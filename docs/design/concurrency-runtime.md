@@ -327,6 +327,13 @@ a cancelling fault. It fires only when a sibling is runnable or queued, so a lon
 nothing. Every other callback runs as a frame, so its fiber yields at the slice end as any fiber
 does.
 
+> **Phase 4 Part B (2026-12-02):** `Executor` is now plain Chezzi in
+> `std/concurrency/executor.chz`; the VM's `Obj::Executor`, `Op::NewExecutor`, the scheduler job
+> slots, `ExecutorJoin` waits and the per-test/exit joins are gone. The `Executor` paragraphs below
+> record the scheduler work that led here. Read "an Executor job" as "a job of the std pool, running
+> on its worker daemons"; the VM-internal names (`ExecutorCore`, `ExecJoin`, `claim_runners` for a
+> job sched) are history.
+
 **An `Executor` job is a fiber (TICKET-205, TICKET-208).** It runs on the root sched's workers and
 yields at a slice end like any fiber. Before TICKET-205 a job's `Vm` skipped the safepoint: at
 `CHEZZI_THREADS=1` a job in a CPU loop starved every other job, of its own executor or another,
@@ -441,7 +448,7 @@ waiter in the ONE registry `SchedCore::waiters`. An `inflight` demoted wait with
 files a `Waiter` too, only to carry it (`fiber: false`). A parked fiber counts through its park (`parked_n`,
 `join_parked`, a timer's `inflight`), not through the table. None of these decides a deadlock: the
 run's awake count does ([The deadlock check](#the-deadlock-check)). A guard wait is never
-`inflight` (DEC-063). An Executor join parks since TICKET-208 (a job is a fiber). A new blocking
+`inflight` (DEC-063). An `Executor` join is a channel `recv` in std (phase 4 Part B); it parks like any recv. A new blocking
 shape adds a table row, never a new list.
 
 **Cells TICKET-181 changed**, each red in the grid before the fix and judged against Go 1.27 at
@@ -453,9 +460,8 @@ shape adds a table row, never a new list.
    `!"read would block: an Executor job doesn't own its thread …"`; CPython and Go block and
    read.
 3. An Executor join (`ex.shutdown()`) in a fiber demotes (X1). It held the only runner and hung at
-   T=1; Go and CPython complete. Since 2026-11-08 it parks instead (`ParkedEntry::ExecJoin`; the
-   joined sched wakes it from `SchedCore::task_done` through `MnSched::wake_cross`): no thread per
-   joiner, as in Go.
+   T=1; Go and CPython complete. Today it is a channel `recv` in `std/concurrency/executor.chz`,
+   woken by the last worker's `_done` send (phase 4 Part B): no thread per joiner, as in Go.
 4. A `wait:` send arm on a thread that owns itself (or a job) blocks in a callback or `defer:`. It
    faulted `send on a full channel: deadlock`; Go blocks until a receiver frees the slot.
 5. A `timer(ms).recv()` in a Demote context demotes. It pinned its worker, so at T=1 a sibling it

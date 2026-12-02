@@ -28,9 +28,9 @@ mod width;
 
 use crate::base::op;
 use core::{
-    AtomicCore, AtomicIntCore, Backing, ChannelCore, DaemonGroup, ExecRegistry, ExecutorCore,
-    GUARD_DEMOTE_BUDGET, GuardKey, GuardMode, ListenerCore, ReaderCore, RwSharedCore, SharedCore,
-    SocketCore, WriterCore,
+    AtomicCore, AtomicIntCore, Backing, ChannelCore, DaemonCore, DaemonGroup, GUARD_DEMOTE_BUDGET,
+    GuardKey, GuardMode, ListenerCore, ReaderCore, RwSharedCore, SharedCore, SocketCore,
+    WriterCore,
 };
 use heap::{
     Fields, HandleKind, Heap, Identity, MapData, MapEntry, ModuleData, Obj, SetData, SetEntry,
@@ -139,7 +139,7 @@ impl RuntimeError {
 /// `tests/interactive.rs`.
 ///
 /// **What this costs, measured, so nobody re-adds the term to buy it back.** Under a GRACEFUL
-/// `shutdown()`, a job that never prints and never returns — `ex.submit(fn(): while true: j = j + 1)`
+/// `shutdown()`, a job that never prints and never returns — `ex.submit(fn(_): while true: j = j + 1)`
 /// — used to die with the queue and now runs forever, so `chezzi run x.chz | head -1` on that program
 /// hangs where it exited in 4 ms. That is run-all keeping its promise, NOT a new uncancellable job
 /// class: `cancel()` still kills the same job in 54 ms at `--threads=1` and at the default (a
@@ -156,7 +156,7 @@ impl RuntimeError {
 /// precedence predicate (W7-5 review Fix 1), and `reduce_task_slots` is shared by every M:N nursery
 /// join (`parallel:`, `spawn`) as well as the Executor drain. Read every use of this predicate as "is
 /// this fault a hard halt", not "is this an Executor".
-pub(super) fn executor_hard_halt(err: &RuntimeError) -> bool {
+pub(super) fn hard_halt(err: &RuntimeError) -> bool {
     err.is_over_memory || err.is_timed_out
 }
 
@@ -192,8 +192,6 @@ pub enum FaultSource {
     TestDaemon,
     /// A daemon outside every test: it ended the file.
     FileDaemon,
-    /// An `Executor` job.
-    ExecutorJob,
 }
 
 /// `chezzi test` — one fault with its source, its own frames and `seq`, the order the VM recorded
@@ -463,14 +461,6 @@ pub static TEST_WORKER_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 /// the order they force.
 #[cfg(test)]
 pub(crate) static HOLD_ADOPTED_EXIT: AtomicBool = AtomicBool::new(false);
-
-/// TICKET-284 — test-only: set by the grid `an_adopted_exit_keeps_its_output_at_every_depth`
-/// for its one cell `run_end_pass_reads_a_job_that_takes_a_later_executor`. A fiber's leave
-/// flush in `join_executor` waits 900 ms before its take, and `main` waits 600 ms after each
-/// Executor of the run-end pass, so the pass reads a job's Executor before the job takes a later
-/// Executor's exit output, and reads that later Executor after the take.
-#[cfg(test)]
-pub(crate) static HOLD_RUN_END_PASS: AtomicBool = AtomicBool::new(false);
 
 /// TICKET-230: `set_worker_count` sets the cap of the process-wide `width::RUNNERS`, so a test that
 /// forces a count throttles every concurrently running lib test. It re-runs itself alone in a child
@@ -1102,20 +1092,10 @@ pub struct Vm {
     /// TICKET-103 — the scope id of the fiber this shell is running; set on every swap-in by
     /// `run_one_fiber`.
     fiber_scope: Option<usize>,
-    /// Every `Executor` created during the run (`Op::NewExecutor`), in creation order. These handles
-    /// are GC roots (see [`Vm::collect`]) so an un-shut executor's queued work survives until the
-    /// program-exit auto-drain (C5 / A2) reaps any executor never explicitly shut down.
-    executors: Vec<GcRef>,
     /// The daemon group of the running task: where a `spawn` outside `parallel:` starts its task.
     /// Built at its first such `spawn`. `run_root` hands it to the root fiber and each task inherits
     /// it ([`ReadyWorker::into_fiber`]).
     daemons: DaemonGroup,
-    /// Every `Executor` core created during this RUN, heap-independently — see [`ExecRegistry`].
-    /// Shared (not copied) with every worker `Vm` by [`Vm::spawn_worker`], which is what lets the
-    /// program-exit join reach an executor created inside a task (W7-5b). Per-run rather than
-    /// process-global on purpose: the test harness runs many programs concurrently in one process, and
-    /// a static would let one run's join reach into another run's executors.
-    exec_registry: ExecRegistry,
     /// gaps.md W7-56 — every `MnSched` alive in this run, so a wake with NO scheduler in scope can
     /// still reach a fiber parked on one. An eager `Executor` job's `Vm` had `mn == None`
     /// (`spawn_worker` does not set it — only `spawn_shell` sets `mn`), so its
@@ -1167,9 +1147,9 @@ pub struct Vm {
     /// method re-pushed its operands and rewound ([`Vm::take_update_guard`]).
     guard_suspend: Option<usize>,
     /// The `Executor` join that parked the running fiber: the joined sched, the join's slack and
-    /// whether it settles past the deadline ([`Vm::join_executor`]), consumed by `run_one_fiber`
-    /// into `Disp::ExecJoinPark`. The `shutdown` call re-pushed its receiver and rewound.
-    exec_join_suspend: Option<(Arc<MnSched>, usize, bool)>,
+    /// whether it settles past the deadline ([`Vm::join_daemons`]), consumed by `run_one_fiber`
+    /// into `Disp::DaemonJoinPark`. The `shutdown` call re-pushed its receiver and rewound.
+    daemon_join_suspend: Option<(Arc<MnSched>, usize, bool)>,
     /// TICKET-208 — where and why the running fiber asked to park: the deadlock text the in-place
     /// path raises for the same op, and the op's span. Set beside `suspend` / `send_suspend` /
     /// `wait_suspend`, moved to [`Fiber::park_site`] by `run_one_fiber`.

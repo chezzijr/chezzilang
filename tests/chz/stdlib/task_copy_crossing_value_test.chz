@@ -21,9 +21,10 @@
 # handed through a `queue.Queue` print `['write ok', '[1, 5]', 'write ok'] [1, 5] [1, 5]`).
 
 import std.concurrency
-import Task from std.concurrency
+import Task from std.concurrency.executor
 import Eq, Hashable from std.cmp
 import memoize1 from std.memoize
+import Executor from std.concurrency.executor
 
 # A handle carries a `T!E`; these tests read a job that did not fault.
 fn must[T](r: T!) -> T:
@@ -35,8 +36,8 @@ fn mk() -> List[int]:
     return [1]
 
 test fn copy_get_sees_owner_alias_as_of_the_crossing():
-    ex := concurrency.Executor()
-    t := ex.submit(mk)
+    ex := Executor.new(1)
+    t := ex.submit(fn(_): mk())
     ex.shutdown()
     xs := must(t.get())
     xs.push(99)
@@ -49,8 +50,8 @@ fn one(k: int) -> List[int]:
     return [k]
 
 fn task_in_state(state: str) -> Task[List[int]]:
-    ex := concurrency.Executor()
-    t := ex.submit(mk)
+    ex := Executor.new(1)
+    t := ex.submit(fn(_): mk())
     ex.shutdown()
     if state != "unobserved":
         xs := must(t.get())
@@ -113,8 +114,8 @@ test fn task_copy_value_through_an_executor_job():
     for s in states():
         t := task_in_state(s)
         out := Channel[str](1)
-        ex := concurrency.Executor()
-        _ := ex.submit(fn(): read_task(t, out))
+        ex := Executor.new(1)
+        _ := ex.submit(fn(_): read_task(t, out))
         ex.shutdown()
         c := out.recv() else: panic("out closed")
         got.push("{s}: copy {c} owner {must(t.get())}")
@@ -160,8 +161,8 @@ test fn memo_copy_value_through_an_executor_job():
     for s in states():
         m := memo_in_state(s)
         out := Channel[str](1)
-        ex := concurrency.Executor()
-        _ := ex.submit(fn(): read_memo(m, out))
+        ex := Executor.new(1)
+        _ := ex.submit(fn(_): read_memo(m, out))
         ex.shutdown()
         c := out.recv() else: panic("out closed")
         got.push("{s}: copy {c} owner {m(1)}")
@@ -244,8 +245,8 @@ test fn a_copy_write_lands_in_every_owner_state_in_an_executor_job():
         t := task_in_state(state)
         m := memo_in_state(state)
         out := Channel[str](2)
-        ex := concurrency.Executor()
-        _ := ex.submit(fn(): copy_write(t, m, out))
+        ex := Executor.new(1)
+        _ := ex.submit(fn(_): copy_write(t, m, out))
         ex.shutdown()
         r1 := out.recv() else: panic("out closed")
         r2 := out.recv() else: panic("out closed")

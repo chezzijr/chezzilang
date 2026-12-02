@@ -26,7 +26,6 @@ fn builtin_ctype(b: BuiltinType) -> Option<CType> {
         | BuiltinType::RwShared
         | BuiltinType::Atomic
         | BuiltinType::AtomicInt
-        | BuiltinType::Executor
         | BuiltinType::Socket
         | BuiltinType::Listener
         | BuiltinType::Writer

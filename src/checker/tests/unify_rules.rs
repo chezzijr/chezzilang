@@ -292,8 +292,7 @@ fn builtin_type_of_round_trip_grid() {
             | BuiltinType::Shared
             | BuiltinType::RwShared
             | BuiltinType::Atomic
-            | BuiltinType::AtomicInt
-            | BuiltinType::Executor => Some(b),
+            | BuiltinType::AtomicInt => Some(b),
         };
         let got = ty.as_ref().and_then(BuiltinType::of);
         if got != want {
@@ -521,8 +520,7 @@ enum F:
             | BuiltinType::Writer
             | BuiltinType::Reader
             | BuiltinType::Ptr
-            | BuiltinType::AtomicInt
-            | BuiltinType::Executor => format!("fn f(x: {n}):\n    pass\n"),
+            | BuiltinType::AtomicInt => format!("fn f(x: {n}):\n    pass\n"),
             BuiltinType::Iterator
             | BuiltinType::List
             | BuiltinType::Set

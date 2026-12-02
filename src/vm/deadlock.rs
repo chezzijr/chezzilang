@@ -31,8 +31,8 @@ pub(crate) enum Wait {
     SharedGuard,
     /// An `RwShared` guard.
     RwSharedGuard,
-    /// An `Executor` join (`shutdown()`, `cancel()`).
-    ExecutorJoin,
+    /// A daemon join (`ex.shutdown()`, a test's reap, the exit drain).
+    DaemonJoin,
     /// A socket op.
     Socket,
     /// A task parked at the join of its `parallel:` block, sited at the `parallel` keyword.
@@ -50,7 +50,7 @@ impl Wait {
             Wait::SelectSend => "wait: on channels none of which can proceed",
             Wait::SharedGuard => "waiting for the Shared guard",
             Wait::RwSharedGuard => "waiting for the RwShared guard",
-            Wait::ExecutorJoin => "waiting for an Executor join",
+            Wait::DaemonJoin => "waiting for a daemon join",
             Wait::Socket => "waiting on a socket",
             Wait::Nursery => "waiting for a nursery join",
         }
@@ -97,7 +97,7 @@ impl Wait {
             Wait::SharedGuard | Wait::RwSharedGuard => {
                 "the task holding the guard is blocked and no runnable task can release it"
             }
-            Wait::ExecutorJoin | Wait::Socket | Wait::Nursery => "no runnable task can unblock it",
+            Wait::DaemonJoin | Wait::Socket | Wait::Nursery => "no runnable task can unblock it",
         };
         format!("deadlock: {}: {why}", self.phrase())
     }
@@ -128,22 +128,18 @@ pub fn header() -> String {
     "deadlock: every task is blocked".to_string()
 }
 
-/// A task's place in the run's spawn tree: its parent's path and its index among the tasks and
-/// Executors its parent made, in the order it made them. The run's own tasks sit under [`RUN`],
-/// an Executor's jobs under [`JOBS`], by the Executor's place (its creator's path, then the
-/// creator's index for it) then the job's submission index, so every job follows every task of
-/// the run. A job's own path starts with [`JOBS`], so the jobs of an Executor a job made follow
-/// every job of an Executor a run task made, and sort among themselves by the creating job's
-/// place. Travels with its task ([`super::Vm::swap_task`]).
+/// A task's place in the run's spawn tree: its parent's path and its index among the tasks its
+/// parent made, in the order it made them. The run's own tasks sit under [`RUN`], so a task's own
+/// path sorts by its parent's place, then its index. Travels with its task
+/// ([`super::Vm::swap_task`]).
 #[derive(Clone, Debug)]
 pub(crate) struct TaskPath {
     path: Vec<u64>,
-    /// The index of the next task or Executor this task makes. `u64`: a run never makes 2^64.
+    /// The index of the next task this task makes. `u64`: a run never makes 2^64.
     next: u64,
 }
 
 const RUN: u64 = 0;
-const JOBS: u64 = 1;
 
 /// One step of a listing key: the task's own entry, which sorts before every child of the same
 /// task (pre-order, as Go lists goroutine 1 first), or a child index of the path.
@@ -164,7 +160,7 @@ impl Default for TaskPath {
 }
 
 impl TaskPath {
-    /// The next child's place: a task this task spawns, or the key of an Executor it creates.
+    /// The next child's place: a task this task spawns.
     fn next_child(&mut self) -> Vec<u64> {
         let mut path = self.path.clone();
         path.push(self.next);
@@ -178,19 +174,6 @@ impl TaskPath {
             path: self.next_child(),
             next: 0,
         }
-    }
-
-    /// The key of the Executor this task creates now ([`TaskPath::job`]).
-    pub(super) fn executor(&mut self) -> Vec<u64> {
-        self.next_child()
-    }
-
-    /// The path of job `index` of the Executor keyed `executor`.
-    pub(super) fn job(executor: &[u64], index: usize) -> TaskPath {
-        let mut path = vec![JOBS];
-        path.extend_from_slice(executor);
-        path.push(u64::try_from(index).unwrap_or(u64::MAX));
-        TaskPath { path, next: 0 }
     }
 }
 
@@ -407,7 +390,9 @@ impl super::MnSched {
             s.lock().list_asleep();
         }
         for s in &ended {
-            s.lock().exec_joiners.retain(|(j, ..)| !of_file(j.as_ptr()));
+            s.lock()
+                .daemon_joiners
+                .retain(|(j, ..)| !of_file(j.as_ptr()));
         }
         // Every sched's fibers leave their waits first, then each ends: an end (a job a fiber
         // joins) then wakes no fiber the verdict ends.

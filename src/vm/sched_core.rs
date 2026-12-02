@@ -20,7 +20,7 @@ impl SchedCore {
                     ParkedEntry::Recv(f)
                     | ParkedEntry::Send(f)
                     | ParkedEntry::Guard(f)
-                    | ParkedEntry::ExecJoin(f, ..) => out.push(f),
+                    | ParkedEntry::DaemonJoin(f, ..) => out.push(f),
                     // One fiber in N buckets: the claim takes it once.
                     ParkedEntry::Wait(wp) => {
                         if wp
@@ -62,7 +62,7 @@ impl SchedCore {
                 ParkedEntry::Recv(f)
                 | ParkedEntry::Send(f)
                 | ParkedEntry::Guard(f)
-                | ParkedEntry::ExecJoin(f, ..) => list(f),
+                | ParkedEntry::DaemonJoin(f, ..) => list(f),
                 ParkedEntry::Wait(wp) => {
                     if let Some(f) = wp.fiber.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
                         list(f);
@@ -140,185 +140,12 @@ impl SchedCore {
             verdict,
         });
         self.task_done(sid);
-        self.job_event(
-            JobEvent::Reaped {
-                task_index: ti,
-                scope_id: sid,
-            },
-            RunHalt::Running,
-        );
     }
 
-    /// Whether `scope_id` is one of the Executor's own scopes, so its fiber is a job and not a
-    /// job's nursery child. `leaf_site` is true for an Executor's sched alone.
-    pub(super) fn is_job_scope(&self, scope_id: usize) -> bool {
-        self.leaf_site && self.scope_family(0).contains(&scope_id)
-    }
-
-    /// TICKET-219 — THE job-state transition: the only reader and writer of `exec_held`,
-    /// `exec_active` (except the no-runner pre-count in `spawn_into`) and `job_settle`. `halt` is
-    /// [`quiesce::QuiesceState::run_halt`], read by the caller under this lock; `cancelled` is
-    /// scope 0's own flag (`cancel`) or an ancestor's (creator cancel). The rule, read before
-    /// anything is released:
-    /// 1. `halt` is `Exit` or `Deadlock`: drop every held job, settle nothing; neither runs a
-    ///    `defer`. A sealed value is a ready receive (DEC-194), so a seal would let a reader print
-    ///    after it ([`RunHalt::settles`], TICKET-223).
-    /// 2. else `halt` is `Fault`, or `cancelled`: drop every held job and settle each with its
-    ///    cancel value. A `defer` still runs whole after a `--max-heap` abort, and it may read the handle.
-    /// 3. else: release held jobs while `exec_active < exec_limit`.
-    ///
-    /// TICKET-232 — a `Submit` under the cap reads the halt alone, never `cancelled`: the submit
-    /// was accepted at the slot reservation, and `spawn_into` starts runner threads between that
-    /// lock hold and this one, so a job's `cancel()` can land there. A cancel read here
-    /// dropped the job with exit status zero. A `Submit` over the cap is held and falls through to
-    /// the tail, the one cancel read.
-    ///
-    /// A `--max-heap` abort's cell is stored before any sched's flag trips, so the halt read closes that window.
-    pub(super) fn job_event(&mut self, ev: JobEvent, halt: RunHalt) -> JobStep {
-        let mut step = JobStep::default();
-        match ev {
-            JobEvent::Submit(fiber) => {
-                let fiber = *fiber;
-                if halt != RunHalt::Running {
-                    self.drop_job(fiber, halt.settles(), &mut step);
-                    return step;
-                }
-                if self.exec_limit == 0 || self.exec_active < self.exec_limit {
-                    self.exec_active += 1;
-                    step.start.push(fiber);
-                    return step;
-                }
-                // A held job is alive but asleep: only a job's end releases it. The submitter is
-                // awake, so this never reads as every task asleep.
-                self.exec_held.push_back(fiber);
-                self.awake.asleep();
-            }
-            JobEvent::Ended {
-                task_index,
-                scope_id,
-                seal,
-            } => {
-                if !self.is_job_scope(scope_id) {
-                    return step;
-                }
-                self.exec_active -= 1;
-                self.settle_job(task_index, seal, &mut step);
-            }
-            JobEvent::Reaped {
-                task_index,
-                scope_id,
-            } => {
-                // `end_asleep` latches `terminate` (or leaves a demoted fiber to settle), so a
-                // released job would never run and its `None` slot would hang the join; the parked
-                // job's `Deadlocked` is the report.
-                if self.is_job_scope(scope_id) {
-                    self.exec_active -= 1;
-                    self.settle_job(task_index, JobSeal::Nothing, &mut step);
-                    self.drop_held(false, &mut step);
-                }
-                return step;
-            }
-            JobEvent::DropHeld => {
-                self.drop_held(halt.settles(), &mut step);
-                return step;
-            }
-            JobEvent::CancelOne(ch) => {
-                self.cancel_one(&ch, halt, &mut step);
-                return step;
-            }
-        }
-        if self.exec_held.is_empty() {
-            return step;
-        }
-        if halt != RunHalt::Running || self.job_cancelled() {
-            self.drop_held(halt.settles(), &mut step);
-            return step;
-        }
-        // The loop condition, not a bare pop, keeps the cap: the no-runner path of `spawn_into`
-        // admits a slot without testing the cap, and its `finish` must start nothing while
-        // `exec_active` is still at the cap.
-        while self.exec_active < self.exec_limit {
-            let Some(f) = self.exec_held.pop_front() else {
-                break;
-            };
-            self.exec_active += 1;
-            self.awake.woken(1);
-            step.start.push(f);
-        }
-        step
-    }
-
-    /// Scope 0's own cancel flag (`cancel`) or an ancestor's (creator cancel) is tripped.
-    fn job_cancelled(&self) -> bool {
-        self.scopes.get(0).is_some() && self.scope_cancel_tripped(0)
-    }
-
-    fn drop_held(&mut self, settle: bool, step: &mut JobStep) {
-        for f in std::mem::take(&mut self.exec_held) {
-            self.awake.woken(1); // a held job wakes to end
-            self.drop_job(f, settle, step);
-        }
-    }
-
-    /// A job that never starts: its slot is `Cancelled`, and its handle settles with the cancel
-    /// value when `settle` is set.
-    fn drop_job(&mut self, f: Fiber, settle: bool, step: &mut JobStep) {
-        let seal = if settle {
-            JobSeal::Cancel
-        } else {
-            JobSeal::Nothing
-        };
-        self.slots[f.task_index] = Some(TaskOutcome::Cancelled {
-            out: Vec::new(),
-            stderr: Vec::new(),
-        });
-        self.task_done(f.scope_id);
-        self.settle_job(f.task_index, seal, step);
-    }
-
-    /// TICKET-289 — `Task.cancel()`: the job whose Task channel is `ch`. A held job never starts:
-    /// it is dropped, and its Task settles with the cancel value. A running job's own flag goes
-    /// back in [`JobStep::cut_flag`]: the caller's cancel trips it, then drains what it wakes. The
-    /// trip is after this lock hold: a park re-checks the flag under the core lock, and the drain
-    /// takes that lock after the trip, so a fiber that parked first is drained and one that parks
-    /// after reads the flag. A job that already ended has no record, so nothing happens.
-    fn cancel_one(&mut self, ch: &Arc<ChannelCore>, halt: RunHalt, step: &mut JobStep) {
-        let Some(idx) = self
-            .job_settle
-            .iter()
-            .find(|(_, s)| Arc::ptr_eq(&s.ch, ch))
-            .map(|(i, _)| *i)
-        else {
-            return;
-        };
-        if let Some(pos) = self.exec_held.iter().position(|f| f.task_index == idx) {
-            if let Some(f) = self.exec_held.remove(pos) {
-                self.awake.woken(1); // a held job wakes to end
-                self.drop_job(f, halt.settles(), step);
-            }
-            return;
-        }
-        step.cut_flag = Some(Arc::clone(&self.job_settle[&idx].flag));
-    }
-
-    /// TICKET-232 — THE writer of a Task's non-body outcome: forget job `task_index`'s settle
-    /// record and seal its channel as `seal` says, here, in the lock hold that ends the job. The
-    /// join returns on the slot, so a seal written after the unlock leaves a reader on an empty
-    /// channel with no counted party: a false deadlock. The first writer wins: a job body that
-    /// already sealed its value keeps it, and nothing is woken. [`JobSeal::Nothing`] seals
-    /// nothing and counts no leaver. Lock order `SchedCore` then `ChannelCore::q`, as `send_wake`.
-    pub(super) fn settle_job(&mut self, task_index: usize, seal: JobSeal, step: &mut JobStep) {
-        let Some(s) = self.job_settle.remove(&task_index) else {
-            return;
-        };
-        let sealed = match seal {
-            JobSeal::Nothing => return,
-            JobSeal::Cancel => s.seal_err(crate::vm::EXEC_CANCELLED_MSG),
-            JobSeal::Fault(msg) => s.seal_err(&msg),
-        };
-        if sealed {
-            step.sealed.push(s.ch);
-        }
+    /// Whether `scope_id` is a daemon's own top-level scope on a detached sched, so a returned
+    /// daemon gives its slot back. A nursery child inside a daemon is not one.
+    pub(super) fn is_daemon_slot(&self, scope_id: usize) -> bool {
+        self.daemon && self.scope_family(0).contains(&scope_id)
     }
 
     /// TICKET-103 — every scope sharing `scope_id`'s cancel token: a nursery's origin scope plus its
@@ -465,7 +292,6 @@ impl ReadyWorker {
             start: Some(task),
             owns_side: true,
             module_objs: worker.module_objs,
-            executors: worker.executors,
             daemons: worker.daemons,
             // M19 Phase 3 — the intern cache holds the worker's own strings; they are this fiber's.
             str_intern: worker.str_intern,
@@ -490,7 +316,6 @@ impl ReadyWorker {
             park_site: None,
             park_deadline: None,
             timer_wait: None,
-            job_cancel: None,
             cut: None,
             cancel_unwind_faulted: false,
         }

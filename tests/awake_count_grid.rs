@@ -35,7 +35,8 @@ use std::time::{Duration, Instant};
 const PRELUDE: &str = "import std.time
 import std.io
 import std.net
-import Executor, Shared, RwShared from std.concurrency
+import Shared, RwShared from std.concurrency
+import Executor from std.concurrency.executor
 
 c := Channel[int](0)
 full := Channel[int](1)
@@ -127,12 +128,12 @@ fn kind(k: &str) -> (&'static str, &'static str, &'static str) {
             "0",
         ),
         "exec_join" => (
-            "    ex := Executor(1)\n    _ := ex.submit(fn(): blockr())\n    ex.shutdown()\n    return 0\n",
+            "    ex := Executor.new(1)\n    _ := ex.submit(fn(_): blockr())\n    ex.shutdown()\n    return 0\n",
             "c.send(1)",
             "0",
         ),
         "task_get" => (
-            "    ex := Executor(1)\n    t := ex.submit(fn() -> int: take())\n    match t.get():\n        ?v: return v\n        !e: return -1\n",
+            "    ex := Executor.new(1)\n    t := ex.submit(fn(_) -> int: take())\n    match t.get():\n        ?v: return v\n        !e: return -1\n",
             "c.send(1)",
             "1",
         ),
@@ -152,7 +153,7 @@ fn context(ctx: &str) -> &'static str {
         "main" => "    v := op()\n    print(\"r {v}\")\n",
         "task" => "    parallel:\n        spawn runner()\n",
         "job" => {
-            "    jx := Executor(1)\n    t := jx.submit(fn() -> int: op())\n    match t.get():\n        ?v: print(\"r {v}\")\n        !e: print(\"e {e.error()}\")\n"
+            "    jx := Executor.new(1)\n    t := jx.submit(fn(_) -> int: op())\n    match t.get():\n        ?v: print(\"r {v}\")\n        !e: print(\"e {e.error()}\")\n"
         }
         "callback" => "    parallel:\n        spawn runner_cb()\n",
         "defer" => "    parallel:\n        spawn runner_defer()\n",
@@ -175,12 +176,14 @@ fn program(k: &str, ctx: &str, live: bool, test: bool) -> String {
         "{PRELUDE}fn op() -> int:\n{body}\nfn feed():\n    time.sleep_ms(50)\n    {feeder}\n\nfn main():\n"
     );
     match k {
-        "guard" => p.push_str("    hx := Executor(1)\n    _ := hx.submit(fn(): hold())\n"),
-        "rwguard" => p.push_str("    hx := Executor(1)\n    _ := hx.submit(fn(): hold_rw())\n"),
+        "guard" => p.push_str("    hx := Executor.new(1)\n    _ := hx.submit(fn(_): hold())\n"),
+        "rwguard" => {
+            p.push_str("    hx := Executor.new(1)\n    _ := hx.submit(fn(_): hold_rw())\n")
+        }
         _ => {}
     }
     if live {
-        p.push_str("    fx := Executor(1)\n    _ := fx.submit(fn(): feed())\n");
+        p.push_str("    fx := Executor.new(1)\n    _ := fx.submit(fn(_): feed())\n");
     }
     p.push_str(context(ctx));
     if test {

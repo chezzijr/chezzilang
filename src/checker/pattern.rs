@@ -102,7 +102,6 @@ impl Checker {
             | Ty::Atomic(_)
             | Ty::AtomicInt
             | Ty::RwShared(_)
-            | Ty::Executor
             | Ty::Socket
             | Ty::Listener
             | Ty::Writer
@@ -442,7 +441,6 @@ impl Checker {
                 | other @ Ty::Atomic(_)
                 | other @ Ty::AtomicInt
                 | other @ Ty::RwShared(_)
-                | other @ Ty::Executor
                 | other @ Ty::Socket
                 | other @ Ty::Listener
                 | other @ Ty::Writer

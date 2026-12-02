@@ -163,7 +163,6 @@ impl TyVars {
             | Ty::Atomic(_)
             | Ty::AtomicInt
             | Ty::RwShared(_)
-            | Ty::Executor
             | Ty::Socket
             | Ty::Listener
             | Ty::Writer
@@ -253,7 +252,6 @@ pub(super) fn map_ty(t: &Ty, f: &mut dyn FnMut(&Ty) -> Option<Ty>) -> Ty {
         | other @ Ty::Nil
         | other @ Ty::Param(_)
         | other @ Ty::AtomicInt
-        | other @ Ty::Executor
         | other @ Ty::Socket
         | other @ Ty::Listener
         | other @ Ty::Writer
@@ -330,7 +328,6 @@ impl Checker {
                         | Ty::Atomic(_)
                         | Ty::AtomicInt
                         | Ty::RwShared(_)
-                        | Ty::Executor
                         | Ty::Socket
                         | Ty::Listener
                         | Ty::Writer
@@ -659,7 +656,6 @@ impl Checker {
                 | z @ Ty::Atomic(_)
                 | z @ Ty::AtomicInt
                 | z @ Ty::RwShared(_)
-                | z @ Ty::Executor
                 | z @ Ty::Socket
                 | z @ Ty::Listener
                 | z @ Ty::Writer
@@ -695,7 +691,6 @@ impl Checker {
                 | z @ Ty::Atomic(_)
                 | z @ Ty::AtomicInt
                 | z @ Ty::RwShared(_)
-                | z @ Ty::Executor
                 | z @ Ty::Socket
                 | z @ Ty::Listener
                 | z @ Ty::Writer
@@ -752,7 +747,6 @@ impl Checker {
             | t @ Ty::Atomic(_)
             | t @ Ty::AtomicInt
             | t @ Ty::RwShared(_)
-            | t @ Ty::Executor
             | t @ Ty::Socket
             | t @ Ty::Listener
             | t @ Ty::Writer

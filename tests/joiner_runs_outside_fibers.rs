@@ -4,6 +4,10 @@
 #[path = "support/hang_deadline.rs"]
 mod hang_deadline;
 
+#[path = "support/grid_tests.rs"]
+#[macro_use]
+mod grid_tests;
+
 const PROGRAM: &str = "dead: Channel[int] = Channel()\nfn owner():\n    parallel:\n        spawn:\n            print(dead.recv())\n        assert false, \"inner boom\"\nparallel:\n    spawn:\n        owner()\n    spawn:\n        i := 0\n        while true:\n            i = i + 1\nprint(\"end\")\n";
 
 #[test]
@@ -42,7 +46,6 @@ fn owner_fault_with_parked_child_is_reported_beside_a_spinner_at_one_worker() {
 /// on a dead channel or in a 60 s sleep (no fiber boundary ever comes back); a task that sleeps 150 ms
 /// and then blocks in place (it wakes while the owner waits for an outer level). `DEPTHS`: how many
 /// nested `parallel:` levels the `NESTED` escapes open (TICKET-294); the other escapes run at depth 1.
-const OWNERS: [&str; 5] = ["task", "main", "job", "ancestor", "callback"];
 const ESCAPES: [&str; 7] = [
     "fault",
     "caught",
@@ -70,7 +73,7 @@ const THREADS: [Option<&str>; 3] = [Some("1"), Some("2"), None];
 const NESTED: [&str; 3] = ["caught", "question", "cancelled"];
 const DEPTHS: [usize; 3] = [1, 2, 3];
 
-const PRELUDE: &str = "import std.time\nimport Executor from std.concurrency\ndead: Channel[int] = Channel()\ndead2: Channel[int] = Channel()\na: Channel[int] = Channel()\nb: Channel[int] = Channel()\ngo: Channel[int] = Channel(1)\nfn spin():\n    i := 0\n    while true:\n        i = i + 1\nfn ping():\n    while true:\n        a.send(1)\n        _ := b.recv()\nfn pong():\n    while true:\n        _ := a.recv()\n        b.send(1)\nfn churn():\n    while true:\n        parallel:\n            spawn:\n                pass\nfn on_dead(x: int) -> int:\n    v := dead2.recv() else: panic(\"dead2 closed\")\n    return x + v\nfn on_sleep(x: int) -> int:\n    time.sleep_ms(60000)\n    return x\nfn inplace_recv():\n    print([0].map(on_dead))\nfn inplace_sleep():\n    print([0].map(on_sleep))\nfn late_inplace():\n    time.sleep_ms(150)\n    print([0].map(on_dead))\nfn bad() -> int!str:\n    return !\"q boom\"\nfn boom():\n    assert false, \"defer boom\"\nfn via_cb(x: int) -> int:\n    owner()\n    return x\nfn cb_owner():\n    print([0].map(via_cb))\nfn parent():\n    parallel:\n        spawn:\n            owner()\n        i := 0\n        while true:\n            i = i + 1\n";
+const PRELUDE: &str = "import std.time\nimport Executor from std.concurrency.executor\ndead: Channel[int] = Channel()\ndead2: Channel[int] = Channel()\na: Channel[int] = Channel()\nb: Channel[int] = Channel()\ngo: Channel[int] = Channel(1)\nfn spin():\n    i := 0\n    while true:\n        i = i + 1\nfn ping():\n    while true:\n        a.send(1)\n        _ := b.recv()\nfn pong():\n    while true:\n        _ := a.recv()\n        b.send(1)\nfn churn():\n    while true:\n        parallel:\n            spawn:\n                pass\nfn on_dead(x: int) -> int:\n    v := dead2.recv() else: panic(\"dead2 closed\")\n    return x + v\nfn on_sleep(x: int) -> int:\n    time.sleep_ms(60000)\n    return x\nfn inplace_recv():\n    print([0].map(on_dead))\nfn inplace_sleep():\n    print([0].map(on_sleep))\nfn late_inplace():\n    time.sleep_ms(150)\n    print([0].map(on_dead))\nfn bad() -> int!str:\n    return !\"q boom\"\nfn boom():\n    assert false, \"defer boom\"\nfn via_cb(x: int) -> int:\n    owner()\n    return x\nfn cb_owner():\n    print([0].map(via_cb))\nfn parent():\n    parallel:\n        spawn:\n            owner()\n        i := 0\n        while true:\n            i = i + 1\n";
 
 /// `depth` nested `parallel:` levels at column `indent`, each with one child that waits in `wait`.
 /// Past depth 1 each child sleeps in a `defer` (50 ms at the innermost level, 600 ms above it), so
@@ -149,11 +152,14 @@ fn program(owner: &str, escape: &str, wait: &str, depth: usize, neighbours: &[&s
             src.push_str("    owner()\n");
         }
         "job" => {
-            src.push_str("ex := Executor()\n");
+            // One worker per party: the old unbounded `Executor()` ran every job at once, and a
+            // neighbour that never ends (a spin, a ping-pong, a churn loop) must not stand between
+            // the owner job and a worker, or `t.get()` below waits forever.
+            src.push_str(&format!("ex := Executor.new({})\n", 1 + neighbours.len()));
             for f in neighbours {
-                src.push_str(&format!("_ := ex.submit(fn(): {f}())\n"));
+                src.push_str(&format!("_ := ex.submit(fn(_): {f}())\n"));
             }
-            src.push_str("t := ex.submit(fn(): owner())\nmatch t.get():\n    ?_: pass\n    !e: panic(e.error())\n");
+            src.push_str("t := ex.submit(fn(_): owner())\nmatch t.get():\n    ?_: pass\n    !e: panic(e.error())\n");
         }
         other => panic!("unknown owner kind {other}"),
     }
@@ -161,28 +167,30 @@ fn program(owner: &str, escape: &str, wait: &str, depth: usize, neighbours: &[&s
     src
 }
 
-#[test]
-fn owner_fault_is_reported_at_every_owner_escape_child_neighbour_and_worker_count() {
-    let dir = std::env::temp_dir().join(format!("chz-t287-grid-{}", std::process::id()));
+// One `#[test]` per owner (TICKET-276: 2,205 cells is past nextest's 300 s row budget; a row that
+// outlives it is terminated instead of reporting). Each row is one owner's 441 cells.
+grid_tests!(OWNER_ROWS in owners: [task, main, job, ancestor, callback] => crate::assert_owner_grid);
+
+/// The grid for ONE owner: every escape, depth, child wait, neighbour and worker count.
+fn assert_owner_grid(owner: &str) {
+    let dir = std::env::temp_dir().join(format!("chz-t287-grid-{owner}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("temp dir");
     let mut cells = Vec::new();
-    for owner in OWNERS {
-        for escape in ESCAPES {
-            let depths: &[usize] = if NESTED.contains(&escape) {
-                &DEPTHS
-            } else {
-                &[1]
-            };
-            for &depth in depths {
-                for (child, wait) in CHILDREN {
-                    for (nb, fns) in NEIGHBOURS {
-                        let name = format!("{owner}_{escape}_d{depth}_{child}_{nb}");
-                        let path = dir.join(format!("{name}.chz"));
-                        std::fs::write(&path, program(owner, escape, wait, depth, fns))
-                            .expect("write program");
-                        for threads in THREADS {
-                            cells.push((name.clone(), escape, path.clone(), threads));
-                        }
+    for escape in ESCAPES {
+        let depths: &[usize] = if NESTED.contains(&escape) {
+            &DEPTHS
+        } else {
+            &[1]
+        };
+        for &depth in depths {
+            for (child, wait) in CHILDREN {
+                for (nb, fns) in NEIGHBOURS {
+                    let name = format!("{owner}_{escape}_d{depth}_{child}_{nb}");
+                    let path = dir.join(format!("{name}.chz"));
+                    std::fs::write(&path, program(owner, escape, wait, depth, fns))
+                        .expect("write program");
+                    for threads in THREADS {
+                        cells.push((name.clone(), escape, path.clone(), threads));
                     }
                 }
             }

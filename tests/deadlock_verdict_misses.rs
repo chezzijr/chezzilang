@@ -211,7 +211,7 @@ fn executor_job_and_main_nested_nursery_trees_fault_deadlock() {
     // trees waits (main at `parallel:`, then at `shutdown()`; the job's tree at its joins and
     // receives), so the one global check sees all asleep. Go twin: fatal, all asleep.
     let src = [
-        "import std.concurrency\nimport Executor from std.concurrency",
+        "import std.concurrency\nimport Executor from std.concurrency.executor",
         "fn job(never: Channel[int]):",
         "    parallel:",
         "        spawn:",
@@ -222,8 +222,8 @@ fn executor_job_and_main_nested_nursery_trees_fault_deadlock() {
         "        never.recv()",
         "fn main():",
         "    never := Channel[int](0)",
-        "    ex := Executor()",
-        "    _ := ex.submit(fn(): job(never))",
+        "    ex := Executor.new(1)",
+        "    _ := ex.submit(fn(_): job(never))",
         "    parallel:",
         "        spawn:",
         "            parallel:",
@@ -249,7 +249,7 @@ fn an_exit_from_a_job_outranks_a_main_defer_that_can_never_complete() {
     // The `ready.send` inside the `defer` (a handshake, DEC-050) releases the job only once `main`
     // is in the defer drain, so `os.exit(3)` always lands while the defer runs. Go twin: exit 3.
     let src = [
-        "import std.concurrency\nimport Executor from std.concurrency",
+        "import std.concurrency\nimport Executor from std.concurrency.executor",
         "import std.os",
         "fn quit(ready: Channel[int]):",
         "    ready.recv()",
@@ -257,8 +257,8 @@ fn an_exit_from_a_job_outranks_a_main_defer_that_can_never_complete() {
         "fn main():",
         "    c := Channel[int](0)",
         "    ready := Channel[int](1)",
-        "    ex := Executor()",
-        "    _ := ex.submit(fn(): quit(ready))",
+        "    ex := Executor.new(1)",
+        "    _ := ex.submit(fn(_): quit(ready))",
         "    defer:",
         "        ready.send(1)",
         "        c.recv()",
@@ -300,15 +300,15 @@ fn assert_live_defer_completes(name: &str, src: &[&str], expect_out: &str) {
 #[test]
 fn main_defer_that_a_live_job_will_feed_still_completes() {
     let src = [
-        "import std.concurrency\nimport Executor from std.concurrency",
+        "import std.concurrency\nimport Executor from std.concurrency.executor",
         "fn feed(go: Channel[int], c: Channel[int]):",
         "    go.recv()",
         "    c.send(42)",
         "fn main():",
         "    c := Channel[int](0)",
         "    go := Channel[int](1)",
-        "    ex := Executor()",
-        "    _ := ex.submit(fn(): feed(go, c))",
+        "    ex := Executor.new(1)",
+        "    _ := ex.submit(fn(_): feed(go, c))",
         "    defer:",
         "        go.send(1)",
         "        print(c.recv())",
@@ -323,14 +323,14 @@ fn main_defer_that_a_live_job_will_feed_still_completes() {
 #[test]
 fn module_top_level_defer_that_a_live_job_will_feed_still_completes() {
     let src = [
-        "import std.concurrency\nimport Executor from std.concurrency",
+        "import std.concurrency\nimport Executor from std.concurrency.executor",
         "fn feed(go: Channel[int], c: Channel[int]):",
         "    go.recv()",
         "    c.send(42)",
         "c := Channel[int](0)",
         "go := Channel[int](1)",
-        "ex := Executor()",
-        "_ := ex.submit(fn(): feed(go, c))",
+        "ex := Executor.new(1)",
+        "_ := ex.submit(fn(_): feed(go, c))",
         "defer:",
         "    go.send(1)",
         "    print(c.recv())",

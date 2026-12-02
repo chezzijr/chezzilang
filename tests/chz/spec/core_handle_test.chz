@@ -4,7 +4,8 @@
 # M3.2 report) prints `send 2`, `send_back 3`, `select_send 2`, `select_recv 2`, `range 2`,
 # `rendezvous 2`, `atomic_store 2`, `atomic_exchange 2 2`, `atomic_cas 2`, `atomic_load 3`,
 # `task_result 2`. The file also runs under `CHEZZI_GC_STRESS=1` at two worker counts.
-import Atomic, Executor, Shared from std.concurrency
+import Atomic, Shared from std.concurrency
+import Executor from std.concurrency.executor
 import std.time as time
 
 m32_global: Map[str, int] = {"a": 1}
@@ -111,8 +112,8 @@ test fn atomic_exchange_cas_and_load_hold_the_handle():
 
 # The job returns the run's one global (M3.1): its sealed outcome is that object, not a copy.
 test fn a_sealed_task_holds_the_job_value():
-    ex := Executor()
-    t := ex.submit(fn(): m32_global)
+    ex := Executor.new(1)
+    t := ex.submit(fn(_): m32_global)
     ex.shutdown()
     match t.get():
         ?m: m["b"] = 2

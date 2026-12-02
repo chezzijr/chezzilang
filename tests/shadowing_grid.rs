@@ -107,12 +107,7 @@ const CELLS: &[(&str, &str, &str)] = &[
         "import abs as int from std.math\nprint(int(-4))\n",
         "4\n",
     ),
-    // A struct named after a builtin handle type, a std type and a removed type spelling.
-    (
-        "struct-Executor",
-        "struct Executor:\n    n: int\nprint(Executor(3).n)\n",
-        "3\n",
-    ),
+    // A struct named after a builtin handle type and a removed type spelling.
     (
         "struct-Iterator",
         "struct Iterator:\n    n: int\nprint(Iterator(2).n)\n",

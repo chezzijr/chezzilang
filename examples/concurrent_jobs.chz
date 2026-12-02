@@ -25,6 +25,7 @@
 
 import Iterator from std.iter
 import std.concurrency
+import Executor from std.concurrency.executor
 import std.concurrency.collection
 import std.cancel
 import std.time
@@ -226,14 +227,14 @@ fn main():
     check("p1.rwshared_set", max_per_cat.get().len(), 1)
 
     print("== Phase 2: Executor checksum (submit / shutdown / collect-via-Channel) ==")
-    ex := concurrency.Executor()
+    ex := Executor.new(4)
     out := Channel[int]()
     shards := 4
     per := n / shards
     for s in 0..shards:
         lo := s * per
         hi := lo + per
-        _ := ex.submit(fn(): shard_fold(lo, hi, out))
+        _ := ex.submit(fn(_): shard_fold(lo, hi, out))
     ex.shutdown()                          # drains the queue FIFO; partials land on `out`
     checksum := 0
     for _ in 0..shards:
@@ -245,8 +246,8 @@ fn main():
     check("p2.checksum", checksum, seq_checksum)
     # submit hands back a Task[T]: `t.get()` is `?value`, or `!message` for the job's fault
     # (deterministic value; the work runs on the pool and the result lands on drain).
-    ex2 := concurrency.Executor()
-    rc := ex2.submit(fn() -> int: value(7) * 8)
+    ex2 := Executor.new(1)
+    rc := ex2.submit(fn(_) -> int: value(7) * 8)
     ex2.shutdown()
     match rc.get():
         ?v: check("p2.submit", v, value(7) * 8)

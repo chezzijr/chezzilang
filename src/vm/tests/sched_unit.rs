@@ -1265,7 +1265,6 @@ fn fiber_roots_equal_vm_roots_after_swap() {
         argc: 0,
         ret: RetAction::Push,
     });
-    vm.executors = vec![obj(&mut vm, "executor")];
     let interned = obj(&mut vm, "interned");
     vm.str_intern.insert(1, interned);
 
@@ -1308,7 +1307,6 @@ fn roots_per_field(v: &super::root_registry::RootView) -> Vec<(&'static str, Vec
         frames,
         start,
         module_objs,
-        executors,
         caches,
     } = v;
     let HeapCaches { str_intern } = caches.as_ref().expect("a Vm or fiber view has caches");
@@ -1343,7 +1341,6 @@ fn roots_per_field(v: &super::root_registry::RootView) -> Vec<(&'static str, Vec
             "module_objs",
             sorted_roots(module_objs.map(|t| t.iter().collect()).unwrap_or_default()),
         ),
-        ("executors", sorted_roots(executors.to_vec())),
         (
             "str_intern",
             sorted_roots(str_intern.values().copied().collect()),

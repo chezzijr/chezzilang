@@ -51,9 +51,9 @@ impl SchedCore {
     /// so [`MnSched::wake_cross`]).
     pub(super) fn task_done(&mut self, sid: usize) {
         self.scopes[sid].done += 1;
-        if !self.exec_joiners.is_empty() {
+        if !self.daemon_joiners.is_empty() {
             let undone = self.undone_tasks();
-            self.exec_joiners.retain(|(s, slack, key)| {
+            self.daemon_joiners.retain(|(s, slack, key)| {
                 if undone > *slack {
                     return true;
                 }
@@ -177,7 +177,7 @@ impl MnSched {
                 running: 0,
                 parked_n: 0,
                 join_parked: Vec::new(),
-                exec_joiners: Vec::new(),
+                daemon_joiners: Vec::new(),
                 scopes: ScopeTable::with_root(JoinScope {
                     base_index: 0,
                     total,
@@ -192,20 +192,16 @@ impl MnSched {
                     deadlock_err: None,
                     parent_scope: None,
                 }),
+                daemon: false,
                 terminate: false,
                 verdict_cut: false,
                 waiters: std::collections::HashMap::new(),
                 next_waiter_tok: 0,
                 runner_wids: vec![false; nworkers.max(1)],
                 exec_tail: 0,
-                exec_limit: 0,
-                exec_active: 0,
-                exec_held: std::collections::VecDeque::new(),
-                job_settle: Default::default(),
                 free_slots: Vec::new(),
                 ended_out: Vec::new(),
                 ended_err: Vec::new(),
-                leaf_site: false,
                 charged: 0,
                 deadline_armed: None,
             }),
@@ -227,7 +223,6 @@ impl MnSched {
             detached: None,
             // gaps.md W7-56 — empty by default; both `MnSched` construction sites assign the run's
             // registry. An empty one is today's behaviour (no veto).
-            exec_registry: Default::default(),
             quiesce,
             idle_cv: Condvar::new(),
             spin_cv: Condvar::new(),
@@ -389,7 +384,7 @@ impl MnSched {
     /// recruited (Go's `newproc` → `wakep`). A broadcast here woke every idle runner of the run
     /// ([`Vm::run_root`] starts `worker_count() - 1`) per spawn, and the herd took the core lock
     /// and the CPUs from the fibers just spawned. No `cv` waiter waits for a spawn: a submitted
-    /// job broadcasts in [`Self::submit_job`].
+    /// daemon broadcasts in [`Self::submit_daemon`].
     pub(super) fn notify_new_work(&self) {
         self.reserve_gated_idle();
         self.recruit();
@@ -583,56 +578,22 @@ impl MnSched {
         self.runnable.fetch_add(1, Ordering::Relaxed);
     }
 
-    /// TICKET-219 — a submitted job, for `Executor.submit`, which starts its runners between the
-    /// reserve and this call: [`SchedCore::job_event`] starts it when it is under the cap, and
-    /// drops it only under a run halt. Over the cap it is held, and dropped under a run halt or a
-    /// cancel (TICKET-232).
-    pub(super) fn submit_job(&self, fiber: Fiber) {
+    /// TICKET-219 — start a detached daemon task. Under a run halt it is dropped, as Go runs no
+    /// goroutine after `os.Exit`; otherwise it joins the global queue.
+    pub(super) fn submit_daemon(&self, fiber: Fiber) {
         let mut c = self.lock();
-        let step = c.job_event(JobEvent::Submit(Box::new(fiber)), self.quiesce.run_halt());
-        let started = !step.start.is_empty();
-        for f in step.start {
-            self.enqueue_locked(&mut c, f);
+        if self.quiesce.run_halt() != RunHalt::Running {
+            c.slots[fiber.task_index] = Some(TaskOutcome::Cancelled {
+                out: Vec::new(),
+                stderr: Vec::new(),
+            });
+            c.task_done(fiber.scope_id);
+            drop(c);
+            return;
         }
+        self.enqueue_locked(&mut c, fiber);
         drop(c);
-        if started || !step.sealed.is_empty() {
-            self.notify_waiters();
-        }
-        self.wake_sealed(step.sealed);
-    }
-
-    /// TICKET-219 — `cancel` drops the held jobs
-    /// ([`JobEvent::DropHeld`]).
-    pub(super) fn drop_held(&self) {
-        let mut c = self.lock();
-        let step = c.job_event(JobEvent::DropHeld, self.quiesce.run_halt());
-        drop(c);
-        self.wake_sealed(step.sealed);
-    }
-
-    /// TICKET-289 — `Task.cancel()`: cancel the one job whose Task channel is `ch`
-    /// ([`JobEvent::CancelOne`]). A held job is dropped and its Task settles; a running job's own
-    /// flag is returned: the caller's cancel (`mnsched_verdict::cancel`) trips it and drains the
-    /// fibers it wakes on every sched of the run, with no lock held. A job that already ended is a
-    /// no-op.
-    pub(super) fn cancel_job(&self, ch: &Arc<ChannelCore>) -> Option<Arc<AtomicBool>> {
-        let mut c = self.lock();
-        let step = c.job_event(JobEvent::CancelOne(Arc::clone(ch)), self.quiesce.run_halt());
-        drop(c);
-        if !step.sealed.is_empty() {
-            self.notify_waiters();
-        }
-        self.wake_sealed(step.sealed);
-        step.cut_flag
-    }
-
-    /// TICKET-232 — wake the readers of each handle channel [`SchedCore::settle_job`] sealed,
-    /// with no sched lock held: [`MnSched::close_wake`] takes it. The seal itself is already
-    /// written, inside the transition.
-    pub(super) fn wake_sealed(&self, sealed: Vec<Arc<ChannelCore>>) {
-        for ch in sealed {
-            self.close_wake(Arc::as_ptr(&ch) as usize, &ch);
-        }
+        self.notify_waiters();
     }
 
     /// Claim `fiber`'s outcome slot (the first half of [`MnSched::inject_or_extend`]): it grows the
@@ -698,21 +659,6 @@ impl MnSched {
         opened
     }
 
-    /// [`MnSched::reserve_tail_slot`] for `Executor.submit`. `settle` is the job's [`JobSettle`]
-    /// (TICKET-219), registered under its task index; the fiber takes a clone of its cancel flag
-    /// (TICKET-289).
-    pub(super) fn reserve_job_slot(
-        &self,
-        c: &mut SchedCore,
-        fiber: &mut Fiber,
-        settle: JobSettle,
-    ) -> Option<usize> {
-        let opened = self.reserve_tail_slot(c, fiber);
-        fiber.job_cancel = Some(Arc::clone(&settle.flag));
-        c.job_settle.insert(fiber.task_index, settle);
-        opened
-    }
-
     /// TICKET-211 — THE runner-count decision: the wids the caller must start now (`Vm::start_runners`).
     /// Claims free wids while fewer than `n` (the worker count) are set and fewer runners than
     /// undone tasks run: for an Executor this is `min(n, undone)`. Called in the lock hold that made
@@ -746,14 +692,6 @@ impl MnSched {
         let mut c = self.lock();
         c.runner_wids[wid] = false;
         c.runner_wids.iter().any(|b| *b)
-    }
-
-    /// What this sched holds outside every heap: its finished tasks' retained output (kept under a
-    /// live cap only). M1.7: an unfinished task's payload is objects of the run's one heap, which
-    /// `live_bytes` counts, so it is not charged here. Takes the core lock.
-    pub(super) fn held_bytes(&self) -> usize {
-        let c = self.lock();
-        c.scopes.values().map(|s| s.bytes).sum::<usize>()
     }
 
     /// W7-26, the sampling half — the growth of the retained-output bytes since the last call, for

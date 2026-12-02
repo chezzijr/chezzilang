@@ -1,10 +1,10 @@
-//! VM: Shared, RwShared, Atomic and Executor methods, executor drains, `finish_run`.
+//! VM: Shared, RwShared, Atomic methods, `finish_run`.
 //! Split out of `src/vm/netio.rs`. `super::*` is the parent module.
 
 use super::*;
 use crate::ast::BinaryOp;
 use crate::base::builtin_method::{
-    AtomicIntMethod, AtomicMethod, ExecutorMethod, RwSharedMethod, RwSharedPrim, SharedMethod,
+    AtomicIntMethod, AtomicMethod, RwSharedMethod, RwSharedPrim, SharedMethod,
 };
 
 /// A `RwShared[T]` method: one its decl declares, or a `_` container primitive
@@ -693,230 +693,14 @@ impl Vm {
         }
     }
 
-    /// `Executor` natives (C5/escape hatch): `_submit_settled` (start a job with its Task's channel;
-    /// a refused submit settles the Task instead of raising), `shutdown` (graceful: join the jobs)
-    /// and `cancel` (discard pending, trip the cancel flag, join nothing). The executor handle is
-    /// re-rooted on the operand stack across the drain, and
-    /// each popped task is rooted across its nested call (the receiver was popped in
-    /// `do_method_call`).
-    pub(super) fn executor_method(
-        &mut self,
-        h: GcRef,
-        which: ExecutorMethod,
-        args: &[Value],
-        span: Span,
-    ) -> Result<Value, RuntimeError> {
-        match which {
-            // TICKET-219 — a std internal: `Executor.submit` starts its job with the fresh cap-1
-            // channel of its Task, which the job transition seals with the job's cancel value or
-            // fault message when the job ends without sealing its own value (TICKET-289).
-            ExecutorMethod::StdSubmitSettled => {
-                self.arity_err("_submit_settled", args, 2, span)?;
-                let ch = self.task_channel("_submit_settled", args[1], span)?;
-                ch.handle.store(true, Ordering::Relaxed);
-                let flag = Arc::new(std::sync::atomic::AtomicBool::new(false));
-                self.executor_submit(h, args[0], JobSettle { ch, flag }, span)?;
-                Ok(Value::nil())
-            }
-            ExecutorMethod::Shutdown => {
-                self.arity_err("shutdown", args, 0, span)?;
-                let core = self.executor_core(h);
-                // Mark shut first so a task that re-enters this executor (submit/shutdown) sees it.
-                core.inner.lock().unwrap().shut = true;
-                // Every job started at its `submit`, so `shutdown` is purely the JOIN: wait for the
-                // unfinished jobs, then reduce the submission-ordered slots. A fiber's join parks:
-                // put the receiver back and rewind, so this call re-runs on resume (the caller
-                // pushes no result while `exec_join_suspend` is set).
-                if let Err(e) = self.join_executor(&core, span) {
-                    if self.exec_join_suspend.is_some() {
-                        self.push(Value::obj(h));
-                        self.rewind_op();
-                        return Ok(Value::nil());
-                    }
-                    return Err(e);
-                }
-                self.cancel_at_join(span)?; // TICKET-147 (W14-15): the join is a cancellation point
-                Ok(Value::nil())
-            }
-            ExecutorMethod::Cancel => {
-                self.arity_err("cancel", args, 0, span)?;
-                let core = self.executor_core(h);
-                core.inner.lock().unwrap().shut = true;
-                // D4 — "attempts to stop", COOPERATIVE not preemptive: trip the per-core cancel
-                // flag (the Executor scope's own flag) so a running job dies at its next
-                // cancellation point, and drain the scope's parked fibers so each is cut at its
-                // own wait. A RUNNING job with no cancellation point still runs to completion;
-                // a held job never started, so it never starts (CPython
-                // `shutdown(cancel_futures=True)`).
-                // The cancel also drains the scopes under the flag (a job's nested nursery, a
-                // job's own Executor) and pokes every sched. Scope 0's flag is `core.cancel`.
-                match core.sched() {
-                    Some(sched) => {
-                        super::mnsched_verdict::cancel(
-                            &self.sched_registry,
-                            super::mnsched_verdict::CancelTarget::Scope(&sched, 0),
-                        );
-                        sched.drop_held();
-                    }
-                    None => super::mnsched_verdict::cancel(
-                        &self.sched_registry,
-                        super::mnsched_verdict::CancelTarget::Flag(Some(&core.cancel)),
-                    ),
-                }
-                // TICKET-289 — no join: `cancel()` returns at once, and `shutdown()` (or the run
-                // end) waits for the cut jobs. A job's fault stays in its Task.
-                Ok(Value::nil())
-            }
-        }
-    }
-
-    /// The channel core of a Task's `_ch`, which a std internal takes as `args`.
-    fn task_channel(
-        &self,
-        method: &str,
-        v: Value,
-        span: Span,
-    ) -> Result<Arc<ChannelCore>, RuntimeError> {
-        match v.as_obj().map(|c| self.heap.get(c)) {
-            Some(Obj::Channel(core)) => Ok(Arc::clone(core)),
-            _ => Err(self.err(format!("{method} requires a Channel"), span)),
-        }
-    }
-
-    /// TICKET-289 — `Task.cancel()` (`std.concurrency._cancel_job`): cancel the one job of
-    /// Executor `h` whose Task channel is `ch`. A job that already ended is a no-op.
-    pub(super) fn cancel_task_job(&self, h: GcRef, ch: &Arc<ChannelCore>) {
-        // A running job hands back its flag: the cancel trips it and drains the fibers under it on
-        // every sched (an Executor the job made). With no flag (a held job dropped, or the job
-        // ended) it still pokes: a cancel is a wake source too (TICKET-118, W13-8).
-        let flag = self
-            .executor_core(h)
-            .sched()
-            .and_then(|sched| sched.cancel_job(ch));
-        super::mnsched_verdict::cancel(
-            &self.sched_registry,
-            super::mnsched_verdict::CancelTarget::Flag(flag.as_ref()),
-        );
-    }
-
-    /// TICKET-289 — a submit the Executor refuses (shut down, or its creating job was cancelled)
-    /// returns an already-settled Task: seal the fresh channel of `settle` with `Err(msg)`. The
-    /// channel is unread, so no reader needs a wake.
-    pub(super) fn refuse_job(&mut self, settle: JobSettle, msg: &str) -> Result<(), RuntimeError> {
-        settle.seal_err(msg);
-        Ok(())
-    }
-
-    /// `Executor.submit(f)`: start `f` as a job on the Executor's detached sched. `settle` is the
-    /// job's [`JobSettle`] (TICKET-219, `_submit_settled`). A submit the Executor refuses returns
-    /// `Ok` with its Task already settled (TICKET-289, [`Vm::refuse_job`]).
-    pub(super) fn executor_submit(
-        &mut self,
-        h: GcRef,
-        f: Value,
-        settle: JobSettle,
-        span: Span,
-    ) -> Result<(), RuntimeError> {
-        // The job's closure starts on the spawn path (`spawn_into`), by handle (M3.4).
-        let core = self.executor_core(h);
-        // Cheap early reject so a shut executor costs no wiring work. Re-checked below under
-        // the lock — this one is advisory, the one that decides is the atomic one.
-        if core.inner.lock().unwrap().shut {
-            return self.refuse_job(settle, super::EXEC_SHUT_MSG);
-        }
-        // W7-39 follow-up — the inherited chain (`creator_cancel`, captured at
-        // `Op::NewExecutor`) is STICKY: nothing ever resets it, matching Go's derived context
-        // (a cancelled parent stays cancelled). So once the creating job's executor has been
-        // cancelled, every job this core dispatches would start already-cancelled and die
-        // at its first checkpoint, silently. Keep the stickiness, drop the silence: this is a
-        // `submit` the executor cannot honour, exactly like a `submit` after `shutdown()`, so its
-        // Task settles with the refusal text (TICKET-289).
-        //
-        // Read-only after construction (no lock), and EMPTY for an executor created by `main`
-        // or by a `parallel:`/`spawn` fiber — those are untouched. The core's OWN `cancel` is
-        // deliberately NOT checked here: `cancel` sets `shut` first, so the check above
-        // already owns that case and adding it would double-report.
-        if core
-            .creator_cancel
-            .iter()
-            .any(|c| c.load(std::sync::atomic::Ordering::Relaxed))
-        {
-            return self.refuse_job(settle, super::EXEC_CREATOR_CANCELLED_MSG);
-        }
-        // TICKET-208 — a job IS a spawned task. `spawn_into` is the one function behind
-        // `spawn` and `submit`: it hands the job the closure by handle (M3.4), and starts a
-        // fiber on the Executor's detached sched, built on
-        // first use. No `ExecutorCore` lock is held across it: a job that captures its own
-        // Executor holds an `Obj::Executor` over THIS core, and the heap
-        // walk locks the core. A submit racing a `shutdown()` is rejected by the slot
-        // reservation itself (the join closes scope 0 under the sched's core lock), so a job
-        // is either rejected or counted by that join.
-        if self.callable(f).is_none() {
-            return Err(self.err("submit requires a function or closure".to_string(), span));
-        }
-        let sched = {
-            let mut g = core.scope.lock().unwrap_or_else(|e| e.into_inner());
-            let scope = g.get_or_insert_with(|| {
-                self.new_detached_sched(core.created_at, core.creator_cancel.clone(), &core)
-            });
-            Arc::clone(&scope.sched)
-        };
-        self.spawn_into(
-            crate::vm::sched::SpawnTarget::Scope {
-                sched,
-                settle,
-                executor: core.key.clone(),
-            },
-            crate::vm::sched::SpawnHead::Callee(Some(self.program.task_entry)),
-            f,
-            Vec::new(),
-            span,
-        )
-    }
-
-    /// C5 / A2 — at a clean program end, gracefully
-    /// drain every `Executor` created but never explicitly `shutdown`-ed, in creation
-    /// order, reusing the shipped `shutdown` path (FIFO, run-all — every queued job runs and the
-    /// lowest-submission-index fault propagates, W7-5). A hard `std.os.exit` is not drained (the
-    /// caller gates on `pending_exit`); a task that calls `os.exit` mid-drain stops the remaining
-    /// drain.
-    pub(super) fn drain_live_executors(&mut self) -> Result<(), RuntimeError> {
-        self.drain_live_executors_from(0)
-    }
-
-    /// TICKET-195 — THE end of a run, for every driver: `r` is what the run returned. A clean
-    /// finish drains the live executors and reports the drain's result. A run that ended in a
-    /// deadlock verdict drains them too, so a finished job's buffered output still reaches the sink
-    /// (`run_file`'s in-process sink holds it only in the job's slot); the drain's own result is
-    /// discarded, and the verdict and its trace stand. Any other fault, and a pending exit, skip the
-    /// drain as before. A verdict's fault then reports the run's listing ([`Vm::report`]).
+    /// TICKET-195 — THE end of a run, for every driver: `r` is what the run returned. An
+    /// `Executor` no longer exists to drain; a daemon dies at `main`'s end (Go's exit rule).
     pub(crate) fn finish_run(&mut self, r: Result<(), RuntimeError>) -> Result<(), RuntimeError> {
-        // TICKET-208 — a run ended by a job fault drains too: every scope is already cancelled,
-        // and a finished job's buffered output must still reach the sink.
-        let job = self.quiesce.has_job_fault();
-        let r = match self.rank_end(r) {
-            Ok(()) => self.drain_live_executors(),
-            Err(e) if (self.deadlocked() || job) && self.pending_exit.is_none() => {
-                let trace = (self.fault_trace.take(), self.fault_trace_mark);
-                // The drain's blocked jobs join the run's listing; the verdict stands.
-                let _ = self.drain_live_executors();
-                (self.fault_trace, self.fault_trace_mark) = trace;
-                Err(e)
-            }
-            Err(e) => {
-                // TICKET-270 — an exit joins nothing, but what a finished job printed still
-                // reaches the sink (Go: a goroutine's writes before `os.Exit` are on stdout).
-                if self.pending_exit.is_some() {
-                    self.flush_finished_jobs_from(0);
-                }
-                Err(e)
-            }
-        };
-        // The `Executor` joins above ran first, so a job could still use a daemon.
+        // Main's end, after every join it made. Every task but a daemon has ended then, unless a
+        // hard halt (an exit, a `--timeout`) or main's own fault (Go: a panic in `main` exits with
+        // goroutines running) dropped tasks unfinished.
         self.end_daemons();
-        // Main's end, after its last join (`Vm::run` started it). Every task but a daemon has ended
-        // then, unless a hard halt (an exit, a job fault, a `--timeout`) or main's own fault (Go: a
-        // panic in `main` exits with goroutines running) dropped tasks unfinished.
+        self.flush_finished_daemon_output();
         self.quiesce.awake.task_ended();
         let halt = self.quiesce.run_halt();
         debug_assert!(
@@ -928,6 +712,17 @@ impl Vm {
         r
     }
 
+    /// Flush what a daemon that has ALREADY ended printed. `main`'s end joins no daemon (Go's exit
+    /// rule), so a buffered run (a test helper, `chezzi test`) would otherwise drop those bytes. Never
+    /// waits for a daemon still running: a live daemon is killed where it is.
+    fn flush_finished_daemon_output(&mut self) {
+        if let Some(core) = self.daemons.get()
+            && let Some(sched) = core.sched()
+        {
+            self.take_daemon_streams(&sched);
+        }
+    }
+
     /// Main ended: its daemons die where they are ([`RunHalt::MainEnded`]). A run that started none
     /// keeps `Running`, so `finish_run`'s check that every task ended still covers it.
     fn end_daemons(&self) {
@@ -935,101 +730,5 @@ impl Vm {
             self.quiesce.end_main();
             self.halt_run();
         }
-    }
-
-    /// Like [`Vm::drain_live_executors`], but skips the first `from` registry entries. `from` is a
-    /// registry index taken earlier (e.g. [`Vm::exec_registry_mark`]) and is safe to reuse across
-    /// this whole drain: `exec_registry`'s one mutation is an append (`push`), so indices never shift.
-    /// This is what lets a per-test drain join only the executors ITS test created, leaving one built
-    /// at module top level or in `before_all` alive for the tests that follow.
-    pub(super) fn drain_live_executors_from(&mut self, from: usize) -> Result<(), RuntimeError> {
-        if self.pending_exit.is_some() {
-            self.flush_finished_jobs_from(from);
-            return Ok(());
-        }
-        let live = self
-            .exec_registry
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .iter()
-            .skip(from)
-            .any(|c| c.sched().is_some());
-        if !live {
-            return Ok(());
-        }
-        // The joins wait, so they run as a root fiber: each parks until its Executor is done.
-        let r = self
-            .run_root(
-                vec![super::exec::RootStep::Drain(from)],
-                Vec::new(),
-                super::JobRung::Report,
-            )
-            .map(|_| ());
-        // A job's exit can end that fiber before its join took what the jobs printed.
-        if self.quiesce.pending().is_some() {
-            self.flush_finished_jobs_from(from);
-        }
-        r
-    }
-
-    /// [`Vm::drain_live_executors_from`]'s joins, on the root fiber ([`super::exec::RootStep::Drain`]).
-    /// A join that parks returns its park sentinel with `exec_join_suspend` set; the step re-runs.
-    pub(super) fn drain_executors_from(&mut self, from: usize) -> Result<(), RuntimeError> {
-        if self.pending_exit.is_some() {
-            self.flush_finished_jobs_from(from);
-            return Ok(());
-        }
-        // EAGER (D1) — the executor is DETACHED: its work is already running, and this is where
-        // the program waits for it. Walk the heap-independent registry, not `self.executors`:
-        // that list is heap-keyed, so an executor created inside a task never reached it and its
-        // work was silently lost (W7-5b). Creation order.
-        //
-        // Re-scan from the top each round rather than snapshotting: a job joined here can itself
-        // construct and submit to a NEW executor, which must also be joined.
-        //
-        // `shut` alone is NOT "already handled": a job that shuts down the executor it runs under,
-        // or a joiner that was cut, marks it `shut` while reducing NOTHING. What says "still owed a
-        // join" is the core's scope: `Some` until a join reduced its slots.
-        //
-        // Termination: a picked core is marked `shut` AND joined, and a join on this thread always
-        // has `slack == 0` (`main` is never a fiber of the Executor's sched), so it ends with the
-        // scope taken, or with an `Err` that leaves the loop. A deadlock is the one `Err` that
-        // continues: its join took the scope, and every later Executor's blocked jobs belong in
-        // the same listing (Go lists every blocked goroutine). The first deadlock is the report.
-        let mut deadlock: Option<RuntimeError> = None;
-        loop {
-            let next = self
-                .exec_registry
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .iter()
-                .skip(from)
-                .find(|c| c.sched().is_some())
-                .map(Arc::clone);
-            let Some(core) = next else { break };
-            core.inner.lock().unwrap_or_else(|e| e.into_inner()).shut = true;
-            // TICKET-048 — the program-exit drain has no call site of its own, so it names where
-            // this Executor was created.
-            if let Err(e) = self.join_executor(&core, core.created_at) {
-                if self.deadlocked() && core.sched().is_none() {
-                    deadlock = deadlock.or(Some(e));
-                    continue;
-                }
-                if self.join_leave_flushes(&e) {
-                    self.flush_finished_jobs_from(from);
-                }
-                // The first fault stands: a deadlock already listed outranks a later one.
-                return Err(deadlock.unwrap_or(e));
-            }
-            if self.pending_exit.is_some() {
-                // A joined job called os.exit — hard halt, stop joining.
-                self.flush_finished_jobs_from(from);
-                break;
-            }
-            if core.sched().is_some() {
-                break;
-            }
-        }
-        deadlock.map_or(Ok(()), Err)
     }
 }

@@ -165,8 +165,7 @@ impl Checker {
             | BuiltinType::Shared
             | BuiltinType::RwShared
             | BuiltinType::Atomic
-            | BuiltinType::AtomicInt
-            | BuiltinType::Executor => None,
+            | BuiltinType::AtomicInt => None,
         }
     }
 
@@ -217,7 +216,6 @@ impl Checker {
                     | Ty::Atomic(_)
                     | Ty::AtomicInt
                     | Ty::RwShared(_)
-                    | Ty::Executor
                     | Ty::Socket
                     | Ty::Listener
                     | Ty::Writer
@@ -256,7 +254,6 @@ impl Checker {
                     | Ty::Atomic(_)
                     | Ty::AtomicInt
                     | Ty::RwShared(_)
-                    | Ty::Executor
                     | Ty::Socket
                     | Ty::Listener
                     | Ty::Writer
@@ -309,7 +306,6 @@ impl Checker {
                 | Ty::Atomic(_)
                 | Ty::AtomicInt
                 | Ty::RwShared(_)
-                | Ty::Executor
                 | Ty::Socket
                 | Ty::Listener
                 | Ty::Writer
@@ -515,7 +511,6 @@ impl Checker {
             | Ty::Atomic(_)
             | Ty::AtomicInt
             | Ty::RwShared(_)
-            | Ty::Executor
             | Ty::Socket
             | Ty::Listener
             | Ty::Writer
@@ -637,7 +632,6 @@ impl Checker {
             | Ty::Param(_)
             | Ty::Result(..)
             | Ty::Option(_)
-            | Ty::Executor
             | Ty::Socket
             | Ty::Listener
             | Ty::Writer
@@ -859,7 +853,6 @@ fn is_holey(t: &Ty) -> bool {
         | Ty::Nil
         | Ty::Param(_)
         | Ty::AtomicInt
-        | Ty::Executor
         | Ty::Socket
         | Ty::Listener
         | Ty::Writer
@@ -900,7 +893,6 @@ fn arg_matches(listed: &Ty, required: &Ty, join: impl Fn(&Ty, &Ty) -> bool) -> b
         | Ty::Atomic(_)
         | Ty::AtomicInt
         | Ty::RwShared(_)
-        | Ty::Executor
         | Ty::Socket
         | Ty::Listener
         | Ty::Writer
@@ -948,7 +940,6 @@ fn element_tys(ty: &Ty) -> Option<Vec<Ty>> {
         | Ty::Atomic(_)
         | Ty::AtomicInt
         | Ty::RwShared(_)
-        | Ty::Executor
         | Ty::Socket
         | Ty::Listener
         | Ty::Writer
@@ -987,7 +978,6 @@ fn own_type_args(ty: &Ty) -> Vec<Ty> {
         | Ty::Tuple(_)
         | Ty::Param(_)
         | Ty::AtomicInt
-        | Ty::Executor
         | Ty::Socket
         | Ty::Listener
         | Ty::Writer

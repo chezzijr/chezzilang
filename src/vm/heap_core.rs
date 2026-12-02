@@ -43,7 +43,6 @@ fn is_arc_core(o: &Obj) -> bool {
         | Obj::RwShared(_)
         | Obj::Atomic(_)
         | Obj::AtomicInt(_)
-        | Obj::Executor(_)
         | Obj::Socket(_)
         | Obj::Listener(_)
         | Obj::Writer(_)

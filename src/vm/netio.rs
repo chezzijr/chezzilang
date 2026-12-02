@@ -124,7 +124,6 @@ impl Vm {
             | Obj::RwShared(_)
             | Obj::Atomic(_)
             | Obj::AtomicInt(_)
-            | Obj::Executor(_)
             | Obj::Socket(_)
             | Obj::Listener(_)
             | Obj::Writer(_)
@@ -223,7 +222,7 @@ impl Vm {
     }
 
     /// The `Err` a guard or Executor join park returns up to its method, which sees
-    /// `guard_suspend` / `exec_join_suspend` set and rewinds instead ([`Vm::shared_method`],
+    /// `guard_suspend` / `daemon_join_suspend` set and rewinds instead ([`Vm::shared_method`],
     /// [`Vm::executor_method`]); never a fault.
     pub(super) fn park_sentinel(span: Span) -> RuntimeError {
         super::exec::plain_err(String::new(), span)
@@ -403,6 +402,5 @@ impl Vm {
         Ok(Value::obj(self.heap.alloc(Obj::Channel(core))))
     }
 
-    core_accessor!(executor_core, Executor, ExecutorCore);
     core_accessor!(listener_core, Listener, ListenerCore);
 }

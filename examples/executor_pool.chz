@@ -4,14 +4,14 @@
 # it gathered, so the printed order is fixed however the pool threads interleave (decision A/F,
 # deterministic-by-construction). Run with: chezzi run --parallel examples/executor_pool.chz
 
-import Executor from std.concurrency
+import Executor from std.concurrency.executor
 
 fn main():
     out := Channel[int]()
-    ex := Executor()
-    _ := ex.submit(fn(): out.send(30))     # captures `out` by handle; runs on a pool thread
-    _ := ex.submit(fn(): out.send(10))
-    _ := ex.submit(fn(): out.send(20))
+    ex := Executor.new(3)
+    _ := ex.submit(fn(_): out.send(30))     # captures `out` by handle; runs on a pool thread
+    _ := ex.submit(fn(_): out.send(10))
+    _ := ex.submit(fn(_): out.send(20))
     ex.shutdown()                     # drains the three tasks onto the pool and joins them
     nums: List[int] = []
     for _ in 0..3:

@@ -223,7 +223,6 @@ impl Checker {
             | Ty::RwShared(_)
             | Ty::Atomic(_)
             | Ty::AtomicInt
-            | Ty::Executor
             | Ty::Socket
             | Ty::Listener
             | Ty::Writer
@@ -287,7 +286,7 @@ impl Checker {
     /// params — PREPEND the concrete receiver and route through the generic solver (mirrors the `List`
     /// arm). Extracting this makes it structurally impossible for a handle arm to forget the generic
     /// branch (the forgettable hazard); each arm keeps its residual special case inline (Atomic numeric
-    /// gate, Executor `submit` capture-floor, RwShared `read` R-recovery) by matching on the result.
+    /// gate, RwShared `read` R-recovery) by matching on the result.
     /// `read(fn(T) -> R) -> R` on a `Shared` / `RwShared`: R is the closure argument's actual
     /// return type (`Unknown` on an arity error). `check_args` already inferred the closure and
     /// emitted any body errors; this is a RECOVERY-ONLY re-inference, so it rolls its own

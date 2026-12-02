@@ -1591,17 +1591,16 @@ fn rwshared_readview_nongeneric_method_turbofish_rejected() {
     );
 }
 
-// ===== FIX 1b — a BODIED generic method on a concurrency handle (`Executor.submit[T]`) opens
-// its own `[T]` and infers T from the closure return, instead of failing "expected fn()->T, found
-// fn()->int". Before the fix the `Ty::Executor` arm only `native_handle_method`+`check_args_range`,
-// so a harvested sig carrying `[T]` never routed through `infer_generic_method`. =====
+// ===== FIX 1b — a BODIED generic method on a std struct (`Executor.submit[T]`) opens its own
+// `[T]` and infers T from the closure return, instead of failing "expected fn()->T, found
+// fn()->int". A harvested sig carrying `[T]` must route through `infer_generic_method`. =====
 #[test]
 fn executor_bodied_generic_method_infers_from_closure() {
     entry_ok(
-        "import Executor from std.concurrency\n\
+        "import Executor from std.concurrency.executor\n\
          fn main():\n\
-         \x20   ex := Executor()\n\
-         \x20   t := ex.submit(fn() -> int: 5)\n\
+         \x20   ex := Executor.new(1)\n\
+         \x20   t := ex.submit(fn(_) -> int: 5)\n\
          \x20   ex.shutdown()\n\
          \x20   print(t.get())\n\
          main()\n",

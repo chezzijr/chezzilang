@@ -11,6 +11,7 @@ N=${2:-3000000}
 dir=$(mktemp -d)
 trap 'rm -rf "$dir"' EXIT
 hdr="import std.concurrency
+import Executor from std.concurrency.executor
 fn burn():
     i := 0
     while i < $N:
@@ -38,8 +39,8 @@ printf '%s\nparallel:\n    spawn fan()\n' "$hdr" > "$dir/nested_closed.chz"
 printf '%s\ndone := Channel[int](1)\nparallel:\n    spawn fan_send(done)\n    done.recv()\n' "$hdr" > "$dir/nested_open.chz"
 printf '%s\nparallel:\n    spawn fan2()\n' "$hdr" > "$dir/twodeep_closed.chz"
 printf '%s\ndone := Channel[int](1)\nparallel:\n    spawn fan2_send(done)\n    done.recv()\n' "$hdr" > "$dir/twodeep_open.chz"
-printf '%s\nex := Executor()\nex.submit(fn(): fan())\nex.shutdown()\n' "$hdr" > "$dir/exec_closed.chz"
-printf '%s\ndone := Channel[int](1)\nex := Executor()\nex.submit(fn(): fan_send(done))\ndone.recv()\nex.shutdown()\n' "$hdr" > "$dir/exec_open.chz"
+printf '%s\nex := Executor.new(1)\nex.submit(fn(_): fan())\nex.shutdown()\n' "$hdr" > "$dir/exec_closed.chz"
+printf '%s\ndone := Channel[int](1)\nex := Executor.new(1)\nex.submit(fn(_): fan_send(done))\ndone.recv()\nex.shutdown()\n' "$hdr" > "$dir/exec_open.chz"
 here=$(dirname "$0")
 uptime
 for f in flat_closed flat_open nested_closed nested_open twodeep_closed twodeep_open exec_closed exec_open; do

@@ -2,19 +2,19 @@
 # Same task as demo_spawn.chz. `submit` STARTS a detached job at once; `shutdown()` waits for the
 # submitted work. No lexical scope ties the jobs — you own the wait point.
 
-import Executor from std.concurrency
+import Executor from std.concurrency.executor
 
 fn square_into(n: int, out: Channel[int]):
     out.send(n * n)
 
 fn main():
     ch := Channel[int]()
-    ex := Executor()
-    _ := ex.submit(fn(): square_into(1, ch))   # starts now, on the pool
-    _ := ex.submit(fn(): square_into(2, ch))
-    _ := ex.submit(fn(): square_into(3, ch))
-    _ := ex.submit(fn(): square_into(4, ch))
-    _ := ex.submit(fn(): square_into(5, ch))
+    ex := Executor.new(4)
+    _ := ex.submit(fn(_): square_into(1, ch))   # starts now, on the pool
+    _ := ex.submit(fn(_): square_into(2, ch))
+    _ := ex.submit(fn(_): square_into(3, ch))
+    _ := ex.submit(fn(_): square_into(4, ch))
+    _ := ex.submit(fn(_): square_into(5, ch))
     ex.shutdown()                          # waits: every submitted job has finished after this
     total := 0
     for _ in 0..5:

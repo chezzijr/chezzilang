@@ -1,65 +1,45 @@
-# tests/chz/stdlib/sleep_cancel_test.chz — W7-16: a wait whose DEADLINE WE OWN is a *continuous*
-# cancellation checkpoint, not merely an entry one.
+# tests/chz/stdlib/sleep_cancel_test.chz — a wait whose DEADLINE WE OWN, against the std pool.
 #
-# Contract (`docs/reference/concurrency/` §cancellation points): `time.sleep_ms` and a `time.timer(ms)`
-# channel's `recv` observe a cancel for the whole duration of the wait — in a `parallel:` nursery, in
-# an eager `Executor` job, and on the top-level `main` thread — and the cancelled task still unwinds
-# through its `defer`s. A genuinely syscall-blocking native (`fs.*`, `request*`, `process*`, `io.*`)
-# stays an ENTRY-only checkpoint; that is a different contract and is not tested here. The `--timeout`
-# half rides the same checkpoint but is not testable from Chezzi (it is a `chezzi test` flag) — it is
-# fenced in `test_runner::timeout_aborts_a_sleeping_test_on_every_block_in_place_path`, whose
-# doc-comment names the one shape it does NOT reach (`gaps.md` W7-17).
+# The pool never cuts a running job (phase 4 Part B, Decisions): `t.cancel()` trips the job's token,
+# and a job that is inside `time.sleep_ms` (or a timer's `recv`) sees it only when it looks. So a
+# sleeping job runs to its deadline and its `get()` is its own value. This replaces the old
+# preemptive-cut pair, which pinned the deleted VM job scheduler; the property it really guarded (a
+# test's end cancels a sleeping daemon) is covered by Part A's daemon tests.
 #
-# Pre-fix, `ex.cancel()` at 50 ms against a `sleep_ms(3000)` waited the full 3005 ms on M:N AND ran
-# the job's post-sleep code. Both forms below are deterministically red on the pre-fix binary.
+# `a_sleep_still_sleeps` is the fence against a chunked wait ending EARLY — the failure mode a
+# cancellation fix could introduce, and the one no cancellation test can see.
 #
-# These assert on an `AtomicInt` read after the reap plus a wall-clock bound with 3× headroom, never
-# on inter-task print order. Gated by `chz_suite_passes` (`tests/chz_suite.rs`).
+# Gated by `chz_suite_passes` (`tests/chz_suite.rs`).
 # Run: `cargo run -- test tests/chz/stdlib/sleep_cancel_test.chz`
 
 import std.time
 import std.concurrency
+import Executor from std.concurrency.executor
 
 woke := concurrency.AtomicInt(0)
 
 fn napper():
-    time.sleep_ms(3000)
+    time.sleep_ms(200)
     woke.add(1)
 
 fn short_nap():
     time.sleep_ms(200)
 
-fn timer_napper():
-    t := time.timer(3000)
-    _ := t.recv()
-    woke.add(1)
-
-test fn cancel_interrupts_a_sleeping_job():
+test fn a_sleeping_job_is_not_cut_by_t_cancel():
     woke.store(0)
-    t0 := time.monotonic()
-    ex := concurrency.Executor()
-    _ := ex.submit(napper)
+    ex := Executor.new(1)
+    t := ex.submit(fn(_): napper())
     time.sleep_ms(50)
-    ex.cancel()
-    d := time.monotonic() - t0
-    assert d < 1.0, "a sleeping job must die at the cancel, not at its deadline: {d}s"
-    assert woke.load() == 0, "the cancelled job must not run its post-sleep code"
-
-test fn cancel_interrupts_a_job_waiting_on_a_timer():
-    woke.store(0)
-    t0 := time.monotonic()
-    ex := concurrency.Executor()
-    _ := ex.submit(timer_napper)
-    time.sleep_ms(50)
-    ex.cancel()
-    d := time.monotonic() - t0
-    assert d < 1.0, "a timer-waiting job must die at the cancel, not at its deadline: {d}s"
-    assert woke.load() == 0, "the cancelled job must not run its post-timer code"
+    t.cancel()
+    match t.get():
+        ?_: pass
+        !e: assert false, "a running job is never cut: " + e.error()
+    assert woke.load() == 1, "the job must finish its sleep and run its next line"
+    ex.shutdown()
 
 test fn a_sleep_still_sleeps():
-    # The fence against the chunked wait ending EARLY — the failure mode the fix could introduce, and
-    # the one no cancellation test can see. Inside a nursery, so it rides the M:N offload path (which
-    # now re-arms its timer every 5 ms and must still land on the absolute deadline).
+    # Inside a nursery, so it rides the M:N offload path (which re-arms its timer every 5 ms and must
+    # still land on the absolute deadline).
     t0 := time.monotonic()
     parallel:
         spawn short_nap()

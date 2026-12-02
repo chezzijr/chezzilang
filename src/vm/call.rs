@@ -104,7 +104,6 @@ impl Vm {
                 | Obj::RwShared(_)
                 | Obj::Atomic(_)
                 | Obj::AtomicInt(_)
-                | Obj::Executor(_)
                 | Obj::Socket(_)
                 | Obj::Listener(_)
                 | Obj::Writer(_)
@@ -358,8 +357,7 @@ impl Vm {
                 | Builtin::Shared
                 | Builtin::RwShared
                 | Builtin::Atomic
-                | Builtin::AtomicInt
-                | Builtin::Executor => {
+                | Builtin::AtomicInt => {
                     unreachable!("non-first-class builtin {} reached invoke_value", b.name())
                 }
             },
@@ -460,7 +458,6 @@ impl Vm {
             | Obj::RwShared(_)
             | Obj::Atomic(_)
             | Obj::AtomicInt(_)
-            | Obj::Executor(_)
             | Obj::Socket(_)
             | Obj::Listener(_)
             | Obj::Writer(_)

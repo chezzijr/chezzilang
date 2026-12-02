@@ -2,7 +2,8 @@
 
 These types come from the language/runtime; see [`concurrency.md`](../concurrency/01-model.md) for the full model.
 
-> **`Shared` / `RwShared` / `Atomic` / `AtomicInt` / `Executor` are members of `std.concurrency`.** A
+> **`Shared` / `RwShared` / `Atomic` / `AtomicInt` are members of `std.concurrency`** (`Executor` and
+> `Task` live in `std.concurrency.executor`). A
 > program names them like any module member: `import Shared from std.concurrency` (or `import Shared as
 > Box from std.concurrency`) binds the bare name, and `import std.concurrency` gives
 > `concurrency.Shared(0)` / `concurrency.Shared[int]`. A whole-module import binds no bare name. Without
@@ -125,62 +126,45 @@ The int sibling of `Atomic[T]`: it has no `[T]`, so a lock-free `std::sync::atom
 `Atomic` on an 8-way counter; see [`benchmarks.md`](../../contributing/benchmarks.md)). Same import
 gate as `Atomic`. Constructed `AtomicInt(v)` (one int arg; `AtomicInt(3.5)` is a type error).
 
-### `concurrency.is_settled` — has a handle channel its outcome
-`is_settled(ch) -> bool` (after `import std.concurrency`). True once the channel `ch` is sealed: a
-`submit` channel whose job's outcome has been written. Never blocks, and never reads `false`
-after `true`. `Task.done()` is this call. A non-channel argument faults. `Kind::Inline`. Its writer,
-`_settle`, the job body `_run_outcome`, and `Executor._submit_settled` are std internals for `submit`: a `_` name a std
-module declares is hidden from user code (the checker reports `has no member` / `has no method`).
-User code calls `submit`.
+### `Executor` and `Task` — from `std.concurrency.executor`
 
-### `Executor` — task pool
+The pool is plain Chezzi (`std/concurrency/executor.chz`), built on daemons and channels; import it
+from its module, not from `std.concurrency`:
+
+```chezzi
+import Executor from std.concurrency.executor
+
+fn work() -> int:
+    return 7
+
+fn main():
+    ex := Executor.new(4)
+    defer ex.shutdown()
+    t := ex.submit(fn(_): work())
+    match t.get():
+        ?v: print(v)
+        !e: print(e.error())
+```
+
 | Member | Behaviour |
 |---|---|
-| `Executor()` | A pool with no cap on the jobs running at once. |
-| `Executor(n: int)` | **At most `n` jobs run at once** (Python `ThreadPoolExecutor(n)`); a job over the cap is held and starts when a running one finishes. `Executor(0)` (or any `n < 1`) faults `Executor(n) needs n >= 1`. A job parked in a blocking op still counts toward the cap, so `n` jobs that each wait for a held job are a deadlock, reported at the parked job's blocking op. |
-| `submit[T](f: fn() -> T) -> Task[T]` | **Starts the job immediately** (detached) and returns its `Task[T]`, like Python's `ThreadPoolExecutor.submit`. `task` is any zero-arg callable: a fn, method path, closure, std native (`time.now_ms`) or extern fn. **A job is a spawned task**: it shares the run's globals and holds its captures by handle (a write the submitter makes after the submit is visible to the job; see `concurrency.md` §8), inherits its creator's cancel chain and parks like any `spawn`ed task. A job fault is its Task's `get()` outcome; it ends no run and cancels no sibling. A refused submit returns an already-settled Task. An unused Task gets the discard warning. |
-| `shutdown() -> None` | **Wait** for the submitted work. It raises no job fault: a job's fault is its Task's `!e` (see `concurrency.md` §8). |
-| `cancel() -> None` | Ask running jobs to stop **cooperatively** and return at once; `shutdown()` after it waits (Java `shutdownNow`). A RUNNING job with no cancellation point still finishes, but a job **sleeping, waiting a timer, or parked in a nested `Executor` join is ended**. A job held by the `Executor(n)` cap never starts, and its handle settles `!e` (CPython `shutdown(cancel_futures=True)`). See `concurrency.md` §cancellation points. |
-| `Task[T]` | `get() -> T!` returns `?value` or `!message` when the job faulted, or `!"task cancelled: cancel() stopped it before it finished"` when `cancel()` or a creator cancel dropped or cut it. `done() -> bool` and `cancel() -> None` (drop a held job, cut a running one). The outcome is **sealed**: every `get()` returns it. A `--max-heap` abort is never a Task outcome. |
+| `Executor.new(n: int)` | Start `n` worker daemons; `n` is required, and `n < 1` faults `Executor.new(n) needs n >= 1`. |
+| `submit[T](f: fn(cancel.Token) -> T) -> Task[T]` | Queue the job and return its Task at once; never blocks (unbounded queue). On a shut-down pool the returned Task is already settled with the refusal. |
+| `shutdown()` | Stop accepting work, close the queue, and wait for all `n` workers. Raises no job fault. |
+| `cancel()` | Drop every queued job, trip every running job's token, stop accepting work; returns without waiting. Call `shutdown()` after it to join the workers. |
+| `Task[T]` | `get() -> T!` returns `?value`, or `!e` for the job's own fault or `!TaskCancelled`; `done() -> bool`; `cancel()`. `get()` is idempotent and does **not** flatten: a job returning `U!` gives `U!!`. |
 
-- No held job starts after an `os.exit`, `cancel()` or a creator
-  cancel (`concurrency.md` "Job states").
-- `cancel()` cancels held jobs only. A `submit` that returned without a fault and is under the cap
-  always starts, and runs to its first cancellation point. The one exception is a run halt (an
-  `os.exit`, a deadlock), which drops it.
-- A `submit` that reads the Executor as shut returns an already-settled Task whose `get()` is
-  `!"submit on a shut-down Executor (it no longer accepts work)"`. A `submit` racing a job's
-  `cancel()` can meet this refusal.
-
-**Jobs do not print in submission order, and `shutdown()` does not withhold their output.** Under
-`chezzi run` a job's `print` reaches stdout the moment it runs, so concurrent jobs interleave in
-completion order, as with `spawn` and `ThreadPoolExecutor`. Submission order fixes only the byte order
-of the **buffered** sink that embedders get; `shutdown()` raises no job's fault (each stays on its own
-Task). For ordered output, collect results with `submit` and print them after the join.
-Full statement: `concurrency.md` §"Output ordering".
-
-A job may `shutdown()`/`cancel()` the executor it runs under: that join waits for the executor's
-*other* jobs and not for itself, and the enclosing join (or the program-exit join) reduces the slots,
-so no sibling's output or fault is lost.
-
-An `Executor` is **detached**: it outlives the scope that made it, and the program waits for its
-outstanding work at exit. Detached is about **lifetime**, not cancellation. An executor created inside
-a *running job* of another executor is still joined at exit, but it inherits that job's cancel, so an
-outer `cancel()` stops the nested executor's jobs at their checkpoints too (`concurrency.md`
-§cancellation points). That inheritance is **sticky** (a cancelled parent stays cancelled, as in Go),
-so a later `submit` to such an executor **faults**: `submit on an Executor whose creating job was
-cancelled`. **Read results after `shutdown()`, never between it and the `submit`**: in that window a
-job is already running (eager `submit`, like CPython's `ThreadPoolExecutor`), so you observe a race.
-The same holds for a `spawn`ed task, which also starts at the `spawn` (Go's `go f()`) and not at the
-nursery's join (`concurrency.md` §4).
-
-A blocking `recv`/`send`/`wait:` inside a job, or in `main` while jobs run, **blocks and waits**. A
-`deadlock` comes only once every task of the run is blocked (jobs and main included). That is Go's
-rule (`all goroutines are asleep`), so `ex.submit(fn(): ch.recv())` with nobody to send, then
-`ex.shutdown()`, ends the run at once with `deadlock: every task is blocked`, main listed at its
-`shutdown()` (`waiting for an Executor join`) and the job at its `recv()`, while
-`ex.submit(fn(): ch.send(42))` then `ch.recv()` in `main` works. A partial deadlock (some tasks
-stuck while another runs) hangs, as in Go. Residual cases: [`gaps.md`](../../contributing/gaps.md).
+- **Go's exit rule.** Nothing waits for a pool the program never shuts down: its workers are daemons,
+  killed at `main`'s end, so queued jobs never run. The idiom is `defer ex.shutdown()`.
+- **A `chezzi test` test's pool** is that test's daemon group: a pool not shut down is cancelled at
+  the test's end, so it cannot reach the next test; with `defer ex.shutdown()` the test waits.
+- **A job's fault never ends the run**: it is its Task's `!e`, and siblings still run. A job's
+  `--max-heap` abort is a hard halt and reports as the daemon's fault under `chezzi test`.
+- **Cancellation is cooperative**: a queued job is dropped (`!TaskCancelled`, `error()` =
+  `task cancelled`); a running job's token is tripped and the job decides when to return.
+- The deadlock check is run-wide: a one-worker pool whose job `get()`s another job of the same pool
+  ends with `deadlock: every task is blocked`. A partial deadlock hangs, as in Go.
+- Full rules: [`concurrency/08-executor.md`](../concurrency/08-executor.md).
 
 ### `Socket` / `Listener` — from `std.net` (see §4)
 - `Socket`: `read(n: int, timeout_ms: int? = None) -> str!` · `write(s: str, timeout_ms: int? = None) -> int!` ·

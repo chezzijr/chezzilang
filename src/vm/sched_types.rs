@@ -85,7 +85,7 @@ pub(super) struct FiberCtx {
     pub(super) walk_base: usize,
     /// See [`Vm::repr_active`]: the containers the task's parked renders have open.
     pub(super) repr_active: Vec<super::GcRef>,
-    /// M1.6 — this context owns its own per-fiber side state (`executors`, `str_intern` and the
+    /// M1.6 — this context owns its own per-fiber side state (`str_intern` and the
     /// in-flight socket-op state below), so [`Vm::swap_ctx`] swaps it. `false`
     /// for a context that aliases the shell's (tests only: every fiber and box context owns its
     /// side state).
@@ -102,9 +102,6 @@ pub(super) struct FiberCtx {
     /// M3.1 — the run's one module table (the same `Arc` every context holds), so the parked
     /// context's roots reach the run's modules. Never swapped.
     pub(super) module_objs: Arc<super::module_table::ModuleTable>,
-    /// D2b — the fiber's `Executor` handles (GC roots). Per fiber: swapped by
-    /// [`Vm::swap_ctx`] when `owns_side`. Empty for a context that does not own side state.
-    pub(super) executors: Vec<GcRef>,
     /// See [`Vm::daemons`]: the daemon group this task's `spawn`s join. Swapped under `owns_side`.
     pub(super) daemons: super::DaemonGroup,
     /// M19 Phase 3 — the fiber's `ConstStr` intern cache (GC roots). Per fiber:
@@ -199,9 +196,6 @@ pub(super) struct Fiber {
     pub(super) timer_wait: Option<super::core::TimerWait>,
     /// TICKET-287 — this fiber's carried [`Vm::fault_park`] while it is parked mid fault-unwind.
     pub(super) fault_park: Option<super::frames::FaultPark>,
-    /// TICKET-289 — an Executor job's own cancel flag ([`JobSettle::flag`]); `None` for every
-    /// other fiber. A running job reads it in place of its scope's shared flag.
-    pub(super) job_cancel: Option<Arc<AtomicBool>>,
     /// This fiber's [`Vm::cut`] and `cancel_unwind_faulted` while it is not the running fiber:
     /// saved at every leave of `run_one_fiber` and taken back at the resume.
     pub(super) cut: Option<super::block::Cut>,
@@ -224,7 +218,6 @@ impl Fiber {
             park_site: None,
             park_deadline: None,
             timer_wait: None,
-            job_cancel: None,
             cut: None,
             cancel_unwind_faulted: false,
         }
@@ -252,16 +245,7 @@ impl Fiber {
     /// The park gap re-check's cancel half: `scope_tripped` (this fiber's scope cancel, or an
     /// ancestor's) or a nursery this fiber owns, for a fiber that honours a cancel.
     pub(super) fn cancel_wakes(&self, scope_tripped: bool) -> bool {
-        self.honours_cancel() && (scope_tripped || self.job_tripped() || self.owned_tripped())
-    }
-
-    /// An Executor job's own flag (`Task.cancel()`, [`Fiber::job_cancel`]) is tripped. Its trip
-    /// runs under the sched lock a park re-checks under, so a trip between the wait's own check
-    /// and its park requeues the fiber instead of leaving it parked past the drain.
-    fn job_tripped(&self) -> bool {
-        self.job_cancel
-            .as_ref()
-            .is_some_and(|j| j.load(Ordering::Relaxed))
+        self.honours_cancel() && (scope_tripped || self.owned_tripped())
     }
 
     /// TICKET-188 — does a cancel of scope `family` wake this parked fiber? It is a member of the
@@ -435,18 +419,6 @@ impl TaskOutcome {
 /// TICKET-208 — `Executor.submit` could start no runner thread for its job.
 pub(super) const EXEC_NO_RUNNER_MSG: &str =
     "Executor.submit could not start a runner thread (OS thread limit reached)";
-
-/// TICKET-219 — the `Err` a dropped or cut job's Task is sealed with (CPython
-/// `shutdown(cancel_futures=True)`).
-pub(super) const EXEC_CANCELLED_MSG: &str =
-    "task cancelled: cancel() stopped it before it finished";
-
-/// TICKET-289 — the `Err` of a Task whose `submit` came after `shutdown()` or `cancel()`.
-pub(super) const EXEC_SHUT_MSG: &str = "submit on a shut-down Executor (it no longer accepts work)";
-
-/// TICKET-289 — the `Err` of a Task whose `submit` came after the creating job was cancelled.
-pub(super) const EXEC_CREATOR_CANCELLED_MSG: &str =
-    "submit on an Executor whose creating job was cancelled (it no longer accepts work)";
 
 /// D2b — the M:N scheduler shared by every worker enlisted on one `parallel:` nursery (the joining
 /// thread + the pool shells it farms). It replaces the legacy `--parallel` "one OS thread per task,
@@ -690,12 +662,12 @@ pub(super) fn entry_settled(e: &ParkedEntry) -> bool {
         }
         ParkedEntry::Wait(wp) => wp.p.as_ref().is_some_and(|p| !p.is_queued()),
         // Woken only by a release's or a join's `WakeKind::All` wake; a sleep by no bucket wake.
-        ParkedEntry::Guard(_) | ParkedEntry::ExecJoin(..) | ParkedEntry::Sleep(_) => false,
+        ParkedEntry::Guard(_) | ParkedEntry::DaemonJoin(..) | ParkedEntry::Sleep(_) => false,
     }
 }
 
 /// gaps.md W7-56 — every `MnSched` alive in this run, by `Weak` (see [`Vm::sched_registry`] for why
-/// it exists and why the handles are weak). The [`ExecRegistry`] of schedulers.
+/// it exists and why the handles are weak): the schedulers alive in this run.
 pub(super) type SchedRegistry = Arc<Mutex<Vec<std::sync::Weak<MnSched>>>>;
 
 /// An entry in a `SchedCore.parked` bucket: either a single fiber blocked on a plain `recv` (the
@@ -715,11 +687,10 @@ pub(super) enum ParkedEntry {
     /// A fiber parked for a `Shared`/`RwShared` guard (its `WaitTicket` is in its context), in the
     /// bucket of the box's lock. Filed by `MnSched::park_guard`; a release wakes it.
     Guard(Fiber),
-    /// A fiber parked in an `Executor.shutdown()` join of the sched it names, which owes it the
-    /// `slack` of [`Vm::join_executor`], in the bucket keyed by that sched's address. Filed by
-    /// `MnSched::park_exec_join`; the joined sched wakes it when its join is over
-    /// ([`SchedCore::task_done`]).
-    ExecJoin(Fiber, std::sync::Weak<MnSched>, usize),
+    /// A fiber parked in a daemon-group join of the sched it names, in the bucket keyed by that
+    /// sched's address. Filed by `MnSched::park_daemon_join`; the joined sched wakes it when its
+    /// join is over ([`SchedCore::task_done`]).
+    DaemonJoin(Fiber, std::sync::Weak<MnSched>, usize),
     /// A fiber in a `time.sleep_ms`, alone in its own bucket ([`SleepPark`]). Its timer or a
     /// cancel or `--timeout` drain claims it; no bucket wake does.
     Sleep(Arc<SleepPark>),
@@ -780,21 +751,16 @@ pub(super) struct MnSched {
     /// to and `Vm::wake_on_send_key` already walks). A `send`/`close` on THIS sched must be able to
     /// wake a receiver parked on ANY other sched — sibling, ancestor or descendant — not just an
     /// ancestor, so `MnSched::wake_run_wide` walks this instead of the old upward-only ancestor chain.
-    /// Assigned AFTER construction (like `exec_registry`/`quiesce` below), so the unit fixtures
+    /// Assigned AFTER construction (like `sched_registry`/`quiesce` below), so the unit fixtures
     /// keep an empty registry.
     pub(super) sched_registry: crate::vm::SchedRegistry,
-    /// TICKET-208 — `Some` for an `Executor`'s sched: a scope with no body thread, whose submitters
+    /// TICKET-208 — `Some` for a daemon group's sched: a scope with no body thread, whose starters
     /// are other parties. Its runners leave when no task is unfinished.
-    pub(super) detached: Option<std::sync::Weak<ExecutorCore>>,
-    /// gaps.md W7-56 — the run's [`ExecRegistry`]: the `Executor`s this run has live.
-    ///
-    /// Assigned AFTER construction (like `sched_registry`) rather than through `new`, so the unit
-    /// fixtures keep an empty registry.
-    pub(super) exec_registry: crate::vm::core::ExecRegistry,
+    pub(super) detached: Option<std::sync::Weak<DaemonCore>>,
     /// gaps.md W7-58 — the run's [`quiesce::QuiesceState`]: its awake count, whose park or end to
     /// 0 calls [`MnSched::on_deadlock`], and its `RunHalt` latch.
     ///
-    /// Assigned AFTER construction (like `sched_registry`/`exec_registry`) rather than through
+    /// Assigned AFTER construction (like `sched_registry`) rather than through
     /// `new`, so the unit fixtures keep an empty state.
     pub(super) quiesce: Arc<quiesce::QuiesceState>,
     /// TICKET-128 (W13-25) — the idle sleep for a worker with NOTHING runnable (`runnable == 0`).
@@ -972,72 +938,6 @@ impl std::ops::IndexMut<usize> for ScopeTable {
     }
 }
 
-/// TICKET-219 — what settles a job that [`SchedCore::job_event`] drops or cuts: the fresh cap-1
-/// result channel of its Task and the job's own cancel flag. Registered at the submit; every job
-/// has one (TICKET-289).
-pub(super) struct JobSettle {
-    pub(super) ch: Arc<ChannelCore>,
-    /// TICKET-289 — the job's own cancel flag: `Task.cancel()` and an uncatchable end of this job
-    /// trip it, and no sibling reads it. The job's fiber carries a clone ([`Fiber::job_cancel`]).
-    pub(super) flag: Arc<AtomicBool>,
-}
-
-impl JobSettle {
-    /// Seal the Task's channel with `Err(msg)`, as text: the transition that seals it holds no
-    /// heap, and the first receive builds the value (`Vm::recv_ready`). Returns whether this call
-    /// sealed it: the first writer wins, and a body that sealed its own value keeps it. Lock order
-    /// `SchedCore` then `ChannelCore::q`, as `send_wake`.
-    pub(super) fn seal_err(&self, msg: &str) -> bool {
-        self.ch
-            .q
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .seal_err(msg)
-    }
-}
-
-/// TICKET-289 — what [`SchedCore::settle_job`] seals into a job's Task when the job ends without
-/// sealing its own value.
-pub(super) enum JobSeal {
-    /// Seal nothing: the end is a hard abort, which is never a Task outcome, or the run is over.
-    Nothing,
-    /// Seal the cancel value.
-    Cancel,
-    /// Seal `Err(message)`: the job ended by a fault.
-    Fault(Box<str>),
-}
-
-/// TICKET-219 — an event in an Executor job's life, the input of [`SchedCore::job_event`].
-pub(super) enum JobEvent {
-    /// A submitted job, its slot reserved.
-    Submit(Box<Fiber>),
-    /// A job's slot was filled at `finish`; `seal` is what the Task gets if the body sealed none.
-    Ended {
-        task_index: usize,
-        scope_id: usize,
-        seal: JobSeal,
-    },
-    /// A parked job was reaped by the deadlock verdict.
-    Reaped { task_index: usize, scope_id: usize },
-    /// `cancel` drops the held jobs.
-    DropHeld,
-    /// TICKET-289 — `Task.cancel()`: cancel the one job whose Task channel is this one.
-    CancelOne(Arc<ChannelCore>),
-}
-
-/// TICKET-219 — what the caller of [`SchedCore::job_event`] does next: enqueue `start` under the
-/// sched lock, then wake the readers of `sealed` after it drops the lock
-/// ([`MnSched::wake_sealed`]). `sealed` holds the handle channels the transition itself sealed
-/// with their cancel value ([`SchedCore::settle_job`], TICKET-232). `cut_flag` is the flag of the
-/// running job `CancelOne` found: the caller trips it and drains what it wakes (the cancel entry,
-/// `mnsched_verdict::cancel`).
-#[derive(Default)]
-pub(super) struct JobStep {
-    pub(super) start: Vec<Fiber>,
-    pub(super) sealed: Vec<Arc<ChannelCore>>,
-    pub(super) cut_flag: Option<Arc<AtomicBool>>,
-}
-
 pub(super) struct SchedCore {
     /// The run's deadlock listing, the same `Arc` as [`quiesce::QuiesceState::listing`]: a parked
     /// fiber the verdict cuts adds its entry here ([`SchedCore::record_deadlocked`]).
@@ -1049,6 +949,8 @@ pub(super) struct SchedCore {
     /// True on a run's root sched ([`Vm::run_root`]): its task 0 of scope 0 is `main` (fiber 1),
     /// whose end hands main's count back to the driving thread.
     pub(super) root: bool,
+    /// True on a bare-`spawn` daemon group's detached sched: its scope 0 holds daemons.
+    pub(super) daemon: bool,
     /// The global overflow / seed queue. Seed + every coordinator-path requeue (deadlock flag,
     /// cancel drain) land here; per-worker requeues go to a worker's `locals[wid]` (D4c). Drained by
     /// a worker only after its own local is empty, so the global queue is the shared fallback.
@@ -1072,10 +974,10 @@ pub(super) struct SchedCore {
     /// `MnSched::wake_completed_joins` once every scope of the origin's family is done; recorded
     /// `Deadlocked` by the run's verdict ([`SchedCore::take_asleep`]).
     pub(super) join_parked: Vec<(usize, Fiber)>,
-    /// The scheds holding a fiber parked in an `Executor` join of this sched, with the join's
-    /// slack and bucket key (`MnSched::park_exec_join`). [`SchedCore::task_done`] wakes each whose
-    /// join is over.
-    pub(super) exec_joiners: Vec<(std::sync::Weak<MnSched>, usize, usize)>,
+    /// The scheds holding a fiber parked in a daemon-group join of this sched, with the join's
+    /// slack and bucket key (`MnSched::park_daemon_join`). [`SchedCore::task_done`] wakes each
+    /// whose join is over.
+    pub(super) daemon_joiners: Vec<(std::sync::Weak<MnSched>, usize, usize)>,
     /// Cross-nursery flat scheduler (M:N) — the per-nursery join records, replacing the old scalar
     /// `{done,total,body_open}`. ONE `MnSched` (the run's root sched) is shared by every nursery of
     /// the run; each `register_scope_seeded` appends a `JoinScope` and enlists its fibers into the
@@ -1106,17 +1008,6 @@ pub(super) struct SchedCore {
     pub(super) runner_wids: Vec<bool>,
     /// The scope a detached sched's next `submit` grows (see [`MnSched::reserve_slot`]).
     pub(super) exec_tail: usize,
-    /// `Executor(n)`'s cap on the jobs running at once; zero means no cap.
-    pub(super) exec_limit: usize,
-    /// Job slots admitted and not yet filled. Written by [`SchedCore::job_event`] alone, except
-    /// the no-runner pre-count in `spawn_into`, which starts nothing.
-    pub(super) exec_active: usize,
-    /// Jobs submitted over the cap, slot reserved, not yet started. Read and written by
-    /// [`SchedCore::job_event`] alone.
-    pub(super) exec_held: std::collections::VecDeque<Fiber>,
-    /// TICKET-219 — task index of a handle job to what settles its handle when the job is dropped
-    /// or cut. Read and written by [`SchedCore::job_event`] alone (inserted at the reserve).
-    pub(super) job_settle: fxhash::FxHashMap<usize, JobSettle>,
     /// A daemon group's slots whose daemon returned, as `(task index, scope id)`. The next daemon
     /// takes one ([`MnSched::reserve_tail_slot`]), so a server that starts daemons forever holds
     /// slots for its peak of live daemons. Always empty on any other sched.
@@ -1128,7 +1019,6 @@ pub(super) struct SchedCore {
     pub(super) ended_err: Vec<u8>,
     /// A deadlocked fiber of this sched is reported at its own blocking op. True for a detached
     /// sched (an `Executor`) alone: a nursery sched reports at the nursery.
-    pub(super) leaf_site: bool,
     /// How much of the scopes' retained-output `bytes` [`MnSched::take_charge`] already reported.
     pub(super) charged: usize,
     /// TICKET-286 — the run deadline whose [`MnSched::deadline_drain`] job is already armed.
@@ -1166,9 +1056,9 @@ pub(super) enum Disp {
     /// `MnSched::park_guard`; the rewound box method re-runs on resume.
     GuardPark(usize),
     /// The fiber waits in an `Executor.shutdown()` join of the sched, owed `slack`, settling past
-    /// the deadline when the flag is set ([`Vm::join_executor`]); filed via
-    /// `MnSched::park_exec_join`; the rewound `shutdown` re-runs on resume.
-    ExecJoinPark(Arc<MnSched>, usize, bool),
+    /// the deadline when the flag is set ([`Vm::join_daemons`]); filed via
+    /// `MnSched::park_daemon_join`; the rewound `shutdown` re-runs on resume.
+    DaemonJoinPark(Arc<MnSched>, usize, bool),
     Finish(TaskOutcome),
 }
 

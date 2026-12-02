@@ -1144,13 +1144,13 @@ fn generator_into_atomic_crosses_by_value() {
 #[test]
 fn generator_captured_in_executor_submit_crosses_by_value() {
     let src = concat!(
-        "import Executor from std.concurrency\n",
+        "import Executor from std.concurrency.executor\n",
         "fn gen() -> Iterator[int]:\n",
         "    yield 1\n",
         "fn main():\n",
         "    g := gen()\n",
-        "    ex := Executor()\n",
-        "    ex.submit(fn(): print(g.next()))\n",
+        "    ex := Executor.new(1)\n",
+        "    ex.submit(fn(_): print(g.next()))\n",
         "    ex.shutdown()\n",
         "main()\n"
     );
@@ -1162,14 +1162,14 @@ fn generator_captured_in_executor_submit_crosses_by_value() {
 #[test]
 fn generator_returned_from_executor_task_crosses_by_value() {
     let src = concat!(
-        "import Executor from std.concurrency\n",
+        "import Executor from std.concurrency.executor\n",
         "fn gen() -> Iterator[int]:\n",
         "    yield 1\n",
         "fn make() -> Iterator[int]:\n",
         "    return gen()\n",
         "fn main():\n",
-        "    ex := Executor()\n",
-        "    ex.submit(make)\n",
+        "    ex := Executor.new(1)\n",
+        "    ex.submit(fn(_): make())\n",
         "    ex.shutdown()\n",
         "main()\n"
     );

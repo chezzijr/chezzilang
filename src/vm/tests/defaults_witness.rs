@@ -1327,7 +1327,7 @@ fn concurrency_whole_module_runs() {
     let entry = dir.join("main.chz");
     std::fs::write(
             &entry,
-            "import Atomic, Executor, RwShared, Shared from std.concurrency\nfn main():\n    s := Shared(0)\n    s.set(5)\n    r := RwShared(1)\n    a := Atomic(2)\n    ex := Executor()\n    ex.shutdown()\n    print(s.get())\n    print(r.get())\n    print(a.load())\nmain()\n",
+            "import Atomic, RwShared, Shared from std.concurrency\nimport Executor from std.concurrency.executor\nfn main():\n    s := Shared(0)\n    s.set(5)\n    r := RwShared(1)\n    a := Atomic(2)\n    ex := Executor.new(1)\n    ex.shutdown()\n    print(s.get())\n    print(r.get())\n    print(a.load())\nmain()\n",
         )
         .unwrap();
     let (vo, _ve, vr, _vc) = run_file(&entry);

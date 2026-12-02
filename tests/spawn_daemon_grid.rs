@@ -388,11 +388,13 @@ fn acceptance(name: &str) -> (String, &'static [&'static str], &'static str, Wan
             "main.chz",
             Want { out: "blocked\n", err: &[DEADLOCK, "task 1:", "task 2:"], code: 1 },
         ),
-        "a7_executor_job_holds_exit" => (
-            "import Executor from std.concurrency\nimport std.time\n\nfn job():\n    time.sleep_ms(200)\n    print(\"job done\")\n\nex := Executor()\n_ := ex.submit(fn(): job())\nprint(\"main end\")\n".to_string(),
+        "a7_pool_job_does_not_hold_exit" => (
+            // Go's exit rule: nothing waits for a pool that was not shut down, so `main`'s end
+            // kills the worker and the 200 ms job never prints. The idiom is `defer ex.shutdown()`.
+            "import Executor from std.concurrency.executor\nimport std.time\n\nfn job():\n    time.sleep_ms(200)\n    print(\"job done\")\n\nex := Executor.new(1)\n_ := ex.submit(fn(_): job())\nprint(\"main end\")\n".to_string(),
             RUN,
             "main.chz",
-            Want { out: "main end\njob done\n", err: &[], code: 0 },
+            Want { out: "main end\n", err: &[], code: 0 },
         ),
         "a8_test_daemon_ends_with_test" => (
             // `--show-output` hides a passing test's output, so the daemon also leaves a mark that
@@ -444,7 +446,7 @@ mod acceptance_programs {
             a6_defer_skipped_at_main_end,
             a6_parked_daemon_no_deadlock,
             a7_deadlock_lists_both,
-            a7_executor_job_holds_exit,
+            a7_pool_job_does_not_hold_exit,
             a8_test_daemon_ends_with_test,
             a8_module_daemon_serves_tests,
         ]
@@ -580,7 +582,7 @@ fn test_fault_program(
         ),
         // A daemon's fault while the test ends cuts none of `after_each`'s own `Executor` jobs.
         "after_each_jobs_run_through_daemon_fault" => (
-            "import std.time\nimport Executor from std.concurrency\n\nfn slow_cleanup() -> int:\n    _ := time.timer(300).recv()\n    print(\"job cleanup done\")\n    return 7\n\nstruct S:\n    n: int = 0\n    test fn body(self):\n        spawn:\n            _ := time.timer(50).recv()\n            panic(\"late daemon boom\")\n    fn after_each(self):\n        print(\"after_each start\")\n        ex := Executor()\n        t := ex.submit(slow_cleanup)\n        r := t.get()\n        print(\"after_each got {r}\")\n        print(\"after_each CLEANUP DONE\")\n",
+            "import std.time\nimport Executor from std.concurrency.executor\n\nfn slow_cleanup() -> int:\n    time.sleep_ms(300)\n    print(\"job cleanup done\")\n    return 7\n\nstruct S:\n    n: int = 0\n    test fn body(self):\n        spawn:\n            _ := time.timer(50).recv()\n            panic(\"late daemon boom\")\n    fn after_each(self):\n        print(\"after_each start\")\n        ex := Executor.new(1)\n        t := ex.submit(fn(_): slow_cleanup())\n        r := t.get()\n        print(\"after_each got {r}\")\n        print(\"after_each CLEANUP DONE\")\n",
             &[
                 "ERROR S::body",
                 "late daemon boom",

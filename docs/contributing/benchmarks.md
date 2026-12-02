@@ -443,20 +443,6 @@ n=10 interleaved) and was dropped. Waking a spinner per handoff `recruit` instea
 
 `guard_contend` is `ok` by the driver's rule (within the base spread) and stays the highest row.
 
-**Cancelled sleeps.** A loop that submits a job sleeping 1 h, cancels it and shuts the Executor
-down, at `CHEZZI_THREADS=1`, n=3, median CPU and peak RSS (2026-11-24). Control: the same loop
-with a `recv` in place of the sleep.
-
-| iterations | base CPU, RSS | now CPU, RSS | control now RSS |
-|---|---|---|---|
-| 4000 | 0.81 s, 15.1 MB | 0.20 s, 15.1 MB | 15.1 MB |
-| 16000 | over 40 s wall (killed) | 0.76 s, 19.5 MB | 19.2 MB |
-| 32000 | over 40 s wall (killed) | 1.49 s, 28.6 MB | 27.3 MB |
-
-Base notices each cancel at its next 5 ms re-arm, so 16000 iterations take over 80 s of wall time.
-Before the timer stop, a stopped sleep's timer kept its sched alive until its deadline: 7.8 s of
-CPU at 4000 iterations, and 68 MB at 32000.
-
 **Idle workers.** A listed idle worker keeps its 5 ms `idle_cv` timeout (TICKET-205: it waits for a
 permit ticket, not for a cancel; base has it too), and `ticks` does not count it. Whole-process
 voluntary context switches of one task in `sleep_ms(1000)`, n=5 median, startup and teardown
@@ -472,6 +458,25 @@ included:
 `guard_contend` 1.00x). The two highest medians, resampled at n=21: `deep_nurseries` 1.04x and
 `send_one_channel` 1.06x. Their base spread is over 40% of the median, so this run cannot tell them
 from noise.
+
+### `Executor` in std (2026-12-02)
+
+Plan `2026-11-27-executor-in-std` (phase 4 Part B): the native `Executor` is gone; the pool, its
+`Task` outcome and its bookkeeping are plain Chezzi in `std/concurrency/executor.chz`, over daemons
+and channels. Base `a1d9f073` (the Part B parent) in its own worktree and target dir, release
+binaries, `perf stat -e instructions:u`, median of 5 interleaved runs at the default worker count.
+
+| program | base instr | now instr | now/base |
+|---|---|---|---|
+| `benches/sched/executor_and_parallel.chz` (4 jobs + 4 spawned, 8M burn each) | 69,833 M | 70,951 M | 1.016x |
+| `benches/sched/two_executors.chz` (8 jobs over two pools, 8M burn each) | 70,076 M | 70,698 M | 1.009x |
+| `benches/sched/trips.chz` (2000 submit + `get()` round trips, 1 worker) | 147.5 M | 267.5 M | 1.81x |
+
+CPU-bound job throughput stays within the 3% budget (rows 1-2). The cost is the round trip: a
+`submit` now builds the `_Job` (two closures), its one-value Task channel, the `Shared` outcome
+cache and the one-token lock channel in the language, and `get()` receives on that channel; the
+native type kept all of it behind one op. About 60k extra instructions per submit+get at 2000
+trips, the accepted price of the plain-Chezzi pool: tiny jobs pay it, a pool of real work does not.
 
 ### Method calls through one method table (2026-11-15)
 

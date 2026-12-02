@@ -1,4 +1,4 @@
-//! VM: worker VMs, Executor joins and the worker home (a worker shares the run's module objects).
+//! VM: worker VMs, daemon-group joins and the worker home (a worker shares the run's module objects).
 //! Split out of `src/vm/sched.rs`. `super::*` is the parent module.
 
 use super::*;
@@ -6,7 +6,7 @@ use super::*;
 impl Vm {
     /// B3.2 — construct a fresh worker `Vm` that shares this VM's compiled program by `Arc`
     /// (read-only). M1.7: it holds a handle on this run's ONE heap core (`Heap::attach`), shared
-    /// the way `exec_registry` is shared below, so every `Vm` of a run (a task's payload `Vm`, a
+    /// the way `sched_registry` is shared below, so every `Vm` of a run (a task's payload `Vm`, a
     /// runner or joiner shell, a box context) allocates into one heap that one collector sweeps.
     /// Execution-shaping flags (`gc_stress`) carry over so a worker is exercised under the same GC
     /// pressure as the parent. No OS thread yet; the caller drives the returned worker
@@ -55,10 +55,6 @@ impl Vm {
         worker.set_timeout(self.timeout_ms);
         // Workers run on the pool too, so a nested `parallel:` inside a task recurses onto threads
         // (and a worker's `recv` blocks on the condvar, not a fiber). B3.3-threads.
-        // W7-5b — SHARE (not copy) the run's executor registry, so an `Executor` constructed inside a
-        // task is still reachable by the program-exit join after this worker's heap is gone. This is
-        // the whole fix: the parallel `Vm.executors` list is heap-keyed and dies with the task.
-        worker.exec_registry = Arc::clone(&self.exec_registry);
         // M3.1 — and the run's one module table and fn-value table, so the worker reads the
         // run's module globals, a module that initializes later included.
         worker.module_objs = Arc::clone(&self.module_objs);
@@ -137,15 +133,15 @@ impl Vm {
         })
     }
 
-    /// TICKET-208 — THE Executor join, behind `shutdown`, the exit drain and the
-    /// per-test reap: wait until the Executor's sched has no unfinished task but the joiner's own
-    /// (`slack`: a job that joins its own Executor cannot wait for itself), then reduce the
+    /// TICKET-208 — THE daemon join, behind `ex.shutdown()`, the exit drain and the
+    /// per-test reap: wait until the daemon group's sched has no unfinished task but the joiner's own
+    /// (`slack`: a pool job that joins its own pool cannot wait for itself), then reduce the
     /// submission-ordered slots with [`Vm::reduce_task_slots`].
     ///
     /// The joiner is not an ancestor of the jobs, so its wait reads its halts itself, through
     /// [`Vm::block_halts`] and nowhere else. It never declares a deadlock: the joined sched's idle
     /// runner is the one judge, and a fiber joiner is a parked entry that judge can read
-    /// ([`ParkedEntry::ExecJoin`]), a demoted one a registered waiter.
+    /// ([`ParkedEntry::DaemonJoin`]), a demoted one a registered waiter.
     ///
     /// How it leaves:
     /// - done: the scope is taken out of the core and its slots are reduced (`slack == 0` only);
@@ -156,9 +152,9 @@ impl Vm {
     /// - this party's own `os.exit`: the finished jobs' output is flushed;
     /// - any other cut (a cancel, a delivered child fault): nothing is touched. The jobs keep
     ///   running and the scope stays for a later `shutdown()` or the exit drain.
-    pub(super) fn join_executor(
+    pub(super) fn join_daemons(
         &mut self,
-        core: &Arc<ExecutorCore>,
+        core: &Arc<DaemonCore>,
         span: Span,
     ) -> Result<(), RuntimeError> {
         let Some(sched) = core.sched() else {
@@ -169,7 +165,7 @@ impl Vm {
         let slack = usize::from(self.owns_nested_sched(&sched));
         let leave = if self.block_mode(WaitSpec::Join) == BlockMode::Park {
             // A fiber parks until the join is over, then the rewound `shutdown` re-runs this
-            // (`exec_join_suspend`, [`Vm::park_sentinel`]): every step above is idempotent.
+            // (`daemon_join_suspend`, [`Vm::park_sentinel`]): every step above is idempotent.
             // Past the deadline every re-run settles again, until the join is over.
             let settle = self.join_deadline_cut(&sched, slack, span);
             if sched.lock().join_over(slack) {
@@ -177,8 +173,8 @@ impl Vm {
             } else if let Some(e) = self.join_pass_halt(settle.is_some(), slack, span) {
                 Some(e)
             } else {
-                self.park_site = Some((super::deadlock::Wait::ExecutorJoin.phrase(), span));
-                self.exec_join_suspend = Some((sched, slack, settle.is_some()));
+                self.park_site = Some((super::deadlock::Wait::DaemonJoin.phrase(), span));
+                self.daemon_join_suspend = Some((sched, slack, settle.is_some()));
                 return Err(Self::park_sentinel(span));
             }
         } else {
@@ -188,7 +184,7 @@ impl Vm {
             let wake = super::block::Wake::new(super::block::WakeOn::Sched(Arc::clone(&sched)));
             let mut reg = self.wait_begin_woken(
                 WaitSpec::Join,
-                Some(Blocked::named(super::deadlock::Wait::ExecutorJoin, span)),
+                Some(Blocked::named(super::deadlock::Wait::DaemonJoin, span)),
                 Some(Arc::clone(&wake)),
                 "an Executor join",
                 span,
@@ -225,7 +221,7 @@ impl Vm {
             leave
         };
         let take_scope =
-            |core: &ExecutorCore| core.scope.lock().unwrap_or_else(|e| e.into_inner()).take();
+            |core: &DaemonCore| core.scope.lock().unwrap_or_else(|e| e.into_inner()).take();
         let Some(e) = leave else {
             if slack > 0 {
                 return Ok(());
@@ -251,7 +247,7 @@ impl Vm {
                         | TaskOutcome::CancelledFault {
                             err, out, stderr, ..
                         },
-                    ) if !executor_hard_halt(&err) && !self.deadlocked() => {
+                    ) if !hard_halt(&err) && !self.deadlocked() => {
                         Some(TaskOutcome::Cancelled { out, stderr })
                     }
                     // Cancel outranks a deadlock verdict (DEC-135): a job the verdict ended after
@@ -285,15 +281,7 @@ impl Vm {
             );
         }
         if flush {
-            // TICKET-284 — test-only: a job takes the joined Executor's output after the run-end pass
-            // read the job's own Executor (see `HOLD_RUN_END_PASS`).
-            #[cfg(test)]
-            if crate::vm::HOLD_RUN_END_PASS.load(Ordering::Relaxed) && self.fiber_scope.is_some() {
-                self.wait_door(&[], |_| {
-                    std::thread::sleep(std::time::Duration::from_millis(900))
-                });
-            }
-            self.take_job_streams(&sched);
+            self.take_daemon_streams(&sched);
         }
         if e.is_timed_out && slack == 0 {
             drop(take_scope(core));
@@ -338,58 +326,19 @@ impl Vm {
         }
     }
 
-    /// Does a join that left with `e` take the finished jobs' output? A `--timeout`, this party's
-    /// own `os.exit` and the run-wide job fault (`Cut::RunFault`) end the run, so finished output
-    /// is the last it prints. A cancel or a delivered child fault leaves the jobs running and takes
-    /// nothing (DEC-208). `join_executor` and the exit drain both read this one rule.
+    /// Whether a daemon join that leaves on `e` still flushes the joined sched's finished output:
+    /// the run is ending (an exit, a settle past the deadline, or a run-wide fault), so no later
+    /// join reads those slots.
     pub(super) fn join_leave_flushes(&self, e: &RuntimeError) -> bool {
         e.is_timed_out
             || self.pending_exit.is_some()
             || matches!(self.cut, Some(crate::vm::block::Cut::RunFault))
     }
 
-    /// TICKET-270 — the run ended: take every live executor's finished output, in creation order
-    /// from registry index `from`. A job that ended the run in a later executor than the one being
-    /// joined holds its output only in its slot. `take_finished_streams` waits for every exiting
-    /// fiber's slot, then takes the core lock, under which `MnSched::publish_job_fault` stored a job
-    /// fault's cell before the slot; so the slot of the job that ended the run is filled here.
-    /// TICKET-284 — a job of an Executor this pass already read can take a later Executor's exit
-    /// output and store it in its own slot. So a pass is valid only when no exit count began during
-    /// it ([`QuiesceState::exit_origins_begun`]); else it repeats. A pass that drains exit output
-    /// begins counts itself, so one more pass follows and drains nothing. Each pass re-reads the
-    /// registry, which only grows (DEC-067).
-    pub(super) fn flush_finished_jobs_from(&mut self, from: usize) {
-        loop {
-            let begun = self.quiesce.exit_origins_begun();
-            let live: Vec<_> = self
-                .exec_registry
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .iter()
-                .skip(from)
-                .filter_map(|c| c.sched())
-                .collect();
-            for sched in live {
-                self.take_job_streams(&sched);
-                // TICKET-284 — test-only: `main` reads the next Executor late (see `HOLD_RUN_END_PASS`).
-                #[cfg(test)]
-                if crate::vm::HOLD_RUN_END_PASS.load(Ordering::Relaxed)
-                    && self.fiber_scope.is_none()
-                {
-                    self.wait_door(&[], |_| {
-                        std::thread::sleep(std::time::Duration::from_millis(600))
-                    });
-                }
-            }
-            if self.quiesce.exit_origins_begun() == begun {
-                break;
-            }
-        }
-    }
-
-    /// TICKET-284 — move one sched's finished output into this party's buffers, and take over the
-    /// count of the exit output it moved ([`Vm::adopt_exit_output`]).
-    fn take_job_streams(&mut self, sched: &MnSched) {
+    /// Flush the finished daemons' buffered output for a join that leaves early. Waits for every
+    /// exiting fiber's slot ([`MnSched::take_finished_streams`]) so an `os.exit`'s output in flight
+    /// reaches the sink, and adopts the exit counts it took.
+    pub(super) fn take_daemon_streams(&mut self, sched: &MnSched) {
         let (out, stderr, exits) = self.wait_door(&[], |_| sched.take_finished_streams());
         self.out.extend_from_slice(&out);
         self.stderr.extend_from_slice(&stderr);

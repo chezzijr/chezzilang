@@ -7,7 +7,8 @@
 #
 # Gated by `chz_suite_passes` (`tests/chz_suite.rs`).
 import Broadcast, BroadcastError, Receiver, Lagged from std.concurrency.broadcast
-import Executor, AtomicInt from std.concurrency
+import AtomicInt from std.concurrency
+import Executor from std.concurrency.executor
 import Iterable from std.iter
 
 fn take_all(rx: Receiver[int]) -> List[str]:
@@ -170,8 +171,8 @@ test fn a_receiver_crosses_an_executor_job():
     b := Broadcast[int].new(8)
     rx := b.subscribe()
     total := Channel[int](1)
-    ex := Executor(2)
-    _ := ex.submit(fn(): sum_into(rx, total))
+    ex := Executor.new(2)
+    _ := ex.submit(fn(_): sum_into(rx, total))
     for i in 1..5:
         b.send(i)
     b.close()
@@ -394,8 +395,8 @@ test fn try_recv_returns_none_while_another_reader_is_receiving():
     rx := b.subscribe()
     got := Channel[int](1)
     started := Channel[int](1)
-    ex := Executor()
-    _ := ex.submit(fn(): got.send(blocked_reader(rx, started)))
+    ex := Executor.new(1)
+    _ := ex.submit(fn(_): got.send(blocked_reader(rx, started)))
     _ := started.recv()
     # The reader is now parked in `recv` or about to park. A `try_recv` that queued behind its
     # receive step would never return, since nothing is sent yet.

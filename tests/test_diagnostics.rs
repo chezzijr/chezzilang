@@ -174,7 +174,7 @@ fn eprint_output_is_captured_under_show_output() {
 #[test]
 fn detached_executor_job_fault_errors_the_test_only_through_get() {
     let t = TmpDir::new();
-    let head = "import std.concurrency\n\nfn boom() -> int:\n    return [1][9]\n\ntest fn t():\n    ex := concurrency.Executor()\n    task := ex.submit(boom)\n";
+    let head = "import Executor from std.concurrency.executor\n\nfn boom() -> int:\n    return [1][9]\n\ntest fn t():\n    ex := Executor.new(1)\n    task := ex.submit(fn(_): boom())\n";
     let unread = t.write("f7_test.chz", &format!("{head}    assert true\n"));
     let (stdout, _stderr) = run_test(&[unread.to_str().unwrap()]);
     assert!(

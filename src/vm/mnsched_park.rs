@@ -141,7 +141,7 @@ impl MnSched {
 
     /// A wake from outside this sched's lock order, for the fibers parked here in bucket `key`: a
     /// release of a guard ([`MnSched::park_guard`]) or the end of a joined sched's join
-    /// ([`MnSched::park_exec_join`]). It can run under a core lock (a verdict drops a holder's
+    /// ([`MnSched::park_daemon_join`]). It can run under a core lock (a verdict drops a holder's
     /// context; a join's sched is locked at [`SchedCore::task_done`], and may be this one), so the
     /// wake takes the lock only when it is free and hands the wake to the poll thread otherwise; a
     /// parked waiter whose wait is over answers the verdict `satisfiable` meanwhile.
@@ -173,7 +173,7 @@ impl MnSched {
     }
 
     /// Park the running fiber in an `Executor` join of `joined` owed `slack`
-    /// ([`Vm::join_executor`]), in the bucket keyed by `joined`'s address. A cancel or a due
+    /// ([`Vm::join_daemons`]), in the bucket keyed by `joined`'s address. A cancel or a due
     /// deadline requeues it at once. A `settle` join (past the deadline, its jobs cancelled) is
     /// requeued only by a run halt that is due for it: its re-run leaves on it, as it reads only
     /// the run halts (`Vm::join_pass_halt`). A halt latched after this check requeues it
@@ -181,7 +181,7 @@ impl MnSched {
     /// it is filed here first, then listed with `joined` under
     /// that sched's lock, where `task_done` reads the join: a join already over wakes it at once,
     /// and every later end of a task is seen by the listing ([`MnSched::wake_cross`]).
-    pub(super) fn park_exec_join(
+    pub(super) fn park_daemon_join(
         self: &Arc<Self>,
         joined: Arc<MnSched>,
         slack: usize,
@@ -208,11 +208,14 @@ impl MnSched {
                 return;
             }
             fiber.state = FiberState::Blocked; // running → parked: runnable unchanged
-            c.parked.entry(key).or_default().push(ParkedEntry::ExecJoin(
-                fiber,
-                Arc::downgrade(&joined),
-                slack,
-            ));
+            c.parked
+                .entry(key)
+                .or_default()
+                .push(ParkedEntry::DaemonJoin(
+                    fiber,
+                    Arc::downgrade(&joined),
+                    slack,
+                ));
             c.parked_n += 1;
             // The join check below runs with no lock of this sched: a token task keeps the count
             // awake until the join is read, so a join already over never reads as all asleep.
@@ -230,11 +233,11 @@ impl MnSched {
         }
         let me = Arc::downgrade(self);
         if !j
-            .exec_joiners
+            .daemon_joiners
             .iter()
             .any(|(s, n, _)| s.ptr_eq(&me) && *n == slack)
         {
-            j.exec_joiners.push((me, slack, key));
+            j.daemon_joiners.push((me, slack, key));
         }
         drop(j);
         if self.quiesce.awake.task_ended() {
@@ -657,7 +660,7 @@ impl MnSched {
                 }
                 ParkedEntry::Send(mut f)
                 | ParkedEntry::Guard(mut f)
-                | ParkedEntry::ExecJoin(mut f, ..) => {
+                | ParkedEntry::DaemonJoin(mut f, ..) => {
                     c.parked_n -= 1;
                     self.runnable.fetch_add(1, Ordering::Relaxed); // parked → ready
                     woken += 1;

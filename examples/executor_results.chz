@@ -4,7 +4,7 @@
 # handles in submission order, so the printed order is fixed however the jobs interleave.
 # Run with: chezzi run examples/executor_results.chz
 
-import Executor, Task from std.concurrency
+import Executor, Task from std.concurrency.executor
 
 fn score(row: str) -> int:
     if row == "":
@@ -13,11 +13,11 @@ fn score(row: str) -> int:
 
 fn main():
     rows := ["alpha", "", "beta", "gamma"]
-    ex := Executor()
+    ex := Executor.new(4)
 
     handles: List[Task[int]] = []
     for r in rows:
-        handles.push(ex.submit(fn() -> int: score(r)))
+        handles.push(ex.submit(fn(_) -> int: score(r)))
 
     ex.shutdown()
 

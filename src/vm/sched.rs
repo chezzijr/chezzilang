@@ -10,14 +10,6 @@ pub(super) enum SpawnTarget {
     Nursery,
     /// The daemon group of the calling party (`spawn` anywhere else): nothing joins the task.
     Daemon,
-    /// The own tail scope of `sched`, with no nursery open on the caller (`Executor.submit`).
-    /// `settle` is the job's [`JobSettle`] (TICKET-219, `_submit_settled`); `executor` is the
-    /// Executor's key ([`super::deadlock::TaskPath::job`]).
-    Scope {
-        sched: Arc<MnSched>,
-        settle: JobSettle,
-        executor: Vec<u64>,
-    },
 }
 
 impl From<crate::base::op::SpawnWhere> for SpawnTarget {
@@ -29,7 +21,7 @@ impl From<crate::base::op::SpawnWhere> for SpawnTarget {
     }
 }
 
-/// What the head of a one-line `spawn <call>` (or of `Executor.submit(f)`) is, and the entry thunk
+/// What the head of a one-line `spawn <call>` (or of `Executor.submit(fn(_): f())`) is, and the entry thunk
 /// its site compiled (TICKET-235). Read by [`Vm::task_entry`] only.
 #[derive(Clone, Copy)]
 pub(super) enum SpawnHead {

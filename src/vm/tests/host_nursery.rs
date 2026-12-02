@@ -370,7 +370,7 @@ fn protocols_5c_3engine_parity() {
 /// Green before AND after the migration.
 #[test]
 fn concurrency_file_backed() {
-    let src = "import Atomic, Executor, RwShared, Shared from std.concurrency\n\
+    let src = "import Atomic, RwShared, Shared from std.concurrency\nimport Executor from std.concurrency.executor\n\
                    fn bump(s: Shared[int]):\n    s.update(fn(x): x + 1)\n\
                    fn job(id: int):\n    print(\"exec {id}\")\n\
                    fn main():\n\
@@ -386,13 +386,15 @@ fn concurrency_file_backed() {
                    \x20   print(a.load())\n\
                    \x20   print(a.cas(7, 8))\n\
                    \x20   print(a.load())\n\
-                   \x20   ex := Executor()\n\
-                   \x20   ex.submit(fn(): job(1))\n\
-                   \x20   ex.submit(fn(): job(2))\n\
+                   \x20   ex := Executor.new(1)\n\
+                   \x20   ex.submit(fn(_): job(1))\n\
+                   \x20   ex.submit(fn(_): job(2))\n\
                    \x20   ex.shutdown()\n\
                    \x20   print(\"done\")\n\
                    main()\n";
-    assert_mc_parity(src, "13\n11\n7\ntrue\n8\nexec 1\nexec 2\ndone\n");
+    // A pool job's output is handed over with its worker daemon, so the buffered sink flushes
+    // `exec 1`/`exec 2` after main's own lines (cross-task order is not the contract).
+    assert_mc_parity(src, "13\n11\n7\ntrue\n8\ndone\nexec 1\nexec 2\n");
 }
 
 /// A `?` early-return does not wait for a daemon: the error propagates while the task is parked.

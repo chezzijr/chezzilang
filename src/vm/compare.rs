@@ -157,7 +157,6 @@ impl Vm {
                         | Obj::RwShared(_)
                         | Obj::Atomic(_)
                         | Obj::AtomicInt(_)
-                        | Obj::Executor(_)
                         | Obj::Socket(_)
                         | Obj::Listener(_)
                         | Obj::Writer(_)
@@ -218,7 +217,6 @@ impl Vm {
                 | Obj::RwShared(_)
                 | Obj::Atomic(_)
                 | Obj::AtomicInt(_)
-                | Obj::Executor(_)
                 | Obj::Socket(_)
                 | Obj::Listener(_)
                 | Obj::Writer(_)
@@ -394,9 +392,7 @@ impl Vm {
                 | Op::NewShared
                 | Op::NewRwShared
                 | Op::NewAtomic
-                | Op::NewAtomicInt
-                | Op::NewExecutor
-                | Op::NewExecutorN => unreachable!(),
+                | Op::NewAtomicInt => unreachable!(),
             }),
             // Both numeric ⇒ NaN is involved ⇒ false for all four ops.
             None if self.is_numeric(a) && self.is_numeric(b) => Ok(false),
@@ -517,9 +513,7 @@ impl Vm {
                     | Op::NewShared
                     | Op::NewRwShared
                     | Op::NewAtomic
-                    | Op::NewAtomicInt
-                    | Op::NewExecutor
-                    | Op::NewExecutorN => unreachable!(),
+                    | Op::NewAtomicInt => unreachable!(),
                 };
                 Err(self.err(
                     format!(
@@ -580,7 +574,6 @@ impl Vm {
             | Obj::RwShared(_)
             | Obj::Atomic(_)
             | Obj::AtomicInt(_)
-            | Obj::Executor(_)
             | Obj::Socket(_)
             | Obj::Listener(_)
             | Obj::Writer(_)
@@ -1010,8 +1003,6 @@ fn cmp_of(op: &Op) -> Cmp {
         | Op::NewShared
         | Op::NewRwShared
         | Op::NewAtomic
-        | Op::NewAtomicInt
-        | Op::NewExecutor
-        | Op::NewExecutorN => unreachable!(),
+        | Op::NewAtomicInt => unreachable!(),
     }
 }

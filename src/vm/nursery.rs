@@ -127,8 +127,7 @@ impl Vm {
     fn daemon_sched(&mut self, span: Span) -> Arc<MnSched> {
         let daemons = Arc::clone(&self.daemons);
         let core = daemons.get_or_init(|| {
-            Arc::new(ExecutorCore {
-                daemon: true,
+            Arc::new(DaemonCore {
                 created_at: span,
                 ..Default::default()
             })
@@ -180,7 +179,7 @@ impl Vm {
         Ok((entry, args))
     }
 
-    /// Start one task: the ONE function behind `spawn` and `Executor.submit` (TICKET-208). The
+    /// Start one task: the ONE function behind `spawn`, a pool job and a test daemon (TICKET-208). The
     /// task gets the callee and its arguments by handle (M3.4), and `target` gets the task.
     /// Everything a new party inherits from its
     /// starter is decided here or below, once, whichever door started it.
@@ -198,50 +197,26 @@ impl Vm {
             args,
             span,
         };
-        let (sched, job) = match target {
+        let sched = match target {
             SpawnTarget::Nursery => return self.register_task(task, span),
-            SpawnTarget::Daemon => (self.daemon_sched(span), None),
-            SpawnTarget::Scope {
-                sched,
-                settle,
-                executor,
-            } => (sched, Some((settle, executor))),
+            SpawnTarget::Daemon => self.daemon_sched(span),
         };
         let rw = self.prepare_worker(task)?;
         // A task's values are objects of the run's one heap, which `live_bytes` counts already, so
         // the starter is charged no worker heap of its own.
         let mut fiber = rw.into_fiber(0, 0);
-        // Reserve the slot and claim the runners it needs in ONE core-lock hold. A scope whose join
-        // already closed it takes no new job: that is what makes a submit racing a `shutdown()`
-        // either rejected or counted by that join.
-        let (wids, executor) = {
+        // Reserve the slot and claim the runners it needs in ONE core-lock hold.
+        let wids = {
             let mut c = sched.lock();
-            let executor = match job {
-                Some((settle, executor)) => {
-                    if !c.scopes.get(0).is_some_and(|s| s.body_open) {
-                        drop(c);
-                        return self.refuse_job(settle, super::EXEC_SHUT_MSG);
-                    }
-                    sched.reserve_job_slot(&mut c, &mut fiber, settle);
-                    Some(executor)
-                }
-                None => {
-                    sched.reserve_tail_slot(&mut c, &mut fiber);
-                    None
-                }
-            };
-            (sched.claim_runners(&mut c), executor)
+            sched.reserve_tail_slot(&mut c, &mut fiber);
+            sched.claim_runners(&mut c)
         };
-        if let Some(executor) = executor {
-            fiber.ctx.task = super::deadlock::TaskPath::job(&executor, fiber.task_index);
-        }
         let runner = self.start_runners(&sched, wids);
         if !runner {
             // No thread can run it: fill the slot so no join waits for it.
             {
                 let mut c = sched.lock();
                 c.running += 1;
-                c.exec_active += 1;
             }
             sched.finish(
                 fiber.task_index,
@@ -253,7 +228,7 @@ impl Vm {
             );
             return Err(self.err(super::EXEC_NO_RUNNER_MSG.to_string(), span));
         }
-        sched.submit_job(fiber);
+        sched.submit_daemon(fiber);
         // W7-26, the sampling half — charge what this sched retains against the run's GC pacing
         // counter, so a live cap gets sampled.
         if self.heap.mem_cap() != 0 {
@@ -307,7 +282,6 @@ impl Vm {
                         | Obj::RwShared(_)
                         | Obj::Atomic(_)
                         | Obj::AtomicInt(_)
-                        | Obj::Executor(_)
                         | Obj::Socket(_)
                         | Obj::Listener(_)
                         | Obj::Writer(_)
@@ -616,22 +590,19 @@ impl Vm {
             .filter(|_| self.pending_exit.is_none())
     }
 
-    /// The private [`MnSched`] of `core` (an `Executor`, or a daemon group), with one open scope (scope 0) whose cancel
+    /// The private [`MnSched`] of `core` (a daemon group: a `spawn` outside `parallel:`, a std pool's
+    /// workers, a test's daemons), with one open scope (scope 0) whose cancel
     /// parents are `ancestors`, registered with the run (TICKET-208). The one builder of a sched
     /// that is not a scope of an enclosing one.
     pub(super) fn new_detached_sched(
         &mut self,
         span: Span,
         ancestors: Vec<Arc<AtomicBool>>,
-        core: &Arc<ExecutorCore>,
+        core: &Arc<DaemonCore>,
     ) -> EagerScope {
-        debug_assert!(
-            !core.daemon || ancestors.is_empty(),
-            "a daemon group has no cancel parents"
-        );
         let cancel = Arc::clone(&core.cancel);
         let deadlock_err = self.nursery_deadlock_err(span);
-        // An Executor claims wids 1..=n (TICKET-211). `MnSched::new` allocates the per-worker local queues up front (`locals: (0..nworkers)`), so the count must
+        // A daemon group claims the runner wids its starter asks for (TICKET-211). `MnSched::new` allocates the per-worker local queues up front (`locals: (0..nworkers)`), so the count must
         // be sized here even though most of those workers are farmed later; an unused local queue is
         // inert.
         let nworkers = worker_count().max(1) + 1;
@@ -647,9 +618,6 @@ impl Vm {
         // nursery, a sibling, or a descendant — not just an ancestor, so it shares the run's registry
         // and `wake_run_wide` walks it directly rather than through a hierarchical chain.
         inner.sched_registry = Arc::clone(&self.sched_registry);
-        // gaps.md W7-56 — the deadlock predicate must see this run's outstanding eager `Executor`
-        // jobs (uncounted senders).
-        inner.exec_registry = Arc::clone(&self.exec_registry);
         // gaps.md W7-58 — so an idle worker of this sched can JUDGE the process-wide verdict on
         // behalf of a nursery owner, which never reaches `block_halts`.
         inner.join_run(&self.quiesce);
@@ -659,14 +627,13 @@ impl Vm {
         // Structured concurrency — its jobs must observe the creator's scopes' cancel too
         // (`JoinScope::ancestors`).
         sched.lock().scopes[0].ancestors = ancestors;
-        // TICKET-208 — an `Executor`'s scope: no body thread and no drainer. Its submitters are
+        // TICKET-208 — a daemon group's scope: no body thread and no drainer. Its starters are
         // other parties, which the process-wide verdict counts, so scope 0 is open (it takes
         // submits until a join closes it) and never "injecting". `submit` starts the runners.
         {
             let mut c = sched.lock();
+            c.daemon = true;
             c.scopes[0].body_open = true;
-            c.leaf_site = true;
-            c.exec_limit = core.limit;
         }
         self.quiesce.add_guest(&sched);
         EagerScope {
@@ -710,8 +677,8 @@ impl Vm {
     }
 
     /// TICKET-211 — THE starter of runner threads: one runner per wid [`MnSched::claim_runners`]
-    /// claimed, all `SENTINEL_SCOPE` (they drain the global queue until `terminate`). Only an
-    /// Executor's sched starts any: new `chezzi-exec` threads, counted in `runner_starts` and never
+    /// claimed, all `SENTINEL_SCOPE` (they drain the global queue until `terminate`). Only a
+    /// daemon group's sched starts any: new `chezzi-exec` threads, counted in `runner_starts` and never
     /// joined. The run's root sched starts none: its runners are fixed at build
     /// ([`MnSched::mark_all_runners_claimed`]), so a wid a refused worker thread gave back stays
     /// claimed. A failed spawn gives its wid back. Returns whether any runner remains, as
@@ -726,7 +693,7 @@ impl Vm {
             }
             return false;
         };
-        // An Executor's jobs run on the host's workers (Go: one pool of Ms): no thread starts and
+        // A daemon group's tasks run on the host's workers (Go: one pool of Ms): no thread starts and
         // the claim is given back. The enqueue that follows wakes the host ([`MnSched::wake_host`]).
         if self.quiesce.host().is_some() {
             for wid in wids {

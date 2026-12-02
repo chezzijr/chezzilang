@@ -141,7 +141,7 @@ impl Checker {
         // native module may declare an ordinary struct with Chezzi methods beside its native ones.
         // It joins `sig.struct_defs` and `sig.types`, so `import Task from std.concurrency`
         // validates. The same transient installs as PASS 1 make its name resolvable in the native
-        // structs' method sigs (`Executor.submit -> Task[T]`); PASS 3 below undoes them.
+        // structs' method sigs; PASS 3 below undoes them.
         let plain: Vec<crate::ast::Stmt> = ast
             .stmts
             .iter()
@@ -716,7 +716,7 @@ impl Checker {
     /// `rwshared_method_sig`/`atomic_method_sig`/`executor_method_sig` (concurrency); the sigs
     /// (params/min_params/ret) come verbatim from the `.chz` `native fn` decls. `targs` are the reserved
     /// GENERIC handle's element types (`&[elem]` for `Shared[T]`/`RwShared[T]`/`Atomic[T]`; `&[]` for the
-    /// non-generic `Socket`/`Listener`/`Executor`), substituted into the sig's `Ty::Param`s — the same
+    /// non-generic `Socket`/`Listener`), substituted into the sig's `Ty::Param`s — the same
     /// per-type param subst the generic-struct machinery uses, so `Shared[int].set` expects `int`. The
     /// harvested method sigs carry NO `self` receiver (the `.chz` decls declare a leading bare `self`
     /// that PASS 1b's `harvest_native_fn_sig(_, true)` STRIPS), so `params` are the call args directly —
@@ -733,7 +733,7 @@ impl Checker {
         let info = self.structs.get(ty_name)?;
         let sig = info.methods.get(method)?;
         if targs.is_empty() || info.type_params.is_empty() {
-            // Non-generic handle (Socket/Listener/Executor), or no element type to substitute — the
+            // Non-generic handle (Socket/Listener), or no element type to substitute — the
             // stored sig is already concrete (identity subst; behavior-preserving for net).
             return Some(sig.clone());
         }

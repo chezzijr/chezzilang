@@ -719,3 +719,73 @@ fn every_cancel_goes_through_one_entry() {
         bad.join("\n")
     );
 }
+
+/// Phase 4 Part B: `Executor` is plain Chezzi in `std/concurrency/executor.chz` (a job queue, its
+/// workers and each job's token all live there). Every name below was one piece of the Rust job
+/// machinery that owned it before -- the scheduler's job settle/seal events, the held-job cap, the
+/// executor registry and its per-test/exit joins, the `Obj::Executor` heap layout, `Op::NewExecutor`,
+/// and the runner's `FaultSource::ExecutorJob` row. Naming one in production code again means a
+/// second Executor has grown in Rust: the std pool is the only one. `halt_over_backlog` is NOT here:
+/// it also serves nursery scopes.
+#[test]
+fn no_production_file_revives_the_rust_executor() {
+    const GONE: &[&str] = &[
+        "JobEvent",
+        "JobStep",
+        "JobSettle",
+        "JobSeal",
+        "job_event",
+        "job_settle",
+        "settle_job",
+        "drop_job",
+        "cancel_one",
+        "reserve_job_slot",
+        "cancel_job",
+        "publish_job_fault",
+        "is_job_scope",
+        "job_cancel",
+        "job_tripped",
+        "job_cancelled",
+        "has_job_fault",
+        "exec_limit",
+        "exec_active",
+        "exec_held",
+        "exec_registry",
+        "ExecRegistry",
+        "ExecJoin",
+        "ExecJoinPark",
+        "exec_joiners",
+        "exec_join_suspend",
+        "park_exec_join",
+        "executor_hard_halt",
+        "ExecutorCore",
+        "ExecutorJob",
+        "ExecutorJoin",
+        "reap_executors_since",
+        "exec_registry_mark",
+        "drain_live_executors",
+        "JobFaultCell",
+        "NewExecutor",
+    ];
+    let src = Path::new("src");
+    let mut bad = Vec::new();
+    for path in rust_files(src) {
+        let rel = path.strip_prefix(src).unwrap();
+        if is_test_file(rel) {
+            continue;
+        }
+        let file = rel.to_string_lossy().replace('\\', "/");
+        let code = production_code(&fs::read_to_string(&path).unwrap(), false);
+        for (n, line) in code.lines().enumerate() {
+            for w in idents(line).filter(|w| GONE.contains(w)) {
+                bad.push(format!("src/{file}:{}: names `{w}`", n + 1));
+            }
+        }
+    }
+    assert!(
+        bad.is_empty(),
+        "Executor is plain Chezzi in std/concurrency/executor.chz; the Rust job machinery named \
+         below was deleted in phase 4 Part B -- a new copy belongs in that std module, not src/:\n{}",
+        bad.join("\n")
+    );
+}

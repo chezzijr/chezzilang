@@ -9,25 +9,6 @@ use std::time::{Duration, Instant};
 #[path = "support/hang_deadline.rs"]
 mod hang_deadline;
 
-const NET_PRELUDE: &str = "import std.time\nimport std.net\nimport std.concurrency\nimport Executor, Shared from std.concurrency\nfn lis() -> net.Listener:\n    match net.listen(\"127.0.0.1:0\"):\n        ?l: return l\n        !e: panic(\"{e}\")\n";
-
-#[test]
-fn cancel_reaches_a_job_nursery_fiber_parked_in_accept() {
-    let dir = std::env::temp_dir().join(format!("chz-t200-accept-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("temp dir");
-    let path = dir.join("n5.chz");
-    let body = "ln := lis()\nfn srv():\n    defer:\n        print(\"srv defer\")\n    parallel:\n        spawn:\n            defer:\n                print(\"fiber defer\")\n            r := ln.accept()\n            print(\"accept returned {r}\")\nex := Executor()\n_ := ex.submit(srv)\ntime.sleep_ms(100)\nex.cancel()\nprint(\"after cancel\")\n";
-    std::fs::write(&path, format!("{NET_PRELUDE}{body}")).expect("write program");
-    let out = hang_deadline::run_with_hang_deadline(&path, Some("1"));
-    let _ = std::fs::remove_dir_all(&dir);
-    let out = out.expect("cancel hung: no exit within 10s");
-    let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
-    assert!(
-        stdout.contains("fiber defer") && stdout.contains("after cancel"),
-        "cancel must cut the accept-parked fiber and run its defers: {stdout:?}"
-    );
-}
-
 #[test]
 fn unjoined_job_fault_before_timeout_is_not_reported() {
     let dir = std::env::temp_dir().join(format!("chz-t200-rank-{}", std::process::id()));
@@ -35,7 +16,7 @@ fn unjoined_job_fault_before_timeout_is_not_reported() {
     let path = dir.join("y2_test.chz");
     std::fs::write(
         &path,
-        "import std.time\nimport Executor from std.concurrency\nfn bad():\n    xs := [1]\n    print(xs[3])\ntest fn unjoined_then_times_out():\n    ex := Executor()\n    _ := ex.submit(bad)\n    time.sleep_ms(3000)\n",
+        "import std.time\nimport Executor from std.concurrency.executor\nfn bad():\n    xs := [1]\n    print(xs[3])\ntest fn unjoined_then_times_out():\n    ex := Executor.new(1)\n    _ := ex.submit(fn(_): bad())\n    time.sleep_ms(3000)\n",
     )
     .expect("write program");
     let out = Command::new(env!("CARGO_BIN_EXE_chezzi"))
@@ -75,8 +56,6 @@ const PARKS: [(&str, &str, bool); 9] = [
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Source {
     SiblingFault,
-    ShutdownNow,
-    NestedShutdownNow,
     Exit,
     Timeout,
 }
@@ -94,7 +73,7 @@ enum Owner {
 const GRID_PRELUDE: &str = "import std.time
 import std.net
 import std.os
-import std.concurrency\nimport Executor, Shared from std.concurrency
+import std.concurrency\nimport Shared from std.concurrency\nimport Executor from std.concurrency.executor
 fn must[T](r: T!) -> T:
     match r:
         ?v: return v
@@ -116,7 +95,8 @@ fn bump(v: int) -> int:
 ";
 
 /// Holds `g` for 3 s so the guard park waits on it (copied from `tests/owner_fault_grid.rs`).
-const GUARD_PRELUDE: &str = "hx := Executor()\n_ := hx.submit(holder)\ntime.sleep_ms(20)\n";
+const GUARD_PRELUDE: &str =
+    "hx := Executor.new(1)\n_ := hx.submit(fn(_): holder())\ntime.sleep_ms(20)\n";
 
 /// Every cell of the C1 grid that applies. N/A, by reason:
 /// - owner job x {accept, read, write, connect}: a socket op in an Executor job body Refuses
@@ -130,8 +110,6 @@ fn applies(src: Source, owner: Owner, socket: bool) -> bool {
     }
     match src {
         Source::SiblingFault => owner != Owner::Job,
-        Source::ShutdownNow => owner != Owner::MainNursery,
-        Source::NestedShutdownNow => owner == Owner::NestedJobNursery,
         Source::Exit | Source::Timeout => true,
     }
 }
@@ -151,11 +129,7 @@ fn grid_program(src: Source, owner: Owner, op: &str, guard: bool) -> String {
         }
         _ => "",
     };
-    let inner_end = if src == Source::NestedShutdownNow {
-        "    time.sleep_ms(50)\n    ex2.cancel()\n"
-    } else {
-        "    ex2.shutdown()\n"
-    };
+    let inner_end = "    ex2.shutdown()\n";
     let mut p = String::from(GRID_PRELUDE);
     if guard {
         p.push_str(GUARD_PRELUDE);
@@ -167,20 +141,17 @@ fn grid_program(src: Source, owner: Owner, op: &str, guard: bool) -> String {
         "fn nurs():\n    parallel:\n        spawn:\n            op()\n{sibling}"
     ));
     p.push_str(&format!(
-        "fn outer():\n    ex2 := Executor()\n    _ := ex2.submit(nurs)\n{inner_end}"
+        "fn outer():\n    ex2 := Executor.new(1)\n    _ := ex2.submit(fn(_): nurs())\n{inner_end}"
     ));
     let mut main: Vec<&str> = match owner {
         Owner::MainNursery => vec!["nurs()"],
-        Owner::Job => vec!["ex := Executor()", "_ := ex.submit(op)"],
-        Owner::JobNursery => vec!["ex := Executor()", "_ := ex.submit(nurs)"],
-        Owner::NestedJobNursery => vec!["ex := Executor()", "_ := ex.submit(outer)"],
+        Owner::Job => vec!["ex := Executor.new(1)", "_ := ex.submit(fn(_): op())"],
+        Owner::JobNursery => vec!["ex := Executor.new(1)", "_ := ex.submit(fn(_): nurs())"],
+        Owner::NestedJobNursery => vec!["ex := Executor.new(1)", "_ := ex.submit(fn(_): outer())"],
     };
     if owner != Owner::MainNursery {
         main.extend(match src {
-            Source::SiblingFault | Source::NestedShutdownNow => {
-                vec!["ex.shutdown()", "print(\"after\")"]
-            }
-            Source::ShutdownNow => vec!["time.sleep_ms(100)", "ex.cancel()", "print(\"after\")"],
+            Source::SiblingFault => vec!["ex.shutdown()", "print(\"after\")"],
             Source::Exit => vec!["time.sleep_ms(100)", "os.exit(3)"],
             Source::Timeout => vec!["time.sleep_ms(3000)", "ex.shutdown()"],
         });
@@ -280,15 +251,9 @@ fn grid_cell(src: Source, owner: Owner, park: &(&str, &str, bool), t: &str) -> O
         why.push("the op returned".to_string());
     }
     let defers = all.matches("fiber defer").count();
-    let unwinds = matches!(
-        src,
-        Source::SiblingFault | Source::ShutdownNow | Source::NestedShutdownNow
-    );
+    let unwinds = src == Source::SiblingFault;
     if unwinds && defers != 1 {
         why.push(format!("{defers} `fiber defer` lines, want 1"));
-    }
-    if matches!(src, Source::ShutdownNow | Source::NestedShutdownNow) && !all.contains("after") {
-        why.push("no `after`".into());
     }
     if src == Source::Exit && rc != 3 {
         why.push(format!("rc {rc}, want 3"));
@@ -306,13 +271,7 @@ fn grid_cell(src: Source, owner: Owner, park: &(&str, &str, bool), t: &str) -> O
 /// Runs every applicable C1 cell, eight at a time, and returns the failing ones as
 /// `source/park/owner/T: why`.
 fn cancel_grid_failures() -> Vec<String> {
-    const SOURCES: [Source; 5] = [
-        Source::SiblingFault,
-        Source::ShutdownNow,
-        Source::NestedShutdownNow,
-        Source::Exit,
-        Source::Timeout,
-    ];
+    const SOURCES: [Source; 3] = [Source::SiblingFault, Source::Exit, Source::Timeout];
     const OWNERS: [Owner; 4] = [
         Owner::MainNursery,
         Owner::Job,
@@ -368,7 +327,7 @@ fn cancel_grid_every_source_park_owner_and_thread_count() {
 /// The prelude of every ranking cell: `bad` faults at once, `slowbad` 300 ms later.
 const RANK_PRELUDE: &str = "import std.time
 import std.os
-import std.concurrency\nimport Executor, Shared from std.concurrency
+import std.concurrency\nimport Shared from std.concurrency\nimport Executor from std.concurrency.executor
 fn bad():
     xs := [1]
     print(xs[3])
@@ -382,8 +341,9 @@ fn late_exit():
         os.exit(3)
 ";
 
-const SUBMIT_BAD: &str = "ex := Executor()\n_ := ex.submit(bad)\ntime.sleep_ms(100)\n";
-const SUBMIT_SLOWBAD: &str = "ex := Executor()\n_ := ex.submit(slowbad)\n";
+const SUBMIT_BAD: &str =
+    "ex := Executor.new(1)\n_ := ex.submit(fn(_): bad())\ntime.sleep_ms(100)\n";
+const SUBMIT_SLOWBAD: &str = "ex := Executor.new(1)\n_ := ex.submit(fn(_): slowbad())\n";
 const DEADLOCK: &str = "_ := Channel[int]().recv()\n";
 /// The one deadlock header (plan 2026-11-17). The `deadlock` cells end with every task asleep: the
 /// job has faulted and ended, and main waits (Go twin: fatal, all asleep).
@@ -437,7 +397,7 @@ fn ranking_cells() -> Vec<RankCell> {
             ..rank(
                 "run exit",
                 None,
-                "ex := Executor()\n_ := ex.submit(bad)\nlate_exit()\n".to_string(),
+                "ex := Executor.new(1)\n_ := ex.submit(fn(_): bad())\nlate_exit()\n".to_string(),
                 vec![],
                 vec![],
             )

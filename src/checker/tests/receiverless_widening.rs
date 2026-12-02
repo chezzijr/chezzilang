@@ -47,7 +47,6 @@ fn a_qualified_native_constructor_is_not_a_spawn_or_defer_target_rejected() {
         ("import std.concurrency", "concurrency.RwShared(0)"),
         ("import std.concurrency", "concurrency.Atomic(0)"),
         ("import std.concurrency", "concurrency.AtomicInt(0)"),
-        ("import std.concurrency", "concurrency.Executor()"),
         ("import std.concurrency as cc", "cc.Shared(0)"),
         ("import Shared as S from std.concurrency", "S(0)"),
     ] {

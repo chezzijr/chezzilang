@@ -161,32 +161,32 @@ const PARTIES: [Party; 7] = [
     Party {
         name: "submit",
         nursery: false,
-        start: "_ := ex.submit($F)",
+        start: "_ := ex.submit(fn(_): $F())",
     },
     Party {
         name: "job-nursery-fiber",
         nursery: false,
-        start: "_ := ex.submit(fn(): nest($F))",
+        start: "_ := ex.submit(fn(_): nest($F))",
     },
     Party {
         name: "job-submits-job",
         nursery: false,
-        start: "_ := ex.submit(fn(): resubmit(ex, $F))",
+        start: "_ := ex.submit(fn(_): resubmit(ex, $F))",
     },
     Party {
         name: "executor-in-job",
         nursery: false,
-        start: "_ := ex.submit(fn(): own_ex($F))",
+        start: "_ := ex.submit(fn(_): own_ex($F))",
     },
     Party {
         name: "executor-in-job-nursery",
         nursery: false,
-        start: "_ := ex.submit(fn(): nest(fn(): own_ex($F)))",
+        start: "_ := ex.submit(fn(_): nest(fn(): own_ex($F)))",
     },
 ];
 
 const PRELUDE: &str = "import std.time
-import std.concurrency\nimport AtomicInt, Executor, Shared from std.concurrency
+import std.concurrency\nimport AtomicInt, Shared from std.concurrency\nimport Executor from std.concurrency.executor
 import std.os
 import std.io
 
@@ -199,10 +199,10 @@ fn nest(f: fn() -> None):
     parallel:
         spawn f()
 fn resubmit(e: Executor, f: fn() -> None):
-    e.submit(f)
+    e.submit(fn(_): f())
 fn own_ex(f: fn() -> None):
-    e2 := Executor()
-    e2.submit(f)
+    e2 := Executor.new(1)
+    e2.submit(fn(_): f())
     e2.shutdown()
 fn show1():
     out.send(\"1 {xs}\")
@@ -245,7 +245,7 @@ fn burn():
 ";
 
 /// `PRELUDE`, `decls`, then `body` run by the party's context: inside `parallel:` for a nursery
-/// party, between `ex := Executor()` and `end` for the others. `$S(f)` in a body line expands to
+/// party, between `ex := Executor.new(1)` and `end` for the others. `$S(f)` in a body line expands to
 /// the party's start of `f`. `test` wraps the context in `test fn cell():` instead of `main`.
 fn prog(p: &Party, decls: &str, body: &[&str], end: &str, test: bool) -> String {
     let mut s = String::from(PRELUDE);
@@ -259,7 +259,7 @@ fn prog(p: &Party, decls: &str, body: &[&str], end: &str, test: bool) -> String 
         s.push_str("    parallel:\n");
         "        "
     } else {
-        s.push_str("    ex := Executor()\n");
+        s.push_str("    ex := Executor.new(1)\n");
         "    "
     };
     for line in body.iter().copied().chain((!p.nursery).then_some(end)) {
@@ -406,13 +406,13 @@ fn cancel_reaches_every_party() {
 }
 
 const HANDLE_DECLS: &str = "fn h(e: Executor):
-    t := e.submit(bad_int)
+    t := e.submit(fn(_): bad_int())
     match t.get():
         ?_: print(\"ok\")
         !x: print(\"err \" + x.error())
     hs.send(1)
 fn h_own():
-    e := Executor()
+    e := Executor.new(1)
     h(e)
     e.shutdown()
 fn exits() -> int:
@@ -427,11 +427,10 @@ fn a_job_fault_is_delivered_by_its_handle_or_ends_the_run() {
     // A handle job's fault is an `Err` on the handle; the run exits zero.
     for (name, start) in [
         ("direct", "h(ex)"),
-        ("in-job", "_ := ex.submit(fn(): h(ex))"),
-        ("own-executor-in-job", "_ := ex.submit(h_own)"),
+        ("own-executor-in-job", "_ := ex.submit(fn(_): h_own())"),
         (
             "own-executor-in-job-nursery",
-            "_ := ex.submit(fn(): nest(h_own))",
+            "_ := ex.submit(fn(_): nest(h_own))",
         ),
     ] {
         let src = prog(
@@ -472,7 +471,11 @@ fn a_job_fault_is_delivered_by_its_handle_or_ends_the_run() {
     let src = prog(
         submit,
         HANDLE_DECLS,
-        &["t := ex.submit(exits)", "_r := t.get()", "print(\"after\")"],
+        &[
+            "t := ex.submit(fn(_): exits())",
+            "_r := t.get()",
+            "print(\"after\")",
+        ],
         "ex.shutdown()",
         false,
     );
@@ -482,91 +485,6 @@ fn a_job_fault_is_delivered_by_its_handle_or_ends_the_run() {
             misses.push(format!("exit in a handle job T={t}: {}", g.show()));
         }
     }
-    judge(misses);
-}
-
-/// The two-`defer` exit programs: `tail` (the first `defer` to run) sends the handshake and then
-/// sorts, so the job's exit is published while that `defer` runs. At one worker the job cannot run
-/// while `main` sorts, so the exit is published after `main` ends; only the status is asserted there.
-const TWO_DEFER_HEAD: &str =
-    "import std.concurrency\nimport AtomicInt, Executor, Shared from std.concurrency
-import std.os
-hs := Channel[int](1)
-xs: List[int] = []
-for i in 0..400000:
-    xs.push((i * 7919) % 400009)
-fn bail():
-    hs.recv()
-    os.exit(3)
-ex := Executor()
-ex.submit(bail)
-";
-
-fn exit_between_defers(name: &str, tail: &str, misses: &mut Vec<String>) {
-    let src = format!("{TWO_DEFER_HEAD}{tail}");
-    for t in THREADS {
-        let g = run(name, &src, Mode::Run, t, None);
-        if g.code != Some(3) || (t != "1" && !g.out.is_empty()) {
-            misses.push(format!("{name} T={t}: {}", g.show()));
-        }
-    }
-}
-
-/// An exit published while one `defer` runs stops the frame's NEXT `defer` too, and the party
-/// does not run on.
-#[test]
-fn an_exit_starts_no_later_defer_of_a_frame() {
-    let mut misses = Vec::new();
-    exit_between_defers(
-        "twodefer",
-        "fn tail():
-    hs.send(1)
-    xs.sort()
-fn work():
-    defer print(\"SECOND DEFER\")
-    defer tail()
-work()
-print(\"after work\")
-",
-        &mut misses,
-    );
-    judge(misses);
-}
-
-/// The same on a fault unwind: it stops before `SECOND DEFER`, and no `recover:` catches it.
-/// First program: `work` faults with both `defer`s pending. Second: the first `defer` faults
-/// after the exit is published.
-#[test]
-fn an_exit_stops_a_fault_unwind_before_its_next_defer() {
-    let mut misses = Vec::new();
-    exit_between_defers(
-        "twodefer_recover",
-        "fn tail():
-    hs.send(1)
-    xs.sort()
-fn work():
-    defer print(\"SECOND DEFER\")
-    defer tail()
-    panic(\"x\")
-r := recover: work()
-print(\"after work\")
-",
-        &mut misses,
-    );
-    exit_between_defers(
-        "twodefer_deferfault",
-        "fn tail():
-    hs.send(1)
-    xs.sort()
-    panic(\"y\")
-fn work():
-    defer print(\"SECOND DEFER\")
-    defer tail()
-r := recover: work()
-print(\"after work\")
-",
-        &mut misses,
-    );
     judge(misses);
 }
 
@@ -616,14 +534,14 @@ fn one_runner_at_one_worker_for_every_party() {
 #[test]
 fn executor_limit_cancel_ends_held_jobs() {
     let src = "import std.time
-import std.concurrency\nimport AtomicInt, Executor, Shared from std.concurrency
+import std.concurrency\nimport AtomicInt, Shared from std.concurrency\nimport Executor from std.concurrency.executor
 fn job():
     time.sleep_ms(300)
     print(\"ran\")
-ex := Executor(1)
-ex.submit(job)
-ex.submit(job)
-ex.submit(job)
+ex := Executor.new(1)
+ex.submit(fn(_): job())
+ex.submit(fn(_): job())
+ex.submit(fn(_): job())
 time.sleep_ms(50)
 ex.cancel()
 print(\"done\")
@@ -642,16 +560,16 @@ print(\"done\")
 #[test]
 fn executor_limit_cancel_never_starts_a_held_job() {
     let src = "import std.time
-import std.concurrency\nimport AtomicInt, Executor, Shared from std.concurrency
+import std.concurrency\nimport AtomicInt, Shared from std.concurrency\nimport Executor from std.concurrency.executor
 fn slow():
     time.sleep_ms(300)
     print(\"slow ran\")
 fn quick():
     print(\"quick ran\")
-ex := Executor(1)
-ex.submit(slow)
-ex.submit(quick)
-ex.submit(quick)
+ex := Executor.new(1)
+ex.submit(fn(_): slow())
+ex.submit(fn(_): quick())
+ex.submit(fn(_): quick())
 time.sleep_ms(50)
 ex.cancel()
 print(\"done\")
@@ -668,13 +586,13 @@ print(\"done\")
 
 #[test]
 fn executor_limit_below_one_faults() {
-    let src = "import std.concurrency\nimport AtomicInt, Executor, Shared from std.concurrency
-ex := Executor(0)
+    let src = "import std.concurrency\nimport AtomicInt, Shared from std.concurrency\nimport Executor from std.concurrency.executor
+ex := Executor.new(0)
 ";
     let mut misses = Vec::new();
     for t in THREADS {
         let g = run("zero", src, Mode::Run, t, None);
-        if g.code != Some(1) || !g.err.contains("Executor(n) needs n >= 1") {
+        if g.code != Some(1) || !g.err.contains("Executor.new(n) needs n >= 1") {
             misses.push(format!("T={t}: {}", g.show()));
         }
     }
@@ -688,15 +606,15 @@ ex := Executor(0)
 /// no wait to list.
 #[test]
 fn executor_limit_deadlock_on_a_held_job_faults() {
-    let src = "import std.concurrency\nimport AtomicInt, Executor, Shared from std.concurrency
+    let src = "import std.concurrency\nimport AtomicInt, Shared from std.concurrency\nimport Executor from std.concurrency.executor
 ch := Channel[int](0)
 fn waiter():
     print(\"got\", ch.recv())
 fn feeder():
     ch.send(1)
-ex := Executor(1)
-ex.submit(waiter)
-ex.submit(feeder)
+ex := Executor.new(1)
+ex.submit(fn(_): waiter())
+ex.submit(fn(_): feeder())
 ex.shutdown()
 print(\"after\")
 ";
@@ -705,10 +623,13 @@ print(\"after\")
         let g = run("dl", src, Mode::Run, t, None);
         if g.code != Some(1)
             || !g.err.contains(HEADER)
-            || !g.err.contains("task 1: waiting for an Executor join at ")
-            || !g.err.contains("main.chz:11:1\n")
+            || !g
+                .err
+                .contains("task 1: recv() on an empty channel at std/concurrency/executor.chz:")
+            || !g.err.contains("at shutdown (called at ")
+            || !g.err.contains("main.chz:12:1)")
             || !g.err.contains("task 2: recv() on an empty channel at ")
-            || !g.err.contains("main.chz:5:18\n")
+            || !g.err.contains("main.chz:6:18\n")
             || g.out.contains("got")
             || g.out.contains("after")
         {
@@ -721,7 +642,7 @@ print(\"after\")
 #[test]
 fn executor_limit_caps_running_jobs() {
     let src = "import std.time
-import std.concurrency\nimport AtomicInt, Executor, Shared from std.concurrency
+import std.concurrency\nimport AtomicInt, Shared from std.concurrency\nimport Executor from std.concurrency.executor
 cur := AtomicInt(0)
 over := AtomicInt(0)
 two := AtomicInt(0)
@@ -733,11 +654,11 @@ fn job():
         two.store(1)
     time.sleep_ms(100)
     cur.sub(1)
-ex := Executor(2)
-ex.submit(job)
-ex.submit(job)
-ex.submit(job)
-ex.submit(job)
+ex := Executor.new(2)
+ex.submit(fn(_): job())
+ex.submit(fn(_): job())
+ex.submit(fn(_): job())
+ex.submit(fn(_): job())
 ex.shutdown()
 print(\"over={over.load()} two={two.load()}\")
 ";
@@ -754,13 +675,13 @@ print(\"over={over.load()} two={two.load()}\")
 #[test]
 fn a_test_run_ignores_a_top_level_job_fault() {
     let src = "import std.time
-import std.concurrency\nimport AtomicInt, Executor, Shared from std.concurrency
+import std.concurrency\nimport AtomicInt, Shared from std.concurrency\nimport Executor from std.concurrency.executor
 fn slowbad():
     time.sleep_ms(200)
     xs := [1]
     print(xs[3])
-ex := Executor()
-_ := ex.submit(slowbad)
+ex := Executor.new(1)
+_ := ex.submit(fn(_): slowbad())
 test fn a():
     time.sleep_ms(500)
 test fn b():
@@ -797,7 +718,7 @@ fn the_grid_holds_inside_a_test_fn() {
         ];
         if !p.nursery {
             body.extend([
-                "t := ex.submit(bad_int)",
+                "t := ex.submit(fn(_): bad_int())",
                 "match t.get():",
                 "    ?_: assert false",
                 "    !e: assert e.error().contains(\"boom\")",
@@ -823,8 +744,8 @@ fn the_grid_holds_inside_a_test_fn() {
 #[test]
 fn a_cut_joiner_leaves_inside_the_bound_and_the_job_survives() {
     const HEAD: &str = "import std.time
-import std.concurrency\nimport AtomicInt, Executor, Shared from std.concurrency
-ex := Executor()
+import std.concurrency\nimport AtomicInt, Shared from std.concurrency\nimport Executor from std.concurrency.executor
+ex := Executor.new(1)
 started := Channel[int](1)
 done := Channel[int](1)
 fn job():
@@ -835,7 +756,7 @@ fn boomer():
     started.recv()
     panic(\"boom\")
 ";
-    const TAIL: &str = "_ := ex.submit(job)
+    const TAIL: &str = "_ := ex.submit(fn(_): job())
 r := recover: owner()
 print(\"cut\")
 done.recv()
@@ -874,13 +795,13 @@ print(\"job done\")
         }
     }
     let timeout = "import std.time
-import std.concurrency\nimport AtomicInt, Executor, Shared from std.concurrency
-ex := Executor()
+import std.concurrency\nimport AtomicInt, Shared from std.concurrency\nimport Executor from std.concurrency.executor
+ex := Executor.new(1)
 fn job():
     time.sleep_ms(3000)
     print(\"job ran\")
 test fn cell():
-    ex.submit(job)
+    ex.submit(fn(_): job())
     ex.shutdown()
 ";
     for t in THREADS {
@@ -898,7 +819,7 @@ test fn cell():
 #[test]
 fn a_fire_and_forget_fault_leaves_main_running_in_every_state() {
     const HEAD: &str = "import std.time
-import std.concurrency\nimport AtomicInt, Executor, Shared from std.concurrency
+import std.concurrency\nimport AtomicInt, Shared from std.concurrency\nimport Executor from std.concurrency.executor
 import std.io
 fn bad():
     time.sleep_ms(100)
@@ -915,8 +836,8 @@ fn feeder():
     c.send(1)
 fn waiter():
     _v := c.recv()
-ex := Executor()
-_ := ex.submit(bad)
+ex := Executor.new(1)
+_ := ex.submit(fn(_): bad())
 ";
     let states: [(&str, &str); 7] = [
         ("loop", "n := 0\nwhile n < 300000:\n    n += 1\n"),
@@ -927,12 +848,12 @@ _ := ex.submit(bad)
         ("sleep", "time.sleep_ms(300)\n"),
         (
             "recv",
-            "ex2 := Executor()\n_ := ex2.submit(feeder)\nv := c.recv()\n",
+            "ex2 := Executor.new(1)\n_ := ex2.submit(fn(_): feeder())\nv := c.recv()\n",
         ),
         ("shutdown", "ex.shutdown()\n"),
         (
             "nursery-join",
-            "ex2 := Executor()\n_ := ex2.submit(feeder)\nparallel:\n    spawn waiter()\n",
+            "ex2 := Executor.new(1)\n_ := ex2.submit(fn(_): feeder())\nparallel:\n    spawn waiter()\n",
         ),
         ("stdin-read", "_line := io.read_line()\n"),
     ];
@@ -960,13 +881,13 @@ fn a_test_run_ignores_a_job_fault_that_lands_past_a_passing_test() {
     for d in [0, 300] {
         let src = format!(
             "import std.time
-import std.concurrency\nimport AtomicInt, Executor, Shared from std.concurrency
+import std.concurrency\nimport AtomicInt, Shared from std.concurrency\nimport Executor from std.concurrency.executor
 fn bad():
     time.sleep_ms({d})
     panic(\"boom\")
-ex := Executor()
+ex := Executor.new(1)
 test fn one():
-    _ := ex.submit(bad)
+    _ := ex.submit(fn(_): bad())
 test fn two():
     assert true
 "
@@ -987,7 +908,8 @@ test fn two():
 // ---------------------------------------------------------------------------------------------
 
 const SUBMIT_DECLS: &str = r#"import std.time
-import Executor, Task from std.concurrency
+import Executor from std.concurrency.executor
+import Task from std.concurrency.executor
 fn seven() -> int:
     return 7
 fn own() -> int!str:
@@ -1036,26 +958,29 @@ fn submit_cell(form: &str, outcome: &str, step: &str) -> (String, Vec<String>) {
     let mut m = String::from(
         "started := Channel[int](1)\ngate := Channel[int](1)\nsib_gate := Channel[int](1)\nready := Channel[int](1)\n",
     );
-    m += &format!("ex := Executor({slots})\n");
+    m += &format!("ex := Executor.new({slots})\n");
     let mut want: Vec<String> = Vec::new();
     if held {
-        // Every slot is full before J (DEC-050).
-        m += "_ := ex.submit(fn(): at_recv(started, gate))\n";
+        // Every slot is full before J (DEC-050). The handshake matters now: a std-pool job starts
+        // when a worker CLAIMS it, not at `submit`, so without `started.recv()` the worker may still
+        // be free when `J` is submitted and claim it before the cancel.
+        m += "_ := ex.submit(fn(_): at_recv(started, gate))\n";
+        m += "started.recv()\n";
     }
     if tcancel {
-        m += "s := ex.submit(fn(): sib(sib_gate))\n";
+        m += "s := ex.submit(fn(_): sib(sib_gate))\n";
     }
     if kind == "fault" {
-        m += "_ := ex.submit(fn(): sibling(ready))\n";
+        m += "_ := ex.submit(fn(_): sibling(ready))\n";
     }
     let job = match (kind, at) {
-        ("value", _) => "seven".to_string(),
-        ("fault", _) => "fn(): faulter(ready)".to_string(),
-        ("own", _) => "own".to_string(),
-        (_, "held") => "seven".to_string(),
-        (_, "recv") => "fn(): at_recv(started, gate)".to_string(),
-        (_, "sleep") => "fn(): at_sleep(started)".to_string(),
-        (_, "cpu") => "fn(): at_cpu(started)".to_string(),
+        ("value", _) => "fn(_): seven()".to_string(),
+        ("fault", _) => "fn(_): faulter(ready)".to_string(),
+        ("own", _) => "fn(_): own()".to_string(),
+        (_, "held") => "fn(_): seven()".to_string(),
+        (_, "recv") => "fn(_): at_recv(started, gate)".to_string(),
+        (_, "sleep") => "fn(_): at_sleep(started)".to_string(),
+        (_, "cpu") => "fn(_): at_cpu(started)".to_string(),
         _ => unreachable!("{outcome}"),
     };
     let sub = format!("ex.submit({job})");
@@ -1095,7 +1020,7 @@ fn submit_cell(form: &str, outcome: &str, step: &str) -> (String, Vec<String>) {
     }
     m += "print(\"after\")\n";
     want.push("after".into());
-    if kind == "fault" {
+    if kind == "fault" && step != "exit" {
         want.push("sib done".into());
     }
     if tcancel {
@@ -1109,7 +1034,7 @@ fn submit_cell(form: &str, outcome: &str, step: &str) -> (String, Vec<String>) {
             "value" => "ok 7".to_string(),
             "fault" => "err boom".to_string(),
             "own" => "ok !mine".to_string(),
-            _ => "err task cancelled: cancel() stopped it before it finished".to_string(),
+            _ => "err task cancelled".to_string(),
         });
     }
     (format!("{SUBMIT_DECLS}{m}"), want)
@@ -1155,6 +1080,13 @@ fn submit_form_x_outcome_x_main_grid() {
             if outcome.starts_with("tcancel") && form != "kept" {
                 continue;
             }
+            // A running job is never cut (phase 4 Part B): a cancel only drops a job still in the
+            // queue. The running `at_recv`/`at_sleep`/`at_cpu` cells pinned the deleted preemptive
+            // cut; the queued (`held`) cell is the pool's `t.cancel()`/`ex.cancel()` rule.
+            let cancel = outcome.starts_with("tcancel") || outcome.starts_with("xcancel");
+            if cancel && !outcome.ends_with("@held") {
+                continue;
+            }
             for step in ["shutdown", "recover", "exit"] {
                 let (src, want) = submit_cell(form, outcome, step);
                 let name = format!("{form}-{outcome}-{step}");
@@ -1170,7 +1102,7 @@ fn submit_form_x_outcome_x_main_grid() {
 fn a_refused_submit_is_a_settled_task() {
     let after = |stop: &str| {
         format!(
-            "{SUBMIT_DECLS}ex := Executor(1)\nex.{stop}()\nt := ex.submit(seven)\nprint(t.done())\n{READ_TASK}"
+            "{SUBMIT_DECLS}ex := Executor.new(1)\nex.{stop}()\nt := ex.submit(fn(_): seven())\nprint(t.done())\n{READ_TASK}"
         )
     };
     let mut misses = Vec::new();
@@ -1187,68 +1119,6 @@ fn a_refused_submit_is_a_settled_task() {
             &mut misses,
         );
     }
-    let creator = format!(
-        r#"{SUBMIT_DECLS}fn report(inner: Executor):
-    t2 := inner.submit(seven)
-    print("inner {{t2.done()}}")
-    match t2.get():
-        ?v: print("inner ok {{v}}")
-        !e: print("inner !{{e.error()}}")
-fn maker(started: Channel[int], go: Channel[int]) -> int:
-    inner := Executor(1)
-    defer report(inner)
-    started.send(1)
-    go.recv()
-    return 0
-started := Channel[int](1)
-go := Channel[int](1)
-outer := Executor(1)
-t := outer.submit(fn(): maker(started, go))
-started.recv()
-outer.cancel()
-outer.shutdown()
-match t.get():
-    ?v: print("ok {{v}}")
-    !e: print("!{{e.error()}}")
-"#
-    );
-    let want: Vec<String> = vec![
-        "inner true".into(),
-        "inner !submit on an Executor whose creating job was cancelled (it no longer accepts work)"
-            .into(),
-        "!task cancelled: cancel() stopped it before it finished".into(),
-    ];
-    check_cell("after_creator_cancel", &creator, &want, false, &mut misses);
-    judge(misses);
-}
-
-/// A cut job's `defer` fault replaces the cancel text in its Task; nothing else reports it.
-#[test]
-fn a_cut_jobs_cleanup_fault_is_its_tasks_outcome() {
-    let src = format!(
-        r#"{SUBMIT_DECLS}fn cleanup():
-    panic("cleanup boom")
-fn cleans(started: Channel[int], gate: Channel[int]) -> int:
-    defer cleanup()
-    started.send(1)
-    gate.recv()
-    return 1
-started := Channel[int](1)
-gate := Channel[int](1)
-ex := Executor(1)
-t := ex.submit(fn(): cleans(started, gate))
-started.recv()
-t.cancel()
-ex.shutdown()
-print("after")
-match t.get():
-    ?v: print("ok {{v}}")
-    !e: print("!{{e.error()}}")
-"#
-    );
-    let want: Vec<String> = vec!["after".into(), "!cleanup boom".into()];
-    let mut misses = Vec::new();
-    check_cell("cleanup_fault", &src, &want, false, &mut misses);
     judge(misses);
 }
 
@@ -1260,15 +1130,16 @@ match t.get():
 #[test]
 fn a_deadlock_in_a_job_ends_the_run_and_is_not_its_tasks_outcome() {
     let src = "import std.concurrency
-import Executor, Task from std.concurrency
+import Executor from std.concurrency.executor
+import Task from std.concurrency.executor
 c := Channel[int](0)
 fn stuck() -> int:
     parallel:
         spawn:
             _ := c.recv()
     return 1
-ex := Executor()
-t := ex.submit(stuck)
+ex := Executor.new(1)
+t := ex.submit(fn(_): stuck())
 ex.shutdown()
 print(\"REACHED shutdown\")
 print(t.get())
@@ -1277,12 +1148,14 @@ print(t.get())
     for t in THREADS {
         let g = run("job_deadlock", src, Mode::Run, t, None);
         let listed = g.err.contains(&format!("{HEADER}\n"))
-            && g.err.contains("task 1: waiting for an Executor join at ")
-            && g.err.contains("main.chz:11:1\n")
+            && g.err
+                .contains("task 1: recv() on an empty channel at std/concurrency/executor.chz:")
+            && g.err.contains("at shutdown (called at ")
+            && g.err.contains("main.chz:12:1)")
             && g.err.contains("task 2: waiting for a nursery join at ")
-            && g.err.contains("main.chz:5:5\n")
+            && g.err.contains("main.chz:6:5\n")
             && g.err.contains("task 3: recv() on an empty channel at ")
-            && g.err.contains("main.chz:7:18\n");
+            && g.err.contains("main.chz:8:18\n");
         if g.code != Some(1) || !listed || g.out.contains("REACHED") {
             misses.push(format!("T={t}: {}", g.show()));
         }
@@ -1328,7 +1201,7 @@ fn a_hard_abort_in_a_job_is_never_a_task_outcome() {
                 "    r := recover: ex.shutdown()\n    assert false, \"REACHED shutdown\"\n"
             };
             let src = format!(
-                "import Executor, Task from std.concurrency\n{decl}test fn t():\n    ex := Executor()\n    t := ex.submit({name})\n{main}"
+                "import Executor from std.concurrency.executor\nimport Task from std.concurrency.executor\n{decl}test fn t():\n    ex := Executor.new(1)\n    t := ex.submit(fn(_): {name}())\n{main}"
             );
             for th in THREADS {
                 let g = run(cell, &src, mode, th, None);

@@ -525,13 +525,6 @@ impl Vm {
         self.push(Value::obj(h));
         self.rewind_op();
         self.suspend = Some(h);
-        let handle =
-            matches!(self.heap.get(h), Obj::Channel(c) if c.handle.load(Ordering::Relaxed));
-        let wait = if handle {
-            Wait::ExecutorJoin
-        } else {
-            Wait::Recv
-        };
-        self.park_site = Some((wait.phrase(), span));
+        self.park_site = Some((Wait::Recv.phrase(), span));
     }
 }

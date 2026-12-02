@@ -372,7 +372,6 @@ impl Checker {
             | t @ Ty::Atomic(_)
             | t @ Ty::AtomicInt
             | t @ Ty::RwShared(_)
-            | t @ Ty::Executor
             | t @ Ty::Socket
             | t @ Ty::Listener
             | t @ Ty::Writer
@@ -836,7 +835,6 @@ impl Checker {
             | other @ Ty::Atomic(_)
             | other @ Ty::AtomicInt
             | other @ Ty::RwShared(_)
-            | other @ Ty::Executor
             | other @ Ty::Socket
             | other @ Ty::Listener
             | other @ Ty::Writer
@@ -962,7 +960,6 @@ fn scalar_kind_of(ty: &Ty) -> Option<crate::fmtspec::ScalarKind> {
         | Ty::Atomic(_)
         | Ty::AtomicInt
         | Ty::RwShared(_)
-        | Ty::Executor
         | Ty::Socket
         | Ty::Listener
         | Ty::Writer
@@ -978,7 +975,7 @@ fn scalar_kind_of(ty: &Ty) -> Option<crate::fmtspec::ScalarKind> {
 
 /// TICKET-142 (W14-19): does a value of this CONCRETE type render through the runtime's text form
 /// (`render_str`) when a format spec is present? Measured for every native struct (`FileInfo`,
-/// `AtomicInt`, `Atomic`, `Executor`, `RwShared`, `Channel`, `Writer`, `ptr`): none renders as a
+/// `AtomicInt`, `Atomic`, `RwShared`, `Channel`, `Writer`, `ptr`): none renders as a
 /// scalar. An exhaustive `match` with no `_` arm, so a new `Ty` variant does not compile until it is
 /// classified — a type whose runtime value IS a scalar must return `false` here.
 fn renders_as_text(ty: &Ty) -> bool {
@@ -999,7 +996,6 @@ fn renders_as_text(ty: &Ty) -> bool {
         | Ty::Atomic(_)
         | Ty::AtomicInt
         | Ty::RwShared(_)
-        | Ty::Executor
         | Ty::Socket
         | Ty::Listener
         | Ty::Writer

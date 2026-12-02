@@ -180,9 +180,7 @@ impl Vm {
             fiber_scope: None,
             nursery_defer_floors: Vec::new(),
             nursery_spans: Vec::new(),
-            executors: Vec::new(),
             daemons: DaemonGroup::default(),
-            exec_registry: Arc::new(Mutex::new(Vec::new())),
             sched_registry: Arc::new(Mutex::new(Vec::new())), // W7-56
             root_registry: RootRegistry::default(),           // M1.4
             gc_coord: Arc::new(gc_coord::GcCoord::new()),     // M1.5
@@ -193,7 +191,7 @@ impl Vm {
             wait_suspend: None,
             send_suspend: None,
             guard_suspend: None,
-            exec_join_suspend: None,
+            daemon_join_suspend: None,
             park_site: None,
             timer_wait: None,
             wait_site: None,
@@ -301,8 +299,6 @@ impl Vm {
         // fiber (or one box context), so a shell that runs many in turn must not leave it behind
         // for the next. A context that does not own side state aliases the shell's.
         if ctx.owns_side {
-            // D2b — the fiber's `Executor` handles: the GC roots of the executors it made.
-            std::mem::swap(&mut self.executors, &mut ctx.executors);
             std::mem::swap(&mut self.daemons, &mut ctx.daemons);
             // M19 Phase 3 — the fiber's intern cache travels with its fiber.
             std::mem::swap(&mut self.str_intern, &mut ctx.str_intern);
@@ -336,7 +332,7 @@ impl Vm {
             || self.wait_suspend.is_some()
             || self.send_suspend.is_some()
             || self.guard_suspend.is_some()
-            || self.exec_join_suspend.is_some()
+            || self.daemon_join_suspend.is_some()
             || self.yield_now
             || self.offload.is_some()
             || self.poll_park.is_some()
@@ -826,7 +822,6 @@ impl Vm {
             self.heap.mem_cap(),
         );
         inner.sched_registry = Arc::clone(&self.sched_registry);
-        inner.exec_registry = Arc::clone(&self.exec_registry);
         inner.join_run(&self.quiesce);
         let sched = Arc::new(inner);
         sched.mark_all_runners_claimed();
@@ -978,17 +973,9 @@ impl Vm {
                 self.push_frame_in_place(proto, home, None, 1, Span::RUNTIME)?;
                 self.run_until(0)
             }
-            RootStep::Drain(from) => match self.drain_executors_from(from) {
-                // The join parked: the drain re-runs on the resume (every join is idempotent).
-                Err(_) if self.exec_join_suspend.is_some() => {
-                    plan.steps.push_front(RootStep::Drain(from));
-                    Ok(())
-                }
-                r => r,
-            },
-            RootStep::JoinDaemons(core) => match self.join_executor(&core, core.created_at) {
+            RootStep::JoinDaemons(core) => match self.join_daemons(&core, core.created_at) {
                 // The join parked: it re-runs on the resume, as the drain's does.
-                Err(_) if self.exec_join_suspend.is_some() => {
+                Err(_) if self.daemon_join_suspend.is_some() => {
                     plan.steps.push_front(RootStep::JoinDaemons(core));
                     Ok(())
                 }
@@ -1112,7 +1099,6 @@ impl Vm {
             | Obj::RwShared(_)
             | Obj::Atomic(_)
             | Obj::AtomicInt(_)
-            | Obj::Executor(_)
             | Obj::Socket(_)
             | Obj::Listener(_)
             | Obj::Writer(_)
@@ -1207,7 +1193,6 @@ impl Vm {
     /// invoke to its reap ([`Vm::end_test_daemons`]). The file's group waits here, so a daemon from
     /// the module's top level or `before_all` keeps serving every test.
     fn open_test_daemons(&mut self) {
-        let exec_mark = self.exec_registry_mark();
         let mut groups = self
             .quiesce
             .file_daemons
@@ -1221,7 +1206,7 @@ impl Vm {
             self.daemons = DaemonGroup::default();
             g.test = Some(super::quiesce::OpenTest {
                 group: Arc::clone(&self.daemons),
-                exec_mark,
+                ended: Vec::new(),
                 ending: false,
             });
         }
@@ -1231,19 +1216,27 @@ impl Vm {
     /// next test needs, then joined. An exit runs no `defer`, so it joins nothing. The group stays
     /// the running test's through its join, so a fault landing there is still this test's.
     fn end_test_daemons(&mut self) -> Result<(), RuntimeError> {
-        let file = {
+        let (file, groups) = {
             let groups = self
                 .quiesce
                 .file_daemons
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
-            match groups.as_ref() {
-                Some(g) if g.test.is_some() => Arc::clone(&g.file),
-                Some(_) | None => return Ok(()),
-            }
+            let Some(test) = groups.as_ref().and_then(|g| g.test.as_ref()) else {
+                return Ok(());
+            };
+            let mut all = test.ended.clone();
+            all.push(Arc::clone(&test.group));
+            (Arc::clone(&groups.as_ref().unwrap().file), all)
         };
-        let group = std::mem::replace(&mut self.daemons, file);
-        let r = self.join_test_daemons(&group);
+        self.daemons = file;
+        let mut err = None;
+        for group in &groups {
+            let r = self.join_test_daemons(group);
+            if err.is_none() {
+                err = r.err();
+            }
+        }
         if let Some(g) = self
             .quiesce
             .file_daemons
@@ -1253,7 +1246,7 @@ impl Vm {
         {
             g.test = None;
         }
-        r
+        err.map_or(Ok(()), Err)
     }
 
     /// [`Vm::end_test_daemons`]'s cancel and join of `group`.
@@ -1281,18 +1274,26 @@ impl Vm {
     }
 
     /// The open test's cleanup began (`after_each` or the reap): a fault of its daemons no longer
-    /// cuts the running invoke ([`super::quiesce::OpenTest::ending`]).
-    fn mark_test_ending(&self) {
-        if let Some(test) = self
+    /// cuts the running invoke ([`super::quiesce::OpenTest::ending`]), and a new `spawn` joins a
+    /// fresh group, because a body daemon's fault already tripped the body group's cancel and a
+    /// cleanup's daemons must still start (owner, 2026-12-02).
+    fn mark_test_ending(&mut self) {
+        let mut groups = self
             .quiesce
             .file_daemons
             .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .as_mut()
-            .and_then(|g| g.test.as_mut())
-        {
-            test.ending = true;
+            .unwrap_or_else(|e| e.into_inner());
+        let Some(test) = groups.as_mut().and_then(|g| g.test.as_mut()) else {
+            return;
+        };
+        if test.ending {
+            return;
         }
+        test.ending = true;
+        let cleanup = DaemonGroup::default();
+        test.ended
+            .push(std::mem::replace(&mut test.group, Arc::clone(&cleanup)));
+        self.daemons = cleanup;
     }
 
     /// Whether a file-level daemon's fault ended this test file: the runner starts no further test.
@@ -1412,55 +1413,10 @@ impl Vm {
         self.quiesce.clear_verdict();
         self.finish_run(Ok(())).map_err(|err| Sourced {
             trace: self.take_fault_trace(),
-            source: match self.file_ended() {
-                true => FaultSource::FileDaemon,
-                false => FaultSource::ExecutorJob,
-            },
+            source: FaultSource::FileDaemon,
             seq: self.quiesce.seq_of(&err),
             err,
         })
-    }
-
-    /// The current length of `exec_registry` — a mark of "every `Executor` created so far". Safe to
-    /// take before a test's invoke and reuse after it: the registry is append-only (its one mutation
-    /// is the `push` in `Vm::submit`'s ctor path), so an index taken here never shifts.
-    pub fn exec_registry_mark(&self) -> usize {
-        self.exec_registry
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .len()
-    }
-
-    /// TICKET-200 — THE end-of-run ranking: which cause a run (or a `chezzi test` file's last reap)
-    /// reports; a test's invoke and reap rank with [`Vm::rank_sourced`]. The order is
-    /// exit, then an unjoined `Executor` job fault recorded before the run's own cause reached the
-    /// top, then that cause (`--timeout`, `--max-heap`, an own fault, a deadlock). Go's first panic
-    /// ends the process, so a job that faulted first is the report, with the job's frames; an own
-    /// fault that happened first stays the report, because the job fault does not exist yet.
-    /// "Earlier" means recorded when the cause reaches the top: a job fault recorded while the
-    /// top's `defer`s unwind counts too (no timestamp is kept). Only executors created since `mark`
-    /// count (a test's own; `0` for a whole run).
-    ///
-    /// Call it BEFORE any drain or reap: a drain takes the slots this reads. A job fault that
-    /// outranks a latched verdict drops the verdict's listing, so the driver reports the job fault
-    /// ([`Vm::report`]); `finish_run` still drains on the latched verdict.
-    pub(super) fn rank_end<T>(&mut self, r: Result<T, RuntimeError>) -> Result<T, RuntimeError> {
-        // The ONLY taker of the job-fault cell, and it reports what it takes — for an `Ok` run
-        // too: a job can fault while a passing run reads no halt. Its teardown ends first: one
-        // that lands later would cancel the reap that follows this report.
-        let quiesce = Arc::clone(&self.quiesce);
-        self.wait_door(&[], |_| quiesce.await_job_halt());
-        // The run cell's fault first: a `chezzi run` fills no test cell.
-        let job = self.quiesce.take_job_faults().into_iter().next();
-        if self.pending_exit.is_some() {
-            return r;
-        }
-        if let Some(job) = job {
-            self.adopt_child_fault(None, job.trace);
-            self.take_listing();
-            return Err(job.err);
-        }
-        r
     }
 
     /// `chezzi test`'s ranking of one invoke or reap: every fault it met, each with its source,
@@ -1473,8 +1429,8 @@ impl Vm {
     /// listing, as there.
     fn rank_sourced<T>(&mut self, r: Result<T, RuntimeError>) -> Result<T, Vec<Sourced>> {
         let quiesce = Arc::clone(&self.quiesce);
-        self.wait_door(&[], |_| quiesce.await_job_halt());
-        let mut faults = self.quiesce.take_job_faults();
+        self.wait_door(&[], |_| quiesce.await_run_halt());
+        let mut faults = self.quiesce.take_faults();
         let own_seq = self.quiesce.take_own_seq();
         let exit = self.pending_exit.is_some();
         let v = match r {
@@ -1510,24 +1466,14 @@ impl Vm {
         }
     }
 
-    /// The per-test A2 join: drain (join) only the executors created SINCE `mark`, i.e. by the test
-    /// that took it. An executor built at module top level or in `before_all` sits before every
-    /// mark and is left alive for the tests that follow — draining from `0` instead would mark it
-    /// `shut` after the first test, and the next test's `submit` on it would fault.
-    pub fn reap_executors_since(&mut self, mark: usize) -> Result<(), Vec<Sourced>> {
+    /// The per-test end: join only the daemons THIS test opened. The callers run it once per
+    /// invoke; a pool of `Executor`s no longer exists to reap.
+    pub fn reap_test_daemons(&mut self) -> Result<(), Vec<Sourced>> {
         self.mark_test_ending();
-        // A join re-reports a halt the test already met: the invoke's latched deadlock verdict
-        // (it ended the jobs), its passed `--timeout` deadline, or the run-wide job fault, whose
-        // copy a cut join returns (`Cut::RunFault`; its cell lists the fault itself).
-        let cut = self.cut;
         let verdict = self.quiesce.verdict();
         let timed_out = self
             .deadline
             .is_some_and(|d| std::time::Instant::now() >= d);
-        let drained = self
-            .drain_live_executors_from(mark)
-            .map_err(|err| self.sourced_now(err, FaultSource::ExecutorJob));
-        let run_copy = self.cut == Some(Cut::RunFault) && cut != Some(Cut::RunFault);
         let ended = self
             .end_test_daemons()
             .map_err(|err| self.sourced_now(err, FaultSource::TestDaemon));
@@ -1536,18 +1482,11 @@ impl Vm {
                 || (timed_out && err.is_timed_out)
         };
         let mut faults = Vec::new();
-        if let Err(f) = drained
-            && !run_copy
-            && !copy(self, &f.err)
-        {
-            faults.push(f);
-        }
         if let Err(f) = ended
             && !copy(self, &f.err)
         {
             faults.push(f);
         }
-        // A job fault that lands during the reap is taken here, by the test that reaped.
         let mut ranked = self.rank_sourced(Ok(())).err().unwrap_or_default();
         ranked.extend(faults);
         in_order(&mut ranked);
@@ -1666,36 +1605,6 @@ impl Vm {
         Ok(())
     }
 
-    /// `Executor()` / `Executor(n)`: a fresh, registered Executor whose `limit` caps the jobs
-    /// running at once (zero means no cap).
-    pub(super) fn new_executor(&mut self, limit: usize, span: Span) -> Value {
-        let core = Arc::new(ExecutorCore {
-            limit,
-            // W7-39, TICKET-208 — an executor inherits its CREATOR's whole cancel chain, as
-            // every spawned task does, so an outer `cancel()` or scope cancel reaches
-            // the jobs this executor will start. Captured HERE, at creation, not at `submit`:
-            // any task can hold the handle, so the submitter can belong to an
-            // unrelated executor.
-            creator_cancel: self.scope_ancestors(),
-            created_at: span,
-            key: self.task.executor(),
-            ..Default::default()
-        });
-        // Heap-independent registration for the program-exit join (W7-5b) — this is the one
-        // that survives its creating task/heap. Creation order across the whole run.
-        self.exec_registry
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .push(Arc::clone(&core));
-        let h = self.heap.alloc(Obj::Executor(core));
-        // The handle is also a GC root here, so the executor's queued work survives even
-        // after every in-program handle is gone. `self.executors` is walked to drain nothing:
-        // it is only this heap's GC root, and the program-exit join walks `exec_registry`
-        // (registered just above).
-        self.executors.push(h);
-        Value::obj(h)
-    }
-
     // ----- arithmetic / comparison -----
 }
 
@@ -1708,10 +1617,8 @@ pub(super) enum RootStep {
     Entry(Box<str>),
     /// `chezzi test`: call this zero-arg or suite proto on the args above the result cell
     Invoke(ProtoId),
-    /// the run's end: join every live Executor from this registry index
-    Drain(usize),
     /// a test's end: join its daemon group, already cancelled ([`Vm::end_test_daemons`])
-    JoinDaemons(Arc<ExecutorCore>),
+    JoinDaemons(Arc<DaemonCore>),
     /// the frame the step before pushed returned: its value sits at stack index `mark`
     Ret { mark: usize, then: RootRet },
 }

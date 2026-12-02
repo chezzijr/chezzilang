@@ -334,7 +334,7 @@ main()
 
 /// TICKET-112 — an Executor job's nursery spawns a task that opens its own nested nursery, whose
 /// only child is genuinely deadlocked. Traces the same defect on the Executor path.
-const EXEC_NESTED: &str = r#"import Executor from std.concurrency
+const EXEC_NESTED: &str = r#"import Executor from std.concurrency.executor
 
 fn job():
     never := Channel[int](0)
@@ -353,8 +353,8 @@ fn job():
         !e: print("job err")
 
 fn main():
-    ex := Executor()
-    ex.submit(fn(): job())
+    ex := Executor.new(1)
+    ex.submit(fn(_): job())
     ex.shutdown()
     print("done")
 main()

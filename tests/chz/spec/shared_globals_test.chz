@@ -2,7 +2,8 @@
 # and writes the live value, through every op that reaches a global. Goldens: the equivalent Go
 # program (`var` globals, goroutines + `sync.WaitGroup`), go1.27.0. A race is the user's bug, so
 # every row orders its access with a channel or a join.
-import Executor, Shared from std.concurrency
+import Shared from std.concurrency
+import Executor from std.concurrency.executor
 import shared_globals_lib as lib
 import shared_globals_job_lib as jobs
 import shared_globals_order_lib as order
@@ -105,8 +106,8 @@ test fn r08_nested_task_write():
 # An Executor job writes the global. Go: 1.
 test fn r09_executor_job_write():
     N = 0
-    ex := Executor()
-    _ := ex.submit(bump)
+    ex := Executor.new(1)
+    _ := ex.submit(fn(_): bump())
     ex.shutdown()
     assert N == 1, "N is {N}"
 

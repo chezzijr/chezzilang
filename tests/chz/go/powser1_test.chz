@@ -9,13 +9,11 @@
 #   https://swtch.com/~rsc/thread/squint.pdf
 
 # Go: import "os" (for the print mode, which this port drops; see main_).
-import Executor from std.concurrency
 import Eq from std.cmp
 
 # Go's power-series constructors return a channel fed by a goroutine that outlives the call, and
-# Go leaks every goroutine still running when main returns. A spawn here joins at its fn's return,
-# so each Go `go` is a job of this module-level Executor, and main_ cancels it as its last line.
-ex := Executor()
+# Go leaks every goroutine still running when main returns. Chezzi's bare `spawn` is that daemon
+# (phase 4 Part A): nothing joins it, `main`'s end kills it, so each Go `go` is a `spawn` here.
 
 struct Rat(Eq):  # Go: type rat struct
     num: int  # numerator  Go: num, den int64
@@ -79,7 +77,7 @@ fn dosplit(inp: Dch, out: List[Dch], wt: Channel[int]):  # Go: func dosplit(in *
     seqno += 1
     inp.req.send(seqno)
     release := Channel[int](0)
-    _ := ex.submit(fn(): dosplit(inp, out, release))  # Go: go dosplit(in, out, release)
+    spawn dosplit(inp, out, release)  # Go: go dosplit(in, out, release)
     dat := inp.dat.recv() else: panic("inp.dat closed")
     out[0].dat.send(dat)
     if not both:
@@ -90,7 +88,7 @@ fn dosplit(inp: Dch, out: List[Dch], wt: Channel[int]):  # Go: func dosplit(in *
 
 fn split(inp: Dch, out: List[Dch]):
     release := Channel[int](0)
-    _ := ex.submit(fn(): dosplit(inp, out, release))  # Go: go dosplit(in, out, release)
+    spawn dosplit(inp, out, release)  # Go: go dosplit(in, out, release)
     release.send(0)
 
 fn put(dat: Rat, out: Dch):
@@ -280,7 +278,7 @@ fn eval(c: Rat, U: Dch, n: int) -> Rat:
 
 fn Split(U: Dch) -> List[Dch]:
     UU := mkdch2()
-    _ := ex.submit(fn(): split(U, UU))  # Go: go split(U, UU)
+    spawn split(U, UU)  # Go: go split(U, UU)
     return UU
 
 # Add two power series
@@ -300,7 +298,7 @@ fn Add(U: Dch, V: Dch) -> Dch:
                     copy(U, Z)
                 3: Z.dat.send(finis)
                 _: pass  # Go: a switch with no default
-    _ := ex.submit(body)
+    spawn body()
     return Z
 
 # Multiply a power series by a constant
@@ -316,7 +314,7 @@ fn Cmul(c: Rat, U: Dch) -> Dch:
             else:
                 Z.dat.send(mul(c, u))
         Z.dat.send(finis)
-    _ := ex.submit(body)
+    spawn body()
     return Z
 
 # Subtract
@@ -334,7 +332,7 @@ fn Monmul(U: Dch, n0: int) -> Dch:
             put(zero, Z)
             n -= 1
         copy(U, Z)
-    _ := ex.submit(body)
+    spawn body()
     return Z
 
 # Multiply by x
@@ -344,7 +342,7 @@ fn Xmul(U: Dch) -> Dch:
 
 fn Rep(c: Rat) -> Dch:
     Z := mkPS()
-    _ := ex.submit(fn(): repeat(c, Z))  # Go: go repeat(c, Z)
+    spawn repeat(c, Z)  # Go: go repeat(c, Z)
     return Z
 
 # Monomial c*x^n
@@ -359,7 +357,7 @@ fn Mon(c: Rat, n0: int) -> Dch:
                 n = n - 1
             put(c, Z)
         put(finis, Z)
-    _ := ex.submit(body)
+    spawn body()
     return Z
 
 fn Shift(c: Rat, U: Dch) -> Dch:
@@ -367,7 +365,7 @@ fn Shift(c: Rat, U: Dch) -> Dch:
     fn body():  # Go: go func() {
         put(c, Z)
         copy(U, Z)
-    _ := ex.submit(body)
+    spawn body()
     return Z
 
 # simple pole at 1: 1/(1-x) = 1 1 1 1 1 ...
@@ -397,7 +395,7 @@ fn Mul(U: Dch, V: Dch) -> Dch:
             _ := Z.req.recv()
             Z.dat.send(get(W))
             copy(Add(W, Mul(UU[1], VV[1])), Z)
-    _ := ex.submit(body)
+    spawn body()
     return Z
 
 # Differentiate
@@ -419,7 +417,7 @@ fn Diff(U: Dch) -> Dch:
                     _ := Z.req.recv()
                 i += 1
         Z.dat.send(finis)
-    _ := ex.submit(body)
+    spawn body()
     return Z
 
 # Integrate, with const of integration
@@ -437,7 +435,7 @@ fn Integ(c: Rat, U: Dch) -> Dch:
             Z.dat.send(mul(i2tor(1, i), u))  # Go: i2tor(1, int64(i))
             i += 1
         Z.dat.send(finis)
-    _ := ex.submit(body)
+    spawn body()
     return Z
 
 # Binomial theorem (1+x)^c
@@ -454,7 +452,7 @@ fn Binom(c0: Rat) -> Dch:
             c = sub(c, one)
             n += 1
         put(finis, Z)
-    _ := ex.submit(body)
+    spawn body()
     return Z
 
 # Reciprocal of a power series
@@ -474,7 +472,7 @@ fn Recip(U: Dch) -> Dch:
         Z.dat.send(z)
         split(Mul(Cmul(neg(z), U), Shift(z, ZZ[0])), ZZ)
         copy(ZZ[1], Z)
-    _ := ex.submit(body)
+    spawn body()
     return Z
 
 # Exponential of a power series with constant term 0
@@ -507,7 +505,7 @@ fn Subst(U: Dch, V: Dch) -> Dch:
                 put(finis, Z)
             else:
                 copy(Mul(VV[0], Subst(U, VV[1])), Z)
-    _ := ex.submit(body)
+    spawn body()
     return Z
 
 # Monomial Substitution: U(c x^n)
@@ -528,7 +526,7 @@ fn MonSubst(U: Dch, c0: Rat, n: int) -> Dch:
             for _i in 1..n:  # Go: for i := 1; i < n; i++ {
                 _ := Z.req.recv()
                 Z.dat.send(zero)
-    _ := ex.submit(body)
+    spawn body()
     return Z
 
 fn Init():
@@ -598,4 +596,3 @@ test fn main_():
             c *= -1
     checka(at, a, "ATan")  # 0 -1 0 -1/3 0 -1/5
     # Go: a commented-out Revert/"Tan" check (Revert is not in the file); not ported.
-    ex.cancel()

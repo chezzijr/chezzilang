@@ -119,7 +119,7 @@ fn run_with(
 }
 
 const PRELUDE: &str = "import std.time
-import std.concurrency\nimport Executor from std.concurrency
+import std.concurrency\nimport Executor from std.concurrency.executor
 import std.os
 import std.process
 stuck := Channel[int](0)
@@ -357,8 +357,8 @@ fn wrap(party: Party, b: Vec<String>) -> (Vec<String>, Vec<String>) {
         Party::Job => (
             owner(&b),
             s(&[
-                "ex0 := Executor()",
-                "_ := ex0.submit(owner)",
+                "ex0 := Executor.new(1)",
+                "_ := ex0.submit(fn(_): owner())",
                 "ex0.shutdown()",
             ]),
         ),
@@ -446,8 +446,8 @@ fn shutdown_src(cause: Cause, c: Cleanup) -> String {
 fn job():
     time.sleep_ms(300)
     done.send(1)
-ex := Executor()
-ex.submit(job)
+ex := Executor.new(1)
+ex.submit(fn(_): job())
 ",
     );
     src.push_str(&join(&owner));
@@ -461,14 +461,19 @@ print(\"job done? {done.try_recv()}\")
     src
 }
 
-/// `shutdown` × `timeout` (test mode): a module-level executor whose job has no checkpoint. With
-/// `joined`, the test joins it and the `--timeout` bail must stop the job's second call; without,
-/// the non-vacuity control, the job must reach it.
+/// `shutdown` × `timeout` (test mode): a pool whose job has no checkpoint between its two calls.
+/// With `joined`, the pool belongs to the test (its workers are test daemons), so the `--timeout`
+/// bail cancels them and the job never reaches the second call. Without, the non-vacuity control,
+/// the pool is module-level (a file daemon): it outlives the timed-out test, so the job does reach
+/// it (owner, 2026-12-02: Part B's daemon rule; the ancestor stopped it because an eager job thread
+/// inherited the submitter's deadline).
 fn shutdown_timeout_src(c: Cleanup, joined: bool, marker: &Path) -> String {
     let mut src = PRELUDE.to_string();
+    if !joined {
+        src.push_str("ex := Executor.new(1)\n");
+    }
     src.push_str(&format!(
-        "ex := Executor()
-fn job():
+        "fn job():
     _s := recover: process.run(\"sleep 1\")
     _r := recover: process.run(\"touch {}\")
 test fn cell():
@@ -476,7 +481,10 @@ test fn cell():
         marker.display()
     ));
     let mut body = cleanup_lines(c);
-    body.push("_ := ex.submit(job)".into());
+    if joined {
+        body.insert(0, "ex := Executor.new(1)".into());
+    }
+    body.push("_ := ex.submit(fn(_): job())".into());
     body.push(
         if joined {
             "ex.shutdown()"
@@ -500,8 +508,8 @@ fn verdict_drain_src() -> String {
 fn parked():
     print(\"job started\")
     print(jstuck.recv())
-ex := Executor()
-ex.submit(parked)
+ex := Executor.new(1)
+ex.submit(fn(_): parked())
 time.sleep_ms(200)
 print(stuck.recv())
 ",
@@ -720,8 +728,10 @@ fn cells() -> Vec<Cell> {
                 src: Box::new(move |_| {
                     let src = cell_src(K::OwnBody, party, c, false);
                     if get {
-                        src.replace("_ := ex0.submit(owner)", "t := ex0.submit(owner)")
-                            + "print(t.get())\n"
+                        src.replace(
+                            "_ := ex0.submit(fn(_): owner())",
+                            "t := ex0.submit(fn(_): owner())",
+                        ) + "print(t.get())\n"
                     } else {
                         src
                     }
@@ -750,8 +760,10 @@ fn cells() -> Vec<Cell> {
                 src: Box::new(move |_| {
                     let src = cell_src(K::SiblingFault, party, c, false);
                     if get {
-                        src.replace("_ := ex0.submit(owner)", "t := ex0.submit(owner)")
-                            + "print(t.get())\n"
+                        src.replace(
+                            "_ := ex0.submit(fn(_): owner())",
+                            "t := ex0.submit(fn(_): owner())",
+                        ) + "print(t.get())\n"
                     } else {
                         src
                     }
@@ -771,9 +783,10 @@ fn cells() -> Vec<Cell> {
         v.push(Cell {
             name: format!("run {cause:?} x JobGet x Stuck"),
             src: Box::new(move |_| {
-                cell_src(cause, P::Job, C::Stuck, false)
-                    .replace("_ := ex0.submit(owner)", "t := ex0.submit(owner)")
-                    + "print(t.get())\n"
+                cell_src(cause, P::Job, C::Stuck, false).replace(
+                    "_ := ex0.submit(fn(_): owner())",
+                    "t := ex0.submit(fn(_): owner())",
+                ) + "print(t.get())\n"
             }),
             test_mode: false,
             runs,

@@ -21,7 +21,7 @@ fn cancel_cancels_a_jobs_nursery_child_blocked_on_recv() {
     let path = dir.join("main.chz");
     std::fs::write(
         &path,
-        "import Executor from std.concurrency\nimport std.time\nnever := Channel[int](0)\nfn job():\n    parallel:\n        spawn:\n            never.recv()\nfn main():\n    ex := Executor()\n    _ := ex.submit(fn(): job())\n    time.sleep_ms(300)\n    print(\"awake\")\n    ex.cancel()\n    print(\"done\")\nmain()\n",
+        "import Executor from std.concurrency.executor\nimport std.time\nnever := Channel[int](0)\nfn job():\n    parallel:\n        spawn:\n            never.recv()\nfn main():\n    ex := Executor.new(1)\n    _ := ex.submit(fn(_): job())\n    time.sleep_ms(300)\n    print(\"awake\")\n    ex.cancel()\n    print(\"done\")\nmain()\n",
     )
     .expect("write program");
 
@@ -91,7 +91,7 @@ fn assert_clean_run(out: &std::process::Output, want_stdout: &str) {
 /// cancelled by `cancel()` too, not just a depth-one child.
 #[test]
 fn cancel_cancels_a_depth_two_nursery_child() {
-    let program = "import Executor from std.concurrency\n\
+    let program = "import Executor from std.concurrency.executor\n\
         import std.time\n\
         never := Channel[int](0)\n\
         fn job():\n    \
@@ -101,8 +101,8 @@ fn cancel_cancels_a_depth_two_nursery_child() {
                         spawn:\n                    \
                             never.recv()\n\
         fn main():\n    \
-            ex := Executor()\n    \
-            ex.submit(fn(): job())\n    \
+            ex := Executor.new(1)\n    \
+            ex.submit(fn(_): job())\n    \
             time.sleep_ms(300)\n    \
             print(\"awake\")\n    \
             ex.cancel()\n    \
@@ -116,7 +116,7 @@ fn cancel_cancels_a_depth_two_nursery_child() {
 /// W13-8 — the same cancellation, synchronised by a channel handshake instead of a sleep (DEC-050).
 #[test]
 fn cancel_cancels_a_nursery_child_synchronised_by_a_handshake() {
-    let program = "import Executor from std.concurrency\n\
+    let program = "import Executor from std.concurrency.executor\n\
         never := Channel[int](0)\n\
         ready := Channel[int](1)\n\
         fn job():\n    \
@@ -125,8 +125,8 @@ fn cancel_cancels_a_nursery_child_synchronised_by_a_handshake() {
                     ready.send(1)\n            \
                     never.recv()\n\
         fn main():\n    \
-            ex := Executor()\n    \
-            ex.submit(fn(): job())\n    \
+            ex := Executor.new(1)\n    \
+            ex.submit(fn(_): job())\n    \
             r := ready.recv()\n    \
             print(\"awake {r}\")\n    \
             ex.cancel()\n    \
@@ -142,7 +142,7 @@ fn cancel_cancels_a_nursery_child_synchronised_by_a_handshake() {
 /// never fire in the absence of a tripped cancel flag.
 #[test]
 fn a_job_nursery_deadlock_with_no_shutdown_still_faults() {
-    let program = "import Executor from std.concurrency\n\
+    let program = "import Executor from std.concurrency.executor\n\
         import std.time\n\
         never := Channel[int](0)\n\
         fn job():\n    \
@@ -150,8 +150,8 @@ fn a_job_nursery_deadlock_with_no_shutdown_still_faults() {
                 spawn:\n            \
                     never.recv()\n\
         fn main():\n    \
-            ex := Executor()\n    \
-            ex.submit(fn(): job())\n    \
+            ex := Executor.new(1)\n    \
+            ex.submit(fn(_): job())\n    \
             time.sleep_ms(300)\n    \
             print(\"awake\")\n    \
             ex.shutdown()\n    \
@@ -174,61 +174,16 @@ fn a_job_nursery_deadlock_with_no_shutdown_still_faults() {
             out.status.code() == Some(1)
                 && stdout == "awake\n"
                 && stderr.contains("deadlock: every task is blocked\n")
-                && stderr.contains("task 1: waiting for an Executor join at ")
-                && stderr.contains("h2c_noshut.chz:13:5\n")
+                && stderr.contains(
+                    "task 1: recv() on an empty channel at std/concurrency/executor.chz:"
+                )
+                && stderr.contains("at shutdown (called at ")
+                && stderr.contains("h2c_noshut.chz:13:5)")
                 && stderr.contains("task 2: waiting for a nursery join at ")
                 && stderr.contains("h2c_noshut.chz:5:5\n")
                 && stderr.contains("task 3: recv() on an empty channel at ")
                 && stderr.contains("h2c_noshut.chz:7:13\n"),
             "expected a deadlock fault, got stdout: {stdout:?} stderr: {stderr:?}"
-        );
-    });
-}
-
-/// W13-8 — `cancel()` ends a nursery child at its `recv`, and the child's `defer` then blocks
-/// forever (a `defer` is never itself cancelled). Main waits at `shutdown()`, the job at its
-/// `parallel:` join, the cleanup at its `recv()`: every task is asleep, so the one global check
-/// ends the run (plan 2026-11-17), never a hang. Go twin: `fatal error: all goroutines are asleep
-/// - deadlock!`. Before the plan the stuck cleanup was cut at rc=0.
-#[test]
-fn cancel_ends_a_nursery_child_whose_defer_blocks_forever() {
-    let program = "import Executor from std.concurrency\n\
-        never := Channel[int](0)\n\
-        stuck := Channel[int](0)\n\
-        ready := Channel[int](1)\n\
-        fn cleanup():\n    \
-            print(\"cleanup start\")\n    \
-            stuck.recv()\n\
-        fn job():\n    \
-            parallel:\n        \
-                spawn:\n            \
-                    defer cleanup()\n            \
-                    ready.send(1)\n            \
-                    never.recv()\n\
-        fn main():\n    \
-            ex := Executor()\n    \
-            ex.submit(fn(): job())\n    \
-            r := ready.recv()\n    \
-            print(\"awake {r}\")\n    \
-            ex.cancel()\n    \
-            ex.shutdown()\n    \
-            print(\"done\")\n\
-        main()\n";
-    assert_at_every_worker_count("dfr2.chz", program, 5, |out| {
-        let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
-        let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
-        assert!(
-            out.status.code() == Some(1)
-                && stdout == "awake 1\ncleanup start\n"
-                && stderr.contains("dfr2.chz:20:5): deadlock: every task is blocked\n")
-                && stderr.contains("task 1: waiting for an Executor join at ")
-                && stderr.contains("dfr2.chz:20:5\n")
-                && stderr.contains("task 2: waiting for a nursery join at ")
-                && stderr.contains("dfr2.chz:9:5\n")
-                && stderr.contains("task 3: recv() on an empty channel at ")
-                && stderr.contains("dfr2.chz:7:5\n"),
-            "expected the deadlock listing, got rc={:?} stdout: {stdout:?} stderr: {stderr:?}",
-            out.status.code()
         );
     });
 }
@@ -239,7 +194,7 @@ fn cancel_ends_a_nursery_child_whose_defer_blocks_forever() {
 /// (a rare miss would show as an occasional hang past the deadline, not a wrong answer).
 #[test]
 fn cancel_races_a_parked_nursery_child_at_one_worker() {
-    let program = "import Executor from std.concurrency\n\
+    let program = "import Executor from std.concurrency.executor\n\
         fn job(never: Channel[int], ready: Channel[int]):\n    \
             parallel:\n        \
                 spawn:\n            \
@@ -249,8 +204,8 @@ fn cancel_races_a_parked_nursery_child_at_one_worker() {
             for i in 0..20:\n        \
                 never := Channel[int](0)\n        \
                 ready := Channel[int](1)\n        \
-                ex := Executor()\n        \
-                ex.submit(fn(): job(never, ready))\n        \
+                ex := Executor.new(1)\n        \
+                ex.submit(fn(_): job(never, ready))\n        \
                 r := ready.recv()\n        \
                 ex.cancel()\n    \
             print(\"awake\")\n    \

@@ -10,6 +10,7 @@
 # as the global.
 import Iterator from std.iter
 import std.concurrency
+import Executor from std.concurrency.executor
 
 fn d4_push2(xs: List[int]):
     xs.push(2)
@@ -257,7 +258,7 @@ gl8: List[int] = [1]
 
 test fn executor_job_reads_the_tasks_alias_write():
     r := Channel[str](1)
-    ex := concurrency.Executor()
+    ex := Executor.new(1)
     parallel:
         spawn:
             a := gl8
@@ -266,7 +267,7 @@ test fn executor_job_reads_the_tasks_alias_write():
             match res:
                 ?_: r.send("no-fault")
                 !e: r.send(e.error())
-            _ := ex.submit(fn(): r.send("{gl8}"))
+            _ := ex.submit(fn(_): r.send("{gl8}"))
     fault := r.recv() else: panic("r closed")
     assert fault == "no-fault", fault
     got := r.recv() else: panic("r closed")

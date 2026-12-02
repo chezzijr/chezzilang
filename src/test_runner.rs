@@ -936,12 +936,11 @@ fn invoke_all(
             break;
         }
         let start = Instant::now();
-        let mark = vm.exec_registry_mark();
         // TICKET-200 — the invoke is ranked before the reap: the reap takes the slots it reads.
         let ran = vm.invoke_test(*proto);
-        // Join this test's own detached executors (A2). The sites are read after the reap: a
-        // deadlock's listing holds the reaped jobs too.
-        let reaped = vm.reap_executors_since(mark);
+        // Join this test's own daemons. The sites are read after the reap: a deadlock's listing
+        // holds the reaped daemons too.
+        let reaped = vm.reap_test_daemons();
         let mut row = RowFaults::new();
         row.take(
             &mut vm,
@@ -1175,7 +1174,7 @@ impl RowFaults {
             }
             match f.source {
                 FaultSource::Own => {}
-                FaultSource::TestDaemon | FaultSource::FileDaemon | FaultSource::ExecutorJob => {
+                FaultSource::TestDaemon | FaultSource::FileDaemon => {
                     if self.seen.contains(&f.source) {
                         continue;
                     }
@@ -1189,10 +1188,9 @@ impl RowFaults {
                     msg: format!("{prefix}: {}", f.err.message),
                 },
                 (FaultSource::Own, None)
-                | (
-                    FaultSource::TestDaemon | FaultSource::FileDaemon | FaultSource::ExecutorJob,
-                    _,
-                ) => verdict_from_fault(f.err, site),
+                | (FaultSource::TestDaemon | FaultSource::FileDaemon, _) => {
+                    verdict_from_fault(f.err, site)
+                }
             };
             match self.verdict {
                 Verdict::Pass => self.verdict = v,
@@ -1210,7 +1208,6 @@ impl RowFaults {
             FaultSource::Own => "(module init)",
             FaultSource::TestDaemon => "(test daemon)",
             FaultSource::FileDaemon => "(file daemon)",
-            FaultSource::ExecutorJob => "(executor job)",
         };
         Outcome {
             name: name.to_string(),
@@ -1315,7 +1312,6 @@ fn run_suite(
             break;
         }
         let start = Instant::now();
-        let mark = vm.exec_registry_mark();
         // One owner takes every phase's faults: the first is the verdict, the rest `also` lines.
         let mut row = RowFaults::new();
         // before_each? — a failure is the test's failure (the method is skipped); after_each still
@@ -1339,8 +1335,8 @@ fn run_suite(
         {
             row.take(vm, faults, Phase::AfterEach, files, fallback);
         }
-        // Join this test's own detached executors (A2), same policy as the free-test loop.
-        if let Err(faults) = vm.reap_executors_since(mark) {
+        // Join this test's own daemons, same policy as the free-test loop.
+        if let Err(faults) = vm.reap_test_daemons() {
             row.take(vm, faults, Phase::Reap, files, fallback);
         }
         // A reap whose fault this test does not report leaves its cut jobs in the run's listing:
@@ -1389,12 +1385,11 @@ fn run_after_all(
         return;
     };
     let start = Instant::now();
-    let mark = vm.exec_registry_mark();
     let mut row = RowFaults::new();
     if let Err(faults) = vm.invoke_suite_method(p, instance) {
         row.take(vm, faults, Phase::AfterAll, files, fallback);
     }
-    if let Err(faults) = vm.reap_executors_since(mark) {
+    if let Err(faults) = vm.reap_test_daemons() {
         row.take(vm, faults, Phase::Reap, files, fallback);
     }
     let duration = start.elapsed();

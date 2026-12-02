@@ -897,7 +897,7 @@ fn threads_one_serializes_a_cpu_bound_nursery_inside_an_executor_job() {
     let dir = std::env::temp_dir().join(format!("chz-w13-7-burn-job-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("temp dir");
 
-    let program = "import Executor from std.concurrency\n\
+    let program = "import Executor from std.concurrency.executor\n\
         fn burn(n: int) -> int:\n    \
             x := 0\n    \
             for i in 0..n:\n        \
@@ -914,9 +914,9 @@ fn threads_one_serializes_a_cpu_bound_nursery_inside_an_executor_job() {
                 spawn:\n            burn(75000)\n        \
                 spawn:\n            burn(75000)\n\
         fn main():\n    \
-            ex := Executor()\n    \
-            ex.submit(fn(): job())\n    \
-            ex.submit(fn(): burn(600000))\n    \
+            ex := Executor.new(1)\n    \
+            ex.submit(fn(_): job())\n    \
+            ex.submit(fn(_): burn(600000))\n    \
             ex.shutdown()\n    \
             print(\"done\")\n\
         main()\n";
@@ -1731,7 +1731,8 @@ main()
 /// fiber is an owner blocked at a nested join (the nested `spawn` has no statement after its own
 /// `parallel:`, so it waits at ITS join rather than on a channel op). Must complete and exit 0; hangs
 /// instead at `CHEZZI_THREADS=2`/default.
-const EXECUTOR_JOB_OWNER_BLOCKED_AT_NESTED_JOIN: &str = "import Executor from std.concurrency
+const EXECUTOR_JOB_OWNER_BLOCKED_AT_NESTED_JOIN: &str =
+    "import Executor from std.concurrency.executor
 
 fn job():
     never := Channel[int](0)
@@ -1748,8 +1749,8 @@ fn job():
         !e: print(\"job err\")
 
 fn main():
-    ex := Executor()
-    ex.submit(fn(): job())
+    ex := Executor.new(1)
+    ex.submit(fn(_): job())
     ex.shutdown()
     print(\"done\")
 main()
@@ -1871,7 +1872,7 @@ fn exec_join_owner_blocked_at_nested_join_is_fatal_at_every_worker_count() {
 /// b4a (TICKET-125) / TICKET-135 (D1): an Executor job recovers a nested deadlock; the abort surfaces
 /// at `shutdown()`, at every worker count.
 const B4A_EXECUTOR_JOB_RECOVERS_NESTED_DEADLOCK: &str =
-    "import Executor from std.concurrency\nfn job():
+    "import Executor from std.concurrency.executor\nfn job():
     never := Channel[int](0)
     r := recover:
         parallel:
@@ -1884,8 +1885,8 @@ const B4A_EXECUTOR_JOB_RECOVERS_NESTED_DEADLOCK: &str =
         ?_: print(\"job ok\")
         !e: print(\"job err\")
 fn main():
-    ex := Executor()
-    ex.submit(fn(): job())
+    ex := Executor.new(1)
+    ex.submit(fn(_): job())
     ex.shutdown()
     print(\"done\")
 main()
@@ -1906,7 +1907,7 @@ fn b4a_executor_job_recovered_nested_deadlock_is_fatal_at_every_worker_count() {
 
 /// e10 (TICKET-125): an Executor job's genuine nested deadlock still faults, at every worker count.
 const E10_EXECUTOR_JOB_NESTED_DEADLOCK_FAULTS: &str =
-    "import Executor from std.concurrency\nnever := Channel[int](0)
+    "import Executor from std.concurrency.executor\nnever := Channel[int](0)
 fn job():
     parallel:
         spawn:
@@ -1915,8 +1916,8 @@ fn job():
                     never.recv()
             never.recv()
 fn main():
-    ex := Executor()
-    ex.submit(fn(): job())
+    ex := Executor.new(1)
+    ex.submit(fn(_): job())
     ex.shutdown()
     print(\"unreachable\")
 main()
@@ -1934,7 +1935,7 @@ fn e10_executor_job_nested_deadlock_faults_at_every_worker_count() {
 
 /// e11 (TICKET-125): an Executor job's LIVE nested rendezvous still reaches `main`, at every worker count.
 const E11_EXECUTOR_JOB_NESTED_DEADLOCK_REACHES_MAIN: &str =
-    "import Executor from std.concurrency\nnever := Channel[int](0)
+    "import Executor from std.concurrency.executor\nnever := Channel[int](0)
 out := Channel[int](0)
 fn job():
     parallel:
@@ -1944,8 +1945,8 @@ fn job():
                     never.recv()
     out.send(1)
 fn main():
-    ex := Executor()
-    ex.submit(fn(): job())
+    ex := Executor.new(1)
+    ex.submit(fn(_): job())
     print(\"main {out.recv()}\")
     ex.shutdown()
     print(\"unreachable\")

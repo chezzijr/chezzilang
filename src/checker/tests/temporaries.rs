@@ -496,8 +496,11 @@ fn t254_program(
         T254Ctx::SpawnBlock => {
             format!("{decls}{root}parallel:\n    spawn:\n        {stmt}\nprint({show})\n")
         }
+        // A job runs inside a worker daemon, so its output is handed over at the daemon group's
+        // join (after this `print`) and never in print order. Mark the result line instead of
+        // reading the last line (docs/reference/concurrency/01-model.md, "Output ordering").
         T254Ctx::ExecutorJob => format!(
-            "import Executor from std.concurrency\n{decls}{work}{root}ex := Executor()\n_ := ex.submit(fn(): work({args}))\nex.shutdown()\nprint({show})\n"
+            "import Executor from std.concurrency.executor\n{decls}{work}{root}ex := Executor.new(1)\n_ := ex.submit(fn(_): work({args}))\nex.shutdown()\nprint(\"RESULT:{{{show}}}\")\n"
         ),
         T254Ctx::BoxClosure => format!(
             "import Shared from std.concurrency\n{decls}{work}fn wrap({params}, x: int) -> int:\n    work({args})\n    return x\n{root}s := Shared(0)\ns.update(fn(x: int) -> int: wrap({args}, x))\nprint({show})\n"
@@ -517,7 +520,13 @@ fn t254_last_line(src: &str) -> String {
     let entry = t.write("main.chz", src);
     let (out, _err, result, _code) = crate::compiler::run_for_tests::run_file(&entry);
     match result {
-        Ok(()) => out.lines().last().unwrap_or_default().to_string(),
+        Ok(()) => out
+            .lines()
+            .filter_map(|l| l.strip_prefix("RESULT:"))
+            .next_back()
+            .or_else(|| out.lines().last())
+            .unwrap_or_default()
+            .to_string(),
         Err(e) => format!("fault: {e}"),
     }
 }

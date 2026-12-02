@@ -55,7 +55,7 @@ impl Vm {
         }
         // TICKET-208 — an `Executor` job hit its `--max-heap` limit: the run ends with THAT abort, and
         // no `recover:` of this party catches it (`Cut::RunFault`).
-        if let Some((err, trace)) = self.quiesce.job_fault() {
+        if let Some((err, trace)) = self.quiesce.run_fault_pending() {
             self.adopt_run_fault(trace);
             return Some(err);
         }
