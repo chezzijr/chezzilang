@@ -562,16 +562,16 @@ fn dead_stdout_does_not_cancel_sibling_executor_jobs(threads: Option<usize>, wri
     dead_stdout_under_an_executor(threads, writes, true);
 }
 
-/// `handle` picks how `spew` is submitted: a kept `t := ex.submit(spew)` (the fault is the Task's
-/// `!e` from `t.get()`, siblings run to completion) or a dropped `_ := ex.submit(spew)` (the fault
+/// `handle` picks how `spew` is submitted: a kept `t := ex.submit(fn(_): spew())` (the fault is the Task's
+/// `!e` from `t.get()`, siblings run to completion) or a dropped `_ := ex.submit(fn(_): spew())` (the fault
 /// stays in the unread Task; the dead stdout ends the run, and no marker is asserted, because
 /// whether the sibling wrote before the cut is a race).
 fn dead_stdout_under_an_executor(threads: Option<usize>, writes: usize, handle: bool) {
     let tail = if handle {
-        "t := ex.submit(spew)\n_ := ex.submit(markers)\nex.shutdown()\n\
+        "t := ex.submit(fn(_): spew())\n_ := ex.submit(fn(_): markers())\nex.shutdown()\n\
          match t.get():\n    ?_: pass\n    !e: panic(e.error())\n"
     } else {
-        "_ := ex.submit(spew)\n_ := ex.submit(markers)\nex.shutdown()\n"
+        "_ := ex.submit(fn(_): spew())\n_ := ex.submit(fn(_): markers())\nex.shutdown()\n"
     };
     let t = TmpDir::new();
     let dir = t.0.display().to_string();
@@ -584,10 +584,10 @@ fn dead_stdout_under_an_executor(threads: Option<usize>, writes: usize, handle: 
     let entry = t.write(
         "main.chz",
         &format!(
-            "import std.concurrency\nimport std.fs\n\n\
+            "import std.concurrency\nimport Executor from std.concurrency.executor\nimport std.fs\n\n\
              fn spew():\n    i := 0\n    while i < 500000:\n        print(\"x{{i}}\")\n        i = i + 1\n\n\
              fn markers():\n{body}\n\
-             ex := concurrency.Executor()\n{tail}"
+             ex := Executor.new(1)\n{tail}"
         ),
     );
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_chezzi"));
@@ -613,8 +613,7 @@ fn dead_stdout_under_an_executor(threads: Option<usize>, writes: usize, handle: 
     for m in markers.iter().filter(|_| handle) {
         assert!(
             t.0.join(m).exists(),
-            "import Executor from std.concurrency
-a dead stdout stopped sibling Executor work at {m} ({cfg}) — a broken pipe is an \
+            "a dead stdout stopped sibling Executor work at {m} ({cfg}) — a broken pipe is an \
              ordinary fault in the job that printed, and must not reach a job that never did"
         );
     }

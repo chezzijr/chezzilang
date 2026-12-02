@@ -196,9 +196,9 @@ const ALLOWED: &[(&str, &str, &str, &str)] = &[
     ),
     (
         "quiesce.rs",
-        "await_job_halt",
-        ".await_job_halt(",
-        "waits for a job fault's teardown; its one call is in a door",
+        "await_run_halt",
+        ".await_run_halt(",
+        "waits for a run fault's teardown; its one call is in a door",
     ),
     (
         "mnsched.rs",

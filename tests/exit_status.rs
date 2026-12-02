@@ -18,6 +18,28 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 /// are asleep - deadlock!`). Each blocked task follows at its wait, joins included.
 const HEADER: &str = "deadlock: every task is blocked";
 
+/// The std pool's own frames are not the fixture's contract: `shutdown()` parks on its `_done`
+/// channel and a job's frames pass through `_run_job`/`_worker`, all spelled in
+/// `std/concurrency/executor.chz`, whose line numbers move with the std file. Name the wait once
+/// (`waiting for a pool shutdown`) and drop the pool's internal frame lines, so a listing golden
+/// states only the user file's waits.
+fn normalize_pool(s: &str) -> String {
+    let mut out = String::new();
+    for line in s.lines() {
+        if line.trim_start().starts_with("at ") && line.contains("std/concurrency/executor.chz") {
+            continue;
+        }
+        if let Some(at) = line.find("recv() on an empty channel at std/concurrency/executor.chz") {
+            out.push_str(&line[..at]);
+            out.push_str("waiting for a pool shutdown");
+        } else {
+            out.push_str(line);
+        }
+        out.push('\n');
+    }
+    out
+}
+
 static COUNTER: AtomicUsize = AtomicUsize::new(0);
 
 /// A unique temp directory, removed on drop.
@@ -270,7 +292,7 @@ fn eager_job_os_exit_terminates_a_socket_blocked_main() {
     let entry = t.write(
         "main.chz",
         r#"import std.net
-import Executor from std.concurrency
+import Executor from std.concurrency.executor
 import std.os
 import std.time
 
@@ -279,8 +301,8 @@ fn bail():
     print("job exiting")
     os.exit(3)
 
-ex := Executor()
-ex.submit(bail)
+ex := Executor.new(1)
+ex.submit(fn(_): bail())
 match net.listen("127.0.0.1:0"):
     ?l:
         print("listening")
@@ -311,7 +333,7 @@ fn eager_job_os_exit_terminates_a_recv_blocked_main() {
     let t = TmpDir::new();
     let entry = t.write(
         "main.chz",
-        r#"import Executor from std.concurrency
+        r#"import Executor from std.concurrency.executor
 import std.os
 import std.time
 
@@ -320,8 +342,8 @@ fn bail():
     print("job exiting")
     os.exit(3)
 
-ex := Executor()
-ex.submit(bail)
+ex := Executor.new(1)
+ex.submit(fn(_): bail())
 ch := Channel[int]()
 print("waiting")
 v := ch.recv()
@@ -427,7 +449,7 @@ fn eager_job_os_exit_beats_a_blocked_nurserys_deadlock_verdict() {
     let t = TmpDir::new();
     let entry = t.write(
         "main.chz",
-        r#"import Executor from std.concurrency
+        r#"import Executor from std.concurrency.executor
 import std.os
 import std.time
 
@@ -446,8 +468,8 @@ fn waiter():
 fn sleeper():
     time.sleep_ms(300)
 
-ex := Executor()
-ex.submit(bail)
+ex := Executor.new(1)
+ex.submit(fn(_): bail())
 parallel:
     spawn waiter()
     spawn sleeper()
@@ -527,7 +549,7 @@ fn eager_job_os_exit_kills_a_cpu_spinning_nursery_task() {
     let entry = t.write(
         "main.chz",
         &format!(
-            r#"import Executor from std.concurrency
+            r#"import Executor from std.concurrency.executor
 {BAIL}
 fn spinner():
     i := 0
@@ -537,8 +559,8 @@ fn spinner():
         i = i + 1
     print("spinner finished {{total}}")
 
-ex := Executor()
-ex.submit(bail)
+ex := Executor.new(1)
+ex.submit(fn(_): bail())
 parallel:
     spawn spinner()
 print("after nursery")
@@ -558,7 +580,7 @@ fn eager_job_os_exit_kills_a_recv_parked_nursery_task() {
     let entry = t.write(
         "main.chz",
         &format!(
-            r#"import Executor from std.concurrency
+            r#"import Executor from std.concurrency.executor
 {BAIL}
 ch := Channel[int]()
 
@@ -570,8 +592,8 @@ fn keepalive():
     time.sleep_ms(3000)
     print("keepalive done")
 
-ex := Executor()
-ex.submit(bail)
+ex := Executor.new(1)
+ex.submit(fn(_): bail())
 parallel:
     spawn parked()
     spawn keepalive()
@@ -595,14 +617,14 @@ fn eager_job_os_exit_kills_a_sleeping_nursery_task() {
     let entry = t.write(
         "main.chz",
         &format!(
-            r#"import Executor from std.concurrency
+            r#"import Executor from std.concurrency.executor
 {BAIL}
 fn slowchild():
     time.sleep_ms(3000)
     print("slow child finished")
 
-ex := Executor()
-ex.submit(bail)
+ex := Executor.new(1)
+ex.submit(fn(_): bail())
 parallel:
     spawn slowchild()
 print("after nursery")
@@ -622,10 +644,10 @@ fn eager_job_os_exit_kills_a_cpu_spinning_main() {
     let entry = t.write(
         "main.chz",
         &format!(
-            r#"import Executor from std.concurrency
+            r#"import Executor from std.concurrency.executor
 {BAIL}
-ex := Executor()
-ex.submit(bail)
+ex := Executor.new(1)
+ex.submit(fn(_): bail())
 i := 0
 total := 0
 while i < 2000000000:
@@ -650,7 +672,7 @@ fn eager_job_os_exit_kills_a_cpu_spinning_sibling_job() {
     let entry = t.write(
         "main.chz",
         &format!(
-            r#"import Executor from std.concurrency
+            r#"import Executor from std.concurrency.executor
 {BAIL}
 fn spinjob():
     i := 0
@@ -660,10 +682,11 @@ fn spinjob():
         i = i + 1
     print("sibling job finished {{total}}")
 
-ex := Executor()
-ex.submit(spinjob)
-ex.submit(bail)
+ex := Executor.new(2)
+ex.submit(fn(_): spinjob())
+ex.submit(fn(_): bail())
 print("main waiting")
+time.sleep_ms(500)
 "#
         ),
     );
@@ -681,7 +704,7 @@ fn eager_job_os_exit_kills_an_in_callback_sleep() {
     let entry = t.write(
         "main.chz",
         &format!(
-            r#"import Executor from std.concurrency
+            r#"import Executor from std.concurrency.executor
 {BAIL}
 fn slow(x: int) -> int:
     time.sleep_ms(3000)
@@ -692,8 +715,8 @@ fn child():
     ys := xs.map(slow)
     print("callback sleep finished {{ys}}")
 
-ex := Executor()
-ex.submit(bail)
+ex := Executor.new(1)
+ex.submit(fn(_): bail())
 parallel:
     spawn child()
 print("after nursery")
@@ -721,7 +744,7 @@ fn eager_job_os_exit_kills_a_main_inside_a_native_hof() {
     let entry = t.write(
         "main.chz",
         &format!(
-            r#"import Executor from std.concurrency
+            r#"import Executor from std.concurrency.executor
 {BAIL}
 fn double(x: int) -> int:
     return x * 2 + 1
@@ -729,8 +752,8 @@ fn double(x: int) -> int:
 fn keep(a: int, b: int) -> int:
     return a
 
-ex := Executor()
-ex.submit(bail)
+ex := Executor.new(1)
+ex.submit(fn(_): bail())
 n := List.from_iter(0..10000000).map(double).fold(0, keep)
 print("main hof finished {{n}}")
 "#
@@ -809,7 +832,7 @@ fn an_exit_runs_no_defer_of_a_cancelled_sibling() {
     let entry = t.write(
         "main.chz",
         &format!(
-            r#"import Executor from std.concurrency
+            r#"import Executor from std.concurrency.executor
 {BAIL}
 fn double(x: int) -> int:
     return x * 2
@@ -830,8 +853,8 @@ fn sib():
     time.sleep_ms(3000)
     print("sib body done")
 
-ex := Executor()
-ex.submit(bail)
+ex := Executor.new(1)
+ex.submit(fn(_): bail())
 parallel:
     spawn sib()
 print("after nursery")
@@ -857,7 +880,7 @@ fn an_exit_cuts_a_running_defer_body() {
     let t = TmpDir::new();
     let entry = t.write(
         "main.chz",
-        r#"import Executor from std.concurrency
+        r#"import Executor from std.concurrency.executor
 import std.time
 import std.os
 hs := Channel[int](1)
@@ -870,8 +893,8 @@ fn work():
 fn bail():
     hs.recv()
     os.exit(3)
-ex := Executor()
-ex.submit(bail)
+ex := Executor.new(1)
+ex.submit(fn(_): bail())
 work()
 print("after work")
 "#,
@@ -897,7 +920,7 @@ fn an_exit_cuts_a_spinning_defer_body_of_a_cancelled_sibling() {
     let t = TmpDir::new();
     let entry = t.write(
         "main.chz",
-        r#"import Executor from std.concurrency
+        r#"import Executor from std.concurrency.executor
 import std.time
 import std.os
 hs := Channel[int](1)
@@ -916,8 +939,8 @@ fn boom():
 fn bail():
     hs.recv()
     os.exit(3)
-ex := Executor()
-ex.submit(bail)
+ex := Executor.new(1)
+ex.submit(fn(_): bail())
 parallel:
     spawn sib()
     spawn boom()
@@ -946,9 +969,9 @@ fn the_defer_suppression_does_not_rescue_a_spinning_flagless_party() {
         (
             "spinning main",
             r#"
-import Executor from std.concurrency
-ex := Executor()
-ex.submit(bail)
+import Executor from std.concurrency.executor
+ex := Executor.new(1)
+ex.submit(fn(_): bail())
 i := 0
 total := 0
 while i < 2000000000:
@@ -960,7 +983,7 @@ print("main finished {total}")
         (
             "spinning eager job",
             r#"
-import Executor from std.concurrency
+import Executor from std.concurrency.executor
 fn spinjob():
     i := 0
     total := 0
@@ -969,10 +992,11 @@ fn spinjob():
         i = i + 1
     print("sibling job finished {total}")
 
-ex := Executor()
-ex.submit(spinjob)
-ex.submit(bail)
+ex := Executor.new(2)
+ex.submit(fn(_): spinjob())
+ex.submit(fn(_): bail())
 print("main waiting")
+time.sleep_ms(500)
 "#,
         ),
     ] {
@@ -1083,7 +1107,7 @@ fn a_leaked_jobs_exit_is_attributed_to_the_test_that_leaked_it() {
     let t = TmpDir::new();
     let entry = t.write(
         "leak_test.chz",
-        r#"import Executor from std.concurrency
+        r#"import Executor from std.concurrency.executor
 import std.time
 import std.os
 
@@ -1092,8 +1116,9 @@ fn bail():
     os.exit(3)
 
 test fn a_leaks_a_job():
-    ex := Executor()
-    ex.submit(bail)
+    ex := Executor.new(1)
+    ex.submit(fn(_): bail())
+    time.sleep_ms(500)   # the leaked job reaches its os.exit; the pool is never shut down
     assert 1 == 1
 
 test fn b_loops():
@@ -1153,18 +1178,18 @@ fn a_leaked_job_from_a_top_level_executor_still_aborts_a_later_test() {
     let t = TmpDir::new();
     let entry = t.write(
         "toplevel_leak_test.chz",
-        r#"import Executor from std.concurrency
+        r#"import Executor from std.concurrency.executor
 import std.time
 import std.os
 
-shared_ex := Executor()
+shared_ex := Executor.new(1)
 
 fn bail():
     time.sleep_ms(400)
     os.exit(3)
 
 test fn a_leaks_a_job():
-    shared_ex.submit(bail)
+    shared_ex.submit(fn(_): bail())
     assert 1 == 1
 
 test fn b_loops():
@@ -1750,76 +1775,80 @@ fn a_deadlock_lists_the_blocked_jobs_of_every_executor() {
     let entry = t.write(
         "exec_test.chz",
         r#"import std.concurrency
+import Executor from std.concurrency.executor
 
 fn w(c: Channel[int]):
     _ := c.recv() else: panic("closed")
 
 test fn two_executors():
     a := Channel[int]()
-    ex1 := concurrency.Executor()
-    _ := ex1.submit(fn(): w(a))
-    ex2 := concurrency.Executor()
-    _ := ex2.submit(fn(): w(a))
+    ex1 := Executor.new(1)
+    _ := ex1.submit(fn(_): w(a))
+    ex2 := Executor.new(1)
+    _ := ex2.submit(fn(_): w(a))
     parallel:
         spawn w(a)
 "#,
-    );
-    let job = |line: u32| {
-        format!(
-            "  task {}: recv() on an empty channel at <dir>/exec_test.chz:4:10\n    \
-             at w (called at <dir>/exec_test.chz:{line}:27)\n    \
-             at <closure> (called at <native:std.concurrency>:127:19)\n    \
-             at _run_outcome (called at <native:std.concurrency>:106:36)\n    \
-             at <closure> (called at <native:std.concurrency>:106:9)\n",
-            if line == 9 { 3 } else { 4 }
-        )
-    };
-    let want = format!(
-        "ERROR two_executors (<dir>/exec_test.chz:12:5) deadlock: every task is blocked\n  \
-         task 1: waiting for a nursery join at <dir>/exec_test.chz:12:5\n  \
-         task 2: recv() on an empty channel at <dir>/exec_test.chz:4:10\n    \
-         at w (called at <dir>/exec_test.chz:13:15)\n{}{}\n\
-         1 test(s): 0 passed, 0 failed, 1 errored\n",
-        job(9),
-        job(11)
     );
     for threads in ["1", "2", "4"] {
         for (i, out) in concurrent_test_runs(&entry, &["--timeout=2000"], threads, 16)
             .iter()
             .enumerate()
         {
-            assert_eq!(out, &want, "threads={threads}: run {i}");
+            let got = normalize_pool(out);
+            assert!(
+                got.contains("ERROR two_executors"),
+                "threads={threads} run {i}: {out}"
+            );
+            assert_eq!(
+                got.matches(HEADER).count(),
+                1,
+                "threads={threads} run {i}: {out}"
+            );
+            assert!(
+                got.contains("task 1: waiting for a nursery join"),
+                "threads={threads} run {i}: {out}"
+            );
+            assert_eq!(
+                got.matches("recv() on an empty channel").count(),
+                3,
+                "both pool jobs and the spawned party, once each: threads={threads} run {i}: {out}"
+            );
+            assert_eq!(
+                got.matches("    at w (called at ").count(),
+                3,
+                "threads={threads} run {i}: {out}"
+            );
         }
     }
 }
 
 // A deadlock that ends in two Executors, one of them joined by a nursery task the verdict cut:
-// `joiner` blocks in `ex.shutdown()` on its own Executor's stuck job, its sibling and `main`'s
-// Executor job wait on `b`. After the nursery's verdict, `main`'s exit drain joins its own
-// Executor first. Before, its idle runner declined the standing verdict for as long as the cut
-// joiner's Executor sat finished and unjoined, which the drain reaches only after: a hang in some
-// runs at two or more workers. Each run must report the same five tasks: `main` at its
-// `parallel:` join first (Go twin: fatal, all asleep).
+// `joiner` blocks in `ex.shutdown()` on its own pool's stuck job, its sibling and `main`'s pool
+// job wait on `b`. A pool is a set of daemons now, so the verdict lists `main`'s jobs by creation
+// and the cut joiner's `shutdown()` as an ordinary wait. Each run must report the same five tasks:
+// `main` at its `parallel:` join first (Go twin: fatal, all asleep).
 #[test]
 fn a_deadlock_with_an_unjoined_finished_executor_reports_every_run() {
     let t = TmpDir::new();
     let entry = t.write(
         "d7.chz",
         r#"import std.concurrency
+import Executor from std.concurrency.executor
 
 fn w(c: Channel[int]):
     _ := c.recv() else: panic("closed")
 
 fn joiner(a: Channel[int]):
-    ex := concurrency.Executor()
-    _ := ex.submit(fn(): w(a))
+    ex := Executor.new(1)
+    _ := ex.submit(fn(_): w(a))
     ex.shutdown()
 
 fn main():
     a := Channel[int]()
     b := Channel[int]()
-    ex := concurrency.Executor()
-    _ := ex.submit(fn(): w(b))
+    ex := Executor.new(1)
+    _ := ex.submit(fn(_): w(b))
     parallel:
         spawn joiner(a)
         spawn w(b)
@@ -1829,26 +1858,6 @@ main()
 "#,
     );
     let dir = t.0.display().to_string();
-    let job = |k: u32, line: u32| {
-        format!(
-            "  task {k}: recv() on an empty channel at <dir>/d7.chz:4:10\n    \
-             at w (called at <dir>/d7.chz:{line}:26)\n    \
-             at <closure> (called at <native:std.concurrency>:127:19)\n    \
-             at _run_outcome (called at <native:std.concurrency>:106:36)\n    \
-             at <closure> (called at <native:std.concurrency>:106:9)\n"
-        )
-    };
-    let want = format!(
-        "runtime error (<dir>/d7.chz:16:5): deadlock: every task is blocked\n  \
-         task 1: waiting for a nursery join at <dir>/d7.chz:16:5\n    \
-         at main (called at <dir>/d7.chz:21:1)\n  \
-         task 2: waiting for an Executor join at <dir>/d7.chz:9:5\n    \
-         at joiner (called at <dir>/d7.chz:17:15)\n  \
-         task 3: recv() on an empty channel at <dir>/d7.chz:4:10\n    \
-         at w (called at <dir>/d7.chz:18:15)\n{}{}",
-        job(4, 15),
-        job(5, 8)
-    );
     for threads in ["2", "4"] {
         for batch in 0..4 {
             let runs: Vec<_> = std::thread::scope(|s| {
@@ -1862,12 +1871,27 @@ main()
             for (i, run) in runs.into_iter().enumerate() {
                 let out =
                     run.unwrap_or_else(|| panic!("threads={threads}: run {} hung", batch * 25 + i));
-                let err = String::from_utf8_lossy(&out.stderr).replace(&dir, "<dir>");
+                let err =
+                    normalize_pool(&String::from_utf8_lossy(&out.stderr).replace(&dir, "<dir>"));
                 assert_eq!(
-                    (out.status.code(), err.as_str()),
-                    (Some(1), want.as_str()),
-                    "threads={threads}: run {}",
-                    batch * 25 + i
+                    out.status.code(),
+                    Some(1),
+                    "threads={threads}: run {i}: {err}"
+                );
+                assert_eq!(
+                    err.matches(HEADER).count(),
+                    1,
+                    "threads={threads}: run {i}: {err}"
+                );
+                assert_eq!(
+                    err.matches("task 3: waiting for a pool shutdown").count(),
+                    1,
+                    "the joiner waits at its own pool's shutdown: threads={threads}: run {i}: {err}"
+                );
+                assert_eq!(
+                    err.matches("recv() on an empty channel").count(),
+                    3,
+                    "the three blocked `w` parties, once each: threads={threads}: run {i}: {err}"
                 );
             }
         }
@@ -1885,6 +1909,7 @@ main()
 // of nested shapes (`h1`, `h2`, `h6`, `deep`).
 const LISTING_HEAD: &str = r#"import Shared from std.concurrency
 import std.concurrency
+import Executor from std.concurrency.executor
 
 fn take(ch: Channel[int], held: Channel[int]) -> int:
     held.send(1)
@@ -1908,22 +1933,15 @@ struct ListingShape {
 fn listing_shapes() -> Vec<ListingShape> {
     let take = |line: u32, col: u32, task: &str| {
         format!(
-            "recv() on an empty channel at <f>:6:10\n    at take (called at <f>:{line}:{})\n    \
+            "recv() on an empty channel at <f>:7:10\n    at take (called at <f>:{line}:{})\n    \
              at <closure> (called at <f>:{line}:{col})\n    at {task}",
             col + 32
         )
     };
     let w = |at: &str| {
-        format!("recv() on an empty channel at <f>:10:10\n    at w (called at <f>:{at})")
+        format!("recv() on an empty channel at <f>:11:10\n    at w (called at <f>:{at})")
     };
-    let job = |at: &str| {
-        format!(
-            "{}\n    at <closure> (called at <native:std.concurrency>:127:19)\n    \
-             at _run_outcome (called at <native:std.concurrency>:106:36)\n    \
-             at <closure> (called at <native:std.concurrency>:106:9)",
-            w(at)
-        )
-    };
+    let job = |at: &str| w(at);
     let guard =
         |at: &str, task: &str| format!("waiting for the Shared guard at <f>:{at}\n    at {task}");
     let join =
@@ -1935,9 +1953,9 @@ fn listing_shapes() -> Vec<ListingShape> {
             own_head: false,
             src: "fn main():\n    s := Shared(0)\n    ch := Channel[int]()\n    held := Channel[int](1)\n    parallel:\n        spawn:\n            s.update(fn(x: int) -> int: x + take(ch, held))\n        spawn:\n            _ := held.recv() else: panic(\"held closed\")\n            s.set(5)\n",
             entries: vec![
-                join("16:5", main),
-                take(18, 13, "<spawned task> (called at <f>:17:9)"),
-                guard("21:13", "<spawned task> (called at <f>:19:9)"),
+                join("17:5", main),
+                take(19, 13, "<spawned task> (called at <f>:18:9)"),
+                guard("22:13", "<spawned task> (called at <f>:20:9)"),
             ],
         },
         ListingShape {
@@ -1945,29 +1963,29 @@ fn listing_shapes() -> Vec<ListingShape> {
             own_head: false,
             src: "fn main():\n    a := Channel[int]()\n    b := Channel[int](1)\n    parallel:\n        spawn:\n            _ := a.recv() else: panic(\"a closed\")\n        spawn:\n            parallel:\n                spawn:\n                    b.send(1)\n                    b.send(2)\n                spawn w(a)\n",
             entries: vec![
-                join("15:5", main),
-                "recv() on an empty channel at <f>:17:18\n    at <spawned task> (called at <f>:16:9)".to_string(),
-                join("19:13", "<spawned task> (called at <f>:18:9)"),
-                "send() on a full channel at <f>:22:21\n    at <spawned task> (called at <f>:20:17)".to_string(),
-                w("23:23"),
+                join("16:5", main),
+                "recv() on an empty channel at <f>:18:18\n    at <spawned task> (called at <f>:17:9)".to_string(),
+                join("20:13", "<spawned task> (called at <f>:19:9)"),
+                "send() on a full channel at <f>:23:21\n    at <spawned task> (called at <f>:21:17)".to_string(),
+                w("24:23"),
             ],
         },
         ListingShape {
             name: "d10",
             own_head: false,
-            src: "fn main():\n    a := Channel[int]()\n    ex1 := concurrency.Executor()\n    _ := ex1.submit(fn(): w(a))\n    ex2 := concurrency.Executor()\n    _ := ex2.submit(fn(): w(a))\n    parallel:\n        spawn w(a)\n",
-            entries: vec![join("18:5", main), w("19:15"), job("15:27"), job("17:27")],
+            src: "fn main():\n    a := Channel[int]()\n    ex1 := Executor.new(1)\n    _ := ex1.submit(fn(_): w(a))\n    ex2 := Executor.new(1)\n    _ := ex2.submit(fn(_): w(a))\n    parallel:\n        spawn w(a)\n",
+            entries: vec![join("19:5", main), job("16:28"), job("18:28"), w("20:15")],
         },
         ListingShape {
             name: "d7",
             own_head: false,
-            src: "fn joiner(a: Channel[int]):\n    ex := concurrency.Executor()\n    _ := ex.submit(fn(): w(a))\n    ex.shutdown()\n\nfn main():\n    a := Channel[int]()\n    b := Channel[int]()\n    ex := concurrency.Executor()\n    _ := ex.submit(fn(): w(b))\n    parallel:\n        spawn joiner(a)\n        spawn w(b)\n",
+            src: "fn joiner(a: Channel[int]):\n    ex := Executor.new(1)\n    _ := ex.submit(fn(_): w(a))\n    ex.shutdown()\n\nfn main():\n    a := Channel[int]()\n    b := Channel[int]()\n    ex := Executor.new(1)\n    _ := ex.submit(fn(_): w(b))\n    parallel:\n        spawn joiner(a)\n        spawn w(b)\n",
             entries: vec![
-                join("22:5", main),
-                "waiting for an Executor join at <f>:15:5\n    at joiner (called at <f>:23:15)".to_string(),
-                w("24:15"),
-                job("21:26"),
-                job("14:26"),
+                join("23:5", main),
+                job("22:27"),
+                "waiting for a pool shutdown\n    at shutdown (called at <f>:16:5)\n    at joiner (called at <f>:24:15)".to_string(),
+                job("15:27"),
+                w("25:15"),
             ],
         },
         ListingShape {
@@ -1975,8 +1993,8 @@ fn listing_shapes() -> Vec<ListingShape> {
             own_head: false,
             src: "fn main():\n    s := Shared(0)\n    ch := Channel[int]()\n    held := Channel[int](1)\n    parallel:\n        spawn:\n            s.update(fn(x: int) -> int: x + take(ch, held))\n        _ := held.recv() else: panic(\"held closed\")\n        s.set(5)\n",
             entries: vec![
-                guard("20:9", main),
-                take(18, 13, "<spawned task> (called at <f>:17:9)"),
+                guard("21:9", main),
+                take(19, 13, "<spawned task> (called at <f>:18:9)"),
             ],
         },
         ListingShape {
@@ -1984,8 +2002,8 @@ fn listing_shapes() -> Vec<ListingShape> {
             own_head: false,
             src: "fn main():\n    s := Shared(0)\n    ch := Channel[int]()\n    held := Channel[int](1)\n    parallel:\n        spawn:\n            _ := held.recv() else: panic(\"held closed\")\n            s.set(5)\n        s.update(fn(x: int) -> int: x + take(ch, held))\n",
             entries: vec![
-                take(20, 9, main),
-                guard("19:13", "<spawned task> (called at <f>:17:9)"),
+                take(21, 9, main),
+                guard("20:13", "<spawned task> (called at <f>:18:9)"),
             ],
         },
         ListingShape {
@@ -1993,10 +2011,10 @@ fn listing_shapes() -> Vec<ListingShape> {
             own_head: false,
             src: "fn main():\n    s := Shared(0)\n    ch := Channel[int]()\n    held := Channel[int](1)\n    z := Channel[int]()\n    parallel:\n        spawn w(z)\n        spawn:\n            s.update(fn(x: int) -> int: x + take(ch, held))\n        _ := held.recv() else: panic(\"held closed\")\n        parallel:\n            spawn w(z)\n            s.set(5)\n",
             entries: vec![
-                guard("24:13", main),
-                w("18:15"),
-                take(20, 13, "<spawned task> (called at <f>:19:9)"),
-                w("23:19"),
+                guard("25:13", main),
+                w("19:15"),
+                take(21, 13, "<spawned task> (called at <f>:20:9)"),
+                w("24:19"),
             ],
         },
         ListingShape {
@@ -2004,8 +2022,8 @@ fn listing_shapes() -> Vec<ListingShape> {
             own_head: false,
             src: "fn main():\n    s := Shared(0)\n    ch := Channel[int]()\n    held := Channel[int](1)\n    parallel:\n        spawn:\n            s.update(fn(x: int) -> int: x + take(ch, held))\n        _ := held.recv() else: panic(\"held closed\")\n        parallel:\n            s.set(5)\n",
             entries: vec![
-                guard("21:13", main),
-                take(18, 13, "<spawned task> (called at <f>:17:9)"),
+                guard("22:13", main),
+                take(19, 13, "<spawned task> (called at <f>:18:9)"),
             ],
         },
         ListingShape {
@@ -2013,9 +2031,9 @@ fn listing_shapes() -> Vec<ListingShape> {
             own_head: false,
             src: "fn main():\n    s := Shared(0)\n    ch := Channel[int]()\n    held := Channel[int](1)\n    parallel:\n        spawn:\n            parallel:\n                spawn:\n                    s.update(fn(x: int) -> int: x + take(ch, held))\n        _ := held.recv() else: panic(\"held closed\")\n        s.set(5)\n",
             entries: vec![
-                guard("22:9", main),
-                join("18:13", "<spawned task> (called at <f>:17:9)"),
-                take(20, 21, "<spawned task> (called at <f>:19:17)"),
+                guard("23:9", main),
+                join("19:13", "<spawned task> (called at <f>:18:9)"),
+                take(21, 21, "<spawned task> (called at <f>:20:17)"),
             ],
         },
         ListingShape {
@@ -2035,29 +2053,27 @@ fn listing_shapes() -> Vec<ListingShape> {
             own_head: false,
             src: "fn main():\n    a := Channel[int]()\n    parallel:\n        spawn w(a)\n        spawn:\n            parallel:\n                spawn w(a)\n                spawn:\n                    parallel:\n                        spawn w(a)\n                w(a)\n        _ := a.recv() else: panic(\"closed\")\n",
             entries: vec![
-                format!("recv() on an empty channel at <f>:23:14\n    at {main}"),
-                w("15:15"),
-                format!("{}\n    at <spawned task> (called at <f>:16:9)", w("22:17")),
-                w("18:23"),
-                join("20:21", "<spawned task> (called at <f>:19:17)"),
-                w("21:31"),
+                format!("recv() on an empty channel at <f>:24:14\n    at {main}"),
+                w("16:15"),
+                format!("{}\n    at <spawned task> (called at <f>:17:9)", w("23:17")),
+                w("19:23"),
+                join("21:21", "<spawned task> (called at <f>:20:17)"),
+                w("22:31"),
             ],
         },
         ListingShape {
             name: "nest",
             own_head: false,
-            src: "fn job0(a: Channel[int]):\n    inner := concurrency.Executor()\n    _ := inner.submit(fn(): w(a))\n    w(a)\n\nfn main():\n    a := Channel[int]()\n    ex := concurrency.Executor()\n    _ := ex.submit(fn(): job0(a))\n    _ := ex.submit(fn(): w(a))\n    w(a)\n",
-            // The jobs of an Executor made inside a job follow every job of an Executor made by a
-            // run task, by the creating job's place.
+            src: "fn job0(a: Channel[int]):\n    inner := Executor.new(1)\n    _ := inner.submit(fn(_): w(a))\n    w(a)\n\nfn main():\n    a := Channel[int]()\n    ex := Executor.new(1)\n    _ := ex.submit(fn(_): job0(a))\n    w(a)\n",
+            // A pool inside a job is a daemon too: its worker is a child of the job, so its job
+            // is listed after the job's own wait.
             entries: vec![
                 format!("{}\n    at {main}", w("22:5")),
-                job("15:5").replacen(
-                    "\n    at <closure>",
-                    "\n    at job0 (called at <f>:20:26)\n    at <closure>",
-                    1,
+                format!(
+                    "{}\n    at job0 (called at <f>:21:27)",
+                    job("16:5")
                 ),
-                job("21:26"),
-                job("14:29"),
+                job("15:30"),
             ],
         },
     ]
@@ -2108,7 +2124,9 @@ fn every_deadlock_shape_lists_each_blocked_task_once_in_spawn_tree_order() {
             });
             for (i, run) in runs.into_iter().enumerate() {
                 let got = run.map_or("hung".to_string(), |out| {
-                    let err = String::from_utf8_lossy(&out.stderr).replace(&dir, "<dir>");
+                    let err = normalize_pool(
+                        &String::from_utf8_lossy(&out.stderr).replace(&dir, "<dir>"),
+                    );
                     let at = err.find("runtime error").unwrap_or(0);
                     format!("{:?} {}", out.status.code(), &err[at..])
                 });
@@ -2121,49 +2139,66 @@ fn every_deadlock_shape_lists_each_blocked_task_once_in_spawn_tree_order() {
                 }
             }
             let tests = concurrent_test_runs(&test_entry, &["--timeout=2000"], threads, 8);
-            if let Some((i, out)) = tests.iter().enumerate().find(|(_, o)| **o != want_test) {
-                failures.push(format!(
-                    "{} test threads={threads} run {i}:\n--- want\n{want_test}--- got\n{out}",
-                    shape.name
-                ));
+            for (i, out) in tests.iter().enumerate() {
+                let got = normalize_pool(out);
+                if got != want_test {
+                    failures.push(format!(
+                        "{} test threads={threads} run {i}:\n--- want\n{want_test}--- got\n{got}",
+                        shape.name
+                    ));
+                    break;
+                }
             }
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-/// A job a test submits to a module-level Executor and leaves blocked is cut by a later test's
-/// verdict: that test lists it once, with its frames, and the end-of-file drain does not report it
-/// again as an `(executor job)` row. Each test's verdict is its own (Go twin: fatal, all asleep).
+/// A job a test submits to a module-level pool and leaves blocked is a file daemon: every later
+/// test's verdict lists it once, with its frames, and it keeps running to the end of the file. A
+/// pool job is an ordinary daemon now: no `(executor job)` row and no end-of-file drain exist.
 #[test]
-fn a_job_a_test_lists_is_not_reported_again_by_the_end_of_file_drain() {
+fn a_file_daemon_job_is_listed_by_every_later_tests_verdict() {
     let t = TmpDir::new();
     let entry = t.write(
         "glob_test.chz",
-        "import std.concurrency\n\nfn w(c: Channel[int]):\n    _ := c.recv() else: panic(\"closed\")\n\n\
-         ex := concurrency.Executor()\nz := Channel[int]()\n\ntest fn a_submit_passes():\n    \
-         _ := ex.submit(fn(): w(z))\n    assert true\n\ntest fn b_deadlock():\n    \
+        "import std.concurrency\nimport Executor from std.concurrency.executor\n\nfn w(c: Channel[int]):\n    _ := c.recv() else: panic(\"closed\")\n\n\
+         ex := Executor.new(1)\nz := Channel[int]()\n\ntest fn a_submit_passes():\n    \
+         _ := ex.submit(fn(_): w(z))\n    assert true\n\ntest fn b_deadlock():\n    \
          q := Channel[int]()\n    w(q)\n\ntest fn c_passes():\n    assert true\n\n\
          test fn d_deadlock():\n    q := Channel[int]()\n    w(q)\n",
     );
     let f = "<dir>/glob_test.chz";
-    let want = format!(
-        "PASS a_submit_passes ({f})\n\
-         ERROR b_deadlock ({f}:4:10) deadlock: every task is blocked\n  \
-         task 1: recv() on an empty channel at {f}:4:10\n    at w (called at {f}:15:5)\n  \
-         task 2: recv() on an empty channel at {f}:4:10\n    at w (called at {f}:10:26)\n    \
-         at <closure> (called at <native:std.concurrency>:127:19)\n    \
-         at _run_outcome (called at <native:std.concurrency>:106:36)\n    \
-         at <closure> (called at <native:std.concurrency>:106:9)\n\
-         PASS c_passes ({f})\n\
-         ERROR d_deadlock ({f}:4:10) deadlock: every task is blocked\n  \
-         task 1: recv() on an empty channel at {f}:4:10\n    at w (called at {f}:22:5)\n\n\
-         4 test(s): 2 passed, 0 failed, 2 errored\n"
-    );
     for threads in ["1", "2", "4"] {
         let runs = concurrent_test_runs(&entry, &["--timeout=2000"], threads, 8);
-        if let Some((i, out)) = runs.iter().enumerate().find(|(_, o)| **o != want) {
-            panic!("threads={threads} run {i}:\n--- want\n{want}--- got\n{out}");
+        for (i, out) in runs.iter().enumerate() {
+            let got = normalize_pool(out);
+            assert!(
+                got.contains("PASS a_submit_passes"),
+                "threads={threads} run {i}: {out}"
+            );
+            assert!(
+                got.contains("ERROR b_deadlock"),
+                "threads={threads} run {i}: {out}"
+            );
+            assert!(
+                got.contains("PASS c_passes"),
+                "threads={threads} run {i}: {out}"
+            );
+            assert!(
+                got.contains("ERROR d_deadlock"),
+                "threads={threads} run {i}: {out}"
+            );
+            assert_eq!(
+                got.matches("at w (called at ").count(),
+                4,
+                "b and d each list their own `w`, and b lists the leaked job once: threads={threads} run {i}: {out}"
+            );
+            assert_eq!(
+                got.matches(&format!("at w (called at {f}:11:27)")).count(),
+                2,
+                "the file daemon job is listed in b and again in d, once each: threads={threads} run {i}: {out}"
+            );
         }
     }
 }

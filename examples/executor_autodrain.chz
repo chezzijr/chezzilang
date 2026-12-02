@@ -1,28 +1,20 @@
-# golden: unordered — the jobs and main print concurrently; neither line's position is causally forced.
-# C5 concurrency: program-exit join. An `Executor` is DETACHED — it outlives the scope that created
-# it, and work you submit but never explicitly `shutdown`/`cancel` is still waited for at program
-# exit, exactly as a top-level `defer ex.shutdown()` would. Without this the program could exit with
-# its jobs half-done. Matches Python's `ThreadPoolExecutor` (its worker threads are joined at
-# interpreter exit) and Java's `ExecutorService`. `os.exit` stays a hard halt and does NOT join.
-#
-# The jobs run concurrently with the rest of the program, so their side effects can land anywhere up to
-# the exit join — which is why nothing here prints from inside a job in a fixed position. The last job
-# to finish reports the total, so the line appears exactly once whatever order they complete in.
+# golden: deterministic — the one worker is inside its 200 ms sleep when main returns.
+# C5 concurrency: Go's exit rule. A pool the program never shuts down is a set of daemon workers:
+# nothing waits for it, so the program ends at once and queued jobs never run. The idiom is
+# `defer ex.shutdown()` — then every submitted job runs before the function returns. A test's end
+# cancels the pool's daemons instead (see docs/reference/concurrency/08-executor.md).
 
-import Atomic, Executor from std.concurrency
+import Executor from std.concurrency.executor
+import std.time
 
-fn job(id: int, done: Atomic[int], total: int):
-    # `add` returns the NEW total, so this is true for exactly one job whatever order they run in:
-    # the last one to arrive.
-    if done.add(id) == total:
-        print("all {total} units of work finished before exit")
+fn job(i: int):
+    time.sleep_ms(200)
+    print("job {i} ran")
 
 fn main():
-    ex := Executor()
-    done := Atomic(0)
-    _ := ex.submit(fn(): job(1, done, 3))
-    _ := ex.submit(fn(): job(2, done, 3))
-    print("main() done; executor never shut down")
-    # No ex.shutdown() — the runtime waits for the submitted work at program exit.
+    ex := Executor.new(1)              # one worker: job 1 starts, jobs 2..5 stay queued
+    for i in 1..6:
+        _ := ex.submit(fn(_): job(i))
+    print("main() done; the pool was never shut down")
 
 main()

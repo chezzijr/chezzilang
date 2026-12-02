@@ -4,8 +4,8 @@
 //! a generator resume -- always completes, so a job that returned never loses its result. Go and
 //! CPython keep a finished job's result the same way.
 //!
-//! Grid: op x state {ready, would wait} x halt {`cancel`, sibling-fault cancel, child fault of
-//! an owned nursery, `--timeout`} x `CHEZZI_THREADS` {1, 2, 4, 0}. A ready cell must complete its op
+//! Grid: op x state {ready, would wait} x halt {sibling-fault cancel, child fault of an owned
+//! nursery, `--timeout`} x `CHEZZI_THREADS` {1, 2, 4, 0}. A ready cell must complete its op
 //! in every round; a would-wait cell must be cut (its `after` counter stays 0), except a `try_*` op,
 //! which never waits and so always completes. The hook rows are one row per single-call re-entry
 //! site (`Vm::reentered`), derived by `grep -n "\.guarded(" src/vm/*.rs` and
@@ -87,7 +87,6 @@ fn run_with(
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Halt {
-    ShutdownNow,
     Cancel,
     ChildFault,
     Timeout,
@@ -257,16 +256,10 @@ fn run_src(c: &Cell) -> String {
     );
     if let Some(r) = c.round {
         return format!(
-            "import std.concurrency\nimport AtomicInt, Executor, RwShared, Shared from std.concurrency\n\n{r}\n{main}"
+            "import std.concurrency\nimport AtomicInt, RwShared, Shared from std.concurrency\nimport Executor from std.concurrency.executor\n\n{r}\n{main}"
         );
     }
     let (driver, extra) = match c.halt {
-        Halt::ShutdownNow => (
-            format!(
-                "ex := Executor()\n_ := ex.submit(fn(): act(take(gate), {ARGS}))\ngate.send(7)\nex.cancel()\nex.shutdown()"
-            ),
-            String::new(),
-        ),
         Halt::Cancel => (
             format!("_ := recover: run(gate, {ARGS})"),
             format!(
@@ -284,7 +277,7 @@ fn run_src(c: &Cell) -> String {
     let mut body = format!("gate := Channel[int](0)\nout := {}\n{LOCALS}\n", c.out);
     if let Some(h) = c.holder {
         body += &format!(
-            "hold := Channel[int](0)\nhx := Executor()\n_ := hx.submit(fn(): {h}({}))\n",
+            "hold := Channel[int](0)\nhx := Executor.new(1)\n_ := hx.submit(fn(_): {h}({}))\n",
             holder_args(h)
         );
     }
@@ -294,7 +287,7 @@ fn run_src(c: &Cell) -> String {
     }
     body += &format!("return {}\n", c.done);
     format!(
-        "import std.concurrency\nimport AtomicInt, Executor, RwShared, Shared from std.concurrency\nimport ConcurrentMap, ConcurrentList, ConcurrentSet from std.concurrency.collection\n\n{DECLS}\n{}\n{extra}\nfn round() -> bool:\n{}\n{main}",
+        "import std.concurrency\nimport AtomicInt, RwShared, Shared from std.concurrency\nimport Executor from std.concurrency.executor\nimport ConcurrentMap, ConcurrentList, ConcurrentSet from std.concurrency.collection\n\n{DECLS}\n{}\n{extra}\nfn round() -> bool:\n{}\n{main}",
         act_fn(c),
         indent(&body, 4)
     )
@@ -313,7 +306,7 @@ fn timeout_src(c: &Cell) -> String {
     }
     body += &format!("    act(7, {ARGS})\n");
     format!(
-        "import std.concurrency\nimport AtomicInt, Executor, RwShared, Shared from std.concurrency\nimport ConcurrentMap, ConcurrentList, ConcurrentSet from std.concurrency.collection\nimport std.time\n\n{DECLS}\n{}\ntest fn cell():\n{}",
+        "import std.concurrency\nimport AtomicInt, RwShared, Shared from std.concurrency\nimport Executor from std.concurrency.executor\nimport ConcurrentMap, ConcurrentList, ConcurrentSet from std.concurrency.collection\nimport std.time\n\n{DECLS}\n{}\ntest fn cell():\n{}",
         act_fn(c),
         indent(&body, 4)
     )
@@ -679,8 +672,8 @@ const SUBMIT_ROUND: &str = "fn take(c: Channel[int]) -> int:
 
 fn round() -> bool:
     gate := Channel[int](0)
-    ex := Executor()
-    o := ex.submit(fn() -> int: take(gate))
+    ex := Executor.new(1)
+    o := ex.submit(fn(_) -> int: take(gate))
     gate.send(7)
     ex.cancel()
     ex.shutdown()
@@ -693,7 +686,7 @@ fn round() -> bool:
 
 const BLANK: Cell = Cell {
     name: String::new(),
-    halt: Halt::ShutdownNow,
+    halt: Halt::Cancel,
     waits: false,
     out: "Channel[int](1)",
     prefill: "",
@@ -706,12 +699,7 @@ const BLANK: Cell = Cell {
 fn cells() -> Vec<Cell> {
     let mut v = Vec::new();
     for op in ops() {
-        for halt in [
-            Halt::ShutdownNow,
-            Halt::Cancel,
-            Halt::ChildFault,
-            Halt::Timeout,
-        ] {
+        for halt in [Halt::Cancel, Halt::ChildFault, Halt::Timeout] {
             if let Some((prefill, act, done)) = op.ready
                 && halt != Halt::Timeout
             {
@@ -741,7 +729,7 @@ fn cells() -> Vec<Cell> {
         }
     }
     for (name, act) in HOOKS {
-        for halt in [Halt::ShutdownNow, Halt::Cancel, Halt::ChildFault] {
+        for halt in [Halt::Cancel, Halt::ChildFault] {
             v.push(Cell {
                 name: format!("hook {name} ready {halt:?}"),
                 halt,
@@ -752,7 +740,7 @@ fn cells() -> Vec<Cell> {
         }
     }
     v.push(Cell {
-        name: "submit ready ShutdownNow".into(),
+        name: "submit ready".into(),
         round: Some(SUBMIT_ROUND),
         ..BLANK
     });

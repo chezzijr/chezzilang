@@ -75,7 +75,7 @@ const OPS: [(&str, &str); 5] = [
     ),
     (
         "submit_get",
-        "    ex := Executor()\n    v := must(ex.submit(four).get())\n    ex.shutdown()\n    return x + v\n",
+        "    ex := Executor.new(1)\n    v := must(ex.submit(fn(_): four()).get())\n    ex.shutdown()\n    return x + v\n",
     ),
     ("sleep", "    time.sleep_ms(1)\n    return x + 4\n"),
     ("nested_write", "    q.write(add4)\n    return x + 4\n"),
@@ -155,7 +155,7 @@ const KINDS: [Kind; 7] = [
 const CALLERS: [usize; 3] = [1, 3, 8];
 
 const PRELUDE: &str =
-    "import std.concurrency\nimport AtomicInt, Executor, RwShared, Shared from std.concurrency
+    "import std.concurrency\nimport AtomicInt, RwShared, Shared from std.concurrency\nimport Executor from std.concurrency.executor
 import std.time
 fn one(c: AtomicInt):
     c.add(1)
@@ -240,7 +240,7 @@ fn grid_every_op_in_every_callback_from_every_caller_shape() {
 }
 
 const NEST: &str =
-    "import std.concurrency\nimport AtomicInt, Executor, RwShared, Shared from std.concurrency
+    "import std.concurrency\nimport AtomicInt, RwShared, Shared from std.concurrency\nimport Executor from std.concurrency.executor
 fn one(c: AtomicInt):
     c.add(1)
 fn body(x: int) -> int:
@@ -348,7 +348,7 @@ main()
 
 /// A genuine deadlock: the child writes the box its parent holds across the join.
 const CHILD_WRITES_HELD_BOX: &str =
-    "import std.concurrency\nimport AtomicInt, Executor, RwShared, Shared from std.concurrency
+    "import std.concurrency\nimport AtomicInt, RwShared, Shared from std.concurrency\nimport Executor from std.concurrency.executor
 fn child(r: RwShared[int]):
     r.write(fn(y: int) -> int: y + 1)
 fn hold(x: int, r: RwShared[int]) -> int:

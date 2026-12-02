@@ -8,13 +8,14 @@
 # `future.done()` is `True` once the job has finished.
 
 import std.concurrency
+import Executor from std.concurrency.executor
 
 fn bad() -> int:
     panic("job failed")
 
 test fn task_get_on_a_faulted_job_reports_the_job_error_not_deadlock():
-    ex := concurrency.Executor()
-    t0 := ex.submit(bad)
+    ex := Executor.new(1)
+    t0 := ex.submit(fn(_): bad())
     ex.shutdown()
     match t0.get():
         ?_: assert false, "get() on a faulted job must not return Ok"
@@ -25,29 +26,29 @@ fn ok_job() -> int:
     return 42
 
 test fn raw_submit_get_on_a_faulted_job_does_not_report_deadlock():
-    ex := concurrency.Executor()
-    c := ex.submit(bad)
+    ex := Executor.new(1)
+    c := ex.submit(fn(_): bad())
     ex.shutdown()
     match c.get():
         ?_: assert false, "recv() on a faulted job's channel must not return Ok"
         !e: assert e.error().contains("job failed"), e.error()
 
 test fn a_successful_task_is_unchanged_by_the_fault_path():
-    ex := concurrency.Executor()
-    t := ex.submit(ok_job)
+    ex := Executor.new(1)
+    t := ex.submit(fn(_): ok_job())
     ex.shutdown()
     assert t.done(), "done() must be true after a successful job"
     assert (t.get() ?? 0) == 42, "get() must return the job's value"
     assert (t.get() ?? 0) == 42, "get() must be memoized"
 
-    ex2 := concurrency.Executor()
-    ch := ex2.submit(fn() -> int: 7)
+    ex2 := Executor.new(1)
+    ch := ex2.submit(fn(_) -> int: 7)
     ex2.shutdown()
     assert (ch.get() ?? 0) == 7, "get() must return the value"
 
 test fn a_faulted_tasks_error_is_memoized():
-    ex := concurrency.Executor()
-    t := ex.submit(bad)
+    ex := Executor.new(1)
+    t := ex.submit(fn(_): bad())
     ex.shutdown()
     g1 := t.get()
     g2 := t.get()
@@ -66,8 +67,8 @@ test fn a_faulted_tasks_error_is_memoized():
 # (CPython: `future.exception()` is the job's exception, its traceback at `bad`'s raise; M3.2
 # report `future_origin.py`: `ValueError job failed bad 6`).
 test fn a_faulted_tasks_error_carries_the_jobs_origin():
-    ex := concurrency.Executor()
-    t0 := ex.submit(bad)
+    ex := Executor.new(1)
+    t0 := ex.submit(fn(_): bad())
     ex.shutdown()
     match t0.get():
         ?_: assert false, "get() on a faulted job must not return Ok"
@@ -75,5 +76,5 @@ test fn a_faulted_tasks_error_carries_the_jobs_origin():
             match e.origin():
                 None: assert false, "expected the origin of the panic in `bad`"
                 ?o:
-                    assert o.line == 13 and o.col == 5, "the panic in `bad`: {o}"
+                    assert o.line == 14 and o.col == 5, "the panic in `bad`: {o}"
                     assert o.file.ends_with("task_fault_test.chz"), "file: {o.file}"

@@ -57,7 +57,7 @@ fn lib() -> Option<&'static PathBuf> {
 }
 
 const PRELUDE: &str = "import std.time
-import Executor from std.concurrency
+import Executor from std.concurrency.executor
 
 extern \"libc\":
     fn usleep(us: int) -> int
@@ -136,7 +136,7 @@ fn ctx_lines(ctx: &str) -> &'static str {
         "task" => "    parallel:\n        spawn runner(g, h, d)\nSIB",
         "body" => "    parallel:\nSIB        spawn pass_()\n        _ := work(g, h, d)\n",
         "job" => {
-            "    jx := Executor(1)\n    t := jx.submit(fn() -> int: work(g, h, d))\n    match t.get():\n        ?_: pass\n        !e: print(\"e {e.error()}\")\n"
+            "    jx := Executor.new(1)\n    t := jx.submit(fn(_) -> int: work(g, h, d))\n    match t.get():\n        ?_: pass\n        !e: print(\"e {e.error()}\")\n"
         }
         "cb" => "    parallel:\n        spawn runner_cb(g, h, d)\nSIB",
         other => panic!("no context {other}"),
@@ -153,12 +153,12 @@ fn program(lib: &str, call: &str, ctx: &str, var: &str) -> String {
         op_body(call).0,
         work_body(var)
     ));
-    p.push_str("fn main():\n    g := Channel[int](1)\n    h := Channel[int](1)\n    d := Channel[int](1)\n    fx := Executor(1)\n");
+    p.push_str("fn main():\n    g := Channel[int](1)\n    h := Channel[int](1)\n    d := Channel[int](1)\n    fx := Executor.new(1)\n");
     if var == "order_job" || (var == "order" && !sib) {
-        p.push_str("    _ := fx.submit(fn(): ticker(g))\n");
+        p.push_str("    _ := fx.submit(fn(_): ticker(g))\n");
     }
     if var == "live" {
-        p.push_str("    _ := fx.submit(fn(): late(h))\n    _ := fx.submit(fn(): feed(d))\n");
+        p.push_str("    _ := fx.submit(fn(_): late(h))\n    _ := fx.submit(fn(_): feed(d))\n");
     }
     p.push_str(&ctx_lines(ctx).replace("SIB", if sib { "        spawn ticker(g)\n" } else { "" }));
     p.push_str("    fx.shutdown()\n    print(\"end\")\nmain()\n");

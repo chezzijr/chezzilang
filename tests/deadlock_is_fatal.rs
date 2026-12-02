@@ -78,11 +78,11 @@ fn a_recovered_nursery_deadlock_aborts() {
 #[test]
 fn a_deadlocked_executor_job_aborts_shutdown() {
     let src = [
-        "import Executor from std.concurrency",
+        "import Executor from std.concurrency.executor",
         "fn main():",
         "    ch := Channel[int](0)",
-        "    ex := Executor()",
-        "    _ := ex.submit(fn(): ch.recv())",
+        "    ex := Executor.new(1)",
+        "    _ := ex.submit(fn(_): ch.recv())",
         "    r := recover: ex.shutdown()",
         "    print(\"after shutdown\")",
         "main()",
@@ -90,10 +90,12 @@ fn a_deadlocked_executor_job_aborts_shutdown() {
     ];
     let out = run_fixture("exec135.chz", &src, None);
     assert_fatal_deadlock(&out, "after shutdown", "executor shutdown");
-    // Main is task 1, listed at its `shutdown()` join; the job follows at its `recv()`.
+    // Main is task 1, listed at the `_done.recv()` inside `Executor.shutdown()` (a std file now),
+    // with its own call site in the frames; the job follows at its `recv()`.
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
-        stderr.contains("task 1: waiting for an Executor join at ")
+        stderr.contains("task 1: recv() on an empty channel at ")
+            && stderr.contains("at shutdown (called at ")
             && stderr.contains("exec135.chz:6:19")
             && stderr.contains("task 2: recv() on an empty channel at "),
         "executor shutdown: main and its job must both be listed (stderr: {stderr})"

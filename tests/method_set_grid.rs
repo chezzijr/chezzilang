@@ -144,11 +144,11 @@ const ACCEPT: &[(&str, &str)] = &[
     // A native handle is `Eq` by identity, as `==` compares it: `eq` is a direct method, and the
     // `where T: Eq` decls of `contains`/`index_of`/`dedup`/`unique` accept it.
     (
-        "import Executor from std.concurrency\nex := Executor()\nex2 := Executor()\nprint(ex.eq(ex), ex.eq(ex2), ex == ex)",
+        "import Executor from std.concurrency.executor\nex := Executor.new(1)\nex2 := Executor.new(1)\nprint(ex.eq(ex), ex.eq(ex2), ex == ex)",
         "true false true",
     ),
     (
-        "import Executor from std.concurrency\nex := Executor()\nprint([ex].index_of(ex), [ex].contains(ex), [ex, ex].unique().len())",
+        "import Executor from std.concurrency.executor\nex := Executor.new(1)\nprint([ex].index_of(ex), [ex].contains(ex), [ex, ex].unique().len())",
         "0 true 1",
     ),
     (

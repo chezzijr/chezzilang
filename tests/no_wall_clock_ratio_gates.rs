@@ -90,10 +90,14 @@ fn no_chz_test_divides_two_wall_clock_samples() {
 /// A name may join the list, but only deliberately, in the commit that adds the clock, with the
 /// reason in that commit message. A test converted to a counted measure must be DELETED from the
 /// list in the same commit that converts it.
-const CLOCK_READING_TESTS: [&str; 18] = [
+const CLOCK_READING_TESTS: [&str; 17] = [
     "a_chezzi_hang_python_survives_is_a_finding",
-    "a_sleeping_nursery_task_is_cancelled_mid_flight_by_a_sibling_fault",
-    "a_slow_but_healthy_job_at_the_exit_drain_is_untouched",
+    // phase 4 Part B, `src/test_runner/tests.rs`. The `.elapsed()` is the whole point: a pool a test
+    // never shuts down must be cancelled at the test's end, so the test returns well under the job's
+    // 800 ms; `defer ex.shutdown()` must WAIT for it, so it takes at least that long. No counted
+    // probe can report "the test did not wait" -- the wait is the absent event. Bounds have 100 ms
+    // of headroom either side of 800 ms.
+    "a_tests_pool_is_cancelled_at_its_end_unless_a_defer_joins_it",
     // TICKET-114's repro: its `.elapsed()` is an outer HANG bound around a `systemd-run` child (a
     // hung child never exits, so there is nothing to count); it asserts the child's exit status.
     "d3_thousands_of_fibers_does_not_hang_under_a_narrow_cpu_quota",
@@ -323,7 +327,7 @@ fn sleep_synchronised_tests() -> BTreeSet<String> {
 /// rejected it (the walk returns 68). Obtain it by compiling once with an empty array and copying
 /// the "sleeps but is not listed" list `no_new_rust_test_sleeps_to_order_two_events` reports,
 /// verbatim, the same way `stack_trace_reports_call_chain`'s golden was obtained.
-const SLEEP_SYNCHRONISED_TESTS: [&str; 123] = [
+const SLEEP_SYNCHRONISED_TESTS: [&str; 105] = [
     // `tests/timer_wait_count.rs`. Its `time.sleep_ms(50)` is inside the fixture .chz program's
     // SOURCE STRING: the sender waits so the `wait:` parks with its timer arm armed before the recv
     // arm wins (the shape under test is a timer left armed with no waiter). The Rust test orders
@@ -346,37 +350,37 @@ const SLEEP_SYNCHRONISED_TESTS: [&str; 123] = [
     "an_exit_runs_no_defer_of_a_cancelled_sibling",
     "an_exit_cuts_a_running_defer_body",
     "an_exit_cuts_a_spinning_defer_body_of_a_cancelled_sibling",
-    "a_finished_executor_job_lets_the_genuine_nursery_deadlock_fire",
     "a_finished_jobs_output_survives_a_timeout_bail",
     // TICKET-118. Its 300ms `time.sleep_ms` is inside the fixture .chz program's SOURCE STRING, not
     // a happens-before edge in this Rust test's own control flow -- the test asserts the child's
     // final rc and stderr, not an ordering the sleep enforces here (the negative control: NO
     // cancel, so this must still fault).
     "a_job_nursery_deadlock_with_no_shutdown_still_faults",
-    "a_job_submitted_to_mains_executor_survives_another_executors_cancel_mn",
     "a_leaked_job_from_a_top_level_executor_still_aborts_a_later_test",
     "a_leaked_jobs_exit_is_attributed_to_the_test_that_leaked_it",
     "a_live_timer_still_delivers_under_a_generous_timeout",
     "a_normally_completing_nursery_is_untouched_without_an_exit",
-    "a_nursery_judge_re_asks_the_verdict_when_a_party_registers_later",
-    "a_sleeping_nursery_task_is_cancelled_mid_flight_by_a_sibling_fault",
+    // phase 4 Part B, `src/vm/golden_tests/std_parity.rs`. The 300 ms `time.sleep_ms` is inside the
+    // fixture .chz program's SOURCE STRING: it is the job a run that never shuts its pool must kill
+    // at `main`'s end, under `gc_stress`. The Rust test orders nothing with it (the assertion is "no
+    // output and no UAF"); the sleep is the work that must NOT happen.
+    "a_pool_not_shut_down_is_killed_at_main_end_under_gc_stress",
     "a_sleeping_nursery_task_is_untouched_without_an_exit",
-    "a_slow_but_healthy_job_at_the_exit_drain_is_untouched",
+    // phase 4 Part B, `tests/cancel_wake_grid.rs`. Every `time.sleep_ms` is inside a fixture .chz
+    // program's SOURCE STRING: the sleeps are the task work whose END must wake the party it frees
+    // (a join-parked nursery owner, a held pool job). The Rust test's ordering edges are the pool's
+    // channel handshakes; no sleep in this test's own control flow orders anything.
+    "a_task_end_still_wakes_what_it_frees",
+    // phase 4 Part B, `src/test_runner/tests.rs`. The 800 ms `time.sleep_ms` is inside the fixture
+    // .chz program's SOURCE STRING: it is the job a test either abandons (cancelled at the test's
+    // end) or joins (`defer ex.shutdown()`). Rust reads `.elapsed()` around the run, never a sleep.
+    "a_tests_pool_is_cancelled_at_its_end_unless_a_defer_joins_it",
     // TICKET-101. Its 300ms `time.sleep_ms` is inside the fixture .chz program's SOURCE STRING, not
     // a happens-before edge in this Rust test's own control flow -- the test asserts the child's
     // final rc and stdout, not an ordering the sleep enforces here.
     "an_ancestor_send_wakes_a_receiver_parked_in_a_deeper_nursery",
     "a_test_fn_that_exits_does_not_poison_later_blocking_tests",
-    "a_top_level_wait_timer_arm_loses_to_an_eager_job",
-    "a_wait_timer_arm_in_a_native_callback_loses_to_a_sibling_value",
-    "a_yielded_pool_thread_retires_instead_of_growing_the_pool",
     "abort_diagnoses_even_with_a_full_unread_stdout_pipe",
-    // TICKET-270. Its 2ms `time.sleep_ms` is inside the fixture .chz program's SOURCE STRING: it
-    // skews `main` late on purpose so the `skewed_even` cell reaches the interleaving a loaded host
-    // makes (W15-8). The Rust test orders nothing with it; the assertions read counter deltas.
-    "an_eager_wait_block_is_woken_by_its_arm_not_by_the_poll_timeout",
-    "an_eager_wait_timer_arm_loses_to_a_sibling_value",
-    "an_executor_jobs_send_wakes_a_task_parked_on_another_scheds_channel",
     "cancel_cascade_crosses_tasks",
     "cancel_trip_wakes_parked_wait_under_parallel",
     "connect_to_dead_port_reports_refused",
@@ -396,6 +400,10 @@ const SLEEP_SYNCHRONISED_TESTS: [&str; 123] = [
     "deregister_reinjects_and_disarms",
     "drain_family_reinjects_matching_and_disarms",
     "eager_job_os_exit_beats_a_blocked_nurserys_deadlock_verdict",
+    // phase 4 Part B, `tests/exit_status.rs`. The 500 ms `time.sleep_ms` is inside the fixture .chz
+    // program's SOURCE STRING: it keeps `main` alive while the sibling job spins, so the exit must
+    // cut the spinner. The Rust test asserts the child's rc 3 and a prompt exit, not an ordering.
+    "eager_job_os_exit_kills_a_cpu_spinning_sibling_job",
     "eager_job_os_exit_kills_a_recv_parked_nursery_task",
     "eager_job_os_exit_kills_a_sleeping_nursery_task",
     "eager_job_os_exit_kills_an_in_callback_sleep",
@@ -403,7 +411,6 @@ const SLEEP_SYNCHRONISED_TESTS: [&str; 123] = [
     "eager_job_os_exit_terminates_a_socket_blocked_main",
     // TICKET-205. A poll interval against a deadline while a child process runs, not an ordering.
     "every_victim_acts_while_the_spinner_runs",
-    "executor_job_feeds_a_parked_nursery_task_instead_of_a_false_deadlock",
     // TICKET-205. A poll interval against a deadline while a child process runs, not an ordering.
     "executor_job_spin_does_not_starve_second_executor_job_at_t1",
     // TICKET-103. Same reason as the TICKET-095 entries below — a poll interval against a deadline,
@@ -414,16 +421,10 @@ const SLEEP_SYNCHRONISED_TESTS: [&str; 123] = [
     // below -- a poll interval against a deadline, over a child that hangs before the fix and never
     // closes its pipes, not a happens-before edge.
     "genuine_deadlock_two_nurseries_deep_faults_instead_of_hanging",
-    // TICKET-118 (W13-7). Its sleep is a POLL INTERVAL on `try_wait` against the 10 s hang bound,
-    // the same shape as `nested_nursery_deadlock_faults_at_one_worker_like_every_other_count` below
-    // -- the child hangs before the fix and never closes its pipes, so `output()` would wedge this
-    // test binary instead of failing it.
-    "job_nursery_child_blocked_on_recv_does_not_pin_the_pool_thread_at_t1",
     "max_heap_byte_walk_does_not_deadlock_on_a_cyclic_core_graph",
     "module_top_level_fault_is_delivered_twice_and_truncates_after_recover",
     "module_top_level_loop_back_edge_is_not_a_cancel_checkpoint",
     "native_time_now_is_int_monotonic_is_float",
-    "nested_executor_job_is_cancelled_by_an_outer_cancel_mn",
     // TICKET-095. Its sleep is a POLL INTERVAL, not a happens-before edge: the test spawns
     // `chezzi run` on a program that hangs before the fix and polls `try_wait` against a
     // deadline. A hung child never closes its pipes, so `output()` would wedge this test
@@ -446,6 +447,11 @@ const SLEEP_SYNCHRONISED_TESTS: [&str; 123] = [
     "no_event_does_not_inject",
     "a_blocking_defer_body_completes_when_the_task_is_cancelled",
     "blocking_native_is_an_entry_cancellation_checkpoint",
+    // phase 4 Part B, `src/vm/tests/executor_std.rs`. The 200 ms `time.sleep_ms` is inside the
+    // fixture .chz program's SOURCE STRING: it is the running job's work, which keeps the pool's one
+    // worker busy so every queued job is still queued when `main` ends. The Rust test asserts the
+    // captured output is only `main done`, not an ordering it enforces.
+    "queued_jobs_do_not_run_when_main_ends",
     "read_timeout_returns_err",
     "read_without_timeout_still_parks_forever",
     "reaps_idle_thread",
@@ -462,18 +468,15 @@ const SLEEP_SYNCHRONISED_TESTS: [&str; 123] = [
     // final rc and stdout, not an ordering the sleep enforces here.
     "cancel_cancels_a_depth_two_nursery_child",
     "cancel_cancels_a_jobs_nursery_child_blocked_on_recv",
-    // TICKET-200. Same as TICKET-118's: the `time.sleep_ms` is inside the fixture .chz program's
-    // SOURCE STRING; the test asserts the child's exit and its output, not an ordering here.
-    "cancel_reaches_a_job_nursery_fiber_parked_in_accept",
     // TICKET-101. The sleep is a deadline poll (20ms) over a child process that hangs before the
     // fix and never closes its pipes, not a happens-before edge between two events in this test.
     "sibling_send_wakes_receiver_in_a_deeper_nursery_at_eight_workers",
-    "six_sleeping_jobs_overlap_at_one_worker",
     "socket_read_bytes_recovers_the_sticky_invalid_utf8_carry",
-    "submit_to_a_nested_executor_after_a_graceful_outer_shutdown_runs_mn",
-    "submit_to_an_executor_whose_creating_job_was_cancelled_faults_mn",
-    "submit_to_mains_own_executor_after_an_unrelated_cancel_runs_mn",
     "the_deadline_does_not_truncate_a_defer_whose_recv_can_complete",
+    // phase 4 Part B, `tests/exit_status.rs`. The 500 ms `time.sleep_ms` is inside the fixture .chz
+    // program's SOURCE STRING: it keeps `main` alive while the sibling job spins, so the exit must
+    // cut the spinner. The Rust test asserts the child's rc and prompt exit, not an ordering.
+    "the_defer_suppression_does_not_rescue_a_spinning_flagless_party",
     // TICKET-073b. Its sleep is a SAMPLING INTERVAL, not a happens-before edge: the test polls
     // `/proc/<pid>/task` for the peak live-thread count while the child runs, and a peak has no
     // channel, counted probe or latch that can report it -- the child never observes the sampler.
@@ -501,17 +504,11 @@ const SLEEP_SYNCHRONISED_TESTS: [&str; 123] = [
     "child_fault_cuts_owner_blocked_in_socket_read",
     "child_fault_cuts_spawned_owner_in_sleep",
     // TICKET-195. Same reason as the TICKET-188 entries: every `time.sleep_ms` is inside the fixture
-    // .chz program's SOURCE STRING (a child faults while its owner waits; a job prints before main
-    // deadlocks), never a happens-before edge in the Rust test's own control flow.
-    "a_verdict_run_still_drains_executor_output",
+    // .chz program's SOURCE STRING (a child faults while its owner waits), never a happens-before
+    // edge in the Rust test's own control flow.
     "child_fault_survives_owner_stuck_defer",
     "cut_owner_defer_fault_ranks_below_the_child_fault",
     "cut_owner_trace_is_the_childs_trace",
-    "outside_executor_job_survives_owner_cut_in_shutdown",
-    // TICKET-284, `src/vm/tests/executor_cut.rs`. Its `time.sleep_ms(120000)` is inside a fixture
-    // .chz program's SOURCE STRING: an uninterruptible sibling that the exit must end at once (the
-    // cell is a hang check). It orders no two events in the Rust test's own control flow.
-    "an_adopted_exit_keeps_its_output_at_every_depth",
     // TICKET-289, `src/vm/tests/sched_wake.rs`. Its 50ms `time.sleep_ms` is inside the fixture .chz
     // program's SOURCE STRING: it delays the nursery child's fault until the owner job is parked in
     // `send`. The Rust test orders nothing with it; the `CHEZZI_TEST_FINISH_DRAIN_WINDOW` hook holds
@@ -542,15 +539,6 @@ const SLEEP_SYNCHRONISED_TESTS: [&str; 123] = [
     // SOURCE STRING: the 2000 sleeps are the wait under test (`ticks=0`). It orders no two events
     // in the Rust test's own control flow.
     "two_thousand_sleepers_wake_on_their_timer_without_a_poll",
-    // Plan 2026-11-21 Task 7c, `src/vm/tests/sched_wake.rs`. Its `time.sleep_ms` calls are inside the
-    // fixture .chz program's SOURCE STRING: the 15 s sleep is the job the abort cuts, and the
-    // `defer`'s 900 ms keeps the per-test reap running past the `CHEZZI_TEST_JOB_HALT_WINDOW` hold
-    // (300 ms), so the late teardown lands inside the reap. The fixed code passes in either order.
-    "a_job_fault_whose_halt_lands_after_the_report_is_reported_once",
-    // Plan 2026-11-21 Task 8, `src/vm/tests/sched_wake.rs`. The 1 h `time.sleep_ms` is inside the
-    // fixture's SOURCE STRING: it is the cancelled sleep under test. The Rust 10 ms sleep is a bounded
-    // poll (3 s) for the run's worker threads to drop their sched handles; it orders no two events.
-    "a_cancelled_sleep_does_not_keep_its_sched_alive",
     // Plan 2026-11-21 Task 9, `src/vm/tests/sched_wake.rs`. The 300 ms `time.sleep_ms` is in a
     // `defer` inside the fixture's SOURCE STRING: it keeps the cancelled child running while the
     // halted join reads the halt, so the join reaches its handover wait. The fixed code passes in
@@ -587,7 +575,7 @@ fn no_new_rust_test_sleeps_to_order_two_events() {
 /// nothing else can express the wait: a parked rendezvous sender or a job that must be INSIDE the
 /// sleep when cancelled has no Chezzi-visible predicate, and one entry asserts a window a value must
 /// NOT change across, which is a legitimate clock use, not a happens-before guess (TICKET-059/060).
-const CHZ_SLEEP_SITES: [(&str, &str); 20] = [
+const CHZ_SLEEP_SITES: [(&str, &str); 23] = [
     // The socket and `request.get` timeout grid: for a waiting form (`None` or no argument) the
     // peer acts after the sleep, so the call is seen to wait. It orders no result: a waiting call
     // succeeds whether the peer acts before or after it, and a polling form has no peer action.
@@ -608,6 +596,23 @@ const CHZ_SLEEP_SITES: [(&str, &str); 20] = [
         "time.sleep_ms(150)",
     ),
     ("tests/chz/stdlib/cancel_test.chz", "time.sleep_ms(240)"),
+    // phase 4 Part B, `tests/chz/stdlib/executor_std_test.chz`. The 500 ms is a running job's work:
+    // it keeps the pool's one worker busy so the second Task is still QUEUED when `cancel()` lands
+    // (a queued cancel is what the test pins; the running job is never cut and finishes with its
+    // value). A handshake cannot say "the worker is mid-job and the job is still queued" -- the
+    // pool's own API has no probe for it -- so the sleep is the only way to hold that state.
+    // The 1 ms is a poll interval in the cooperative job's `while not tok.cancelled()` loop, the
+    // same shape as `tests/chz/stdlib/task_cancel_test.chz` below: it orders nothing, and the loop
+    // would exit on the next tick regardless.
+    (
+        "tests/chz/stdlib/executor_std_test.chz",
+        "time.sleep_ms(500)",
+    ),
+    ("tests/chz/stdlib/executor_std_test.chz", "time.sleep_ms(1)"),
+    // phase 4 Part B, `tests/chz/stdlib/task_cancel_test.chz`: the 1 ms is the poll interval of a
+    // running cooperative job (`while not tok.cancelled()`), not a happens-before edge. The token
+    // read is the ordering edge; the tick only decides how soon the loop sees it.
+    ("tests/chz/stdlib/task_cancel_test.chz", "time.sleep_ms(1)"),
     (
         "tests/chz/stdlib/sleep_cancel_test.chz",
         "time.sleep_ms(3000)",

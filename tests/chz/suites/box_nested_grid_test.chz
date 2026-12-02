@@ -11,7 +11,8 @@
 # panicked. M3.3: the closure runs in the caller's context, so there is nothing to park.)
 # Generated once from the planning probe by target/t246-scratch/nest_to_test.py.
 
-import Executor, RwShared, Shared from std.concurrency
+import RwShared, Shared from std.concurrency
+import Executor from std.concurrency.executor
 import std.math
 K: int = 7
 G: List[int] = [1, 2, 3]
@@ -1057,8 +1058,8 @@ test fn nest_cell_92():
     b0 := Shared(1)
     b1 := Shared(2)
     fn f1(y: int) -> int:
-        ex := Executor()
-        o := ex.submit(fn() -> int: K + G.len())
+        ex := Executor.new(1)
+        o := ex.submit(fn(_) -> int: K + G.len())
         ex.shutdown()
         return y + (o.get() ?? 0)
     fn f0(x: int) -> int:
@@ -1084,8 +1085,8 @@ test fn nest_cell_94():
     b0 := Shared(1)
     b1 := Shared(2)
     fn f1(y: int) -> int:
-        ex := Executor()
-        o := ex.submit(fn() -> int: K + G.len())
+        ex := Executor.new(1)
+        o := ex.submit(fn(_) -> int: K + G.len())
         ex.shutdown()
         return y + (o.get() ?? 0)
     fn f0(x: int) -> int:
@@ -1111,8 +1112,8 @@ test fn nest_cell_96():
     b0 := Shared(1)
     b1 := Shared(2)
     fn f1(y: int) -> int:
-        ex := Executor()
-        o := ex.submit(fn() -> int: K + G.len())
+        ex := Executor.new(1)
+        o := ex.submit(fn(_) -> int: K + G.len())
         ex.shutdown()
         return y + (o.get() ?? 0)
     fn f0(x: int) -> int:
@@ -1138,8 +1139,8 @@ test fn nest_cell_98():
     b0 := RwShared(1)
     b1 := RwShared(2)
     fn f1(y: int) -> int:
-        ex := Executor()
-        o := ex.submit(fn() -> int: K + G.len())
+        ex := Executor.new(1)
+        o := ex.submit(fn(_) -> int: K + G.len())
         ex.shutdown()
         return y + (o.get() ?? 0)
     fn f0(x: int) -> int:
@@ -1165,8 +1166,8 @@ test fn nest_cell_100():
     b0 := RwShared(1)
     b1 := RwShared(2)
     fn f1(y: int) -> int:
-        ex := Executor()
-        o := ex.submit(fn() -> int: K + G.len())
+        ex := Executor.new(1)
+        o := ex.submit(fn(_) -> int: K + G.len())
         ex.shutdown()
         return y + (o.get() ?? 0)
     fn f0(x: int) -> int:
@@ -1192,8 +1193,8 @@ test fn nest_cell_102():
     b0 := RwShared(1)
     b1 := RwShared(2)
     fn f1(y: int) -> int:
-        ex := Executor()
-        o := ex.submit(fn() -> int: K + G.len())
+        ex := Executor.new(1)
+        o := ex.submit(fn(_) -> int: K + G.len())
         ex.shutdown()
         return y + (o.get() ?? 0)
     fn f0(x: int) -> int:
@@ -1224,8 +1225,8 @@ test fn nest_cell_104():
     b1 := RwShared(2)
     b2 := Shared(3)
     fn f2(y: int) -> int:
-        ex := Executor()
-        o := ex.submit(fn() -> int: K + G.len())
+        ex := Executor.new(1)
+        o := ex.submit(fn(_) -> int: K + G.len())
         ex.shutdown()
         return y + (o.get() ?? 0)
     fn f1(x: int) -> int:
@@ -1259,8 +1260,8 @@ test fn nest_cell_106():
     b1 := RwShared(2)
     b2 := Shared(3)
     fn f2(y: int) -> int:
-        ex := Executor()
-        o := ex.submit(fn() -> int: K + G.len())
+        ex := Executor.new(1)
+        o := ex.submit(fn(_) -> int: K + G.len())
         ex.shutdown()
         return y + (o.get() ?? 0)
     fn f1(x: int) -> int:
@@ -1294,8 +1295,8 @@ test fn nest_cell_108():
     b1 := RwShared(2)
     b2 := Shared(3)
     fn f2(y: int) -> int:
-        ex := Executor()
-        o := ex.submit(fn() -> int: K + G.len())
+        ex := Executor.new(1)
+        o := ex.submit(fn(_) -> int: K + G.len())
         ex.shutdown()
         return y + (o.get() ?? 0)
     fn f1(x: int) -> int:

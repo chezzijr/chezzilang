@@ -81,15 +81,15 @@ fn two_hundred_guard_waiters_park() {
     );
 }
 
-const JOINERS: &str = "import Executor from std.concurrency
+const JOINERS: &str = "import Executor from std.concurrency.executor
 fn main():
     ch := Channel[int](0)
     total := Channel[int](100)
     parallel:
         for _ in 0..100:
             spawn:
-                ex := Executor()
-                _ := ex.submit(fn() -> None:
+                ex := Executor.new(1)
+                _ := ex.submit(fn(_) -> None:
                     match ch.recv():
                         ?v: total.send(v)
                         !e: print(e.error())

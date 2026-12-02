@@ -107,7 +107,7 @@ const CROSSINGS: [(&str, &str); 3] = [
     ),
     (
         "executor",
-        "    ex := Executor(1)\n    t := ex.submit(fn(): resume(it))\n    ex.shutdown()\n    match t.get():\n        ?_: pass\n        !e: panic(e.error())\n",
+        "    ex := Executor.new(1)\n    t := ex.submit(fn(_): resume(it))\n    ex.shutdown()\n    match t.get():\n        ?_: pass\n        !e: panic(e.error())\n",
     ),
 ];
 
@@ -133,7 +133,7 @@ fn program(
     let leak = body.replace("@[", open).replace("]@", close);
     let in_callee = leak.replace("buf", "b");
     let mut src = format!(
-        "import Atomic, AtomicInt, Executor, RwShared, Shared from std.concurrency\nimport Iterator from std.iter\n{rdecl}{fdecl}struct H:\n    o: List[{y}]\n"
+        "import Atomic, AtomicInt, RwShared, Shared from std.concurrency\nimport Executor from std.concurrency.executor\nimport Iterator from std.iter\n{rdecl}{fdecl}struct H:\n    o: List[{y}]\n"
     );
     let int_gen = format!("fn gen(h: H) -> Iterator[int]:\n    buf := {init}\n");
     let (ity, tail) = match route {

@@ -14,6 +14,7 @@ import Eq, Hashable from std.cmp
 import std.concurrency
 import ConcurrentMap from std.concurrency.collection
 import memoize1 from std.memoize
+import Executor from std.concurrency.executor
 
 # A handle carries a `T!E`; these tests read a job that did not fault.
 fn must[T](r: T!) -> T:
@@ -174,10 +175,10 @@ fn _grid[K: Hashable + Eq](keys: List[K]) -> str:
     s2: concurrency.Shared[Map[K, int]] = concurrency.Shared({})
     b2: concurrency.RwShared[Map[K, int]] = concurrency.RwShared({})
     c2: ConcurrentMap[K, int] = ConcurrentMap(concurrency.RwShared({}))
-    ex := concurrency.Executor()
-    o1 := ex.submit(fn(): _shared_ops(s2, keys))
-    o2 := ex.submit(fn(): _rw_ops(b2, keys))
-    o3 := ex.submit(fn(): _cm_ops(c2, keys))
+    ex := Executor.new(1)
+    o1 := ex.submit(fn(_): _shared_ops(s2, keys))
+    o2 := ex.submit(fn(_): _rw_ops(b2, keys))
+    o3 := ex.submit(fn(_): _cm_ops(c2, keys))
     ex.shutdown()
     for got in [must(o1.get()), must(o2.get()), must(o3.get())]:
         if got != want:
@@ -225,8 +226,8 @@ fn _memo_grid[K: Hashable + Eq](keys: List[K]) -> str:
         bad = bad + "spawn: " + got + " calls={c1.load()}\n"
     c2 := concurrency.AtomicInt(0)
     m2 := memoize1(fn(k: K) -> str: _tagged(c2, k))
-    ex := concurrency.Executor()
-    o := ex.submit(fn(): _call_all(m2, keys))
+    ex := Executor.new(1)
+    o := ex.submit(fn(_): _call_all(m2, keys))
     ex.shutdown()
     got2 := must(o.get())
     if got2 != want or _call_all(m2, keys) != want or c2.load() != keys.len():

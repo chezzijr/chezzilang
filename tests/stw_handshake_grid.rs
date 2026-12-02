@@ -61,11 +61,11 @@ main()
         ),
         // `main` blocks on its own thread in a recv that an Executor job feeds.
         "in_place" => (
-            "import Executor from std.concurrency\n",
+            "import Executor from std.concurrency.executor\n",
             "fn main():
     ch := Channel[int]()
-    ex := Executor()
-    ex.submit(fn(): ch.send(busy(1)))
+    ex := Executor.new(1)
+    ex.submit(fn(_): ch.send(busy(1)))
     print(must(ch.recv()))
     ex.shutdown()
 main()
@@ -90,11 +90,11 @@ main()
         ),
         // `main` sleeps on its own thread while an Executor job runs.
         "inline_sleep" => (
-            "import Executor from std.concurrency\nimport std.time\n",
+            "import Executor from std.concurrency.executor\nimport std.time\n",
             "fn main():
     out := Channel[int](1)
-    ex := Executor()
-    ex.submit(fn(): out.send(busy(2)))
+    ex := Executor.new(1)
+    ex.submit(fn(_): out.send(busy(2)))
     time.sleep_ms(30)
     _ := time.timer(10).recv()
     print(must(out.recv()))
@@ -134,12 +134,12 @@ main()
         ),
         // `main` waits in `shutdown()` for two running jobs.
         "executor_join" => (
-            "import Executor from std.concurrency\n",
+            "import Executor from std.concurrency.executor\n",
             "fn main():
     out := Channel[int](2)
-    ex := Executor()
-    ex.submit(fn(): out.send(busy(1)))
-    ex.submit(fn(): out.send(busy(2)))
+    ex := Executor.new(1)
+    ex.submit(fn(_): out.send(busy(1)))
+    ex.submit(fn(_): out.send(busy(2)))
     ex.shutdown()
     print(must(out.recv()) + must(out.recv()))
 main()
@@ -185,7 +185,7 @@ main()
         ),
         // `main` accepts and reads a loopback socket on its own thread; an Executor job writes.
         "socket_in_place" => (
-            "import Executor from std.concurrency\nimport std.net\n",
+            "import Executor from std.concurrency.executor\nimport std.net\n",
             "fn writer(addr: str):
     _ := busy(1)
     c := must(net.connect(addr))
@@ -193,8 +193,8 @@ main()
 fn main():
     ln := must(net.listen(\"127.0.0.1:0\"))
     addr := must(ln.addr())
-    ex := Executor()
-    ex.submit(fn(): writer(addr))
+    ex := Executor.new(1)
+    ex.submit(fn(_): writer(addr))
     peer := must(ln.accept())
     print(must(peer.read(5)))
     ex.shutdown()

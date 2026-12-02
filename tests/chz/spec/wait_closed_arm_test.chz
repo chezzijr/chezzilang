@@ -2,7 +2,8 @@
 # (first ready arm in source order wins) and binds `!RecvError`, as Go's `select` picks `<-closed`
 # (zero value, ok false) and crossbeam's `select!` gives an error (`RecvError`). Its binding is
 # `T!RecvError`, the same type `ch.recv()` returns. A guard switches a closed arm off.
-import Executor, Shared from std.concurrency
+import Shared from std.concurrency
+import Executor from std.concurrency.executor
 import std.time
 
 fn arm_text(c: Channel[int], other: Channel[int]) -> str:
@@ -30,8 +31,8 @@ fn close_later(c: Channel[int]):
 fn parked_until_closed_by_a_job() -> str:
     c := Channel[int](0)
     other := Channel[int](0)
-    ex := Executor()
-    _ := ex.submit(fn(): close_later(c))
+    ex := Executor.new(1)
+    _ := ex.submit(fn(_): close_later(c))
     got := arm_text(c, other)
     ex.shutdown()
     return got
@@ -121,8 +122,8 @@ test fn a_parked_wait_wakes_when_another_task_closes_at_top_level():
 test fn a_parked_wait_wakes_when_another_task_closes_in_an_executor_job():
     c := Channel[int](0)
     other := Channel[int](0)
-    ex := Executor()
-    t := ex.submit(fn() -> str: arm_text(c, other))
+    ex := Executor.new(1)
+    t := ex.submit(fn(_) -> str: arm_text(c, other))
     time.sleep_ms(50)
     c.close()
     ex.shutdown()

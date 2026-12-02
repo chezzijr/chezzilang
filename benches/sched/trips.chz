@@ -2,10 +2,10 @@ import std.concurrency
 
 fn f() -> int:
     return 1
-ex := concurrency.Executor()
+ex := Executor.new(1)
 s := 0
 for _ in 0..2000:
-    r := ex.submit(f).get()
+    r := ex.submit(fn(_): f()).get()
     s += 1
 ex.shutdown()
 print(s)

@@ -5,15 +5,15 @@
 # global snapshot}. The zero-arg consumers (submit, submit with a result) take the kinds that have a
 # zero-arg member: plain, method path, closure, native, extern. A `T.m` and
 # `json.decode[T]` always take an argument, and so does every builtin value (`print` as a value is
-# `fn(...Any) -> None`, so `ex.submit(print)` is a type error). A closure is one value per
+# `fn(...Any) -> None`, so `ex.submit(fn(_): print())` is a type error). A closure is one value per
 # binding, and a crossing or a Channel rebuilds it (DEC-215), so its only `==` row is same-site.
 # The second module is `fn_value_grid_lib.chz`. Go `g := math.Sqrt; go g(9.0)` runs; CPython
-# `ex.submit(time.time)` runs; Rust `decode::<i32> == decode::<i32>` is true.
+# `ex.submit(fn(_): time.time())` runs; Rust `decode::<i32> == decode::<i32>` is true.
 import std.json
 import std.math
 import std.time
 import fn_value_grid_lib
-import Executor from std.concurrency
+import Executor from std.concurrency.executor
 import int32 from std.ffi
 
 extern "libm":
@@ -158,27 +158,27 @@ test fn grid_spawn_argument():
 test fn grid_executor_submit():
     bad: List[str] = []
     k := 1
-    r := recover: Executor().submit(plain0)
+    r := recover: Executor.new(1).submit(fn(_): plain0())
     ran(bad, "plain", r)
-    r := recover: Executor().submit(P.zero)
+    r := recover: Executor.new(1).submit(fn(_): P.zero())
     ran(bad, "method path", r)
-    r := recover: Executor().submit(fn() -> int: k)
+    r := recover: Executor.new(1).submit(fn(_) -> int: k)
     ran(bad, "closure", r)
-    r := recover: Executor().submit(time.now_ms)
+    r := recover: Executor.new(1).submit(fn(_): time.now_ms())
     ran(bad, "native", r)
-    r := recover: Executor().submit(getpid)
+    r := recover: Executor.new(1).submit(fn(_): getpid())
     ran(bad, "extern", r)
     assert bad.len() == 0, ", ".join(bad)
 
 test fn grid_submit_value():
     bad: List[str] = []
-    ex := Executor()
+    ex := Executor.new(1)
     k := 1
-    cell(bad, "plain", ex.submit(plain0).get() == ?7)
-    cell(bad, "method path", ex.submit(P.zero).get() == ?0)
-    cell(bad, "closure", ex.submit(fn() -> int: k).get() == ?1)
-    cell(bad, "native", isok(ex.submit(time.now_ms).get()))
-    cell(bad, "extern", isok(ex.submit(getpid).get()))
+    cell(bad, "plain", ex.submit(fn(_): plain0()).get() == ?7)
+    cell(bad, "method path", ex.submit(fn(_): P.zero()).get() == ?0)
+    cell(bad, "closure", ex.submit(fn(_) -> int: k).get() == ?1)
+    cell(bad, "native", isok(ex.submit(fn(_): time.now_ms()).get()))
+    cell(bad, "extern", isok(ex.submit(fn(_): getpid()).get()))
     ex.shutdown()
     assert bad.len() == 0, ", ".join(bad)
 

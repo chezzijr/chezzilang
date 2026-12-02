@@ -1,4 +1,4 @@
-import Executor from std.concurrency
+import Executor from std.concurrency.executor
 fn job(tag: str, ch: Channel[str]) -> int:
     for j in 0..3:
         ch.send("{tag}.{j}")
@@ -8,9 +8,9 @@ fn main():
     parallel:
         for c in 0..3:
             spawn:
-                ex := Executor()
+                ex := Executor.new(1)
                 for k in 0..3:
-                    _ := ex.submit(fn() -> int: job("c{c}k{k}", ch))
+                    _ := ex.submit(fn(_) -> int: job("c{c}k{k}", ch))
                 ex.shutdown()
                 ch.send("joined{c}")
     out: List[str] = []

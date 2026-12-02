@@ -214,8 +214,7 @@ fn builtin_input(b: Builtin) -> Option<BuiltinInput> {
         | Builtin::Shared
         | Builtin::RwShared
         | Builtin::Atomic
-        | Builtin::AtomicInt
-        | Builtin::Executor => None,
+        | Builtin::AtomicInt => None,
     }
 }
 
@@ -238,8 +237,7 @@ fn builtin_name(b: Builtin) -> &'static str {
         | Builtin::Shared
         | Builtin::RwShared
         | Builtin::Atomic
-        | Builtin::AtomicInt
-        | Builtin::Executor => "",
+        | Builtin::AtomicInt => "",
     }
 }
 
@@ -561,8 +559,8 @@ fn cells() -> Vec<Cell> {
                         None,
                     ),
                     CallPath::HofSubmit => (
-                        "import Executor from std.concurrency\n".to_string(),
-                        format!("ex := Executor(2)\n_ := ex.submit({callee})\nex.shutdown()"),
+                        "import Executor from std.concurrency.executor\n".to_string(),
+                        format!("ex := Executor.new(2)\n_ := ex.submit({callee})\nex.shutdown()"),
                         None,
                     ),
                 };

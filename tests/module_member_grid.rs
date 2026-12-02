@@ -68,7 +68,7 @@ const MEMBERS: &[Member] = &[
     ctor("std.concurrency", "RwShared", "[int]", "{N}(1)"),
     ctor("std.concurrency", "Atomic", "[int]", "{N}(1)"),
     ctor("std.concurrency", "AtomicInt", "", "{N}(1)"),
-    ctor("std.concurrency", "Executor", "", "{N}()"),
+    ctor("std.concurrency.executor", "Executor", "", "{N}.new(1)"),
     ty("std.net", "Socket", ""),
     ty("std.net", "Listener", ""),
     ty("std.io", "Reader", ""),

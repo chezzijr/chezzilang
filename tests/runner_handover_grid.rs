@@ -41,7 +41,8 @@ const KILL_AT: Duration = Duration::from_secs(3);
 
 const PRELUDE: &str = r#"import std.time
 import std.os
-import Executor, Shared from std.concurrency
+import Shared from std.concurrency
+import Executor from std.concurrency.executor
 ch := Channel[int](1)
 sa := Shared(0)
 sb := Shared(0)
@@ -80,8 +81,8 @@ fn act_nest_caught():
     _r := recover:
         act_nest()
     os.exit(7)
-ex := Executor()
-ex2 := Executor()
+ex := Executor.new(2)
+ex2 := Executor.new(2)
 "#;
 
 /// (spinner fn, victim fn) of a party that runs as a spawned task of the main nursery.
@@ -120,7 +121,7 @@ fn prog(spinner: &str, victim: &str, action: &str) -> String {
     let mut spawns: Vec<String> = Vec::new();
     let mut victim_is_job = false;
     match job_party(spinner, panics) {
-        Some((ex, spin, _)) => submits.push(format!("{ex}.submit({spin})")),
+        Some((ex, spin, _)) => submits.push(format!("{ex}.submit(fn(_): {spin}())")),
         None => spawns.push(format!(
             "spawn {}()",
             fiber_party(spinner).expect("spinner").0
@@ -128,7 +129,7 @@ fn prog(spinner: &str, victim: &str, action: &str) -> String {
     }
     if let Some((ex, _, act_fn)) = job_party(victim, panics) {
         victim_is_job = true;
-        submits.push(format!("{ex}.submit({act_fn})"));
+        submits.push(format!("{ex}.submit(fn(_): {act_fn}())"));
     } else if victim != "main" {
         spawns.push(format!(
             "spawn {}()",

@@ -59,13 +59,13 @@ fn assert_cores_at_most(name: &str, program: &str, threads: &str, bound: f64) {
 fn two_executors_share_one_runner_budget_at_t2() {
     assert_cores_at_most(
         "two_executors",
-        r#"import Executor from std.concurrency
+        r#"import Executor from std.concurrency.executor
 fn main():
-    a := Executor()
-    b := Executor()
+    a := Executor.new(1)
+    b := Executor.new(1)
     for i in 0..4:
-        a.submit(fn(): burn(3000000))
-        b.submit(fn(): burn(3000000))
+        a.submit(fn(_): burn(3000000))
+        b.submit(fn(_): burn(3000000))
     a.shutdown()
     b.shutdown()
     print("done")
@@ -81,11 +81,11 @@ main()
 fn executor_and_parallel_share_one_runner_budget_at_t2() {
     assert_cores_at_most(
         "exec_and_parallel",
-        r#"import Executor from std.concurrency
+        r#"import Executor from std.concurrency.executor
 fn main():
-    ex := Executor()
+    ex := Executor.new(1)
     for i in 0..4:
-        ex.submit(fn(): burn(3000000))
+        ex.submit(fn(_): burn(3000000))
     parallel:
         for i in 0..4:
             spawn burn(3000000)
@@ -103,11 +103,11 @@ main()
 fn executor_and_busy_main_share_one_runner_budget_at_t2() {
     assert_cores_at_most(
         "exec_busy_main",
-        r#"import Executor from std.concurrency
+        r#"import Executor from std.concurrency.executor
 fn main():
-    ex := Executor()
+    ex := Executor.new(1)
     for i in 0..4:
-        ex.submit(fn(): burn(3000000))
+        ex.submit(fn(_): burn(3000000))
     burn(6000000)
     ex.shutdown()
     print("done")

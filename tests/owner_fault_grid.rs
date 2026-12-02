@@ -112,8 +112,8 @@ c := must(net.connect(must(ln.addr())))
 peer := must(ln.accept())";
 const HTTP_PRELUDE: &str = "hl := must(net.listen(\"127.0.0.1:0\"))
 url := \"http://\" + must(hl.addr()) + \"/\"";
-const GUARD_PRELUDE: &str = "hx := Executor()
-hx.submit(holder)
+const GUARD_PRELUDE: &str = "hx := Executor.new(1)
+hx.submit(fn(_): holder())
 time.sleep_ms(20)";
 
 /// The defaults every row overrides.
@@ -218,7 +218,7 @@ fn rows() -> Vec<Row> {
         },
         Row {
             spec: "Join",
-            body: "    ex2 := Executor()\n    _ := ex2.submit(recv_job)\n    ex2.shutdown()",
+            body: "    ex2 := Executor.new(1)\n    _ := ex2.submit(fn(_): recv_job())\n    ex2.shutdown()",
             ..R
         },
         Row {
@@ -241,7 +241,7 @@ fn rows() -> Vec<Row> {
     ]
 }
 
-const PROGRAM: &str = "import Iterator from std.iter\nimport std.concurrency\nimport Executor, Shared from std.concurrency
+const PROGRAM: &str = "import Iterator from std.iter\nimport std.concurrency\nimport Shared from std.concurrency\nimport Executor from std.concurrency.executor
 import std.time
 import std.io
 import std.net\nimport Socket from std.net
@@ -330,7 +330,7 @@ fn owner_src(kind: &str, ctx: &str) -> String {
             indent(&body, 12)
         ),
         "executor_job" => format!(
-            "fn owner_job() -> None:\n    parallel:\n{}ex := Executor()\nt := ex.submit(owner_job)\nex.shutdown()\nmatch t.get():\n    ?_: pass\n    !e: panic(e.error())\n",
+            "fn owner_job() -> None:\n    parallel:\n{}ex := Executor.new(1)\nt := ex.submit(fn(_): owner_job())\nex.shutdown()\nmatch t.get():\n    ?_: pass\n    !e: panic(e.error())\n",
             indent(&body, 8)
         ),
         _ => unreachable!("owner kind {kind}"),

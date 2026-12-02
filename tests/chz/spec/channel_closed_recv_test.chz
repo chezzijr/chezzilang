@@ -2,7 +2,8 @@
 # first, then every receive on the closed, drained channel gives `!RecvError` with no fault, as
 # Rust's `mpsc::Receiver::recv` (a `RecvError`, "receiving on a closed channel") and Go's
 # `v, ok := <-ch` (`ok` false).
-import Executor, Shared from std.concurrency
+import Shared from std.concurrency
+import Executor from std.concurrency.executor
 import std.time
 
 fn recv_text(c: Channel[int]) -> str:
@@ -57,8 +58,8 @@ test fn a_parked_receiver_wakes_with_the_error_when_another_task_closes():
 
 test fn top_level_and_executor_job_recv_behave_the_same():
     assert TOP == "receiving on a closed channel"
-    ex := Executor()
-    t := ex.submit(fn() -> str: recv_text(closed_after(3)))
+    ex := Executor.new(1)
+    t := ex.submit(fn(_) -> str: recv_text(closed_after(3)))
     ex.shutdown()
     match t.get():
         ?s: assert s == "receiving on a closed channel"
@@ -79,9 +80,9 @@ fn fails() -> int:
     return 0
 
 test fn task_get_returns_the_job_value_and_the_job_error():
-    ex := Executor()
-    ok := ex.submit(fn() -> int: 7)
-    bad := ex.submit(fails)
+    ex := Executor.new(1)
+    ok := ex.submit(fn(_) -> int: 7)
+    bad := ex.submit(fn(_): fails())
     ex.shutdown()
     assert ok.get() == ?7
     match bad.get():

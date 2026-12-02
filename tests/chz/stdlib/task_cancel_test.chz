@@ -1,47 +1,65 @@
-# tests/chz/stdlib/task_cancel_test.chz — TICKET-148 (W14-13).
+# tests/chz/stdlib/task_cancel_test.chz — TICKET-148 (W14-13), ported to the std pool.
 #
-# `ex.cancel()` must not strand a submitted Task: `get()` must promptly return an `!e`
-# and `done()` must be true. Reference — CPython 3.14 `shutdown(cancel_futures=True)`:
-# `future.result()` raises `CancelledError` at once.
+# `ex.cancel()` must not strand a submitted Task: a job still in the queue is dropped at once and
+# `get()` returns `!TaskCancelled`; a running job's token is tripped and the job decides when to
+# return, so it yields its own value (the pool never cuts a running job). `done()` is true once the
+# job ended, whichever of the two happened. Reference — CPython 3.14 `shutdown(cancel_futures=True)`:
+# `future.result()` raises `CancelledError` for a future that never started.
 #
-# No sleep here (DEC-050). `slow` parks on a channel nothing ever sends to, so only a cancel ends
-# it. `ex.cancel()` does not wait; the `ex.shutdown()` after it returns once every job and its defers
-# finished, so `done()` is settled then, whether or not the job had started.
+# No sleep-race here (DEC-050): `poll` reads its token in a one-millisecond loop, so a cancel ends it
+# deterministically, and a dropped queued job needs no worker at all.
 
 import std.concurrency
+import std.cancel
+import std.time
+import Executor from std.concurrency.executor
 
-fn slow(hold: Channel[int]) -> int:
-    v := hold.recv() else: panic("hold closed")
-    return v
+# A running job that returns -1 once its token trips. It never blocks on `hold`, so the worker can
+# always answer a cancel and `shutdown()` can join it. `started` is the handshake that makes "this
+# job is the RUNNING one" true before a cancel lands (DEC-050): the worker starts jobs only when it
+# picks them, so without it a cancel can reach this job while it is still queued.
+fn poll(tok: cancel.Token, hold: Channel[int], started: Channel[bool]) -> int:
+    started.send(true)
+    while not tok.cancelled():
+        match hold.try_recv():
+            ?v: return v
+            None: time.sleep_ms(1)
+    return -1
 
 test fn cancel_does_not_strand_a_submitted_task():
     hold := Channel[int](1)
-    ex := concurrency.Executor()
-    t := ex.submit(fn(): slow(hold))
+    started := Channel[bool](1)
+    ex := Executor.new(1)
+    _ := ex.submit(fn(tok): poll(tok, hold, started))
+    _ := started.recv()
+    t := ex.submit(fn(_): 7)
     ex.cancel()
     ex.shutdown()
     assert t.done(), "done() must be true after cancel() and shutdown()"
 
-test fn a_cancelled_tasks_get_returns_the_cancel_error():
+test fn a_cancelled_queued_tasks_get_returns_the_cancel_error():
     hold := Channel[int](1)
-    ex := concurrency.Executor()
-    t := ex.submit(fn(): slow(hold))
+    started := Channel[bool](1)
+    ex := Executor.new(1)
+    _ := ex.submit(fn(tok): poll(tok, hold, started))
+    _ := started.recv()
+    t := ex.submit(fn(_): 7)
     ex.cancel()
-    ex.shutdown()
-    assert t.done(), "done() must be true before get() is called"
+    assert t.done(), "done() must be true at once for a dropped queued job"
     r := t.get()
     match r:
-        ?_: assert false, "a cancelled task must not yield a value"
-        !e: assert e.error() == "task cancelled: cancel() stopped it before it finished"
+        ?_: assert false, "a dropped job must not yield a value"
+        !e: assert e.error() == "task cancelled"
     again := t.get()
     match again:
         ?_: assert false, "get() must replay the cancel"
-        !e: assert e.error() == "task cancelled: cancel() stopped it before it finished"
+        !e: assert e.error() == "task cancelled"
+    ex.shutdown()
 
 test fn every_task_is_done_after_cancel_started_or_not():
     hold := Channel[int](1)
-    ex := concurrency.Executor()
-    ts := [ex.submit(fn(): slow(hold)) for i in 0..30]
+    ex := Executor.new(1)
+    ts := [ex.submit(fn(_): 7) for _ in 0..30]
     ex.cancel()
     ex.shutdown()
     n := 0
@@ -52,37 +70,41 @@ test fn every_task_is_done_after_cancel_started_or_not():
 
 test fn cancel_settles_a_second_submitted_task():
     hold := Channel[int](1)
-    ex := concurrency.Executor()
-    ch := ex.submit(fn(): slow(hold))
+    started := Channel[bool](1)
+    ex := Executor.new(1)
+    _ := ex.submit(fn(tok): poll(tok, hold, started))
+    _ := started.recv()
+    ch := ex.submit(fn(_): 7)
     ex.cancel()
-    ex.shutdown()
     match ch.get():
-        ?_: assert false, "a cancelled job must not send a value"
-        !e: assert e.error() == "task cancelled: cancel() stopped it before it finished"
+        ?_: assert false, "a dropped job must not send a value"
+        !e: assert e.error() == "task cancelled"
+    ex.shutdown()
 
 test fn a_task_that_finished_carries_no_cancel_message():
-    ex := concurrency.Executor()
-    t := ex.submit(fn(): 5)
+    ex := Executor.new(1)
+    t := ex.submit(fn(_): 5)
     ex.shutdown()
     ex.cancel()
     match t.get():
         ?v: assert v == 5
         !e: assert false, "a finished job must not report a cancel: " + e.error()
 
-# TICKET-219 (C2) — under `Executor(1)` the first job runs and the rest are held, whatever the
-# timing. `ex.cancel()` drops the held jobs; each handle settles `!e` (CPython
-# `cancel_futures=True`), and a sealed channel gives the same `!e` on every `recv`.
-test fn a_held_job_dropped_by_cancel_settles_err():
-    msg := "task cancelled: cancel() stopped it before it finished"
+# A cancel drops every job still in the queue; each keeps its own settled `!e`, and the running job's
+# token trips so its `poll` returns at once.
+test fn a_queued_job_dropped_by_cancel_settles_err():
+    msg := "task cancelled"
     hold := Channel[int](1)
-    ex := concurrency.Executor(1)
-    first := ex.submit(fn(): slow(hold))
-    a := ex.submit(fn() -> int: 1)
-    b := ex.submit(fn() -> int: 2)
-    c := ex.submit(fn() -> int: 3)
+    started := Channel[bool](1)
+    ex := Executor.new(1)
+    first := ex.submit(fn(tok): poll(tok, hold, started))
+    _ := started.recv()
+    a := ex.submit(fn(_) -> int: 1)
+    b := ex.submit(fn(_) -> int: 2)
+    c := ex.submit(fn(_) -> int: 3)
     ex.cancel()
     ex.shutdown()
-    for t in [first, a, b]:
+    for t in [a, b, c]:
         assert t.done(), "done() must be true after cancel() and shutdown()"
         match t.get():
             ?_: assert false, "a dropped job must not yield a value"
@@ -91,11 +113,6 @@ test fn a_held_job_dropped_by_cancel_settles_err():
         match c.get():
             ?_: assert false, "a dropped job must not send a value"
             !e: assert e.error() == msg
-
-# TICKET-219 — `is_settled` reads a channel; any other value faults instead of answering.
-test fn is_settled_rejects_a_non_channel():
-    r := recover: concurrency.is_settled(5)
-    match r:
-        ?_: assert false, "is_settled(5) must fault"
-        !e: assert e.error().contains("Channel"), e.error()
-
+    match first.get():
+        ?v: assert v == -1, "the running job returns when its token trips, got {v}"
+        !e: assert false, "a running job is never cut: " + e.error()

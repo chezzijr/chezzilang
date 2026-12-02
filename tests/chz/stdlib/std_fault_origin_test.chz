@@ -1,48 +1,26 @@
 # tests/chz/stdlib/std_fault_origin_test.chz — TICKET-148 (W14-35 part).
 #
-# A NATIVE fault raised inside a std function is stamped at the user's call into std (Rust's
-# `#[track_caller]`). A `panic(...)` raised from std code stays unstamped: `origin()` answers `None`,
-# whether std calls `panic` directly or calls it as a first-class callback value.
-# A job's fault reaches the user only through its Task: the job's own error, with its origin (M3.2).
+# A `panic(...)` raised from std code stays unstamped: `origin()` answers `None`, whether std calls
+# `panic` directly or calls it as a first-class callback value. (The stamping half used Executor's
+# native `is_settled`, deleted with the VM job machinery in phase 4 Part B; the user-call origin of
+# a native fault is covered by `vm::tests`.) A job's fault reaches the user only through its Task:
+# the refusal carries the message only.
 
 import std.cmp
 import std.concurrency
 import std.iter
-
-test fn a_native_std_fault_is_located_at_the_users_call():
-    r := recover: concurrency.is_settled(5)
-    match r:
-        ?_: assert false, "is_settled(5) must fault"
-        !e:
-            assert e.error().contains("Channel"), e.error()
-            match e.origin():
-                None: assert false, "expected the user's call"
-                ?o:
-                    assert o.line == 13 and o.col == 19, "must be the is_settled call: {o}"
-                    assert o.file.ends_with("std_fault_origin_test.chz"), "file: {o.file}"
+import Executor from std.concurrency.executor
 
 test fn a_submit_on_a_shut_down_executor_settles_its_task_with_the_refusal():
-    ex := concurrency.Executor()
+    ex := Executor.new(1)
     ex.shutdown()
-    t := ex.submit(fn(): 1)
+    t := ex.submit(fn(_): 1)
     assert t.done(), "a refused Task is settled at once"
     match t.get():
         ?_: assert false, "submit on a shut-down Executor must settle with the refusal"
         !e:
             assert e.error() == "submit on a shut-down Executor (it no longer accepts work)"
             assert e.origin() == None, "a Task's error carries the message only"
-
-test fn a_native_std_fault_in_a_job_reaches_only_the_task():
-    outer := concurrency.Executor()
-    t := outer.submit(fn(): concurrency.is_settled(5))
-    outer.shutdown()
-    match t.get():
-        ?_: assert false, "the job must fault"
-        !e:
-            assert e.error().contains("Channel"), e.error()
-            match e.origin():
-                None: assert false, "expected the job's call"
-                ?o: assert o.line == 37 and o.col == 29, "must be the is_settled call in the job: {o}"
 
 test fn a_std_panic_stays_unstamped():
     r := recover: cmp.clamp(5, 3, 1)

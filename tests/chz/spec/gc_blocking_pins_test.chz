@@ -4,7 +4,8 @@
 #
 # `box.get()` decodes a FRESH handle (a channel, a box, a listener): the receiver of the call is a
 # popped temporary that only the native op holds while it waits.
-import Executor, Shared from std.concurrency
+import Shared from std.concurrency
+import Executor from std.concurrency.executor
 import std.ffi
 import std.io as io
 import std.net
@@ -107,8 +108,8 @@ test fn a_demoted_send_on_a_fresh_handle_delivers_its_list():
 test fn main_recv_in_place_on_a_fresh_handle_gets_its_list():
     ch := Channel[List[int]](1)
     box := Shared(ch)
-    ex := Executor()
-    _ := ex.submit(fn(): feed(ch, 2))
+    ex := Executor.new(1)
+    _ := ex.submit(fn(_): feed(ch, 2))
     assert box.get().recv() == ?[1, 10]
     assert box.get().recv() == ?[2, 20]
     ex.shutdown()
@@ -152,17 +153,17 @@ test fn a_guard_wait_holds_the_only_handle_of_its_box():
 test fn main_send_in_place_on_a_fresh_handle_delivers_its_list():
     ch := Channel[List[int]](0)
     box := Shared(ch)
-    ex := Executor()
-    t := ex.submit(fn() -> int: drain_sum(ch, 2))
+    ex := Executor.new(1)
+    t := ex.submit(fn(_) -> int: drain_sum(ch, 2))
     box.get().send([1, 10])
     box.get().send([2, 20])
     ex.shutdown()
     assert must(t.get()) == 30
 
 test fn an_executor_join_returns_a_fresh_list():
-    ex := Executor()
-    t := ex.submit(make_strs)
-    u := ex.submit(fn() -> List[int]: [busy(2), 7])
+    ex := Executor.new(1)
+    t := ex.submit(fn(_): make_strs())
+    u := ex.submit(fn(_) -> List[int]: [busy(2), 7])
     ex.shutdown()
     assert must(t.get()) == ["a", "b", "19900"]
     assert must(u.get()) == [39800, 7]
@@ -187,8 +188,8 @@ test fn main_accept_in_place_on_a_fresh_listener_gets_its_peer():
     ln := must(net.listen("127.0.0.1:0"))
     addr := must(ln.addr())
     box := Shared(ln)
-    ex := Executor()
-    t := ex.submit(fn() -> int: dial_write(addr))
+    ex := Executor.new(1)
+    t := ex.submit(fn(_) -> int: dial_write(addr))
     peer := must(box.get().accept())
     assert must(peer.read(3)) == "hey"
     ex.shutdown()

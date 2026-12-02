@@ -2,7 +2,8 @@
 # Go: `c2 := c1` compared inside a goroutine prints true; a channel sent over a channel and
 # received back is `==` to the original. Chezzi compared heap slots, so every crossing
 # (fresh slot around the same core) made the handle unequal to itself.
-import Atomic, AtomicInt, Executor, RwShared, Shared, StructuralEq from std.concurrency
+import Atomic, AtomicInt, RwShared, Shared, StructuralEq from std.concurrency
+import Executor from std.concurrency.executor
 import Eq from std.cmp
 import Iterator from std.iter
 import std.net
@@ -94,8 +95,8 @@ fn via_atomic[T: StructuralEq](x: T) -> T:
     return Atomic(x).load()
 
 fn via_executor[T](x: T) -> T:
-    ex := Executor()
-    got := must(ex.submit(fn() -> T: x).get())
+    ex := Executor.new(1)
+    got := must(ex.submit(fn(_) -> T: x).get())
     ex.shutdown()
     return got
 
@@ -612,7 +613,7 @@ test fn atomic_int_identity_grid():
     assert bad.len() == 0, " ".join(bad)
 
 test fn executor_identity_grid():
-    bad := grid("Executor", Executor(), Executor(), ops_executor)
+    bad := grid("Executor", Executor.new(1), Executor.new(1), ops_executor)
     assert bad.len() == 0, " ".join(bad)
 
 test fn socket_identity_grid():

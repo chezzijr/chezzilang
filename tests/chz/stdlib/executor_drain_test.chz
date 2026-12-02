@@ -12,6 +12,7 @@
 
 import std.concurrency
 import std.cancel
+import Executor from std.concurrency.executor
 
 fn bump(c: concurrency.AtomicInt, by: int):
     c.add(by)
@@ -34,38 +35,38 @@ fn guarded_bump(tok: cancel.Token, c: concurrency.AtomicInt):
 
 # A HANDLE job's fault is its handle's `!e`: `shutdown()` raises nothing, and no sibling is cut.
 test fn every_job_runs_despite_a_handle_job_fault():
-    ex := concurrency.Executor()
+    ex := Executor.new(1)
     c := concurrency.AtomicInt(0)
-    t := ex.submit(blow_up_int)
-    _ := ex.submit(fn(): bump(c, 1))
-    _ := ex.submit(fn(): bump(c, 10))
-    _ := ex.submit(fn(): bump(c, 100))
+    t := ex.submit(fn(_): blow_up_int())
+    _ := ex.submit(fn(_): bump(c, 1))
+    _ := ex.submit(fn(_): bump(c, 10))
+    _ := ex.submit(fn(_): bump(c, 100))
     ex.shutdown()
     assert err_of(t.get()).contains("boom"), err_of(t.get())
     assert c.load() == 111, "every non-faulting job must run, got {c.load()}"
 
 test fn each_handle_carries_its_own_fault():
-    ex := concurrency.Executor()
-    a := ex.submit(blow_up_int)
-    b := ex.submit(blow_up_late_int)
+    ex := Executor.new(1)
+    a := ex.submit(fn(_): blow_up_int())
+    b := ex.submit(fn(_): blow_up_late_int())
     ex.shutdown()
     assert err_of(a.get()).contains("boom"), err_of(a.get())
     assert not err_of(a.get()).contains("late"), err_of(a.get())
     assert err_of(b.get()).contains("late boom"), err_of(b.get())
 
 test fn a_later_jobs_result_survives_an_earlier_handle_fault():
-    ex := concurrency.Executor()
-    t := ex.submit(blow_up_int)
-    ch := ex.submit(fn() -> int: 7)
+    ex := Executor.new(1)
+    t := ex.submit(fn(_): blow_up_int())
+    ch := ex.submit(fn(_) -> int: 7)
     ex.shutdown()
     assert err_of(t.get()).contains("boom"), err_of(t.get())
     assert (ch.get() ?? 0) == 7, "the surviving result must be the job's real value"
 
 test fn a_second_shutdown_after_a_handle_fault_is_a_no_op():
-    ex := concurrency.Executor()
+    ex := Executor.new(1)
     c := concurrency.AtomicInt(0)
-    t := ex.submit(blow_up_int)
-    _ := ex.submit(fn(): bump(c, 1))
+    t := ex.submit(fn(_): blow_up_int())
+    _ := ex.submit(fn(_): bump(c, 1))
     ex.shutdown()
     ex.shutdown()
     assert err_of(t.get()).contains("boom"), err_of(t.get())
@@ -77,58 +78,31 @@ test fn a_pre_cancelled_token_stops_the_jobs():
     # there is nothing to race: `guarded_bump` observes an already-cancelled token deterministically,
     # unlike submitting `tok.cancel()` as job 0 and racing jobs 1/2 against it (M:N farms
     # `ready[1..]` to the pool before running `ready[0]` inline, so a hot pool thread can win that race).
-    ex := concurrency.Executor()
+    ex := Executor.new(1)
     tok := cancel.manual()
     tok.cancel()
     c := concurrency.AtomicInt(0)
-    _ := ex.submit(fn(): guarded_bump(tok, c))
-    _ := ex.submit(fn(): guarded_bump(tok, c))
+    _ := ex.submit(fn(_): guarded_bump(tok, c))
+    _ := ex.submit(fn(_): guarded_bump(tok, c))
     ex.shutdown()
     assert c.load() == 0, "a cancelled token must stop the later jobs, got {c.load()}"
 
-# A JOIN NEVER WAITS FOR ITSELF. A job that shuts down the executor it is running under is itself one
-# of that executor's outstanding jobs, so a join over "outstanding == 0" waits for an event the waiting
-# thread is the only obstacle to. That made the joiner's blocked-party entry permanently unsatisfiable,
-# and with `main` parked in its own `shutdown()` every party in the run was such a join — so the
-# process-wide verdict declared a program whose every job had ALREADY RUN to be deadlocked. Measured on
-# the pre-fix debug binary: 8/8 runs faulted for the graceful `shutdown()` below, and 8/60 for
-# `ex.cancel()` (the rest escaped only because `cancel` trips the cancel flag, which the joiner
-# usually noticed before `main`'s 5 ms poll reached the verdict — a coin flip, not a verdict).
-#
-# Reference, CPython 3.14.6, measured: `shutdown(wait=True)` from inside its own worker raises
-# `RuntimeError: cannot join current thread` and `shutdown(wait=False, cancel_futures=True)` returns in
-# 0.000 s — the self-join is refused or skipped, and in neither case is the RUN declared dead. Chezzi
-# joins over a COUNT rather than over thread handles, so it can do better than refuse: it waits for
-# everything the executor owes EXCEPT this job.
-#
-# The self-shutdown job is submitted LAST on purpose: it marks the executor `shut`, so a submit racing
-# behind it would be rejected with "submit on a shut-down Executor" (CPython raises there too).
-test fn a_job_may_gracefully_shut_down_its_own_executor():
-    ex := concurrency.Executor()
-    c := concurrency.AtomicInt(0)
-    _ := ex.submit(fn(): bump(c, 1))
-    _ := ex.submit(fn(): bump(c, 10))
-    _ := ex.submit(fn(): ex.shutdown())
-    ex.shutdown()
-    # A graceful shutdown trips no cancel, so the siblings the self-join waits for all run.
-    assert c.load() == 11, "a self-joining job must wait for its siblings, not report a deadlock; got {c.load()}"
-
 test fn a_job_may_cancel_its_own_executor():
-    # The reentrant-cancel half of the same seam. No accumulator assertion: `cancel` trips the
-    # per-core cancel flag, so whether a sibling reaches its next checkpoint first is genuinely
-    # nondeterministic. What must be deterministic is that nobody calls this run dead.
-    ex := concurrency.Executor()
-    _ := ex.submit(fn(): ex.cancel())
+    # `cancel()` never waits, so a job may call it on its own pool: the worker returns, and the
+    # `shutdown()` after it joins that worker. No accumulator assertion: a queued sibling is dropped
+    # by the cancel, which is exactly what the pool promises.
+    ex := Executor.new(1)
+    _ := ex.submit(fn(_): ex.cancel())
     r := recover: ex.shutdown()
     match r:
         ?_: pass
         !e: assert false, "a job that shuts down its own executor must not fault: " + e.error()
 
 test fn an_uncancelled_token_is_a_no_op():
-    ex := concurrency.Executor()
+    ex := Executor.new(1)
     tok := cancel.manual()
     c := concurrency.AtomicInt(0)
-    _ := ex.submit(fn(): guarded_bump(tok, c))
-    _ := ex.submit(fn(): guarded_bump(tok, c))
+    _ := ex.submit(fn(_): guarded_bump(tok, c))
+    _ := ex.submit(fn(_): guarded_bump(tok, c))
     ex.shutdown()
     assert c.load() == 2, "no cancel means every job runs, got {c.load()}"

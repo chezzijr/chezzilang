@@ -1,7 +1,8 @@
 # tests/chz/spec/cancel_join_and_defer_fault_test.chz — W14-12 / W14-15.
 # (1) A CANCELLED task's own `defer: panic` is a real fault (Go/asyncio surface it).
 # (2) A nursery join is a cancellation point: a cancelled owner never runs code after the join.
-import Executor, Shared from std.concurrency
+import Shared from std.concurrency
+import Executor from std.concurrency.executor
 import std.time
 
 
@@ -46,8 +47,8 @@ test fn cancelled_owner_does_not_run_code_after_nursery_join():
 # Executor twin of the first test: `ex.cancel()` cuts the parked job; its defer fault lands in its Task.
 test fn cancel_keeps_a_cancelled_jobs_defer_fault_in_its_task():
     started := Channel[int](1)
-    ex := Executor()
-    t := ex.submit(fn(): cleanup_fails(started))
+    ex := Executor.new(1)
+    t := ex.submit(fn(_): cleanup_fails(started))
     _ := started.recv()
     ex.cancel()
     ex.shutdown()
@@ -62,8 +63,8 @@ fn owner(started: Channel[int], hold: Channel[int]):
 test fn cancel_keeps_a_nested_childs_defer_fault_in_its_task():
     started := Channel[int](1)
     hold := Channel[int]()
-    ex := Executor()
-    t := ex.submit(fn(): owner(started, hold))
+    ex := Executor.new(1)
+    t := ex.submit(fn(_): owner(started, hold))
     _ := started.recv()
     ex.cancel()
     ex.shutdown()

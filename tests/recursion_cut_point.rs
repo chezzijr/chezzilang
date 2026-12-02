@@ -6,7 +6,7 @@ use std::process::Command;
 
 const SRC: &str = "import std.time
 import std.os
-import Executor from std.concurrency
+import Executor from std.concurrency.executor
 fn fib(n: int) -> int:
     if n < 2:
         return n
@@ -14,8 +14,8 @@ fn fib(n: int) -> int:
 fn quit():
     time.sleep_ms(100)
     os.exit(7)
-ex := Executor()
-ex.submit(quit)
+ex := Executor.new(1)
+ex.submit(fn(_): quit())
 print(fib(36))
 ";
 
@@ -42,7 +42,7 @@ fn exit_lands_inside_a_loop_free_recursion() {
 /// T {1, 2}. Each party prints only after its CPU work returns, so a halt that waited for the work
 /// shows on stdout. The halt fires after a channel handshake (DEC-050), and no clock is read.
 const GRID_HDR: &str = r#"import std.os
-import Executor from std.concurrency
+import Executor from std.concurrency.executor
 started := Channel[int](1)
 fn fib(n: int) -> int:
     if n < 2:
@@ -88,7 +88,7 @@ fn quit():
 fn bad():
     started.recv()
     panic("boom")
-ex := Executor()
+ex := Executor.new(1)
 "#;
 
 const SHAPES: [&str; 5] = ["loop", "rec", "mutual", "map", "sortkey"];
@@ -96,18 +96,32 @@ const SHAPES: [&str; 5] = ["loop", "rec", "mutual", "map", "sortkey"];
 /// (party, event, main body, exit code, stderr must contain). `main` is the flagless party; a
 /// `job` holds its executor's cancel flag, so `Vm::exit_halt` takes its other arm.
 const EVENTS: [(&str, &str, &[&str], i32, &str); 3] = [
-    ("main", "exit", &["_ := ex.submit(quit)", "work()"], 7, ""),
+    (
+        "main",
+        "exit",
+        &["_ := ex.submit(fn(_): quit())", "work()"],
+        7,
+        "",
+    ),
     (
         "job",
         "exit",
-        &["_ := ex.submit(work)", "started.recv()", "os.exit(7)"],
+        &[
+            "_ := ex.submit(fn(_): work())",
+            "started.recv()",
+            "os.exit(7)",
+        ],
         7,
         "",
     ),
     (
         "job",
         "mainfault",
-        &["_ := ex.submit(work)", "started.recv()", r#"panic("boom")"#],
+        &[
+            "_ := ex.submit(fn(_): work())",
+            "started.recv()",
+            r#"panic("boom")"#,
+        ],
         1,
         "boom",
     ),

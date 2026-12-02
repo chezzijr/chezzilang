@@ -26,7 +26,7 @@ const LIMIT: Duration = Duration::from_secs(30);
 
 const PRINT_PRELUDE: &str = "import std.io as io
 import std.time as time
-import Executor from std.concurrency
+import Executor from std.concurrency.executor
 
 fn must[T](r: T!) -> T:
     match r:
@@ -79,10 +79,10 @@ fn body(op: &str, ctx: &str) -> &'static str {
             "parallel:\n    spawn writer(\"@FIFO@\", share)\n    spawn:\n        _ := [next_writer(share)].map(show_cb)\n    spawn reader(\"@FIFO@\", got)\nn := got.recv() else: panic(\"got closed\")\nprint(\"reader got\", n)\n"
         }
         ("print", "main") => {
-            "ex := Executor()\n_ := ex.submit(fn(): writer(\"@FIFO@\", share))\n_ := ex.submit(fn(): reader(\"@FIFO@\", got))\nshow(next_writer(share))\nn := got.recv() else: panic(\"got closed\")\nprint(\"reader got\", n)\nex.shutdown()\n"
+            "ex := Executor.new(2)\n_ := ex.submit(fn(_): writer(\"@FIFO@\", share))\n_ := ex.submit(fn(_): reader(\"@FIFO@\", got))\nshow(next_writer(share))\nn := got.recv() else: panic(\"got closed\")\nprint(\"reader got\", n)\nex.shutdown()\n"
         }
         ("print", "job") => {
-            "ex := Executor()\n_ := ex.submit(fn(): show(next_writer(share)))\nparallel:\n    spawn writer(\"@FIFO@\", share)\n    spawn reader(\"@FIFO@\", got)\nex.shutdown()\nn := got.recv() else: panic(\"got closed\")\nprint(\"reader got\", n)\n"
+            "ex := Executor.new(1)\n_ := ex.submit(fn(_): show(next_writer(share)))\nparallel:\n    spawn writer(\"@FIFO@\", share)\n    spawn reader(\"@FIFO@\", got)\nex.shutdown()\nn := got.recv() else: panic(\"got closed\")\nprint(\"reader got\", n)\n"
         }
         (op, ctx) => panic!("unknown cell {op}/{ctx}"),
     }

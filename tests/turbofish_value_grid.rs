@@ -789,11 +789,8 @@ fn native_cells(out: &mut Vec<Cell>) {
         "import std.net\ng := net.Listener.accept\nprint(\"x\")",
         not_value(),
     ));
-    out.push(main_only(
-        "native_bodied",
-        "import std.concurrency\ng := concurrency.Executor.submit\nprint(\"x\")",
-        not_value(),
-    ));
+    // `Executor` is a plain std struct now (phase 4 Part B), not a native type, so its native
+    // method is no longer a subject here; `native_io`/`native_net` keep the native-method case.
     out.push(main_only(
         "native_hof",
         "import std.io\nfn ap(f: fn(io.Reader) -> None!) -> int:\n    return 0\nprint(ap(io.Reader.close))",

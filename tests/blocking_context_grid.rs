@@ -113,7 +113,7 @@ fn c1_timed_wait_in_fiber_callback_completes() {
 /// Go at GOMAXPROCS=1 and CPython complete.
 #[test]
 fn x1_executor_shutdown_in_fiber_releases_the_runner() {
-    let src = "import Executor from std.concurrency\nfn main():\n    ch := Channel[int](0)\n    parallel:\n        spawn:\n            ex := Executor()\n            _ := ex.submit(fn() -> None:\n                print(ch.recv())\n            )\n            ex.shutdown()\n            print(\"done\")\n        spawn:\n            ch.send(7)\nmain()\n";
+    let src = "import Executor from std.concurrency.executor\nfn main():\n    ch := Channel[int](0)\n    parallel:\n        spawn:\n            ex := Executor.new(1)\n            _ := ex.submit(fn(_) -> None:\n                print(ch.recv())\n            )\n            ex.shutdown()\n            print(\"done\")\n        spawn:\n            ch.send(7)\nmain()\n";
     assert_cell("x1", src, "7\ndone\n");
 }
 
@@ -175,7 +175,7 @@ struct Cell {
 /// every task is asleep (Go twin: fatal, all goroutines asleep).
 const DEADLOCK: &str = "deadlock: every task is blocked\n";
 
-const PROGRAM: &str = "import std.concurrency\nimport Iterator from std.iter\nimport Executor, Shared from std.concurrency
+const PROGRAM: &str = "import std.concurrency\nimport Iterator from std.iter\nimport Shared from std.concurrency\nimport Executor from std.concurrency.executor
 import std.time
 import std.io
 import std.net
@@ -257,12 +257,12 @@ fn contexts() -> Vec<Ctx> {
         ),
         ctx(
             "job",
-            "        ex := Executor()\n        _ := ex.submit(job)\n        ex.shutdown()\n",
+            "        ex := Executor.new(1)\n        _ := ex.submit(fn(_): job())\n        ex.shutdown()\n",
             dead,
         ),
         ctx(
             "job_cb",
-            "        ex := Executor()\n        _ := ex.submit(job_cb)\n        ex.shutdown()\n",
+            "        ex := Executor.new(1)\n        _ := ex.submit(fn(_): job_cb())\n        ex.shutdown()\n",
             dead,
         ),
     ]
@@ -394,7 +394,7 @@ fn ops() -> Vec<Op> {
         ),
         op(
             "shutdown",
-            "    ex2 := Executor()\n    _ := ex2.submit(recv_job)\n    ex2.shutdown()\n    print(\"done\")",
+            "    ex2 := Executor.new(1)\n    _ := ex2.submit(fn(_): recv_job())\n    ex2.shutdown()\n    print(\"done\")",
             send7,
             "",
             false,
@@ -426,7 +426,7 @@ fn ops() -> Vec<Op> {
         ),
         op(
             "task_get",
-            "    ex3 := Executor()\n    t := ex3.submit(recv7)\n    match t.get():\n        ?v: print(v)\n        !e: print(e.error())\n    ex3.shutdown()",
+            "    ex3 := Executor.new(1)\n    t := ex3.submit(fn(_): recv7())\n    match t.get():\n        ?v: print(v)\n        !e: print(e.error())\n    ex3.shutdown()",
             send7,
             "",
             false,

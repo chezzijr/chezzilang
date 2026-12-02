@@ -179,67 +179,29 @@ fn std_module_fault_names_the_std_file_not_a_bare_line() {
     );
 }
 
-/// TICKET-148 (W14-35 part) — a native fault raised inside std, reached from a nursery fiber, is
-/// headlined at the user's call, never at `<native:std.concurrency>`. A job fault no longer
-/// reaches stderr (it is its Task's outcome, TICKET-289), so the fiber stands in for the job.
+/// TICKET-148 (W14-35 part) — a native fault reached from a nursery fiber names the std file in
+/// the headline and keeps the user's own frames; it never reads `<native:…>`. A job fault no
+/// longer reaches stderr (it is its Task's outcome, TICKET-289), so the fiber stands in for the job.
 #[test]
-fn std_native_fault_in_a_nursery_fiber_names_the_users_call() {
+fn std_native_fault_in_a_nursery_fiber_keeps_the_users_frame() {
     let t = TmpDir::new();
     t.write(
         "main.chz",
-        "import std.concurrency\nfn mk() -> int:\n    _ := concurrency.Executor(0)\n    return 1\nparallel:\n    spawn: mk()\n",
+        "import std.flag\nfn mk() -> int:\n    fs := flag.new()\n    fs.get_str(\"zz\")\n    return 1\nparallel:\n    spawn: mk()\n",
     );
     let (_stdout, stderr, ok) = run(&t.0, &["run", "main.chz"]);
     assert!(!ok, "the program must fault");
     assert!(
-        stderr.starts_with("runtime error (main.chz:3:10): Executor(n) needs n >= 1"),
-        "headline must name the user's call, got:\n{stderr}"
+        stderr.lines().next().unwrap_or("").contains("flag.chz:"),
+        "headline must name the std file, got:\n{stderr}"
     );
-    let headline = stderr.lines().next().unwrap_or("");
+    assert!(!stderr.contains("<native:"), "got:\n{stderr}");
     assert!(
-        !headline.contains("<native:std.concurrency>"),
-        "got:\n{stderr}"
-    );
-}
-
-/// TICKET-148 (owner requirement 1) — the same native fault on the MAIN thread: the uncaught
-/// headline and the caught `e.origin()` name the same user coordinate, and the
-/// trace keeps its frames.
-#[test]
-fn std_native_fault_on_main_headline_and_caught_origin_agree() {
-    let t = TmpDir::new();
-    let head = "import std.concurrency\n";
-    t.write(
-        "uncaught.chz",
-        &format!("{head}fn mk():\n    _ := concurrency.Executor(0)\nmk()\n"),
-    );
-    let (_o, stderr, ok) = run(&t.0, &["run", "uncaught.chz"]);
-    assert!(!ok, "the program must fault");
-    assert!(
-        stderr.starts_with("runtime error (uncaught.chz:3:10): Executor(n) needs n >= 1"),
-        "headline must name the user's call, got:\n{stderr}"
+        stderr.contains("at get_str (called at main.chz:4:5)"),
+        "the user's call frame must stay, got:\n{stderr}"
     );
     assert!(
-        !stderr.contains("<native:std.concurrency>"),
-        "got:\n{stderr}"
-    );
-    assert!(
-        stderr.contains("called at uncaught.chz:4:1"),
-        "the trace keeps its frames, got:\n{stderr}"
-    );
-
-    // The recovered fault names the same line; its col is the call's own (after `recover: `).
-    t.write(
-        "caught.chz",
-        &format!(
-            "{head}r := recover: concurrency.Executor(0)\nmatch r:\n    ?_: print(\"no fault\")\n    !e: print(e.origin())\n"
-        ),
-    );
-    let (stdout, stderr, ok) = run(&t.0, &["run", "caught.chz"]);
-    assert!(ok, "the recovered program must succeed, got:\n{stderr}");
-    assert_eq!(
-        stdout.trim(),
-        "Location(line=2, col=15, file='caught.chz')",
-        "caught origin"
+        stderr.contains("at mk (called at main.chz:7:12)"),
+        "the user's fiber frame must stay, got:\n{stderr}"
     );
 }

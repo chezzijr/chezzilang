@@ -1,11 +1,11 @@
-# M3.4 — `spawn f(args)`, `spawn obj.m()`, `spawn:` captures and `Executor.submit(f)` hand the task
+# M3.4 — `spawn f(args)`, `spawn obj.m()`, `spawn:` captures and `Executor.submit(fn(_): f())` hand the task
 # the parent's values by handle (Go `go f(x)`, `go func() { ... }()`): a task's write lands on the
 # parent's object and a captured local is one shared binding. Goldens: the Go program in the M3.4
 # report (`m34go/spawn/main.go`, go1.27.0) prints `block_and_call 2 5`, `loop_capture 0 10 20`,
 # `method_receiver 1`, `executor_job 2`, `module_value 3`. M3.6: a test asserts only a result that
 # Go's memory model defines, so two tasks that write one value order the writes with a Channel; the
 # M3.6 report's Go program runs clean under `go run -race`.
-import Executor from std.concurrency
+import Executor from std.concurrency.executor
 import std.math as math
 
 fn fill(m: Map[int, int], done: Channel[int]):
@@ -64,8 +64,8 @@ fn put_b(m: Map[str, int]):
 
 test fn an_executor_job_writes_a_captured_map():
     shared := {"a": 1}
-    ex := Executor()
-    _ := ex.submit(fn(): put_b(shared))
+    ex := Executor.new(1)
+    _ := ex.submit(fn(_): put_b(shared))
     ex.shutdown()
     assert shared.len() == 2
 

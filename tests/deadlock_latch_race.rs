@@ -22,13 +22,14 @@ const MAIN_RECV: &str = "test fn t():
 
 /// The `hard_timeout-get` shape of `executor_task_grid::a_hard_abort_in_a_job_is_never_a_task_outcome`
 /// with a job that blocks instead of spinning: main parks at `t.get()`, the job at its `recv()`.
-const JOB_GET: &str = "import Executor, Task from std.concurrency
+const JOB_GET: &str = "import Executor from std.concurrency.executor
+import Task from std.concurrency.executor
 fn stuck() -> int:
     ch := Channel[int](1)
     return ch.recv() ?? 0
 test fn t():
-    ex := Executor()
-    t := ex.submit(stuck)
+    ex := Executor.new(1)
+    t := ex.submit(fn(_): stuck())
     v := t.get()
     assert false, \"REACHED get {v}\"
 ";

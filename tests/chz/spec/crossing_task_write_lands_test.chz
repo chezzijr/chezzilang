@@ -7,6 +7,7 @@
 # `nested_struct_method 2`, `executor_job_capture [1 2]`, `nested_nursery_inner_write [1 2]`).
 # Gated by `chz_suite_passes` (`tests/chz_suite.rs`).
 import std.concurrency
+import Executor from std.concurrency.executor
 
 fn d4_push2(xs: List[int]):
     xs.push(2)
@@ -273,8 +274,8 @@ fn executor_job(xs: List[int], r: Channel[str]):
 test fn an_executor_job_writing_a_capture_lands():
     xs := [1]
     r := Channel[str](1)
-    ex := concurrency.Executor()
-    _ := ex.submit(fn(): executor_job(xs, r))
+    ex := Executor.new(1)
+    _ := ex.submit(fn(_): executor_job(xs, r))
     ex.shutdown()
     got := r.recv() else: panic("r closed")
     assert got == "no-fault", got

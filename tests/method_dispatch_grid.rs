@@ -12,7 +12,8 @@ mod grid_cell;
 use chezzi::vm::heap::Obj;
 use grid_cell::{Cell, Expect, run_grid};
 
-const CONC: &str = "import std.concurrency\nimport Atomic, AtomicInt, Executor, RwShared, Shared from std.concurrency\n";
+const CONC: &str =
+    "import std.concurrency\nimport Atomic, AtomicInt, RwShared, Shared from std.concurrency\n";
 const DECLS: &str = "struct P:\n    x: int\n    f: fn(int) -> int\n    fn get(self) -> int:\n        return self.x\nenum E:\n    A\n    B\n    fn name(self) -> str:\n        return \"e\"\nfn dbl(x: int) -> int:\n    return x * 2\nfn noop():\n    pass\nfn ho() -> int?:\n    return 1\nfn hr() -> int!str:\n    return 1\nimport Iterator from std.iter\nfn gen() -> Iterator[int]:\n    yield 1\n    yield 2\n";
 
 /// The kind of an `Obj`, by the name its cells use. Every variant is named; the inline scalars
@@ -43,7 +44,6 @@ fn kind_of(o: &Obj) -> &'static str {
         Obj::RwShared(_) => "RwShared",
         Obj::Atomic(_) => "Atomic",
         Obj::AtomicInt(_) => "AtomicInt",
-        Obj::Executor(_) => "Executor",
         Obj::Socket(_) => "Socket",
         Obj::Listener(_) => "Listener",
         Obj::Writer(_) => "Writer",
@@ -80,7 +80,6 @@ const KINDS: &[&str] = &[
     "RwShared",
     "Atomic",
     "AtomicInt",
-    "Executor",
     "Socket",
     "Listener",
     "Writer",
@@ -115,7 +114,6 @@ fn receivers() -> Vec<(&'static str, &'static str, &'static str)> {
         ("RwShared", "", "RwShared(3)"),
         ("Atomic", "", "Atomic(2)"),
         ("AtomicInt", "", "AtomicInt(9)"),
-        ("Executor", "", "Executor()"),
         (
             "Socket",
             "    l := net.listen(\"127.0.0.1:0\") else: panic(\"listen\")\n    addr := l.addr() else: panic(\"addr\")\n    so := net.connect(addr) else: panic(\"connect\")\n",
@@ -248,11 +246,6 @@ fn rows() -> Vec<Row> {
             Some(("{r}.load()", "9")),
             Some(("{r}.str()", "AtomicInt(9)")),
         ),
-        (
-            "Executor",
-            Some(("{r}.submit(fn() -> int: 5).get()", "5")),
-            None,
-        ),
         ("Socket", Some(("{r}.write(\"x\")", "1")), None),
         ("Listener", Some(("{r}.accept(0)", "!timeout")), None),
         ("Writer", Some(("{r}.write(\"\")", "0")), None),
@@ -293,7 +286,6 @@ fn every_kind_has_cells() {
         "RwShared",
         "Atomic",
         "AtomicInt",
-        "Executor",
         "Socket",
         "Listener",
         "Writer",
@@ -360,7 +352,6 @@ fn misses() -> Vec<(&'static str, &'static str)> {
         ("RwShared", "type RwShared has no method 'nope'"),
         ("Atomic", "type Atomic has no method 'nope'"),
         ("AtomicInt", "type AtomicInt has no method 'nope'"),
-        ("Executor", "type Executor has no method 'nope'"),
         ("Socket", "type Socket has no method 'nope'"),
         ("Listener", "type Listener has no method 'nope'"),
         ("Writer", "type Writer has no method 'nope'"),
@@ -442,7 +433,7 @@ fn every_granted_method_has_a_table_entry() {
         .position(|v| v.enum_name.ends_with('E') && v.name == "A")
         .expect("enum E") as u32;
     assert!(
-        program.native_methods["Executor"].contains_key("submit"),
+        program.native_methods["Reader"].contains_key("lines"),
         "the probe compiles a bodied std method"
     );
     let mut fails = Vec::new();

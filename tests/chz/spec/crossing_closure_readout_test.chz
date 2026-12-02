@@ -9,7 +9,8 @@
 # `box_built_closure [1 9]`, `job_closure_over_box [0 1]`). M3.4: an Executor job holds its
 # submitter's locals by handle, so the `Task.get` route lands too (Go `m34go/readout/main.go`:
 # `task_get_submitter_local 2`, `task_get_other_task 3`).
-import Shared, RwShared, Atomic, Executor from std.concurrency
+import Shared, RwShared, Atomic from std.concurrency
+import Executor from std.concurrency.executor
 import ConcurrentList, ConcurrentMap from std.concurrency.collection
 
 ROUTES := ["Shared.get", "Shared.read", "RwShared.get", "RwShared.read", "ConcurrentList.at", "ConcurrentMap.get", "ConcurrentMap.remove", "Channel.recv", "Atomic.load", "Task.get"]
@@ -68,8 +69,8 @@ fn route(name: str, f: fn() -> None) -> fn() -> fn() -> None:
             a := Atomic(f)
             return fn(): a.load()
         "Task.get":
-            ex := Executor(1)
-            t := ex.submit(fn(): f)
+            ex := Executor.new(1)
+            t := ex.submit(fn(_): f)
             ex.shutdown()
             return fn(): ok(t.get())
         _: panic("no route {name}")
@@ -338,8 +339,8 @@ test fn box_call_fresh_capture_over_kept_mutable_lands():
 
 # F2: a job result closure over fresh state: the job heap ends with the job, so the caller holds the only copy.
 test fn task_result_closure_over_fresh_state_does_not_fault():
-    ex := Executor(1)
-    t := ex.submit(fresh_logger)
+    ex := Executor.new(1)
+    t := ex.submit(fn(_): fresh_logger())
     ex.shutdown()
     assert outcome(ok(t.get())) == "no-fault"
 
@@ -347,8 +348,8 @@ test fn task_result_closure_over_fresh_state_does_not_fault():
 # box (Go `job_closure_over_box [0 1]`).
 test fn task_result_closure_over_shared_state_lands():
     box := Shared[List[int]]([0])
-    ex := Executor(1)
-    t := ex.submit(fn(): shared_logger(box))
+    ex := Executor.new(1)
+    t := ex.submit(fn(_): shared_logger(box))
     ex.shutdown()
     assert outcome(ok(t.get())) == "no-fault"
     assert box.get() == [0, 1]
@@ -391,8 +392,8 @@ fn list_capture(l: List[int]) -> fn() -> None:
 
 # The outcome of a write through the closure an Executor job built with `f`.
 fn job_closure(f: fn() -> fn() -> None) -> str:
-    ex := Executor(1)
-    t := ex.submit(f)
+    ex := Executor.new(1)
+    t := ex.submit(fn(_): f())
     ex.shutdown()
     return outcome(ok(t.get()))
 

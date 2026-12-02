@@ -8,7 +8,7 @@ use std::process::Command;
 
 const PROGRAM: &str = r#"import std.time
 import std.os
-import Executor from std.concurrency
+import Executor from std.concurrency.executor
 fn spin():
     i := 0
     while i < 400000000:
@@ -16,10 +16,10 @@ fn spin():
 fn exiter():
     time.sleep_ms(100)
     os.exit(3)
-ex := Executor()
-ex.submit(spin)
-ex2 := Executor()
-ex2.submit(exiter)
+ex := Executor.new(1)
+ex.submit(fn(_): spin())
+ex2 := Executor.new(1)
+ex2.submit(fn(_): exiter())
 time.sleep_ms(5000)
 print("after join")
 "#;

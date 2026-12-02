@@ -135,8 +135,8 @@ const OPS: &[WaitOp] = &[
         param: "ex: Executor",
         arg: "ex",
         setup: &[
-            "ex := Executor(1)",
-            "_ := ex.submit(fn(): time.sleep_ms(60))",
+            "ex := Executor.new(1)",
+            "_ := ex.submit(fn(_): time.sleep_ms(60))",
         ],
         call: "ex.shutdown()",
         driver: &["print(\"body\")"],
@@ -201,7 +201,7 @@ fn spawn_lines(op: &WaitOp, form: Form, pad: &str) -> String {
 
 fn program(op: &WaitOp, form: Form, outcome: Outcome) -> String {
     let mut s = String::from(
-        "import std.time\nimport std.concurrency\nimport Executor, RwShared, Shared from std.concurrency\nimport std.net\n",
+        "import std.time\nimport std.concurrency\nimport RwShared, Shared from std.concurrency\nimport Executor from std.concurrency.executor\nimport std.net\n",
     );
     s += "fn slow(x: int) -> int:\n    time.sleep_ms(30)\n    return x + 1\n";
     s += "fn boom():\n    time.sleep_ms(30)\n    panic(\"boom\")\n";
@@ -230,8 +230,8 @@ fn program(op: &WaitOp, form: Form, outcome: Outcome) -> String {
             s += "    print(\"end\")\n";
         }
         Outcome::Cut => {
-            s += "    ex2 := Executor(1)\n";
-            s += &format!("    _ := ex2.submit(fn(): job({}))\n", op.arg);
+            s += "    ex2 := Executor.new(1)\n";
+            s += &format!("    _ := ex2.submit(fn(_): job({}))\n", op.arg);
             s += "    time.sleep_ms(40)\n    ex2.cancel()\n    print(\"cut\")\n";
         }
     }
@@ -296,11 +296,11 @@ fn grid_cut_by_cancel() {
     grid(Outcome::Cut, "cut");
 }
 
-/// A native fn VALUE as the head: `ex.submit(f)`, a local, and an indexed element.
-/// `ex.submit(ch.recv)` (a native METHOD value) is not expressible: the checker rejects it.
+/// A native fn VALUE as the head: `ex.submit(fn(_): f())`, a local, and an indexed element.
+/// `ex.submit(fn(_): ch.recv())` (a native METHOD value) is not expressible: the checker rejects it.
 #[test]
 fn fn_value_heads_complete() {
-    let src = "import std.time\nimport Executor from std.concurrency\nfn main():\n    ex := Executor(1)\n    _ := ex.submit(time.now_ms)\n    ex.shutdown()\n    f := time.sleep_ms\n    fs := [time.sleep_ms]\n    parallel:\n        spawn f(20)\n        spawn fs[0](20)\n    print(\"end\")\nmain()\n";
+    let src = "import std.time\nimport Executor from std.concurrency.executor\nfn main():\n    ex := Executor.new(1)\n    _ := ex.submit(fn(_): time.now_ms())\n    ex.shutdown()\n    f := time.sleep_ms\n    fs := [time.sleep_ms]\n    parallel:\n        spawn f(20)\n        spawn fs[0](20)\n    print(\"end\")\nmain()\n";
     let mut bad = Vec::new();
     for t in ["1", "2", "0"] {
         for seed in [None, Some(1), Some(2)] {

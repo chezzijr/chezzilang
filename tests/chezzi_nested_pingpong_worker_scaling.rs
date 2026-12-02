@@ -100,7 +100,7 @@ fn a_ping_pong_in_an_executor_job_does_not_wake_the_main_scheds_idle_workers() {
         &path,
         format!(
             "\
-import Executor from std.concurrency\n\n\
+import Executor from std.concurrency.executor\n\n\
 fn pp():\n    \
     ping := Channel[int](0)\n    \
     pong := Channel[int](0)\n    \
@@ -118,8 +118,8 @@ fn pp_then(done: Channel[int]):\n    \
     done.send(1)\n\n\
 fn main():\n    \
     done := Channel[int](0)\n    \
-    ex := Executor()\n    \
-    ex.submit(fn(): pp_then(done))\n    \
+    ex := Executor.new(1)\n    \
+    ex.submit(fn(_): pp_then(done))\n    \
     parallel:\n        \
         spawn:\n            \
             _ := done.recv()\n    \
@@ -158,7 +158,7 @@ main()\n",
     let bound = 2 * ROUND_TRIPS;
     assert!(
         switches_low <= bound,
-        "import Executor from std.concurrency
+        "import Executor from std.concurrency.executor
 a ping-pong inside an `Executor` job must not wake the idle workers of main's peer sched \
          once per message (W13-26): voluntary context switches at {LOW_WORKERS} workers = \
          {switches_low}; must be <= 2 x {ROUND_TRIPS} round trips = {bound}. `MnSched::wake_key` must \
@@ -167,7 +167,7 @@ a ping-pong inside an `Executor` job must not wake the idle workers of main's pe
     );
     assert!(
         switches_high <= bound,
-        "import Executor from std.concurrency
+        "import Executor from std.concurrency.executor
 a ping-pong inside an `Executor` job must not wake the idle workers of main's peer sched \
          once per message (W13-26): voluntary context switches at {HIGH_WORKERS} workers = \
          {switches_high}; must be <= 2 x {ROUND_TRIPS} round trips = {bound}. `MnSched::wake_key` \

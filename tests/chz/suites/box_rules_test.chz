@@ -4,7 +4,8 @@
 # CHEZZI_THREADS 1, 2 and default, on the debug binary.
 
 import Iterator from std.iter
-import AtomicInt, Executor, RwShared, Shared from std.concurrency
+import AtomicInt, RwShared, Shared from std.concurrency
+import Executor from std.concurrency.executor
 import std.net
 import std.time
 
@@ -21,8 +22,8 @@ fn msg_of[T](r: T!Error, where_: str) -> str:
 # ---- rule 5: what a closure may do inside the box ----
 
 fn via_executor(x: int) -> int:
-    ex := Executor(2)
-    ch := ex.submit(fn() -> int: 5)
+    ex := Executor.new(2)
+    ch := ex.submit(fn(_) -> int: 5)
     got := 0
     match ch.get():
         ?v: got = v

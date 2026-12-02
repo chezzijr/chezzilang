@@ -24,7 +24,8 @@ mod grid_tests;
 mod hang_deadline;
 
 const PRELUDE: &str = "import std.time
-import Executor, Shared from std.concurrency
+import Shared from std.concurrency
+import Executor from std.concurrency.executor
 
 fn feed(c: Channel[int]):
     time.sleep_ms(50)
@@ -82,7 +83,7 @@ fn op_body(op: &str) -> (&'static str, &'static str) {
             "feed",
         ),
         "join" => (
-            "    ex := Executor(1)\n    _ := ex.submit(fn(): blockr(c))\n    ex.shutdown()\n    return 0\n",
+            "    ex := Executor.new(1)\n    _ := ex.submit(fn(_): blockr(c))\n    ex.shutdown()\n    return 0\n",
             "feed",
         ),
         "nursery" => (
@@ -103,7 +104,7 @@ fn ctx_lines(ctx: &str) -> &'static str {
         "task" => "    parallel:\n        spawn runner(c, s, g)\n",
         "task_cb" => "    parallel:\n        spawn runner_cb(c, s, g)\n",
         "job" => {
-            "    jx := Executor(1)\n    t := jx.submit(fn() -> int: op(c, s, g))\n    match t.get():\n        ?v: print(\"r {v}\")\n        !e: print(\"e {e.error()}\")\n"
+            "    jx := Executor.new(1)\n    t := jx.submit(fn(_) -> int: op(c, s, g))\n    match t.get():\n        ?v: print(\"r {v}\")\n        !e: print(\"e {e.error()}\")\n"
         }
         "main_cb" => {
             "    ys := [0].map(fn(i: int) -> int: op(c, s, g))\n    print(\"r {ys[0]}\")\n"
@@ -116,13 +117,13 @@ fn ctx_lines(ctx: &str) -> &'static str {
 fn program(op: &str, ctx: &str, live: bool) -> String {
     let (body, feeder) = op_body(op);
     let mut p = format!(
-        "{PRELUDE}fn op(c: Channel[int], s: Shared[int], g: Channel[int]) -> int:\n{body}\nfn main():\n    c := Channel[int](1)\n    s := Shared(0)\n    g := Channel[int](1)\n    fx := Executor(1)\n    hx := Executor(1)\n"
+        "{PRELUDE}fn op(c: Channel[int], s: Shared[int], g: Channel[int]) -> int:\n{body}\nfn main():\n    c := Channel[int](1)\n    s := Shared(0)\n    g := Channel[int](1)\n    fx := Executor.new(1)\n    hx := Executor.new(1)\n"
     );
     if op == "guard" {
-        p.push_str("    _ := hx.submit(fn(): hold(s, c, g))\n");
+        p.push_str("    _ := hx.submit(fn(_): hold(s, c, g))\n");
     }
     if live {
-        p.push_str(&format!("    _ := fx.submit(fn(): {feeder}(c))\n"));
+        p.push_str(&format!("    _ := fx.submit(fn(_): {feeder}(c))\n"));
     }
     p.push_str(ctx_lines(ctx));
     p.push_str("main()\nprint(\"end\")\n");

@@ -4,6 +4,7 @@ import Iterator from std.iter
 import std.concurrency
 import std.time as time
 import memoize1 from std.memoize
+import Executor from std.concurrency.executor
 
 # A handle carries a `T!E`; these tests read a job that did not fault.
 fn must[T](r: T!) -> T:
@@ -31,8 +32,8 @@ fn t190_drain(g: Iterator[int]) -> str:
 test fn started_generator_drained_in_executor_job_runs():
     g := t190_gen()
     _ := g.next()
-    ex := concurrency.Executor()
-    got := must(ex.submit(fn() -> str: t190_drain(g)).get())
+    ex := Executor.new(1)
+    got := must(ex.submit(fn(_) -> str: t190_drain(g)).get())
     ex.shutdown()
     assert got == "5"
 
@@ -156,17 +157,17 @@ fn t190_route(route: str, g: Iterator[int]) -> str:
         parallel:
             spawn f()
     elif route == "submit":
-        ex := concurrency.Executor()
-        _ := ex.submit(fn(): out.send(t190_cell(g)))
+        ex := Executor.new(1)
+        _ := ex.submit(fn(_): out.send(t190_cell(g)))
         ex.shutdown()
     elif route == "submit_value":
-        ex := concurrency.Executor()
-        r := must(ex.submit(fn() -> str: t190_cell(g)).get())
+        ex := Executor.new(1)
+        r := must(ex.submit(fn(_) -> str: t190_cell(g)).get())
         ex.shutdown()
         return r
     elif route == "task_get":
-        ex := concurrency.Executor()
-        t := ex.submit(fn() -> Iterator[int]: g)
+        ex := Executor.new(1)
+        t := ex.submit(fn(_) -> Iterator[int]: g)
         ex.shutdown()
         parallel:
             spawn:
@@ -382,8 +383,8 @@ fn t220_started() -> Iterator[int]:
 
 # TICKET-220: an unobserved Task.get() copy of a generator with a frame-local list must run.
 test fn task_get_copy_of_frame_local_generator_runs():
-    ex := concurrency.Executor()
-    t := ex.submit(t220_started)
+    ex := Executor.new(1)
+    t := ex.submit(fn(_): t220_started())
     ex.shutdown()
     out := Channel[str](1)
     parallel:

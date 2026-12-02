@@ -1,4 +1,4 @@
-import Executor from std.concurrency
+import Executor from std.concurrency.executor
 import std.time
 
 fn leaf() -> int:
@@ -6,7 +6,7 @@ fn leaf() -> int:
     return 1
 
 fn reader(inner: Executor, out: Channel[int]):
-    t := inner.submit(fn() -> int: leaf())
+    t := inner.submit(fn(_) -> int: leaf())
     match t.get():
         ?v: out.send(v)
         !e: out.send(-1)
@@ -17,7 +17,7 @@ fn stopper(inner: Executor, ms: int):
 
 fn main():
     for rn in 0..300:
-        inner := Executor(1)
+        inner := Executor.new(1)
         out := Channel[int](1)
         parallel:
             spawn reader(inner, out)

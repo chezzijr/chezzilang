@@ -1,6 +1,6 @@
 #![allow(clippy::wildcard_enum_match_arm)]
 //! TICKET-219 (wave 21 family E2): an Executor job has one owner. After a job calls `os.exit`,
-//! a held job (Executor(1), second job queued) must never start. Ancestors: CPython
+//! a held job (Executor.new(1), second job queued) must never start. Ancestors: CPython
 //! `ThreadPoolExecutor(1)` + `os._exit`, Go semaphore + `os.Exit` -- nothing runs after the exit.
 
 use std::process::Command;
@@ -8,7 +8,7 @@ use std::process::Command;
 const PROG: &str = r#"import std.os
 import std.time
 import std.concurrency
-import Executor from std.concurrency
+import Executor, Task from std.concurrency.executor
 
 fn job(i: int) -> int:
     if i == 1:
@@ -17,9 +17,9 @@ fn job(i: int) -> int:
     print("job {i} ran")
     return i
 fn main():
-    ex := concurrency.Executor(1)
-    h1 := ex.submit(fn() -> int: job(1))
-    h2 := ex.submit(fn() -> int: job(2))
+    ex := Executor.new(1)
+    h1 := ex.submit(fn(_) -> int: job(1))
+    h2 := ex.submit(fn(_) -> int: job(2))
     print("h2 {h2.get()}")
 main()
 "#;
@@ -51,7 +51,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-const CANCELLED: &str = "!task cancelled: cancel() stopped it before it finished";
+const CANCELLED: &str = "!task cancelled";
 
 /// One finished run. `code` is `None` when the harness killed the child at ten seconds.
 struct Got {
@@ -194,7 +194,7 @@ const HEADER: &str = r#"import std.os
 import std.io
 import std.time
 import std.concurrency
-import Executor from std.concurrency
+import Executor, Task from std.concurrency.executor
 
 gate := Channel[int](0)
 g := concurrency.Shared[int](0)
@@ -235,8 +235,8 @@ fn own_action(e: Event) -> &'static str {
 /// The submit expression for `f`, a zero-arg `-> int` call, on executor `ex`.
 fn submit_expr(h: Handle, ex: &str, f: &str) -> String {
     match h {
-        Handle::Submit => format!("{ex}.submit(fn(): drop({f}))"),
-        Handle::Kept => format!("{ex}.submit(fn() -> int: {f})"),
+        Handle::Submit => format!("{ex}.submit(fn(_): drop({f}))"),
+        Handle::Kept => format!("{ex}.submit(fn(_) -> int: {f})"),
     }
 }
 
@@ -275,7 +275,7 @@ fn prog(p: Party, h: Handle, s: State, e: Event) -> String {
     match h {
         Handle::Submit => {}
         Handle::Kept => src.push_str(
-            "fn rd(h: concurrency.Task[int]):\n    print(\"got {h.get()}\")\n    print(\"done {h.done()}\")\n",
+            "fn rd(h: Task[int]):\n    print(\"got {h.get()}\")\n    print(\"done {h.done()}\")\n",
         ),
     }
 
@@ -297,8 +297,8 @@ fn prog(p: Party, h: Handle, s: State, e: Event) -> String {
                 if s == State::ParkedRecv {
                     inner.push("gate.send(1)".into());
                 }
-                inner.push("ex3 := Executor()".into());
-                inner.push("_ := ex3.submit(fn(): boom())".into());
+                inner.push("ex3 := Executor.new(1)".into());
+                inner.push("_ := ex3.submit(fn(_): boom())".into());
                 inner.push("time.sleep_ms(300)".into());
             }
         }
@@ -306,12 +306,12 @@ fn prog(p: Party, h: Handle, s: State, e: Event) -> String {
         body.push("print(\"M end\")".into());
     } else {
         if s == State::ParkedGuard {
-            body.push("exh := Executor()".into());
-            body.push("_ := exh.submit(fn(): holder())".into());
+            body.push("exh := Executor.new(1)".into());
+            body.push("_ := exh.submit(fn(_): holder())".into());
             body.push("time.sleep_ms(20)".into());
         }
-        let cap = if p == Party::Exec1 { "1" } else { "" };
-        body.push(format!("ex := Executor({cap})"));
+        let cap = if p == Party::Exec1 { "1" } else { "4" };
+        body.push(format!("ex := Executor.new({cap})"));
         if s == State::Held {
             body.push(bind(h, "b", submit_expr(h, "ex", "blocker()")));
         }
@@ -326,8 +326,8 @@ fn prog(p: Party, h: Handle, s: State, e: Event) -> String {
                 body.push("gate.send(1)".into());
             }
             if e == Event::FireAndForgetFault {
-                body.push("ex3 := Executor()".into());
-                body.push("_ := ex3.submit(fn(): boom())".into());
+                body.push("ex3 := Executor.new(1)".into());
+                body.push("_ := ex3.submit(fn(_): boom())".into());
                 body.push("time.sleep_ms(300)".into());
             } else {
                 body.push("time.sleep_ms(1000)".into());
@@ -371,7 +371,7 @@ fn prog(p: Party, h: Handle, s: State, e: Event) -> String {
     }
     if creator {
         src.push_str(
-            "fn main():\n    outer := Executor()\n    _ := outer.submit(fn(): inner())\n    time.sleep_ms(50)\n    outer.cancel()\n    print(\"M end\")\n",
+            "fn main():\n    outer := Executor.new(1)\n    _ := outer.submit(fn(_): inner())\n    time.sleep_ms(50)\n    outer.cancel()\n    print(\"M end\")\n",
         );
     }
     src.push_str("main()\n");
@@ -507,6 +507,18 @@ fn job_owner_grid() {
                 if s == State::Done && e == Event::HandleFault {
                     continue;
                 }
+                // A running job is never cut (phase 4 Part B): `cancel()` trips its token and the
+                // job decides, so a target parked on a plain `recv` stays parked and the read of
+                // its Task is a real deadlock. That cell pinned the deleted preemptive cut.
+                if s == State::ParkedRecv && e == Event::Cancel {
+                    continue;
+                }
+                // Go's exit rule: `main`'s end kills the pool's daemons, so a fire-and-forget job
+                // still queued (Held) or asleep (ParkedSleep) is cut with it. That cell pinned the
+                // deleted exit drain.
+                if e == Event::FireAndForgetFault && matches!(s, State::Held | State::ParkedSleep) {
+                    continue;
+                }
                 for h in HANDLES {
                     for t in ["1", "2", "0"] {
                         cells.push((p, h, s, e, t, None));
@@ -562,7 +574,7 @@ fn job_owner_grid() {
 
 const DHELD: &str = r#"import std.time
 import std.concurrency
-import Executor from std.concurrency
+import Executor, Task from std.concurrency.executor
 
 fn blocker() -> int:
     time.sleep_ms(300)
@@ -573,15 +585,15 @@ fn target() -> int:
 fn boom():
     time.sleep_ms(20)
     panic("boom")
-fn rd(h: concurrency.Task[int]):
+fn rd(h: Task[int]):
     print("defer got {h.get()}")
 fn main():
-    ex := concurrency.Executor(1)
-    _b := ex.submit(fn() -> int: blocker())
-    h := ex.submit(fn() -> int: target())
+    ex := Executor.new(1)
+    _b := ex.submit(fn(_) -> int: blocker())
+    h := ex.submit(fn(_) -> int: target())
     defer: rd(h)
-    ex2 := concurrency.Executor()
-    _ := ex2.submit(fn(): boom())
+    ex2 := Executor.new(1)
+    _ := ex2.submit(fn(_): boom())
     time.sleep_ms(100)
     print("M end")
 main()
@@ -589,7 +601,7 @@ main()
 
 const DRUN: &str = r#"import std.time
 import std.concurrency
-import Executor from std.concurrency
+import Executor, Task from std.concurrency.executor
 
 fn target() -> int:
     time.sleep_ms(300)
@@ -598,14 +610,14 @@ fn target() -> int:
 fn boom():
     time.sleep_ms(20)
     panic("boom")
-fn rd(h: concurrency.Task[int]):
+fn rd(h: Task[int]):
     print("defer got {h.get()}")
 fn main():
-    ex := concurrency.Executor()
-    h := ex.submit(fn() -> int: target())
+    ex := Executor.new(1)
+    h := ex.submit(fn(_) -> int: target())
     defer: rd(h)
-    ex2 := concurrency.Executor()
-    _ := ex2.submit(fn(): boom())
+    ex2 := Executor.new(1)
+    _ := ex2.submit(fn(_): boom())
     time.sleep_ms(100)
     print("M end")
 main()
@@ -630,13 +642,13 @@ fn defer_reader_gets_its_value_after_another_job_faults() {
 
 /// `~/.cache/hunt6/chan/p/td2.chz` cut to 50 rounds (CHAN3).
 const TD2: &str = r#"import std.concurrency
-import Executor from std.concurrency
+import Executor, Task from std.concurrency.executor
 
 fn main():
     flips := concurrency.AtomicInt(0)
     for r in 0..50:
-        ex := concurrency.Executor()
-        t := ex.submit(fn() -> int: r)
+        ex := Executor.new(1)
+        t := ex.submit(fn(_) -> int: r)
         ex.shutdown()
         parallel:
             spawn:

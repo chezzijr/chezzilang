@@ -65,6 +65,22 @@ fn cell(file: &str, args: &[&str], src: &str, want: &str, default_runs: usize) {
     }
 }
 
+/// One PASSING cell: the same exact-output-and-empty-stderr check, but the run exits 0.
+fn cell_pass(file: &str, args: &[&str], src: &str, want: &str) {
+    let mut test_args = vec!["test"];
+    test_args.extend_from_slice(args);
+    for threads in ["t1", "t2", "tdefault"] {
+        let got = exec(&test_args, file, src, threads);
+        assert!(
+            got.code == Some(0) && got.out == want && got.err.is_empty(),
+            "{file} {args:?} x {threads}\ncode={:?}\n--- want\n{want}--- got\n{}--- stderr\n{}--- program\n{src}",
+            got.code,
+            got.out,
+            got.err,
+        );
+    }
+}
+
 // Cell 1: a free test's own assert.
 #[test]
 fn c01_free_body_assert() {
@@ -134,7 +150,7 @@ test fn t():
 /// (measured: about 130 ms from the start on the release binary, 200 ms on the debug one). Only an
 /// over-memory job fault reaches a test: an ordinary one is its `Task`'s `get()` outcome.
 const OVER_MEMORY_JOB: &str = r#"import std.time
-import Executor from std.concurrency
+import Executor from std.concurrency.executor
 fn bad() -> int:
     _ := time.timer(100).recv()
     xs := [0].repeat(2000000)
@@ -148,7 +164,7 @@ const MAX_HEAP: &[&str] = &["--max-heap=8000000"];
 #[test]
 fn c04_free_failed_then_over_memory_job() {
     let src = format!(
-        "{OVER_MEMORY_JOB}test fn t():\n    ex := Executor()\n    defer:\n        _ := ex.submit(bad)\n        _ := time.timer(1000).recv()\n        print(\"defer done\")\n    assert 1 == 2\n"
+        "{OVER_MEMORY_JOB}test fn t():\n    ex := Executor.new(1)\n    defer:\n        _ := ex.submit(fn(_): bad())\n        _ := time.timer(1000).recv()\n        print(\"defer done\")\n    assert 1 == 2\n"
     );
     cell(
         "c04_test.chz",
@@ -164,20 +180,21 @@ fn c04_free_failed_then_over_memory_job() {
     );
 }
 
-// Cell 5: a passing free test's job goes over memory while the reap waits for it.
+// Cell 5: a free test's job never gets to allocate: the test's end cancels the pool a test leaves
+// running (Go's exit rule), so the test passes with no over-memory.
 #[test]
-fn c05_free_passed_then_over_memory_job() {
-    let src =
-        format!("{OVER_MEMORY_JOB}test fn t():\n    ex := Executor()\n    _ := ex.submit(bad)\n");
-    cell(
+fn c05_free_passed_then_job_cancelled() {
+    let src = format!(
+        "{OVER_MEMORY_JOB}test fn t():\n    ex := Executor.new(1)\n    _ := ex.submit(fn(_): bad())\n"
+    );
+    cell_pass(
         "c05_test.chz",
         MAX_HEAP,
         &src,
-        r"OVER-MEMORY t (c05_test.chz) test exceeded --max-heap (8000000 bytes)
+        r"PASS t (c05_test.chz)
 
-1 test(s): 0 passed, 0 failed, 0 errored, 1 over-memory
+1 test(s): 1 passed, 0 failed, 0 errored
 ",
-        1,
     );
 }
 
@@ -582,23 +599,21 @@ ERROR S::after_all (c20_test.chz:6:9) after_all failed: after_all boom
     );
 }
 
-// Cell 23: a module-level job goes over memory after the last test passed: the file-end reap's own
-// `(executor job)` row.
+// Cell 23: a module-level pool's job never gets to allocate: the file-end reap cancels a file
+// daemon that has not run (Go), so the last test passes with no `(executor job)` row.
 #[test]
-fn c23_file_end_over_memory_job() {
+fn c23_file_end_job_cancelled() {
     let src = format!(
-        "{OVER_MEMORY_JOB}ex := Executor()\n_ := ex.submit(bad)\ntest fn t():\n    assert true\n"
+        "{OVER_MEMORY_JOB}ex := Executor.new(1)\n_ := ex.submit(fn(_): bad())\ntest fn t():\n    assert true\n"
     );
-    cell(
+    cell_pass(
         "c23_test.chz",
         MAX_HEAP,
         &src,
         r"PASS t (c23_test.chz)
-OVER-MEMORY (executor job) (c23_test.chz) test exceeded --max-heap (8000000 bytes)
 
-2 test(s): 1 passed, 0 failed, 0 errored, 1 over-memory
+1 test(s): 1 passed, 0 failed, 0 errored
 ",
-        1,
     );
 }
 

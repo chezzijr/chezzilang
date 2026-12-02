@@ -10,7 +10,8 @@ use std::process::Command;
 /// position is task 1's wait, and `main` is task 1.
 const HEADER: &str = "deadlock: every task is blocked";
 
-const SRC: &str = r#"import Executor, Shared from std.concurrency
+const SRC: &str = r#"import Shared from std.concurrency
+import Executor from std.concurrency.executor
 import std.time
 fn main():
     s := Shared(0)
@@ -20,8 +21,8 @@ fn main():
         started.send(1)
         got_c := c.recv() else: panic("c closed")
         return x + got_c
-    ex := Executor()
-    _ := ex.submit(fn(): s.update(hold))
+    ex := Executor.new(1)
+    _ := ex.submit(fn(_): s.update(hold))
     _ := started.recv()
     s.update(fn(x: int) -> int: x + 1)
     print("main: past the guard, s={s.get()}")
@@ -66,7 +67,7 @@ fn deadlock_on_a_held_guard_ends_the_run_at_the_first_party_site() {
                         let stdout = String::from_utf8_lossy(&out.stdout);
                         let stderr = String::from_utf8_lossy(&out.stderr);
                         if stdout.contains("main: past the guard")
-                            || !stderr.contains("G.chz:14:5")
+                            || !stderr.contains("G.chz:15:5")
                             || !stderr.contains(HEADER)
                         {
                             bad.push(format!("run {run}: stdout {stdout:?}"));
@@ -102,7 +103,8 @@ struct Row {
 const ROWS: &[Row] = &[
     Row {
         name: "ex_guard",
-        src: r#"import Executor, Shared from std.concurrency
+        src: r#"import Shared from std.concurrency
+import Executor from std.concurrency.executor
 fn main():
     s := Shared(0)
     c := Channel[int](0)
@@ -111,21 +113,22 @@ fn main():
         started.send(1)
         got_c := c.recv() else: panic("c closed")
         return x + got_c
-    ex := Executor()
-    _ := ex.submit(fn(): s.update(hold))
+    ex := Executor.new(1)
+    _ := ex.submit(fn(_): s.update(hold))
     _ := started.recv()
     s.update(fn(x: int) -> int: x + 1)
     print("AFTER")
     ex.shutdown()
 main()
 "#,
-        site: "13:5",
+        site: "14:5",
         after_ok: false,
         test_mode: false,
     },
     Row {
         name: "ex_send",
-        src: r#"import Executor, Shared from std.concurrency
+        src: r#"import Shared from std.concurrency
+import Executor from std.concurrency.executor
 fn main():
     s := Shared(0)
     c := Channel[int](0)
@@ -134,8 +137,8 @@ fn main():
         started.send(1)
         got_c := c.recv() else: panic("c closed")
         return x + got_c
-    ex := Executor()
-    _ := ex.submit(fn(): s.update(hold))
+    ex := Executor.new(1)
+    _ := ex.submit(fn(_): s.update(hold))
     _ := started.recv()
     s.update(fn(x: int) -> int: x + 1)
     c.send(1)
@@ -143,13 +146,14 @@ fn main():
     ex.shutdown()
 main()
 "#,
-        site: "13:5",
+        site: "14:5",
         after_ok: false,
         test_mode: false,
     },
     Row {
         name: "ex_rw",
-        src: r#"import Executor, RwShared from std.concurrency
+        src: r#"import RwShared from std.concurrency
+import Executor from std.concurrency.executor
 fn main():
     r := RwShared(0)
     c := Channel[int](0)
@@ -158,8 +162,8 @@ fn main():
         started.send(1)
         got_c := c.recv() else: panic("c closed")
         return x + got_c
-    ex := Executor()
-    _ := ex.submit(fn(): r.write(hold))
+    ex := Executor.new(1)
+    _ := ex.submit(fn(_): r.write(hold))
     _ := started.recv()
     v := r.read(fn(x: int) -> int: x)
     print("AFTER {v}")
@@ -168,18 +172,18 @@ main()
 "#,
         // TICKET-246: a reader waits for a writer that holds the box, so main is the first party
         // at its `read`, as in `ex_guard`.
-        site: "13:10",
+        site: "14:10",
         after_ok: false,
         test_mode: false,
     },
     Row {
         name: "ex_chan",
-        src: r#"import Executor from std.concurrency
+        src: r#"import Executor from std.concurrency.executor
 import std.time
 fn main():
     c := Channel[int](0)
-    ex := Executor()
-    _ := ex.submit(fn(): print(c.recv()))
+    ex := Executor.new(1)
+    _ := ex.submit(fn(_): print(c.recv()))
     time.sleep_ms(50)
     ex.shutdown()
     print("AFTER")
@@ -192,7 +196,7 @@ main()
     },
     Row {
         name: "ex_cycle",
-        src: r#"import Executor from std.concurrency
+        src: r#"import Executor from std.concurrency.executor
 import std.time
 fn main():
     a := Channel[int](0)
@@ -203,9 +207,9 @@ fn main():
     fn ba():
         got_b := b.recv() else: panic("b closed")
         a.send(got_b)
-    ex := Executor()
-    _ := ex.submit(ab)
-    _ := ex.submit(ba)
+    ex := Executor.new(1)
+    _ := ex.submit(fn(_): ab())
+    _ := ex.submit(fn(_): ba())
     time.sleep_ms(50)
     ex.shutdown()
     print("AFTER")
@@ -218,16 +222,16 @@ main()
     },
     Row {
         name: "ex_nested",
-        src: r#"import Executor from std.concurrency
+        src: r#"import Executor from std.concurrency.executor
 import std.time
 fn inner(c: Channel[int]):
-    ex2 := Executor()
-    _ := ex2.submit(fn(): print(c.recv()))
+    ex2 := Executor.new(1)
+    _ := ex2.submit(fn(_): print(c.recv()))
     ex2.shutdown()
 fn main():
     c := Channel[int](0)
-    ex := Executor()
-    _ := ex.submit(fn(): inner(c))
+    ex := Executor.new(1)
+    _ := ex.submit(fn(_): inner(c))
     time.sleep_ms(50)
     ex.shutdown()
     print("AFTER")
@@ -343,7 +347,8 @@ main()
     // the end-of-file reap, which reports it as a second `ERROR (executor job)` row.
     Row {
         name: "ex_guard_test",
-        src: r#"import Executor, Shared from std.concurrency
+        src: r#"import Shared from std.concurrency
+import Executor from std.concurrency.executor
 
 test fn a_deadlocks():
     s := Shared(0)
@@ -353,18 +358,18 @@ test fn a_deadlocks():
         started.send(1)
         got_c := c.recv() else: panic("c closed")
         return x + got_c
-    ex := Executor()
-    _ := ex.submit(fn(): s.update(hold))
+    ex := Executor.new(1)
+    _ := ex.submit(fn(_): s.update(hold))
     _ := started.recv()
     s.update(fn(x: int) -> int: x + 1)
     print("AFTER")
 
 test fn b_runs():
-    ex := Executor()
-    _ := ex.submit(fn(): print("B"))
+    ex := Executor.new(1)
+    _ := ex.submit(fn(_): print("B"))
     ex.shutdown()
 "#,
-        site: "14:5",
+        site: "15:5",
         after_ok: false,
         test_mode: true,
     },
@@ -486,14 +491,14 @@ main()
     // nothing sends to, and the deadlock verdict ends the run at main's own `jch.recv()`.
     Row {
         name: "job_defer",
-        src: r#"import Executor from std.concurrency
+        src: r#"import Executor from std.concurrency.executor
 fn work(c: Channel[int], xs: List[int]):
     c.send(xs[5])
 fn main():
     stuck := Channel[int](0)
     jch := Channel[int](0)
-    ex := Executor()
-    _ := ex.submit(fn(): work(jch, [1, 2]))
+    ex := Executor.new(1)
+    _ := ex.submit(fn(_): work(jch, [1, 2]))
     defer:
         print(stuck.recv())
     print(jch.recv())

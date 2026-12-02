@@ -1,13 +1,13 @@
-import Executor from std.concurrency
+import Executor from std.concurrency.executor
 fn burn(n: int) -> int:
     s := 0
     for i in 0..n:
         s += i % 7
     return s
 fn main():
-    ex := Executor()
+    ex := Executor.new(4)
     for i in 0..4:
-        _ := ex.submit(fn(): print("a{i} {burn(8000000)}"))
+        _ := ex.submit(fn(_): print("a{i} {burn(8000000)}"))
     parallel:
         for i in 0..4:
             spawn:

@@ -6,6 +6,7 @@
 # Run with: chezzi run examples/native_qualified.chz
 import std.concurrency
 import std.concurrency as c
+import Executor from std.concurrency.executor
 import std.time
 
 # a type alias + a struct over a QUALIFIED builtin type
@@ -33,11 +34,11 @@ fn main():
     a.store(a.load() + 5)
     print(a.load())                    # 8
 
-    ex := c.Executor()                 # aliased qualified Executor
-    _ := ex.submit(fn(): print("job ran"))
-    ex.shutdown()                      # drains FIFO -> job ran
-
     t := time.timer(0)                 # qualified timer -> Channel[bool]
     print(t.recv())                    # true
+
+    ex := Executor.new(1)              # imported pool (a std struct, not a native ctor)
+    _ := ex.submit(fn(_): print("job ran"))
+    ex.shutdown()                      # waits for the job -> job ran (its last output)
 
 main()

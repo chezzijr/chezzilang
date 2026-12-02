@@ -33,7 +33,7 @@ const LIMIT: Duration = Duration::from_secs(60);
 
 const PRELUDE: &str = "import std.io as io
 import std.time as time
-import Executor from std.concurrency
+import Executor from std.concurrency.executor
 
 fn must[T](r: T!) -> T:
     match r:
@@ -81,9 +81,9 @@ fn main():
     gob := Channel[bool](1)
     ready := Channel[bool](2)
     done := Channel[str](2)
-    ex := Executor()
-    _ := ex.submit(fn(): writer(\"@FIFO@\", goa, ready, done))
-    _ := ex.submit(fn(): writer(\"@FIFO2@\", gob, ready, done))
+    ex := Executor.new(2)
+    _ := ex.submit(fn(_): writer(\"@FIFO@\", goa, ready, done))
+    _ := ex.submit(fn(_): writer(\"@FIFO2@\", gob, ready, done))
     ra := must(io.open(\"@FIFO@\"))
     rb := must(io.open(\"@FIFO2@\"))
     goa.send(true)
@@ -128,8 +128,8 @@ fn writer(path: str, ready: Channel[bool], done: Channel[str]):
 fn main():
     ready := Channel[bool](1)
     done := Channel[str](1)
-    ex := Executor()
-    _ := ex.submit(fn(): writer(\"@FIFO@\", ready, done))
+    ex := Executor.new(1)
+    _ := ex.submit(fn(_): writer(\"@FIFO@\", ready, done))
     r := must(io.open(\"@FIFO@\"))
     _ := ready.recv()
     total := 0

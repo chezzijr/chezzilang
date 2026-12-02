@@ -1,7 +1,8 @@
 # TICKET-028 — `Channel[T](0)` is Chezzi's rendezvous channel (Go's `make(chan T)`), while
 # `Channel[T]()` keeps its existing UNBOUNDED meaning. `cap()` reports -1 for unbounded, 0 for
 # rendezvous, the bound for bounded.
-import AtomicInt, Executor, Shared from std.concurrency
+import AtomicInt, Shared from std.concurrency
+import Executor from std.concurrency.executor
 import std.time
 
 fn fault_msg[T](r: T!Error) -> str:
@@ -163,8 +164,8 @@ test fn close_withdraws_a_parked_rendezvous_senders_value():
 test fn try_recv_sees_a_blocked_in_place_rendezvous_sender():
     rz := Channel[int](0)
     got := Shared(-1)
-    ex := Executor()
-    _ := ex.submit(fn(): poll_after_delay(rz, got))
+    ex := Executor.new(1)
+    _ := ex.submit(fn(_): poll_after_delay(rz, got))
     rz.send(7)
     ex.shutdown()
     assert got.get() == 7, "try_recv must see a block-in-place rendezvous sender"

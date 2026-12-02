@@ -1,7 +1,8 @@
 # TICKET-254: a mutating call on a fresh temporary changes a value no name holds, in a task or
 # not. The checker warns ("changes a temporary copy"); it is never the D4 error "is this task's
 # copy". Each test runs the write in a task and asserts the root after the join.
-import Executor, Shared from std.concurrency
+import Shared from std.concurrency
+import Executor from std.concurrency.executor
 
 fn push_lit(g: List[List[int]]):
     g[0..2].push([9])
@@ -103,15 +104,15 @@ test fn a_slice_push_in_a_spawn_block_leaves_the_root():
 
 test fn a_slice_push_in_an_executor_job_leaves_the_root():
     g := [[1], [2], [3]]
-    ex := Executor()
-    _ := ex.submit(fn(): push_lit(g))
+    ex := Executor.new(1)
+    _ := ex.submit(fn(_): push_lit(g))
     ex.shutdown()
     assert g == [[1], [2], [3]]
 
 test fn a_copy_push_in_an_executor_job_leaves_the_root():
     g := [[1], [2], [3]]
-    ex := Executor()
-    _ := ex.submit(fn(): push_copy(g))
+    ex := Executor.new(1)
+    _ := ex.submit(fn(_): push_copy(g))
     ex.shutdown()
     assert g == [[1], [2], [3]]
 
