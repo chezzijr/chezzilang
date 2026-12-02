@@ -24,6 +24,8 @@ pub(super) enum Obligation {
     },
     /// `Atomic[T]`: the payload must compare structurally.
     AtomicPayload { elem: Ty, span: Span },
+    /// The error slot of `T!E`: `E` must list `Error` (`str` already does; `T!` is `T!Error`).
+    ErrorType { ty: Ty, span: Span },
     /// An extern parameter or return type must be C-marshallable.
     ExternMarshal {
         ty: Ty,

@@ -238,6 +238,7 @@ impl Checker {
                 name,
                 name_span,
                 type_params,
+                protocols,
                 fields,
                 methods,
                 doc,
@@ -246,9 +247,11 @@ impl Checker {
                 // The struct's type parameters are in scope across its method bodies.
                 let saved = self.enter_type_params(type_params);
                 // Editor hover (decl-site): record the struct type at its declared-name token, with
-                // the struct's doc-comment. Probe-gated no-op off the probe.
+                // the struct's doc-comment, and each listed protocol at its entry. Probe-gated
+                // no-op off the probe.
                 if self.hover_probe.is_some() {
                     self.hover_record_at(*name_span, &self_ty, HoverKind::Struct, doc.clone());
+                    self.hover_record_listed(protocols);
                 }
                 // Editor hover: record each field's declared type at its DECL-site name span. Reads
                 // the already-resolved field types out of `self.structs` (no re-`resolve_type`, so no
@@ -355,6 +358,7 @@ impl Checker {
                 name,
                 name_span,
                 type_params,
+                protocols,
                 variants,
                 methods,
                 doc,
@@ -369,6 +373,7 @@ impl Checker {
                 // "fn(T) -> Box[T]". Probe-gated no-op (behavior-neutral), emits no error.
                 if self.hover_probe.is_some() {
                     self.hover_record_at(*name_span, &self_ty, HoverKind::Struct, doc.clone());
+                    self.hover_record_listed(protocols);
                     let key = self.bare_key(name);
                     let targs_disp: Vec<Ty> = self
                         .enum_type_params

@@ -1,8 +1,10 @@
-//! base: the intrinsic protocol rows — which built-in receiver kind satisfies which std protocol
-//! with no declaration behind it. The checker grants by them (`checker::proto`) and the VM's method
-//! table answers by them (`base::method_table`): one copy, read by both.
+//! base: the intrinsic protocol rows — which built-in receiver kind satisfies which std protocol.
+//! Decl-backed rows are generated from the std native-struct lists; hand rows cover decl-less kinds.
+//! The checker grants by them (`checker::proto`) and the VM's method table answers by them
+//! (`base::method_table`): one copy, read by both.
 
-use crate::base::hooks::Unhooked;
+use crate::native::std_embed::DECLARED_PROTO_METHODS;
+use std::sync::LazyLock;
 
 /// **The intrinsic-grant ↔ runtime-arm pairing table (W6-3's structural ratchet).**
 ///
@@ -50,165 +52,87 @@ use crate::base::hooks::Unhooked;
 /// `"struct"` is a coarsening — the `Iterable`/`Iterator` grants are only for a struct with `iter`/`next`
 /// — so the probe receiver for that kind is one struct that satisfies both at once.
 ///
-/// **Stays reserved-protocol-only.** A built-in witnessing a USER protocol (TICKET-024, W8-32,
-/// `Checker::satisfies_native`) is a DIFFERENT kind of grant — it goes through
-/// `Grant::no_intrinsic_method`, not this table, because a user protocol's bare name can never be
-/// a row key here (every row key is a std protocol name, see
-/// `is_std_protocol`), and the method behind that grant is a REAL native method with a runtime arm already, not
-/// a promise this ratchet needs to police.
-pub const INTRINSIC_PROTO_METHODS: &[(&str, RecvKind)] = &[
-    // Comparable — int/float/bool/str scalars (`false` before `true`, Python and Rust `bool: Ord`).
-    ("Comparable", RecvKind::Int),
-    ("Comparable", RecvKind::Float),
-    ("Comparable", RecvKind::Bool),
-    ("Comparable", RecvKind::Str),
-    ("Comparable", RecvKind::Bytes),
-    ("Comparable", RecvKind::ByteArray),
-    // A tuple / List is Comparable exactly when every element type is (TICKET-146).
+/// **Stays reserved-protocol-only.** A built-in satisfies a protocol only from its std declared
+/// list, so a user protocol is never a row here (every row key is a std protocol name, see
+/// `is_std_protocol`). That grant goes through `Grant::no_intrinsic_method`, not this table,
+/// because the method behind it is a REAL native method with a runtime arm already, not a promise
+/// this ratchet needs to police.
+const HAND_INTRINSIC_PROTO_METHODS: &[(&str, RecvKind)] = &[
+    // Tuple: element-wise ordering and hashing, structural equality and display.
     ("Comparable", RecvKind::Tuple),
-    ("Comparable", RecvKind::List),
-    // Eq — D1: EVERY receiver kind whose `==` this table can key a row on except `nil` (not
-    // spellable as a value). Most rows are the structural derive (`Vm::values_equal`): the four
-    // scalars are all here, as for `Comparable`;
-    // `option`/`result` land on `Obj::Enum` at runtime, same as `enum`. `func` is the one exception —
-    // a function value's `==` is IDENTITY (two loads of the same top-level `fn`/nested `fn` def are
-    // equal, two calls to a factory are not — W7-54), not a structural walk, but it is still the same
-    // `values_equal_guarded` worker `==` uses, so `.eq()` can never disagree with `==`. `func` covers
-    // every `Ty::Func`: a user closure or free fn, and a builtin fn value (`ord`/`chr`/`panic`/
-    // `print`), which compares by the `Obj::Builtin` identity rule. `protocol` is a SECOND
-    // exception, and a deliberately open one: a protocol-typed (existential) value's `==` DEFERS to
-    // its concrete witness at runtime, exactly as Go's interface `==` defers to the dynamic type and
-    // panics if that type is uncomparable — so this row grants the CHECK and the witness settles the
-    // ANSWER (W7-52). TICKET-053: that runtime defer is now only reached for a witness whose OWN `eq`
-    // has no unmet `where` bound — `Checker::assignable`'s protocol arm refuses the erasure itself
-    // when one is unmet, so this row's promise now covers only the erased `[T: Eq]` body / a satisfied
-    // witness's `==`, never an unsatisfied witness's (that never reaches the runtime at all). No other
-    // protocol row exists for `"protocol"`:
-    // `[T: Stringable]`/`[T: Hashable]`/… at `T = <protocol>` all still reject, because `Eq` is the one
-    // protocol whose grant means exactly what `==` already accepts, and `==` already accepts a
-    // protocol-typed operand (`may_be_equal`'s `(Protocol, Protocol)`/`(Protocol, concrete)` arms).
-    ("Eq", RecvKind::Int),
-    ("Eq", RecvKind::Float),
-    ("Eq", RecvKind::Str),
-    ("Eq", RecvKind::Bool),
-    ("Eq", RecvKind::Bytes),
-    ("Eq", RecvKind::ByteArray),
-    ("Eq", RecvKind::List),
-    ("Eq", RecvKind::Set),
-    ("Eq", RecvKind::Map),
     ("Eq", RecvKind::Tuple),
+    ("Stringable", RecvKind::Tuple),
+    ("Hashable", RecvKind::Tuple),
+    // Declared structs and enums get structural equality and display for free. A struct that owns a
+    // cursor also gets the iteration rows; the checker's structural arms decide which structs qualify.
     ("Eq", RecvKind::Struct),
     ("Eq", RecvKind::Enum),
+    ("Stringable", RecvKind::Struct),
+    ("Stringable", RecvKind::Enum),
+    ("Iterable", RecvKind::Struct),
+    ("Iterator", RecvKind::Struct),
+    // The two carriers and the builtin cursor have no native-struct declaration of their own.
     ("Eq", RecvKind::Option),
     ("Eq", RecvKind::Result),
-    ("Eq", RecvKind::Func),
-    ("Eq", RecvKind::Protocol),
-    ("Eq", RecvKind::Channel),
-    ("Eq", RecvKind::Shared),
-    ("Eq", RecvKind::RwShared),
-    ("Eq", RecvKind::Atomic),
-    ("Eq", RecvKind::Handle),
     ("Eq", RecvKind::Cursor),
-    // Stringable — all four scalars.
-    ("Stringable", RecvKind::Int),
-    ("Stringable", RecvKind::Float),
-    ("Stringable", RecvKind::Bool),
-    ("Stringable", RecvKind::Str),
-    ("Stringable", RecvKind::Bytes),
-    ("Stringable", RecvKind::ByteArray),
-    ("Stringable", RecvKind::List),
-    ("Stringable", RecvKind::Map),
-    ("Stringable", RecvKind::Set),
-    ("Stringable", RecvKind::Tuple),
-    ("Stringable", RecvKind::Struct),
-    ("Stringable", RecvKind::Cursor),
-    ("Stringable", RecvKind::Enum),
     ("Stringable", RecvKind::Option),
     ("Stringable", RecvKind::Result),
+    ("Stringable", RecvKind::Cursor),
+    ("Iterable", RecvKind::Cursor),
+    ("Iterator", RecvKind::Cursor),
+    // Fn and protocol values compare by identity / their concrete witness and stringify intrinsically.
+    ("Eq", RecvKind::Func),
+    ("Eq", RecvKind::Protocol),
     ("Stringable", RecvKind::Func),
     ("Stringable", RecvKind::Protocol),
-    ("Stringable", RecvKind::Channel),
-    ("Stringable", RecvKind::Shared),
-    ("Stringable", RecvKind::RwShared),
-    ("Stringable", RecvKind::Atomic),
+    // The native-handle coarsening includes `ptr`, which has no declaration. Decl-backed handle types
+    // list these protocols too, but their rows stay here so `ptr` has exactly the same runtime surface.
+    ("Eq", RecvKind::Handle),
     ("Stringable", RecvKind::Handle),
-    // Hashable — the scalar key types. A struct or enum needs its own `hash` and `eq` (TICKET-280).
-    ("Hashable", RecvKind::Int),
-    ("Hashable", RecvKind::Str),
-    ("Hashable", RecvKind::Bytes),
-    ("Hashable", RecvKind::Bool),
-    // A tuple is Hashable exactly when every element type is (TICKET-161; CPython's rule).
-    ("Hashable", RecvKind::Tuple),
-    // Error — `str`'s `error()` is itself (Go model).
-    (Unhooked::Error.protocol(), RecvKind::Str),
-    // PathLike (W7-8) — the three byte-ish scalars a path can be spelled as. None of them HAS an
-    // `as_path` method, so the grant is the only seam; `path.Path` conforms structurally instead.
-    (Unhooked::PathLike.protocol(), RecvKind::Str),
-    (Unhooked::PathLike.protocol(), RecvKind::Bytes),
-    (Unhooked::PathLike.protocol(), RecvKind::ByteArray),
-    // Contains — one verdict per builtin container (`builtin_contains_verdict`); the bytes rows serve
-    // `Contains[int]`, `Contains[bytes]` and `Contains[bytearray]`.
-    ("Contains", RecvKind::List),
-    ("Contains", RecvKind::Set),
-    ("Contains", RecvKind::Map),
-    ("Contains", RecvKind::Str),
-    ("Contains", RecvKind::Bytes),
-    ("Contains", RecvKind::ByteArray),
-    // Iterable — everything `iterable_elem` accepts.
-    ("Iterable", RecvKind::List),
-    ("Iterable", RecvKind::Set),
-    ("Iterable", RecvKind::Map),
-    ("Iterable", RecvKind::Str),
-    ("Iterable", RecvKind::Bytes),
-    ("Iterable", RecvKind::ByteArray),
-    ("Iterable", RecvKind::Struct),
-    ("Iterable", RecvKind::Channel),
-    ("Iterable", RecvKind::Cursor),
-    // Iterator — only a struct/cursor holds the position `next` needs (W6-3b: a raw collection does
-    // NOT satisfy `Iterator`, only `Iterable`).
-    ("Iterator", RecvKind::Struct),
-    ("Iterator", RecvKind::Cursor),
-    // Index / IndexSet / Slice — the built-in containers `index_kv`/`slice_result` accept
-    // (`IndexSet` excludes the immutable `str`/`bytes`; `Slice` excludes `map`).
-    ("Index", RecvKind::List),
-    ("Index", RecvKind::Map),
-    ("Index", RecvKind::Str),
-    ("Index", RecvKind::Bytes),
-    ("Index", RecvKind::ByteArray),
-    ("IndexSet", RecvKind::List),
-    ("IndexSet", RecvKind::Map),
-    ("IndexSet", RecvKind::ByteArray),
-    ("Slice", RecvKind::List),
-    ("Slice", RecvKind::Str),
-    ("Slice", RecvKind::Bytes),
-    ("Slice", RecvKind::ByteArray),
-    // The operator protocols — int/float natively.
-    ("Add", RecvKind::Int),
-    ("Add", RecvKind::Float),
-    ("Add", RecvKind::Str),
-    ("Add", RecvKind::Bytes),
-    ("Add", RecvKind::ByteArray),
-    ("Add", RecvKind::List),
-    ("Sub", RecvKind::Int),
-    ("Sub", RecvKind::Float),
-    ("Sub", RecvKind::Set),
-    ("Mul", RecvKind::Int),
-    ("Mul", RecvKind::Float),
-    ("Div", RecvKind::Int),
-    ("Div", RecvKind::Float),
-    ("Mod", RecvKind::Int),
-    ("Mod", RecvKind::Float),
-    ("Neg", RecvKind::Int),
-    ("Neg", RecvKind::Float),
-    ("BitAnd", RecvKind::Int),
-    ("BitAnd", RecvKind::Set),
-    ("BitOr", RecvKind::Int),
-    ("BitOr", RecvKind::Set),
-    ("BitXor", RecvKind::Int),
-    ("BitXor", RecvKind::Set),
-    ("Shl", RecvKind::Int),
-    ("Shr", RecvKind::Int),
 ];
+
+/// All intrinsic rows: the std native-struct lists, generated by `chezzi-native/build.rs`, plus the
+/// hand rows above for kinds with no decl. Materialized once so every reader sees the same slice-shaped
+/// table while `std/*.chz` remains the only owner of decl-backed grants.
+static INTRINSIC_ROWS: LazyLock<Vec<(&'static str, RecvKind)>> = LazyLock::new(|| {
+    HAND_INTRINSIC_PROTO_METHODS
+        .iter()
+        .copied()
+        .chain(DECLARED_PROTO_METHODS.iter().map(|(protocol, kind_name)| {
+            let kind = RecvKind::ALL
+                .into_iter()
+                .find(|kind| kind.name() == *kind_name)
+                .unwrap_or_else(|| panic!("unknown generated receiver kind {kind_name}"));
+            (*protocol, kind)
+        }))
+        .collect()
+});
+
+/// Slice-shaped access to [`INTRINSIC_ROWS`]. Existing readers keep their `iter`, `contains` and
+/// `for … in INTRINSIC_PROTO_METHODS` forms; the generated rows are not a second public table to read.
+#[derive(Clone, Copy, Debug)]
+pub struct IntrinsicProtoMethods;
+
+pub const INTRINSIC_PROTO_METHODS: IntrinsicProtoMethods = IntrinsicProtoMethods;
+
+impl IntrinsicProtoMethods {
+    pub fn iter(&self) -> std::slice::Iter<'static, (&'static str, RecvKind)> {
+        INTRINSIC_ROWS.iter()
+    }
+
+    pub fn contains(&self, row: &(&str, RecvKind)) -> bool {
+        INTRINSIC_ROWS.contains(row)
+    }
+}
+
+impl IntoIterator for IntrinsicProtoMethods {
+    type Item = &'static (&'static str, RecvKind);
+    type IntoIter = std::slice::Iter<'static, (&'static str, RecvKind)>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
+}
 
 /// The one list of receiver kinds `INTRINSIC_PROTO_METHODS` is indexed by: the granted `Ty`'s
 /// built-in shape, at the granularity the runtime dispatches on. `RecvKind::ALL` drives the VM

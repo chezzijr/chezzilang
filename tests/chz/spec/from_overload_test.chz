@@ -14,7 +14,7 @@
 import from_overload_lib as lib
 import From, TryFrom from std.convert
 
-struct Rat:
+struct Rat(From[int], From[str], From[Rat]):
     n: int
     d: int
     fn from(x: int) -> Rat:
@@ -24,7 +24,7 @@ struct Rat:
     fn from(x: Rat) -> Rat:
         return Rat(x.n * 2, x.d * 2)
 
-enum Sign:
+enum Sign(From[int], From[bool]):
     Pos
     Neg
     fn from(x: int) -> Sign:
@@ -36,33 +36,33 @@ enum Sign:
             return Sign.Pos
         return Sign.Neg
 
-struct Opt:
+struct Opt(From[int?], From[str]):
     v: int
     fn from(x: int?) -> Opt:
         return Opt(x ?? -1)
     fn from(x: str) -> Opt:
         return Opt(x.len() * 100)
 
-struct Pos:
+struct Pos(TryFrom[int], TryFrom[str]):
     v: int
-    fn try_from(x: int) -> Pos!str:
+    fn try_from(x: int) -> Pos!:
         if x < 0:
             return !"negative"
         return ?Pos(x)
-    fn try_from(x: str) -> Pos!str:
+    fn try_from(x: str) -> Pos!:
         if x == "":
             return !"empty"
         return ?Pos(x.len())
 
-fn pos_of_int(n: int) -> int!str:
+fn pos_of_int(n: int) -> int!:
     p := Pos.try_from(n)?
     return ?p.v
 
-fn pos_of_str(s: str) -> int!str:
+fn pos_of_str(s: str) -> int!:
     p := Pos.try_from(s)?
     return ?p.v
 
-fn text(r: int!str) -> str:
+fn text(r: int!) -> str:
     match r:
         ?v: return "ok {v}"
         !e: return e.error()
@@ -75,7 +75,7 @@ fn abc() -> str:
 
 # Each overload has a computed default for `x`, so each gets a default PROVIDER function: the two
 # must be distinct functions (one owner per overload), not one name declared twice.
-struct Dflt:
+struct Dflt(From[int], From[str]):
     v: int
     fn from(x: int = seven()) -> Dflt:
         return Dflt(x)
@@ -125,7 +125,7 @@ test fn an_imported_type_picks_its_overload_across_modules():
 # forwards its own witness for the same requirement. ----
 
 # A type with ONE from: every bound shape below must keep working.
-struct One:
+struct One(From[int]):
     v: int
     fn from(x: int) -> One:
         return One(x + 1000)
@@ -203,21 +203,21 @@ test fn a_generic_slot_picks_the_method_value_by_its_param():
 # the direct call's rule, whatever the declaration order (Rust: `make(vec![])` with
 # `From<String>` + `From<Vec<i32>>` infers `Vec<i32>` and runs it). ----
 
-struct ListFirst:
+struct ListFirst(From[List[int]], From[str]):
     v: int
     fn from(x: List[int]) -> ListFirst:
         return ListFirst(x.len())
     fn from(x: str) -> ListFirst:
         return ListFirst(100)
 
-struct ListLast:
+struct ListLast(From[List[int]], From[str]):
     v: int
     fn from(x: str) -> ListLast:
         return ListLast(100)
     fn from(x: List[int]) -> ListLast:
         return ListLast(x.len())
 
-struct OptLast:
+struct OptLast(From[str], From[int?]):
     v: int
     fn from(x: str) -> OptLast:
         return OptLast(x.len() * 100)
@@ -246,7 +246,7 @@ test fn a_source_type_argument_picks_the_overload():
     assert Sign.from[bool](false) == Sign.Neg
     assert One.from[int](2).v == 1002, "a single from takes `[int]` too"
 
-struct GBox[T]:
+struct GBox[T](From[T]):
     v: T
     fn from(x: T) -> GBox[T]:
         return GBox(x)

@@ -1,6 +1,8 @@
 # tests/chz/spec/container_copy_test.chz — TICKET-160: List/Set/Map each have a shallow copy().
 
-struct P:
+import Eq, Hashable from std.cmp
+
+struct P(Eq, Hashable):
     x: int
 
     fn hash(self) -> int:

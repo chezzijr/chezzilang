@@ -29,7 +29,7 @@ The full text of every convention, moved out of `AGENTS.md` (which every agent t
   `docs/contributing/lessons.md` §4.
 - **New builtin types/ctors/fns go in their owning `std.*` module, NOT the global namespace.** The
   global surface stays minimal: scalars, `tuple`, `Range`, `Channel`, `T!E`/`T?`/`Iterator`,
-  structural protocols. Declare the member in the module's `.chz` (`native fn` / `native type` /
+  nominal protocols (a type lists what it conforms to). Declare the member in the module's `.chz` (`native fn` / `native type` /
   `native struct`; no Rust-side module sig exists). A program then reaches it like any module member
   (`import X from M`, an alias, `M.X`); no name-keyed rule is needed. A runtime-backed type that is a
   `BuiltinType` row names its module in `BuiltinType::owner`; a function that builds a heap value the

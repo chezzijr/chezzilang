@@ -39,7 +39,7 @@ protocol Sized_:
     fn size(self) -> int
 
 # `Tag` has no `compare` — the "uncomparable" witness, Go's slice-holding `Tag` twin.
-struct Tag:
+struct Tag(Sized_):
     n: int
     fn size(self) -> int:
         return self.n
@@ -52,7 +52,7 @@ struct Tag:
 # dispatch really reaches the WITNESS's `eq` rather than silently falling back to structural `Box`
 # equality: two `Box`es differing only in `tag` must compare EQUAL, which plain field-by-field
 # comparison would get wrong.
-struct Box[T]:
+struct Box[T](Eq, Sized_):
     val: T
     tag: str
     fn eq(self, other: Box[T]) -> bool where T: Comparable:

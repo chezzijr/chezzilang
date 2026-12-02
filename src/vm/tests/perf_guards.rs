@@ -48,12 +48,12 @@ fn min_max_by_empty_is_none() {
 fn min_max_shrinking_comparator_no_panic() {
     // `compare` shrinks the module-global list it is invoked on (the receiver) each comparison; the
     // snapshot scan still visits all three original elements → min by x = 1,.
-    let min_src = "struct Point:\n    x: int\n    fn compare(self, other: Point) -> int:\n        pts.remove(0)\n        return self.x - other.x\n    fn eq(self, other: Point) -> bool:\n        return self.x == other.x\n\
+    let min_src = "import Comparable, Eq from std.cmp\nstruct Point(Comparable, Eq):\n    x: int\n    fn compare(self, other: Point) -> int:\n        pts.remove(0)\n        return self.x - other.x\n    fn eq(self, other: Point) -> bool:\n        return self.x == other.x\n\
                pts: List[Point] = [Point(3), Point(1), Point(2)]\n\
                match pts.min():\n    ?p: print(p.x)\n    None: print(\"none\")\n";
     assert_mc_parity(min_src, "1\n");
     // Same for `max` (same `list_reduce_extreme` scan, is_max flipped) → max by x = 3.
-    let max_src = "struct Q:\n    x: int\n    fn compare(self, other: Q) -> int:\n        qs.remove(0)\n        return self.x - other.x\n    fn eq(self, other: Q) -> bool:\n        return self.x == other.x\n\
+    let max_src = "import Comparable, Eq from std.cmp\nstruct Q(Comparable, Eq):\n    x: int\n    fn compare(self, other: Q) -> int:\n        qs.remove(0)\n        return self.x - other.x\n    fn eq(self, other: Q) -> bool:\n        return self.x == other.x\n\
                qs: List[Q] = [Q(3), Q(1), Q(2)]\n\
                match qs.max():\n    ?q: print(q.x)\n    None: print(\"none\")\n";
     assert_mc_parity(max_src, "3\n");
@@ -300,7 +300,7 @@ fn fxhash_map_str_keys() {
 fn fxhash_constant_hash_collision_still_resolves() {
     // A struct key whose hash() is constant forces every key into ONE index bucket. The probe
     // must still find the right entry via structural ==, regardless of the bucket hasher.
-    let src = "struct K:\n    v: int\n    fn hash(self) -> int:\n        return 7\n\
+    let src = "import Hashable from std.cmp\nstruct K(Hashable):\n    v: int\n    fn hash(self) -> int:\n        return 7\n\
                    m := {}\ni := 0\nwhile i < 30:\n    m[K(i)] = i\n    i = i + 1\n\
                    print(m[K(7)])\nprint(m[K(29)])\nprint(m.contains(K(30)))\nprint(m.len())\n";
     assert_eq!(run_parity(src), "7\n29\nfalse\n30\n");
@@ -312,7 +312,7 @@ fn dense_index_collision_upgrade_parity() {
     // dense index must UPGRADE that bucket from a single inline position to hold BOTH positions
     // (the `Many` path) so each key reads back distinctly, and an absent third constant-hash key
     // still misses. A One-only / single-slot index would drop the second key and diverge.
-    let src = "struct K:\n    v: int\n    fn hash(self) -> int:\n        return 42\n\
+    let src = "import Hashable from std.cmp\nstruct K(Hashable):\n    v: int\n    fn hash(self) -> int:\n        return 42\n\
                    m := {}\nm[K(1)] = \"one\"\nm[K(2)] = \"two\"\n\
                    print(m[K(1)])\nprint(m[K(2)])\nprint(m.contains(K(3)))\nprint(m.len())\n";
     assert_eq!(run_parity(src), "one\ntwo\nfalse\n2\n");
@@ -407,7 +407,7 @@ fn idxspec_non_int_map_keys_via_fallback() {
 fn idxspec_struct_index_protocol_via_fallback() {
     // THE TRAP: an Int key on a struct receiver must dispatch the `index`/`set_index` protocol,
     // NOT the List/Map Int fast path. The receiver kind (Struct) gates the fast path, not the key.
-    let src = "struct Buf:\n    xs: List[int]\n    fn index(self, k: int) -> int:\n        return self.xs[k]\n    fn set_index(self, k: int, v: int):\n        self.xs[k] = v\n\
+    let src = "import Index, IndexSet from std.ops\nstruct Buf(Index[int, int], IndexSet[int, int]):\n    xs: List[int]\n    fn index(self, k: int) -> int:\n        return self.xs[k]\n    fn set_index(self, k: int, v: int):\n        self.xs[k] = v\n\
                    b := Buf([10, 20, 30])\nprint(b[0])\nb[1] = 99\nprint(b[1])\n";
     idx_parity(src, Ok("10\n99\n"));
 }
@@ -765,8 +765,8 @@ fn method_ic_polymorphic_one_site_via_protocol() {
     // distinct struct types. A method-IC hit that ignored type identity would dispatch a stale
     // proto (Sq.area on a Rect); the `tid` guard forces a re-resolve on the type switch.
     let src = "protocol Shape:\n    fn area(self) -> int\n\
-                   struct Sq:\n    s: int\n\n    fn area(self) -> int:\n        return self.s * self.s\n\
-                   struct Rect:\n    w: int\n    h: int\n\n    fn area(self) -> int:\n        return self.w * self.h\n\
+                   struct Sq(Shape):\n    s: int\n\n    fn area(self) -> int:\n        return self.s * self.s\n\
+                   struct Rect(Shape):\n    w: int\n    h: int\n\n    fn area(self) -> int:\n        return self.w * self.h\n\
                    fn describe[S: Shape](x: S) -> int:\n    return x.area()\n\
                    i := 0\nout := 0\nwhile i < 4:\n    out = out + describe(Sq(3)) + describe(Rect(2, 5))\n    i = i + 1\nprint(out)\n";
     // per iter: 9 + 10 = 19 ; *4 = 76
@@ -870,8 +870,8 @@ fn mega_dispatch_correctness_parity() {
     // A heterogeneous `List[Shape]` is walked at ONE call site, repeatedly (each type hit many
     // times). The right body must dispatch per type across repeated calls; byte-identical against the golden.
     let src = "protocol Shape:\n    fn area(self) -> int\n\
-                   struct Sq:\n    s: int\n\n    fn area(self) -> int:\n        return self.s * self.s\n\
-                   struct Rect:\n    w: int\n    h: int\n\n    fn area(self) -> int:\n        return self.w * self.h\n\
+                   struct Sq(Shape):\n    s: int\n\n    fn area(self) -> int:\n        return self.s * self.s\n\
+                   struct Rect(Shape):\n    w: int\n    h: int\n\n    fn area(self) -> int:\n        return self.w * self.h\n\
                    struct Tri:\n    b: int\n    hh: int\n\n    fn area(self) -> int:\n        return self.b * self.hh / 2\n\
                    struct Circ:\n    r: int\n\n    fn area(self) -> int:\n        return self.r + self.r\n\
                    fn total(shapes: List[Shape]) -> int:\n    acc := 0\n    for s in shapes:\n        acc = acc + s.area()\n    return acc\n\
@@ -1078,7 +1078,7 @@ fn fstring_and_str_render_all_value_shapes() {
     // `str(self)` protocol hook overrides the default repr inside interpolation.
     assert_eq!(
         run(
-            "struct Pt:\n    x: int\n    fn str(self) -> str:\n        return \"<{self.x}>\"\nprint(\"v={Pt(7)}\")\n"
+            "import Stringable from std.string\nstruct Pt(Stringable):\n    x: int\n    fn str(self) -> str:\n        return \"<{self.x}>\"\nprint(\"v={Pt(7)}\")\n"
         ),
         "v=<7>\n"
     );
@@ -1158,7 +1158,8 @@ fn vm_nested_set_and_map_comprehension() {
 #[test]
 fn comprehension_stateful_struct_iterator_lazy_parity() {
     let src = "\
-struct Counter:
+import Iterator from std.iter
+struct Counter(Iterator[int]):
     n: int
     fn next(self) -> int?:
         v := self.n

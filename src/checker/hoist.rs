@@ -247,6 +247,7 @@ impl Checker {
                 StmtKind::Struct {
                     name,
                     type_params,
+                    protocols,
                     fields,
                     methods,
                     ..
@@ -257,6 +258,7 @@ impl Checker {
                     // The struct's type parameters are in scope across its field and method
                     // signatures (so `first: A` and `fn push(self, x: T)` resolve `A`/`T`).
                     let saved = self.declare_type_params(type_params, s.span);
+                    let listed = self.resolve_listed(protocols, name);
                     // A repeated field name adds a dead-but-still-positionally-required ctor slot
                     // (ctor is positional over the field Vec; field lookup is first-wins) — reject it.
                     self.report_dup_names(
@@ -266,7 +268,7 @@ impl Checker {
                     // A repeated method name silently last-wins (the HashMap collapses it) — reject at
                     // hoist so the dup is the headline error, not a downstream return-type mismatch.
                     // A repeat a protocol slot keys (static `from`s) is kept as overloads.
-                    let slots = self.report_dup_methods(methods);
+                    let slots = self.report_dup_methods(methods, &listed);
                     // A field and a method may not share a name on the same struct (mirrors the enum
                     // variant/static disjointness below): `p.f` would be ambiguous between the two.
                     let field_names: std::collections::HashSet<&str> =
@@ -347,12 +349,14 @@ impl Checker {
                             doc: None,
                             defaulted_fields,
                             field_slots: Some(field_slots),
+                            listed,
                         },
                     );
                 }
                 StmtKind::Enum {
                     name,
                     type_params,
+                    protocols,
                     variants,
                     methods,
                     ..
@@ -365,6 +369,8 @@ impl Checker {
                     // The enum's type parameters are in scope across its variant payloads (so a
                     // `Node(T, Tree[T])` resolves `T`). Validate each bound names a known protocol.
                     let saved = self.declare_type_params(type_params, s.span);
+                    let listed = self.resolve_listed(protocols, name);
+                    self.enum_listed.insert(key.clone(), listed.clone());
                     let mut names = Vec::new();
                     for v in variants {
                         // Variants are scoped under their enum, so two *different* enums may share a
@@ -397,7 +403,7 @@ impl Checker {
                     // generic `fn get(self) -> T` resolves `T`. Name-keyed exactly like struct methods.
                     // A repeated method name silently last-wins (the HashMap collapses it) — reject,
                     // except a repeat a protocol slot keys (static `from`s).
-                    let slots = self.report_dup_methods(methods);
+                    let slots = self.report_dup_methods(methods, &listed);
                     // `Self` in a method sig resolves to this concrete enum (parameterized by its own
                     // type params — the `enum_type_params` table isn't inserted yet, so build the
                     // self-ty from the in-scope `type_params`, matching `enum_self_ty`'s shape).
@@ -870,10 +876,296 @@ impl Checker {
             self.discharge_obligation(ob);
             self.type_params = saved;
         }
-        // Every method sig is final and every conformance question discharged: the member rule.
+        // Every method sig is final and every conformance question discharged: the member rule,
+        // and each listed protocol is met.
         for s in stmts {
             self.check_default_members(s);
+            self.check_listed_protocols(s);
         }
+    }
+
+    /// Whether a protocol-list entry names a protocol this module sees, with as many type
+    /// arguments as it takes: the entries [`Self::resolve_listed`] keeps, in list order.
+    fn listed_entry_ok(&self, entry: &ListedProtocol) -> bool {
+        self.user_protocol_shape(&entry.bound.name)
+            .is_some_and(|p| p.type_params.len() == entry.bound.args.len())
+    }
+
+    /// Resolve a struct's or enum's protocol list in the declaring scope (its type parameters in
+    /// scope), reporting each entry that is not a protocol, is unknown, or has the wrong number of
+    /// type arguments at the entry. The bad entries are dropped.
+    fn resolve_listed(&mut self, protocols: &[ListedProtocol], owner: &str) -> Vec<TyBound> {
+        let mut out = Vec::new();
+        for entry in protocols {
+            let b = &entry.bound;
+            match self
+                .user_protocol_shape(&b.name)
+                .map(|p| p.type_params.len())
+            {
+                Some(arity) if arity == b.args.len() => out.push(self.resolve_bound(b, entry.span)),
+                Some(arity) => {
+                    let shown = crate::base::words::bare_display(&b.name).to_string();
+                    let msg = match (arity, b.args.len()) {
+                        (0, _) => format!(
+                            "'{owner}' lists {shown} with type arguments, but {shown} takes none"
+                        ),
+                        (_, 0) => format!(
+                            "'{owner}' lists {shown} with no type arguments, but {shown} takes \
+                             {arity} (`{shown}[..]`)"
+                        ),
+                        (_, n) => format!(
+                            "'{owner}' lists {shown} with {n} type argument(s), but {shown} takes \
+                             {arity}"
+                        ),
+                    };
+                    self.error(entry.span, msg);
+                }
+                None if !is_std_protocol(&b.name)
+                    && (self.struct_names.contains(&b.name)
+                        || self.enum_names.contains(&b.name)
+                        || self.aliases.contains_key(&b.name)
+                        || BuiltinType::from_name(&b.name).is_some()) =>
+                {
+                    self.error(
+                        entry.span,
+                        format!(
+                            "'{}' is a type, not a protocol: '{owner}' can list only protocols",
+                            b.name
+                        ),
+                    );
+                }
+                None => {
+                    let msg = self.unknown_protocol_msg(
+                        &b.name,
+                        &format!("in the protocol list of '{owner}'"),
+                    );
+                    self.error(entry.span, msg);
+                }
+            }
+        }
+        out
+    }
+
+    /// Editor hover: each listed protocol at its entry, as its existential type (`Shape`).
+    pub(super) fn hover_record_listed(&mut self, protocols: &[ListedProtocol]) {
+        for entry in protocols {
+            if let Some(key) = self.user_protocol_key(&entry.bound.name)
+                && self.protocol_shape(&key).is_some()
+            {
+                let ty = Ty::Protocol(key, Vec::new());
+                self.hover_record_at(entry.span, &ty, HoverKind::Struct, None);
+            }
+        }
+    }
+
+    /// [`Self::resolve_listed`] for a std `native struct`, harvested once per checker: silent, since
+    /// the std file's own check reports.
+    pub(super) fn resolve_listed_silent(&mut self, protocols: &[ListedProtocol]) -> Vec<TyBound> {
+        let mark = self.diag_mark();
+        let mut out = Vec::new();
+        for e in protocols {
+            if self.listed_entry_ok(e) {
+                out.push(self.resolve_bound(&e.bound, e.span));
+            }
+        }
+        self.diag_rollback(mark);
+        out
+    }
+
+    /// The declaration check of a protocol list (Rust: `impl P for T` must provide every item of
+    /// `P`, and `T` must meet `P`'s supertraits): each listed protocol has its own methods written
+    /// on the type with the protocol's signature, and the type satisfies each of its parents. A
+    /// bundle (parents, no own method) cannot be listed. A miss is an error at the entry. A
+    /// method's own `where` bound is a condition of the instantiation (`Box[T](Comparable)` with
+    /// `compare .. where T: Comparable`), not a miss.
+    fn check_listed_protocols(&mut self, s: &Stmt) {
+        let (name, type_params, protocols, ty, is_struct) = match &s.kind {
+            StmtKind::Struct {
+                name,
+                type_params,
+                protocols,
+                ..
+            } => (
+                name,
+                type_params,
+                protocols,
+                self.struct_self_ty(name),
+                true,
+            ),
+            StmtKind::Enum {
+                name,
+                type_params,
+                protocols,
+                ..
+            } => (name, type_params, protocols, self.enum_self_ty(name), false),
+            StmtKind::Let { .. }
+            | StmtKind::Assign { .. }
+            | StmtKind::Fn(_)
+            | StmtKind::Protocol { .. }
+            | StmtKind::TypeAlias { .. }
+            | StmtKind::If { .. }
+            | StmtKind::For { .. }
+            | StmtKind::While { .. }
+            | StmtKind::Match { .. }
+            | StmtKind::Return(_)
+            | StmtKind::Yield(_)
+            | StmtKind::Defer(_)
+            | StmtKind::Parallel { .. }
+            | StmtKind::Spawn(_)
+            | StmtKind::Wait { .. }
+            | StmtKind::Break
+            | StmtKind::Continue
+            | StmtKind::Pass
+            | StmtKind::Import(_)
+            | StmtKind::Extern { .. }
+            | StmtKind::Native(_)
+            | StmtKind::NativeStruct { .. }
+            | StmtKind::NativeEnum { .. }
+            | StmtKind::NativeType { .. }
+            | StmtKind::Assert { .. }
+            | StmtKind::Expr(_) => return,
+        };
+        if protocols.is_empty() {
+            return;
+        }
+        let key = self.bare_key(name);
+        let (listed, methods) = if is_struct {
+            let Some(info) = self.structs.get(&key) else {
+                return;
+            };
+            (info.listed.clone(), info.methods.clone())
+        } else {
+            (
+                self.enum_listed.get(&key).cloned().unwrap_or_default(),
+                self.enum_methods.get(&key).cloned().unwrap_or_default(),
+            )
+        };
+        let entries: Vec<&ListedProtocol> = protocols
+            .iter()
+            .filter(|e| self.listed_entry_ok(e))
+            .collect();
+        // The owner's own list, for the supertrait rule below: a parent the type LISTS is met by the
+        // declaration, not re-derived structurally (a conditional `eq` is the case that needs this).
+        let owner_listed = listed.clone();
+        // Rust's derive rule for a generic owner: `Box[X]` meets the listed protocol when `X`
+        // does, so each type parameter carries the listed protocol while its parents are asked.
+        let saved = self.enter_type_params(type_params);
+        let mut seen: HashSet<(String, Vec<String>)> = HashSet::new();
+        for (entry, top) in entries.into_iter().zip(listed) {
+            let shown = crate::base::words::bare_display(&top.name).to_string();
+            // Rust E0119: the same impl twice is an error at the repeated entry. Keyed by the
+            // resolved protocol and its type arguments, so `From[int], From[str]` stays legal and a
+            // module-qualified spelling of the same protocol is still the same protocol.
+            let identity = (
+                top.name.clone(),
+                top.args.iter().map(|a| a.to_string()).collect::<Vec<_>>(),
+            );
+            if !seen.insert(identity) {
+                self.error(
+                    entry.span,
+                    format!(
+                        "'{name}' lists {} twice; remove the repeated entry",
+                        bound_text(&top)
+                    ),
+                );
+                continue;
+            }
+            let Some(pinfo) = self.protocol_shape(&top.name).cloned() else {
+                continue;
+            };
+            // A bundle (parents, no own method: `Arithmetic`, `Num`) is an alias of its parts,
+            // never listed (Rust: a trait alias cannot be implemented).
+            if pinfo.methods.is_empty() && !pinfo.embeds.is_empty() {
+                let parts: Vec<String> = pinfo.embeds.iter().map(bound_text).collect();
+                self.error(
+                    entry.span,
+                    format!(
+                        "'{name}' lists {shown}, but {shown} is a bundle; list its parts: ({})",
+                        parts.join(", ")
+                    ),
+                );
+                continue;
+            }
+            let pmap: HashMap<String, Ty> = pinfo
+                .type_params
+                .iter()
+                .cloned()
+                .zip(top.args.iter().cloned())
+                .collect();
+            // The protocol's own methods, each written with its signature.
+            for (mname, req) in pinfo.methods.iter() {
+                // A TARGET-KEYED requirement (`Into[T]`'s `into(self) -> T`) is met by the
+                // overload whose return is the listed target (`Into[float]` -> the `into` that
+                // returns `float`); `requirement_matches` is source-keyed, so it cannot pick it.
+                if self.requirement_slot(&top.name, mname)
+                    == Some(super::from_overload::OverloadSlot::Ret)
+                {
+                    let want_ret = subst(&req.ret, &pmap);
+                    let ok = self
+                        .nominal_overloads(&ty)
+                        .and_then(|o| o.get(mname))
+                        .is_some_and(|set| {
+                            set.iter().any(|s| {
+                                s.ret == want_ret
+                                    || self.assignable(&want_ret, &s.ret)
+                                    || self.assignable(&s.ret, &want_ret)
+                            })
+                        });
+                    if ok {
+                        continue;
+                    }
+                }
+                let miss = match self
+                    .requirement_matches(&ty, &top.name, &top.args, &pinfo, mname, &methods)
+                {
+                    Ok(()) | Err(super::proto::ReqMiss::Bound { .. }) => continue,
+                    Err(miss @ super::proto::ReqMiss::Shape(_)) => miss.text(),
+                };
+                let prefix = format!("type {ty} does not satisfy {shown} ");
+                let why = miss.strip_prefix(&prefix).unwrap_or(&miss).to_string();
+                let sig = requirement_text(mname, req, &pmap);
+                self.error(
+                    entry.span,
+                    format!(
+                        "'{name}' lists {shown} but does not satisfy it {why}: {shown} needs `{sig}`"
+                    ),
+                );
+            }
+            // The supertrait rule: each parent is met too (listing a protocol does not list its
+            // parents).
+            let carried = self.type_params.clone();
+            for bounds in self.type_params.values_mut() {
+                bounds.push(top.clone());
+            }
+            for e in &pinfo.embeds {
+                let parent = TyBound {
+                    name: e.name.clone(),
+                    args: e.args.iter().map(|t| subst(t, &pmap)).collect(),
+                };
+                // A parent the owner lists is met by that entry (Task 1's list is the owner of
+                // conformance here); asking the structural path again would reject a conditional
+                // method the bound does not carry. Listing the CHILD does not count: the match is
+                // exact, not `protocol_provides` (which would close over Greeter's own parents).
+                if owner_listed
+                    .iter()
+                    .any(|b| b.name == parent.name && b.args == parent.args)
+                {
+                    continue;
+                }
+                if self
+                    .satisfies_args(&ty, &parent.name, &parent.args)
+                    .is_err()
+                {
+                    let p = bound_text(&parent);
+                    self.error(
+                        entry.span,
+                        format!("'{name}' lists {shown}, which needs {p}: list ({p})"),
+                    );
+                }
+            }
+            self.type_params = carried;
+        }
+        self.exit_type_params(saved);
     }
 
     /// The member rule (Rust: a trait's provided method): a struct or enum that satisfies a std
@@ -928,7 +1220,9 @@ impl Checker {
             .collect();
         protocols.sort();
         for protocol in protocols {
-            if self.satisfies(&ty, &protocol).is_err() {
+            // Gate on the declaration's list, not on `satisfies`: a free `Eq`/`Stringable` grant
+            // must not make an unlisted type subject to a protocol's member rule.
+            if !self.lists_protocol(&ty, &protocol) {
                 continue;
             }
             let defaults = self.protocols[&protocol].defaults.clone();
@@ -1160,4 +1454,39 @@ impl Checker {
         visited.remove(name);
         all_ok
     }
+}
+
+/// A protocol requirement as the user writes it, its protocol's type arguments substituted:
+/// `fn str(self) -> str`, `fn from(x: int) -> Self`.
+fn requirement_text(mname: &str, req: &FnSig, pmap: &HashMap<String, Ty>) -> String {
+    let params: Vec<String> = req
+        .params
+        .iter()
+        .enumerate()
+        .map(|(i, t)| {
+            if i == 0 && !req.is_static {
+                return crate::ast::SELF.to_string();
+            }
+            let t = subst(t, pmap);
+            match req.labels.get(i).cloned().flatten() {
+                Some(label) => format!("{label}: {t}"),
+                None => t.to_string(),
+            }
+        })
+        .collect();
+    format!(
+        "fn {mname}({}) -> {}",
+        params.join(", "),
+        subst(&req.ret, pmap)
+    )
+}
+
+/// A protocol reference as written: `Index[K, V]`, `Add`.
+fn bound_text(b: &TyBound) -> String {
+    let name = crate::base::words::bare_display(&b.name);
+    if b.args.is_empty() {
+        return name.to_string();
+    }
+    let args: Vec<String> = b.args.iter().map(|a| a.to_string()).collect();
+    format!("{name}[{}]", args.join(", "))
 }

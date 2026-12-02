@@ -830,7 +830,6 @@ pub fn compatible(expected: &Ty, actual: &Ty) -> bool {
         (Protocol(a, aa), Protocol(b, ba)) => {
             a == b && aa.len() == ba.len() && aa.iter().zip(ba).all(|(x, y)| compatible(x, y))
         }
-        (Protocol(p, pa), Str) if p == "Error" && pa.is_empty() => true,
         (Map(ka, va), Map(kb, vb)) => compatible(ka, kb) && compatible(va, vb),
         (Set(a), Set(b)) => compatible(a, b),
         (Struct(a, aa), Struct(b, ba)) | (Enum(a, aa), Enum(b, ba)) => {

@@ -10,19 +10,19 @@
 import std.cmp
 import std.json
 
-struct MyErr:
+struct MyErr(Error):
     code: int
     fn error(self) -> str:
         return "code {self.code}"
 
-struct Located:
+struct Located(Error):
     fn error(self) -> str:
         return "located"
     fn origin(self) -> Location?:
         return ?Location(42, 5, "here.chz")
 
 # P4: an error struct keeps its own `line` field; `origin()` is where `!` raised it.
-struct LineErr:
+struct LineErr(Error):
     line: int
     col: int
     fn error(self) -> str:

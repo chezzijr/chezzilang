@@ -12,7 +12,7 @@ use grid_cell::{Cell, Expect, run_grid};
 const DECLS: &str = "import Stringable from std.string
 protocol Default:
     fn default() -> Self
-struct Counter:
+struct Counter(Default):
     n: int
     fn default() -> Counter:
         return Counter(7)

@@ -207,7 +207,7 @@ fn a_child_the_table_gives_no_hint_sees_none() {
 }
 
 const SLOT_PRELUDE: &str = "import Into, TryInto from std.convert
-struct Rat:
+struct Rat(Into[float], Into[str], TryInto[int], TryInto[str]):
     n: int
     d: int
     fn into(self) -> float:

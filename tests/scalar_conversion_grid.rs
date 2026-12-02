@@ -35,9 +35,10 @@ fn chezzi(tag: &str, cmd: &str, src: &str) -> (bool, String) {
 
 /// One value of each kind the reject cells and the display cells read.
 const PRELUDE: &str = "\
+import Stringable from std.string
 struct P:
     x: int
-struct Q:
+struct Q(Stringable):
     x: int
     fn str(self) -> str:
         return \"Q!\"

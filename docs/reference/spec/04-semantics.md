@@ -88,7 +88,7 @@ Full sink list: `syntax.md` §3.
 - **Enum methods.** `fn name(self, …)` blocks after an enum's variants work like struct methods:
   generic-enum type params are in scope, an enum can define `str`/`add`/`compare` to satisfy
   `Stringable`/`Add`/`Comparable`, and `hash` with `eq` to satisfy `Hashable` (`compare` alone is
-  enough for `Comparable`, because an enum satisfies `Eq` structurally; `Hashable` needs the `eq`
+  enough for `Comparable`, because `Eq` is free (structural `==`); `Hashable` needs a listed `hash`
   hook too), it can pass into protocol-bound generics, and it can overload
   `+`/`-`/`*`/`<`.
 - **No `newtype`.** `newtype` is an ordinary identifier; a one-field `struct` with methods is the

@@ -27,7 +27,7 @@ import std.concurrency
 
 # The error a receive returns when the receiver fell behind: `missed` values were dropped before
 # the value the next receive returns.
-struct Lagged:
+struct Lagged(Error):
     missed: int
 
     fn error(self) -> str:
@@ -36,7 +36,7 @@ struct Lagged:
 # The error `Receiver.recv` returns (tokio `broadcast::error::RecvError`): `Closed` once the broadcast
 # is closed and the receiver drained, on every later receive too; `Lagged(l)` when `l.missed` values
 # were dropped before the value the next receive returns.
-enum BroadcastError:
+enum BroadcastError(Error):
     Closed
     Lagged(Lagged)
 
@@ -57,7 +57,7 @@ struct _Hub[T]:
     closed: bool
     subs: List[Channel[_Stamped[T]]]
 
-struct Receiver[T]:
+struct Receiver[T](Iterable[T!Lagged]):
     _ch: Channel[_Stamped[T]]
     # The send number this receiver expects next.
     _next: concurrency.AtomicInt

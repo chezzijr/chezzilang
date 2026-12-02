@@ -104,11 +104,13 @@ The body may use the bounded operation. The bound is enforced on an instance cal
 static factory (`fn of(x: T) -> Box[T] where T: Comparable` rejects `Box.of(q)` when `q` is not
 `Comparable`).
 
-**Conditional conformance.** When the conditional method is a protocol's required method (for example
-`compare(self, other: Self) -> int where T: Comparable` makes `Box[T]` structurally `Comparable`; no
-`eq` is needed), the conformance is conditional: `Box[int]` is `Comparable` (`Box(1) < Box(2)` and a
-`[U: Comparable]` generic accept it), `Box[Tag]` is not. The bound holds everywhere conformance is
-asked: operators, generic bounds, protocol-typed parameters.
+**Conditional conformance.** A type that lists a protocol still satisfies it only for the
+instantiations that meet the method's own `where` bound: `struct Box[T](Comparable):` with
+`compare(self, other: Self) -> int where T: Comparable` makes `Box[int]` `Comparable` (`Box(1) <
+Box(2)` and a `[U: Comparable]` generic accept it) and `Box[Tag]` not. The derive rule holds:
+`Box[X]` satisfies the element-derived protocols (`Comparable`, `Eq`, `Hashable`) only when `X`
+does. The bound holds everywhere conformance is asked: operators, generic bounds, protocol-typed
+parameters.
 
 **A conditional hook never falls back to the hookless path.** A conditional method that is an
 operator's hook is the hook for every instantiation. An operator on an instantiation that fails the
@@ -118,7 +120,7 @@ bound is a compile error that names the bound, even where the type has another w
 import Comparable from std.cmp
 import Iterator from std.iter
 
-struct Box[T]:
+struct Box[T](Iterator[int?], Iterable[str]):
     v: T
     fn next(self) -> int?: return None
     fn iter(self) -> Iterator[str] where T: Comparable: return ["a"].iter()
@@ -133,8 +135,8 @@ arithmetic operators, unary `-` and a `Set` / `Map` key all report the bound. Ex
 accepts every value, so a conditional `str` runs for every instantiation.
 
 **The declaration decides a hook, never the instantiation.** A method whose signature conforms for one
-instantiation only is the hook of none. It is an ordinary method, the near-miss warning applies, and
-the operator reports its ordinary error:
+instantiation only is the hook of none. It is an ordinary method (no warning), and the operator
+reports its ordinary error:
 
 ```
 struct Key[T]:

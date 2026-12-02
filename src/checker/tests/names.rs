@@ -11,7 +11,7 @@ use super::*;
 #[test]
 fn t187_protocol_impl_with_permuted_param_names_rejected() {
     rejects_desugared(
-        "protocol Rep:\n    fn replace(self, old: str, new: str) -> str\nstruct Doc:\n    text: str\n    fn replace(self, new: str, old: str) -> str:\n        return self.text.replace(old, new)\nfn run(p: Rep) -> str:\n    return p.replace(old=\"a\", new=\"b\")\nprint(run(Doc(\"aaa\")))\n",
+        "protocol Rep:\n    fn replace(self, old: str, new: str) -> str\nstruct Doc(Rep):\n    text: str\n    fn replace(self, new: str, old: str) -> str:\n        return self.text.replace(old, new)\nfn run(p: Rep) -> str:\n    return p.replace(old=\"a\", new=\"b\")\nprint(run(Doc(\"aaa\")))\n",
         "old",
     );
 }
@@ -59,7 +59,7 @@ fn t187_imported_generic_value_advice_offers_the_turbofish() {
 #[test]
 fn t187_protocol_one_param_name_mismatch_rejected() {
     rejects_desugared(
-        "protocol Sh:\n    fn put(self, item: int)\nstruct B:\n    fn put(self, x: int):\n        pass\ns: Sh = B()\n",
+        "protocol Sh:\n    fn put(self, item: int)\nstruct B(Sh):\n    fn put(self, x: int):\n        pass\ns: Sh = B()\n",
         "declares 'item'",
     );
 }
@@ -68,7 +68,7 @@ fn t187_protocol_one_param_name_mismatch_rejected() {
 #[test]
 fn t187_prelude_protocol_name_mismatch_rejected() {
     rejects_desugared(
-        "import Comparable from std.cmp\nstruct P:\n    x: int\n    fn compare(self, o: P) -> int:\n        return self.x - o.x\nfn lo[T: Comparable](a: T, b: T) -> T:\n    return a\nprint(lo(P(1), P(2)).x)\n",
+        "import Comparable from std.cmp\nstruct P(Comparable):\n    x: int\n    fn compare(self, o: P) -> int:\n        return self.x - o.x\nfn lo[T: Comparable](a: T, b: T) -> T:\n    return a\nprint(lo(P(1), P(2)).x)\n",
         "declares 'other'",
     );
 }
@@ -77,15 +77,17 @@ fn t187_prelude_protocol_name_mismatch_rejected() {
 #[test]
 fn t187_matching_implementor_accepted() {
     ok_desugared(
-        "protocol Rep:\n    fn replace(self, old: str, new: str) -> str\nstruct Doc:\n    text: str\n    fn replace(self, old: str, new: str) -> str:\n        return self.text.replace(old, new)\nfn run(p: Rep) -> str:\n    return p.replace(old=\"a\", new=\"b\")\nprint(run(Doc(\"aaa\")))\n",
+        "protocol Rep:\n    fn replace(self, old: str, new: str) -> str\nstruct Doc(Rep):\n    text: str\n    fn replace(self, old: str, new: str) -> str:\n        return self.text.replace(old, new)\nfn run(p: Rep) -> str:\n    return p.replace(old=\"a\", new=\"b\")\nprint(run(Doc(\"aaa\")))\n",
     );
 }
 
 /// `str` conforms to `Rep`: its native `replace(self, old, new)` carries the same names.
 #[test]
 fn t187_builtin_conformer_binds_by_protocol_names() {
-    ok_desugared(
+    // NOMINAL: a built-in never satisfies a USER protocol.
+    rejects_desugared(
         "protocol Rep:\n    fn replace(self, old: str, new: str) -> str\nfn run(p: Rep) -> str:\n    return p.replace(old=\"a\", new=\"b\")\nprint(run(\"aaa\"))\n",
+        "a built-in type satisfies only the std protocols it lists",
     );
 }
 
@@ -394,15 +396,34 @@ fn hook_param_name_grid() {
             bad.then_some("i"),
         ));
     }
-    cells.push((
-        "eq".to_string(),
-        "    fn eq(self, o: V) -> bool:\n        return self.n == o.n\n".to_string(),
-        "print(V(1) == V(1))\n".to_string(),
-        None,
-    ));
+    for (p, bad) in [("o", true), ("other", false)] {
+        cells.push((
+            "eq".to_string(),
+            format!("    fn eq(self, {p}: V) -> bool:\n        return self.n == {p}.n\n"),
+            "print(V(1) == V(1))\n".to_string(),
+            bad.then_some("o"),
+        ));
+    }
     let mut wrong = Vec::new();
     for (hook, meth, use_, bad) in &cells {
-        let src = format!("struct V:\n    n: int\n{meth}{use_}");
+        // NOMINAL: the type lists the hook's protocol (so a wrong parameter name is a
+        // declaration error at the list, and a right one makes the operator a hook).
+        let (list, imports) = match hook.as_str() {
+            "add" => ("Add", "import Add from std.ops\n"),
+            "sub" => ("Sub", "import Sub from std.ops\n"),
+            "mul" => ("Mul", "import Mul from std.ops\n"),
+            "compare" => ("Comparable", "import Comparable from std.cmp\n"),
+            "index" => ("Index[int, int]", "import Index from std.ops\n"),
+            "contains" => ("Contains[int]", "import Contains from std.ops\n"),
+            "slice" => ("Slice[int]", "import Slice from std.ops\n"),
+            "set_index" => (
+                "Index[int, int], IndexSet[int, int]",
+                "import Index, IndexSet from std.ops\n",
+            ),
+            "eq" => ("Eq", "import Eq from std.cmp\n"),
+            other => panic!("no protocol for {other}"),
+        };
+        let src = format!("{imports}struct V({list}):\n    n: int\n{meth}{use_}");
         let errs = check_src(&src);
         let msgs: Vec<&str> = errs.iter().map(|e| e.message.as_str()).collect();
         let verdict = match bad {
@@ -754,7 +775,7 @@ fn n3_field_default_naming_self_reports_no_fill_error() {
 #[test]
 fn bound_type_arg_abstract_mismatch_rejected() {
     rejects(
-        "protocol Conv[S]:\n    fn conv(self) -> S\nstruct I:\n    n: int\n    fn conv(self) -> str:\n        return \"i{self.n}\"\nfn need[S, B: Conv[S]](u: B, s: S) -> S:\n    return u.conv()\nfn go[X, Y: Conv[str]](y: Y, x: X) -> X:\n    return need(y, x)\nprint(go(I(n=1), 5) + 1)\n",
+        "protocol Conv[S]:\n    fn conv(self) -> S\nstruct I(Conv[str]):\n    n: int\n    fn conv(self) -> str:\n        return \"i{self.n}\"\nfn need[S, B: Conv[S]](u: B, s: S) -> S:\n    return u.conv()\nfn go[X, Y: Conv[str]](y: Y, x: X) -> X:\n    return need(y, x)\nprint(go(I(n=1), 5) + 1)\n",
         "does not satisfy Conv[",
     );
 }
@@ -765,7 +786,7 @@ fn bound_type_arg_abstract_mismatch_rejected() {
 /// cell is collected so a single run names all of them.
 #[test]
 fn bound_type_arg_grid() {
-    const H: &str = "protocol Conv[S]:\n    fn conv(self) -> S\nstruct I:\n    n: int\n    fn conv(self) -> str:\n        return \"i{self.n}\"\nstruct J:\n    n: int\n    fn conv(self) -> int:\n        return 7\n";
+    const H: &str = "protocol Conv[S]:\n    fn conv(self) -> S\nstruct I(Conv[str]):\n    n: int\n    fn conv(self) -> str:\n        return \"i{self.n}\"\nstruct J(Conv[int]):\n    n: int\n    fn conv(self) -> int:\n        return 7\n";
     let mut wrong: Vec<String> = Vec::new();
     let mut cell = |name: String, src: String, yes: bool, needle: &str| {
         let errs: Vec<String> = check_src(&src)
@@ -850,7 +871,7 @@ fn bound_type_arg_grid() {
         }
     }
     // Conditional conformance: `Box[S]` provides `Show` only where `S: Conv[str]`.
-    let cond = "protocol Show:\n    fn show(self) -> str\nstruct Box[S]:\n    v: S\n    fn show(self) -> str where S: Conv[str]:\n        return self.v.conv()\nfn sh[A: Show](a: A) -> str:\n    return a.show()\n";
+    let cond = "protocol Show:\n    fn show(self) -> str\nstruct Box[S](Show):\n    v: S\n    fn show(self) -> str where S: Conv[str]:\n        return self.v.conv()\nfn sh[A: Show](a: A) -> str:\n    return a.show()\n";
     for (arg, sig, yes) in [
         ("concrete_ok", "fn go(y: I) -> str", true),
         ("concrete_mismatch", "fn go(y: J) -> str", false),
@@ -884,7 +905,7 @@ fn bound_type_arg_grid() {
     cell(
         "ctor_shadow".into(),
         format!(
-            "{H}struct K:\n    n: int\n    fn conv(self) -> I:\n        return I(n=4)\nstruct W2[B: Conv[I]]:\n    b: B\nfn go[I](k: K, i: I) -> int:\n    return W2(b=k).b.conv().n\n"
+            "{H}struct K(Conv[I]):\n    n: int\n    fn conv(self) -> I:\n        return I(n=4)\nstruct W2[B: Conv[I]]:\n    b: B\nfn go[I](k: K, i: I) -> int:\n    return W2(b=k).b.conv().n\n"
         ),
         true,
         "",
@@ -895,7 +916,7 @@ fn bound_type_arg_grid() {
     let embed_rows: [(&str, &str, &[(&str, &str, bool)]); 3] = [
         (
             "embed_param",
-            "protocol PE[X]:\n    Conv[X]\n",
+            "protocol PE[X](Conv[X])\n",
             &[
                 ("concrete_ok", "fn go(y: I, x: str) -> str", true),
                 ("concrete_mismatch", "fn go(y: J, x: str) -> str", false),
@@ -919,7 +940,7 @@ fn bound_type_arg_grid() {
         ),
         (
             "embed_concrete",
-            "struct T:\n    n: int\nprotocol PT:\n    Conv[T]\n",
+            "struct T:\n    n: int\nprotocol PT(Conv[T])\n",
             &[
                 ("concrete_ok", "fn go[Y: PT](y: Y, x: T) -> T", true),
                 ("param_same_name", "fn go[T, Y: PT](y: Y, x: T) -> T", false),
@@ -927,7 +948,7 @@ fn bound_type_arg_grid() {
         ),
         (
             "embed_nested",
-            "protocol PL[X]:\n    Conv[List[X]]\n",
+            "protocol PL[X](Conv[List[X]])\n",
             &[
                 (
                     "param_matching",
@@ -953,7 +974,7 @@ fn bound_type_arg_grid() {
         }
     }
     // A static protocol requirement called through the bounded param.
-    let mk = "protocol Mk[S]:\n    fn mk(s: S) -> Self\nstruct P:\n    n: int\n    fn mk(s: str) -> P:\n        return P(n=1)\nstruct Q:\n    n: int\n    fn mk(s: int) -> Q:\n        return Q(n=2)\n";
+    let mk = "protocol Mk[S]:\n    fn mk(s: S) -> Self\nstruct P(Mk[str]):\n    n: int\n    fn mk(s: str) -> P:\n        return P(n=1)\nstruct Q(Mk[int]):\n    n: int\n    fn mk(s: int) -> Q:\n        return Q(n=2)\n";
     let need_mk = "fn need[S, B: Mk[S]](y: B, s: S) -> B:\n    return B.mk(s)\n";
     for (arg, sig, yes) in [
         ("concrete_ok", "fn go(y: P, x: str) -> P", true),
@@ -1066,7 +1087,7 @@ fn bound_type_arg_grid() {
     // An embed arg may name a protocol declared later.
     cell(
         "embed_forward".into(),
-        "protocol Conv[S]:\n    fn conv(self) -> S\nprotocol PE:\n    Conv[B]\nprotocol B:\n    fn b(self) -> int\nstruct Z:\n    n: int\n    fn b(self) -> int:\n        return self.n\nstruct Y:\n    n: int\n    fn conv(self) -> B:\n        return Z(n=3)\nfn use_it[T: PE](t: T) -> int:\n    return t.conv().b()\nprint(use_it(Y(n=0)))\n".into(),
+        "protocol Conv[S]:\n    fn conv(self) -> S\nprotocol PE(Conv[B])\nprotocol B:\n    fn b(self) -> int\nstruct Z(B):\n    n: int\n    fn b(self) -> int:\n        return self.n\nstruct Y(Conv[B]):\n    n: int\n    fn conv(self) -> B:\n        return Z(n=3)\nfn use_it[T: PE](t: T) -> int:\n    return t.conv().b()\nprint(use_it(Y(n=0)))\n".into(),
         true,
         "",
     );
@@ -1083,7 +1104,7 @@ fn bound_type_arg_grid() {
 #[test]
 fn method_bound_reads_the_receiver_arg_ok() {
     ok(
-        "protocol Conv[S]:\n    fn conv(self) -> S\nstruct I:\n    n: int\n    fn conv(self) -> str:\n        return \"i{self.n}\"\nstruct Box[T]:\n    v: T\n    fn pick[U: Conv[T]](self, u: U) -> T:\n        return u.conv()\nprint(Box(v=\"s\").pick(I(n=3)).upper())\n",
+        "protocol Conv[S]:\n    fn conv(self) -> S\nstruct I(Conv[str]):\n    n: int\n    fn conv(self) -> str:\n        return \"i{self.n}\"\nstruct Box[T]:\n    v: T\n    fn pick[U: Conv[T]](self, u: U) -> T:\n        return u.conv()\nprint(Box(v=\"s\").pick(I(n=3)).upper())\n",
     );
 }
 
@@ -1092,7 +1113,7 @@ fn method_bound_reads_the_receiver_arg_ok() {
 #[test]
 fn method_bound_receiver_param_not_captured_rejected() {
     rejects(
-        "protocol Conv[S]:\n    fn conv(self) -> S\nstruct I:\n    n: int\n    fn conv(self) -> str:\n        return \"i{self.n}\"\nstruct Box[T]:\n    v: T\n    fn pick[U: Conv[T]](self, u: U) -> T:\n        return u.conv()\nfn go[T](b: Box[int], u: I, t: T) -> int:\n    return b.pick(u)\nprint(go(Box(v=1), I(n=3), 0) + 1)\n",
+        "protocol Conv[S]:\n    fn conv(self) -> S\nstruct I(Conv[str]):\n    n: int\n    fn conv(self) -> str:\n        return \"i{self.n}\"\nstruct Box[T]:\n    v: T\n    fn pick[U: Conv[T]](self, u: U) -> T:\n        return u.conv()\nfn go[T](b: Box[int], u: I, t: T) -> int:\n    return b.pick(u)\nprint(go(Box(v=1), I(n=3), 0) + 1)\n",
         "does not satisfy Conv",
     );
 }
@@ -1102,7 +1123,7 @@ fn method_bound_receiver_param_not_captured_rejected() {
 #[test]
 fn bound_on_forwarded_param_by_identity_rejected() {
     rejects(
-        "protocol Conv[S]:\n    fn conv(self) -> S\nstruct I:\n    n: int\n    fn conv(self) -> str:\n        return \"i{self.n}\"\nfn pick[A, B: Conv[A]](v: A, u: B) -> A:\n    return u.conv()\nfn go[T: Conv[str]](t: T) -> T:\n    return pick(t, t)\nr := go(I(n=3))\nprint(r)\n",
+        "protocol Conv[S]:\n    fn conv(self) -> S\nstruct I(Conv[str]):\n    n: int\n    fn conv(self) -> str:\n        return \"i{self.n}\"\nfn pick[A, B: Conv[A]](v: A, u: B) -> A:\n    return u.conv()\nfn go[T: Conv[str]](t: T) -> T:\n    return pick(t, t)\nr := go(I(n=3))\nprint(r)\n",
         "does not satisfy Conv[",
     );
 }
@@ -1639,7 +1660,7 @@ fn generic_fn_value_pinned_by_sibling_at_coalesce_join() {
 /// without a call and must still reject. Every set cell rejects `Hashable` first (no fn is Hashable).
 #[test]
 fn generic_value_join_grid() {
-    let prelude = "struct Bx[T]:\n    v: T\n    fn add(self, other: Bx[T]) -> Bx[T]:\n        return other\nfn g[T](x: T) -> T:\n    return x\nfn h[T](x: T) -> T:\n    return x\nfn inc(x: int) -> int:\n    return x + 1\nfn main():\n    o: (fn(int) -> int)? = ?inc\n    c := true\n    d := false\n    k := 1\n";
+    let prelude = "import Add from std.ops\nstruct Bx[T](Add):\n    v: T\n    fn add(self, other: Bx[T]) -> Bx[T]:\n        return other\nfn g[T](x: T) -> T:\n    return x\nfn h[T](x: T) -> T:\n    return x\nfn inc(x: int) -> int:\n    return x + 1\nfn main():\n    o: (fn(int) -> int)? = ?inc\n    c := true\n    d := false\n    k := 1\n";
     // `{P}` is `(5)` in a pinning cell and empty in an `h` cell. `set` marks the Hashable cells.
     let joins: &[(&str, &str, bool)] = &[
         ("if", "f := if c: {A} else: {B}\n    print(f{P})\n", false),

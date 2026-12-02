@@ -37,8 +37,6 @@ pub struct HookRow {
     pub protocol: &'static str,
     /// The user-facing spelling of the operator that calls the hook.
     pub operator: &'static str,
-    /// The operator accepts every value, hook or not (`print` falls back to the default display).
-    pub total: bool,
 }
 
 pub const HOOKS: &[HookRow] = &[
@@ -46,127 +44,106 @@ pub const HOOKS: &[HookRow] = &[
         hook: Hook::Iter,
         protocol: "Iterable",
         operator: "for",
-        total: false,
     },
     HookRow {
         hook: Hook::Next,
         protocol: "Iterator",
         operator: "for",
-        total: false,
     },
     HookRow {
         hook: Hook::Index,
         protocol: "Index",
         operator: "x[k]",
-        total: false,
     },
     HookRow {
         hook: Hook::SetIndex,
         protocol: "IndexSet",
         operator: "x[k] = v",
-        total: false,
     },
     HookRow {
         hook: Hook::Slice,
         protocol: "Slice",
         operator: "x[a..b]",
-        total: false,
     },
     HookRow {
         hook: Hook::Str,
         protocol: "Stringable",
         operator: "print",
-        total: true,
     },
     HookRow {
         hook: Hook::Eq,
         protocol: "Eq",
         operator: "==",
-        total: false,
     },
     HookRow {
         hook: Hook::Hash,
         protocol: "Hashable",
         operator: "a Set or Map key",
-        total: false,
     },
     HookRow {
         hook: Hook::Compare,
         protocol: "Comparable",
         operator: "<",
-        total: false,
     },
     HookRow {
         hook: Hook::Add,
         protocol: "Add",
         operator: "+",
-        total: false,
     },
     HookRow {
         hook: Hook::Sub,
         protocol: "Sub",
         operator: "-",
-        total: false,
     },
     HookRow {
         hook: Hook::Mul,
         protocol: "Mul",
         operator: "*",
-        total: false,
     },
     HookRow {
         hook: Hook::Div,
         protocol: "Div",
         operator: "/",
-        total: false,
     },
     HookRow {
         hook: Hook::Mod,
         protocol: "Mod",
         operator: "%",
-        total: false,
     },
     HookRow {
         hook: Hook::Neg,
         protocol: "Neg",
         operator: "unary -",
-        total: false,
     },
     HookRow {
         hook: Hook::Contains,
         protocol: "Contains",
         operator: "in",
-        total: false,
     },
     HookRow {
         hook: Hook::BitAnd,
         protocol: "BitAnd",
         operator: "&",
-        total: false,
     },
     HookRow {
         hook: Hook::BitOr,
         protocol: "BitOr",
         operator: "|",
-        total: false,
     },
     HookRow {
         hook: Hook::BitXor,
         protocol: "BitXor",
         operator: "^",
-        total: false,
     },
     HookRow {
         hook: Hook::Shl,
         protocol: "Shl",
         operator: "<<",
-        total: false,
     },
     HookRow {
         hook: Hook::Shr,
         protocol: "Shr",
         operator: ">>",
-        total: false,
     },
 ];
 

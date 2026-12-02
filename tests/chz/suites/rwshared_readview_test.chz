@@ -3,6 +3,7 @@
 # under the read guard and return elements by handle (O(1) memory).
 # Gated by `chz_suite_passes` (`tests/chz_suite.rs`).
 import Iterator from std.iter
+import Eq, Hashable from std.cmp
 import std.concurrency
 import ConcurrentList, ConcurrentMap, ConcurrentSet from std.concurrency.collection
 
@@ -240,7 +241,7 @@ struct CycMap:
     val: int
     back: Map[str, CycMap]
 
-struct CycHash:                # Set/Map-key shapes need a non-recursing `hash`
+struct CycHash(Eq, Hashable):   # Set/Map-key shapes need a non-recursing `hash`
     val: int
     back: List[CycHash]
     fn hash(self) -> int:

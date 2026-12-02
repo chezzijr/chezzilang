@@ -10,10 +10,10 @@ mod ty;
 
 use crate::ast::{
     AssignOp, BinaryOp, Block, Bound, CompClause, CompKind, DeferTarget, Expr, ExprKind, FnDecl,
-    Import, LitPattern, MethodSig, NativeDecl, Param, Pattern, Span, SpawnTarget, Stmt, StmtKind,
-    Type, TypeParam, UnaryOp, WaitArm, WaitArmKind,
+    Import, ListedProtocol, LitPattern, MethodSig, NativeDecl, Param, Pattern, Span, SpawnTarget,
+    Stmt, StmtKind, Type, TypeParam, UnaryOp, WaitArm, WaitArmKind,
 };
-use crate::base::hooks::{HOOKS, Hook, HookRow, HookSet};
+use crate::base::hooks::{HOOKS, Hook, HookSet};
 use crate::base::module_id::{ModuleId, ResolvedImport};
 use crate::native::cffi::CType;
 use crate::resolver::ModuleGraph;
@@ -715,6 +715,9 @@ struct StructInfo {
     /// The ctor's call-binding slots, one per field (see [`FnSig::slots`]). `None` for a native or
     /// builtin struct.
     field_slots: Option<Vec<crate::desugar::SlotSpec>>,
+    /// The protocols the declaration lists (`struct Sq(Shape):`), each keyed and its args resolved
+    /// in the declaring scope, in list order. A listed protocol lists every protocol it embeds.
+    listed: Vec<TyBound>,
 }
 
 /// A protocol's required method signatures, in declaration order. `Self` appears as `Ty::Param("Self")`
@@ -733,7 +736,7 @@ struct ProtocolInfo {
     /// type's own method of the name wins ([`Checker::intrinsic_method`]), and the member rule
     /// ([`Checker::check_default_members`]) admits only a method of the default's signature.
     defaults: std::sync::Arc<Vec<(String, FnSig)>>,
-    /// Embedded (super-)protocols (M22): `protocol Vector: Add + Sub` carries `[Add, Sub]`. A type
+    /// Parents (M22), from the header: `protocol Vector(Add, Sub):` carries `[Add, Sub]`. A type
     /// satisfies this protocol iff it satisfies every embed (transitively) AND has every OWN method
     /// in `methods`. Empty for an ordinary protocol. Reuses [`Bound`] — an embed ref is identical to
     /// a type-param bound (name + optional `[args]`). The builtin `Arithmetic` bundle is built with
@@ -925,6 +928,8 @@ struct EnumSigInfo {
     methods: HashMap<String, FnSig>,
     /// The enum's protocol-slot methods, as [`StructInfo`]'s `overloads`. Ferried with `methods`.
     overloads: from_overload::Overloads,
+    /// The protocols the enum lists, as [`StructInfo`]'s `listed`. Ferried with `methods`.
+    listed: Vec<TyBound>,
     /// The enum's own decl docstring, carried across the module boundary for an importer's hover
     /// (see [`StructInfo::doc`]). Editor-only; never read by checking/codegen.
     doc: Option<String>,
@@ -990,6 +995,8 @@ struct Checker {
     enum_methods: HashMap<String, HashMap<String, FnSig>>,
     /// enum name (runtime key) → its overload sets, as [`StructInfo`]'s `overloads`.
     enum_overloads: HashMap<String, from_overload::Overloads>,
+    /// Each enum's listed protocols by key, as [`StructInfo`]'s `listed`.
+    enum_listed: HashMap<String, Vec<TyBound>>,
     /// Keyed by `(enum_name, variant_name)`: variants are scoped under their enum, so two enums may
     /// declare the same variant name. Resolution always carries the enum (a qualified `Enum.Variant`
     /// or, in a pattern slot, the scrutinee's enum) — there is no bare-name lookup.

@@ -5,14 +5,16 @@
 # Key shapes: int, str, a struct whose hash() is one constant (one probe cluster), and a struct
 # whose hash() takes 7 values (clusters of distinct full hashes). Run: `cargo run -- test tests/chz/`.
 
-struct C:
+import Eq, Hashable from std.cmp
+
+struct C(Eq, Hashable):
     n: int
     fn hash(self) -> int:
         return 7
     fn eq(self, other: C) -> bool:
         return self.n == other.n
 
-struct M:
+struct M(Eq, Hashable):
     n: int
     fn hash(self) -> int:
         return self.n % 7

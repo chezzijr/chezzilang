@@ -164,7 +164,7 @@ const KINDS: &[Kind] = &[
     Kind {
         name: "from_iter",
         fix: Fix::Task(3),
-        prelude: "struct It:\n    n: int\n    fn next(self) -> int?:\n        if self.n == 0:\n            return None\n        self.n -= 1\n        return ?(self.n + w() - 7)",
+        prelude: "struct It(Iterator[int]):\n    n: int\n    fn next(self) -> int?:\n        if self.n == 0:\n            return None\n        self.n -= 1\n        return ?(self.n + w() - 7)",
         act: "print(List.from_iter(It(1)))",
         out: "[0]\n",
         fault: None,
@@ -173,7 +173,7 @@ const KINDS: &[Kind] = &[
     Kind {
         name: "fstr",
         fix: Fix::Task(2),
-        prelude: "struct T:\n    n: int\n    fn str(self) -> str: return \"s{w()}\"",
+        prelude: "struct T(Stringable):\n    n: int\n    fn str(self) -> str: return \"s{w()}\"",
         act: "print(\"v={T(1)}\")",
         out: "v=s7\n",
         fault: None,
@@ -181,7 +181,7 @@ const KINDS: &[Kind] = &[
     Kind {
         name: "fstr_fmt",
         fix: Fix::Task(2),
-        prelude: "struct T:\n    n: int\n    fn str(self) -> str: return \"s{w()}\"",
+        prelude: "struct T(Stringable):\n    n: int\n    fn str(self) -> str: return \"s{w()}\"",
         act: "print(\"v={T(1):>4}\")",
         out: "v=  s7\n",
         fault: None,
@@ -199,7 +199,7 @@ const KINDS: &[Kind] = &[
     Kind {
         name: "sort_by_key_cmp",
         fix: Fix::Task(4),
-        prelude: "struct K:\n    n: int\n    fn eq(self, other: K) -> bool: return self.n == other.n\n    fn compare(self, other: K) -> int: return self.n - other.n + w() - 7",
+        prelude: "struct K(Comparable, Eq):\n    n: int\n    fn eq(self, other: K) -> bool: return self.n == other.n\n    fn compare(self, other: K) -> int: return self.n - other.n + w() - 7",
         act: "xs := [2, 1]\nxs.sort_by_key(fn(v: int) -> K: K(v))\nprint(xs)",
         out: "[1, 2]\n",
         fault: None,
@@ -207,7 +207,7 @@ const KINDS: &[Kind] = &[
     Kind {
         name: "sort",
         fix: Fix::Task(4),
-        prelude: "struct K:\n    n: int\n    fn eq(self, other: K) -> bool: return self.n == other.n\n    fn compare(self, other: K) -> int: return self.n - other.n + w() - 7",
+        prelude: "struct K(Comparable, Eq):\n    n: int\n    fn eq(self, other: K) -> bool: return self.n == other.n\n    fn compare(self, other: K) -> int: return self.n - other.n + w() - 7",
         act: "ks := [K(2), K(1)]\nks.sort()\nprint(ks)",
         out: "[K(n=1), K(n=2)]\n",
         fault: None,
@@ -226,7 +226,7 @@ const KINDS: &[Kind] = &[
     Kind {
         name: "min_struct",
         fix: Fix::Task(4),
-        prelude: "struct K:\n    n: int\n    fn eq(self, other: K) -> bool: return self.n == other.n\n    fn compare(self, other: K) -> int: return self.n - other.n + w() - 7",
+        prelude: "struct K(Comparable, Eq):\n    n: int\n    fn eq(self, other: K) -> bool: return self.n == other.n\n    fn compare(self, other: K) -> int: return self.n - other.n + w() - 7",
         act: "print([K(2), K(1)].min())",
         out: "K(n=1)\n",
         fault: None,
@@ -236,7 +236,7 @@ const KINDS: &[Kind] = &[
     Kind {
         name: "binop",
         fix: Fix::Task(2),
-        prelude: "struct A:\n    n: int\n    fn add(self, other: A) -> A: return A(self.n + other.n + w())",
+        prelude: "struct A(Add):\n    n: int\n    fn add(self, other: A) -> A: return A(self.n + other.n + w())",
         act: "print((A(1) + A(2)).n)",
         out: "10\n",
         fault: None,
@@ -244,7 +244,7 @@ const KINDS: &[Kind] = &[
     Kind {
         name: "neg",
         fix: Fix::Task(2),
-        prelude: "struct A:\n    n: int\n    fn neg(self) -> A: return A(w() - self.n)",
+        prelude: "struct A(Neg):\n    n: int\n    fn neg(self) -> A: return A(w() - self.n)",
         act: "print((-A(1)).n)",
         out: "6\n",
         fault: None,
@@ -252,7 +252,7 @@ const KINDS: &[Kind] = &[
     Kind {
         name: "index",
         fix: Fix::Task(2),
-        prelude: "struct I:\n    n: int\n    fn index(self, k: int) -> int: return k + w()",
+        prelude: "struct I(Index[int, int]):\n    n: int\n    fn index(self, k: int) -> int: return k + w()",
         act: "print(I(1)[2])",
         out: "9\n",
         fault: None,
@@ -260,7 +260,7 @@ const KINDS: &[Kind] = &[
     Kind {
         name: "set_index",
         fix: Fix::Task(2),
-        prelude: "struct I:\n    n: int\n    fn index(self, k: int) -> int: return k\n    fn set_index(self, k: int, v: int) -> None:\n        self.n = k + v + w()",
+        prelude: "struct I(Index[int, int], IndexSet[int, int]):\n    n: int\n    fn index(self, k: int) -> int: return k\n    fn set_index(self, k: int, v: int) -> None:\n        self.n = k + v + w()",
         act: "x := I(1)\nx[2] = 3\nprint(x.n)",
         out: "12\n",
         fault: None,
@@ -268,7 +268,7 @@ const KINDS: &[Kind] = &[
     Kind {
         name: "slice",
         fix: Fix::Task(2),
-        prelude: "struct I:\n    n: int\n    fn slice(self, r: Range) -> int: return w()",
+        prelude: "struct I(Slice[int]):\n    n: int\n    fn slice(self, r: Range) -> int: return w()",
         act: "print(I(1)[0..2])",
         out: "7\n",
         fault: None,
@@ -276,7 +276,7 @@ const KINDS: &[Kind] = &[
     Kind {
         name: "contains",
         fix: Fix::Task(2),
-        prelude: "struct I:\n    n: int\n    fn contains(self, item: int) -> bool: return item == w()",
+        prelude: "struct I(Contains[int]):\n    n: int\n    fn contains(self, item: int) -> bool: return item == w()",
         act: "print(7 in I(1))",
         out: "true\n",
         fault: None,
@@ -284,7 +284,7 @@ const KINDS: &[Kind] = &[
     Kind {
         name: "lt",
         fix: Fix::Task(2),
-        prelude: "struct K:\n    n: int\n    fn eq(self, other: K) -> bool: return self.n == other.n\n    fn compare(self, other: K) -> int: return self.n - other.n + w() - 7",
+        prelude: "struct K(Comparable, Eq):\n    n: int\n    fn eq(self, other: K) -> bool: return self.n == other.n\n    fn compare(self, other: K) -> int: return self.n - other.n + w() - 7",
         act: "print(K(1) < K(2))",
         out: "true\n",
         fault: None,
@@ -292,7 +292,7 @@ const KINDS: &[Kind] = &[
     Kind {
         name: "eq",
         fix: Fix::Task(2),
-        prelude: "struct E:\n    n: int\n    fn eq(self, other: E) -> bool: return self.n == other.n + w() - 7",
+        prelude: "struct E(Eq):\n    n: int\n    fn eq(self, other: E) -> bool: return self.n == other.n + w() - 7",
         act: "print(E(1) == E(1))",
         out: "true\n",
         fault: None,
@@ -300,7 +300,7 @@ const KINDS: &[Kind] = &[
     Kind {
         name: "str_hook",
         fix: Fix::Task(3),
-        prelude: "struct T:\n    n: int\n    fn str(self) -> str: return \"s{w()}\"",
+        prelude: "struct T(Stringable):\n    n: int\n    fn str(self) -> str: return \"s{w()}\"",
         act: "print(T(1))",
         out: "s7\n",
         fault: None,
@@ -309,7 +309,7 @@ const KINDS: &[Kind] = &[
     Kind {
         name: "print_sep",
         fix: Fix::Task(3),
-        prelude: "struct T:\n    n: int\n    fn str(self) -> str: return \"s{w()}\"",
+        prelude: "struct T(Stringable):\n    n: int\n    fn str(self) -> str: return \"s{w()}\"",
         act: "print(1, T(1), sep=\"-\")",
         out: "1-s7\n",
         fault: None,
@@ -317,7 +317,7 @@ const KINDS: &[Kind] = &[
     Kind {
         name: "iter_hook",
         fix: Fix::Task(2),
-        prelude: "struct IT:\n    n: int\n    fn iter(self) -> Iterator[int]: return [self.n + w()].iter()",
+        prelude: "struct IT(Iterable[int]):\n    n: int\n    fn iter(self) -> Iterator[int]: return [self.n + w()].iter()",
         act: "for v in IT(1):\n    print(v)",
         out: "8\n",
         fault: None,
@@ -450,7 +450,7 @@ const KINDS: &[Kind] = &[
     Kind {
         name: "nested_eq",
         fix: Fix::Walk,
-        prelude: "struct E:\n    n: int\n    fn eq(self, other: E) -> bool: return self.n == other.n + w() - 7",
+        prelude: "struct E(Eq):\n    n: int\n    fn eq(self, other: E) -> bool: return self.n == other.n + w() - 7",
         act: "print([E(1)] == [E(1)])",
         out: "true\n",
         fault: None,
@@ -458,7 +458,7 @@ const KINDS: &[Kind] = &[
     Kind {
         name: "unique",
         fix: Fix::Walk,
-        prelude: "struct E:\n    n: int\n    fn eq(self, other: E) -> bool: return self.n == other.n + w() - 7",
+        prelude: "struct E(Eq):\n    n: int\n    fn eq(self, other: E) -> bool: return self.n == other.n + w() - 7",
         act: "print([E(1), E(1)].unique().len())",
         out: "1\n",
         fault: None,
@@ -467,7 +467,7 @@ const KINDS: &[Kind] = &[
     Kind {
         name: "list_contains",
         fix: Fix::Walk,
-        prelude: "struct E:\n    n: int\n    fn eq(self, other: E) -> bool: return self.n == other.n + w() - 7",
+        prelude: "struct E(Eq):\n    n: int\n    fn eq(self, other: E) -> bool: return self.n == other.n + w() - 7",
         act: "print(E(1) in [E(1)])\nprint([E(1)].contains(E(1)))",
         out: "true\ntrue\n",
         fault: None,
@@ -475,7 +475,7 @@ const KINDS: &[Kind] = &[
     Kind {
         name: "index_of",
         fix: Fix::Walk,
-        prelude: "struct E:\n    n: int\n    fn eq(self, other: E) -> bool: return self.n == other.n + w() - 7",
+        prelude: "struct E(Eq):\n    n: int\n    fn eq(self, other: E) -> bool: return self.n == other.n + w() - 7",
         act: "print([E(2), E(1)].index_of(E(1)))",
         out: "1\n",
         fault: None,
@@ -486,7 +486,7 @@ const KINDS: &[Kind] = &[
     Kind {
         name: "nested_str",
         fix: Fix::Walk,
-        prelude: "struct T:\n    n: int\n    fn str(self) -> str: return \"s{w()}\"",
+        prelude: "struct T(Stringable):\n    n: int\n    fn str(self) -> str: return \"s{w()}\"",
         act: "print([T(1)])",
         out: "[s7]\n",
         fault: None,
@@ -494,7 +494,7 @@ const KINDS: &[Kind] = &[
     Kind {
         name: "nested_fstr",
         fix: Fix::Walk,
-        prelude: "struct T:\n    n: int\n    fn str(self) -> str: return \"s{w()}\"",
+        prelude: "struct T(Stringable):\n    n: int\n    fn str(self) -> str: return \"s{w()}\"",
         act: "print(\"{[T(1)]}\")",
         out: "[s7]\n",
         fault: None,
@@ -502,7 +502,7 @@ const KINDS: &[Kind] = &[
     Kind {
         name: "nested_fstr_fmt",
         fix: Fix::Walk,
-        prelude: "struct T:\n    n: int\n    fn str(self) -> str: return \"s{w()}\"",
+        prelude: "struct T(Stringable):\n    n: int\n    fn str(self) -> str: return \"s{w()}\"",
         act: "print(\"{[T(1)]:>8}\")",
         out: "    [s7]\n",
         fault: None,
@@ -510,7 +510,7 @@ const KINDS: &[Kind] = &[
     Kind {
         name: "nested_str_method",
         fix: Fix::Walk,
-        prelude: "struct T:\n    n: int\n    fn str(self) -> str: return \"s{w()}\"",
+        prelude: "struct T(Stringable):\n    n: int\n    fn str(self) -> str: return \"s{w()}\"",
         act: "print([T(1)].str())",
         out: "[s7]\n",
         fault: None,
@@ -520,7 +520,7 @@ const KINDS: &[Kind] = &[
     Kind {
         name: "assert_text",
         fix: Fix::Walk,
-        prelude: "struct T:\n    n: int\n    fn str(self) -> str: return \"s{w()}\"",
+        prelude: "struct T(Stringable):\n    n: int\n    fn str(self) -> str: return \"s{w()}\"",
         act: "assert [T(1)] == [T(2)]",
         out: "",
         fault: Some("assertion failed: [s7] == [s7]"),
@@ -528,7 +528,7 @@ const KINDS: &[Kind] = &[
     Kind {
         name: "key_text",
         fix: Fix::Walk,
-        prelude: "struct K:\n    n: int\n    fn eq(self, other: K) -> bool: return self.n == other.n\n    fn hash(self) -> int: return self.n\n    fn str(self) -> str: return \"k{w()}\"",
+        prelude: "struct K(Eq, Hashable, Stringable):\n    n: int\n    fn eq(self, other: K) -> bool: return self.n == other.n\n    fn hash(self) -> int: return self.n\n    fn str(self) -> str: return \"k{w()}\"",
         act: "m := {K(1): 2}\nprint(m[K(2)])",
         out: "",
         fault: Some("key not found: k7"),
@@ -539,7 +539,7 @@ const KINDS: &[Kind] = &[
     Kind {
         name: "nested_lt",
         fix: Fix::Walk,
-        prelude: "struct K:\n    n: int\n    fn eq(self, other: K) -> bool: return self.n == other.n\n    fn compare(self, other: K) -> int: return self.n - other.n + w() - 7",
+        prelude: "struct K(Comparable, Eq):\n    n: int\n    fn eq(self, other: K) -> bool: return self.n == other.n\n    fn compare(self, other: K) -> int: return self.n - other.n + w() - 7",
         act: "print([K(1)] < [K(2)])",
         out: "true\n",
         fault: None,
@@ -547,7 +547,7 @@ const KINDS: &[Kind] = &[
     Kind {
         name: "sort_key",
         fix: Fix::Walk,
-        prelude: "struct K:\n    n: int\n    fn eq(self, other: K) -> bool: return self.n == other.n\n    fn compare(self, other: K) -> int: return self.n - other.n + w() - 7",
+        prelude: "struct K(Comparable, Eq):\n    n: int\n    fn eq(self, other: K) -> bool: return self.n == other.n\n    fn compare(self, other: K) -> int: return self.n - other.n + w() - 7",
         act: "xs := [K(2), K(1)]\nxs.sort_by_key(fn(k: K) -> List[K]: [k])\nprint(xs)",
         out: "[K(n=1), K(n=2)]\n",
         fault: None,
@@ -555,7 +555,7 @@ const KINDS: &[Kind] = &[
     Kind {
         name: "nested_min",
         fix: Fix::Walk,
-        prelude: "struct K:\n    n: int\n    fn eq(self, other: K) -> bool: return self.n == other.n\n    fn compare(self, other: K) -> int: return self.n - other.n + w() - 7",
+        prelude: "struct K(Comparable, Eq):\n    n: int\n    fn eq(self, other: K) -> bool: return self.n == other.n\n    fn compare(self, other: K) -> int: return self.n - other.n + w() - 7",
         act: "print([[K(2)], [K(1)]].min())",
         out: "[K(n=1)]\n",
         fault: None,
@@ -564,7 +564,7 @@ const KINDS: &[Kind] = &[
     Kind {
         name: "nested_compare_method",
         fix: Fix::Walk,
-        prelude: "struct S:\n    n: int\n    fn compare(self, other: S) -> int: return self.n - other.n + w() - 7",
+        prelude: "struct S(Comparable):\n    n: int\n    fn compare(self, other: S) -> int: return self.n - other.n + w() - 7",
         act: "print([S(1)].compare([S(2)]))",
         out: "-1\n",
         fault: None,
@@ -611,7 +611,7 @@ const KINDS: &[Kind] = &[
     Kind {
         name: "drain_iter_hook",
         fix: Fix::Walk,
-        prelude: "struct IT:\n    n: int\n    fn iter(self) -> Iterator[int]: return [self.n + w()].iter()",
+        prelude: "struct IT(Iterable[int]):\n    n: int\n    fn iter(self) -> Iterator[int]: return [self.n + w()].iter()",
         act: "print(List.from_iter(IT(1)))",
         out: "[8]\n",
         fault: None,
@@ -620,7 +620,7 @@ const KINDS: &[Kind] = &[
     Kind {
         name: "gen_next_off_loop",
         fix: Fix::Walk,
-        prelude: "fn gen() -> Iterator[int]:\n    yield w()\n    yield 2\nstruct G:\n    n: int\n    fn iter(self) -> Iterator[int]: return gen()",
+        prelude: "fn gen() -> Iterator[int]:\n    yield w()\n    yield 2\nstruct G(Iterable[int]):\n    n: int\n    fn iter(self) -> Iterator[int]: return gen()",
         act: "print(Set.from_iter(G(0)))",
         out: "{7, 2}\n",
         fault: None,
@@ -639,7 +639,7 @@ const KINDS: &[Kind] = &[
     Kind {
         name: "map_key_hash",
         fix: Fix::Residual,
-        prelude: "struct H:\n    n: int\n    fn eq(self, other: H) -> bool: return self.n == other.n\n    fn hash(self) -> int: return self.n + w() - 7",
+        prelude: "struct H(Eq, Hashable):\n    n: int\n    fn eq(self, other: H) -> bool: return self.n == other.n\n    fn hash(self) -> int: return self.n + w() - 7",
         act: "m := {H(1): 2}\nprint(m[H(1)])",
         out: "2\n",
         fault: None,
@@ -648,7 +648,10 @@ const KINDS: &[Kind] = &[
 
 /// Every program's head: `w()` takes one value from `ch`, or 7 once the sender closed it.
 const HEAD: &str = "import Shared, RwShared from std.concurrency
-import Iterator from std.iter
+import Comparable, Eq, Hashable from std.cmp
+import Add, Neg, Index, IndexSet, Slice, Contains from std.ops
+import Iterator, Iterable from std.iter
+import Stringable from std.string
 
 ch := Channel[int](0)
 

@@ -10,13 +10,14 @@
 
 # Go: import "os" (for the print mode, which this port drops; see main_).
 import Executor from std.concurrency
+import Eq from std.cmp
 
 # Go's power-series constructors return a channel fed by a goroutine that outlives the call, and
 # Go leaks every goroutine still running when main returns. A spawn here joins at its fn's return,
 # so each Go `go` is a job of this module-level Executor, and main_ cancels it as its last line.
 ex := Executor()
 
-struct Rat:  # Go: type rat struct
+struct Rat(Eq):  # Go: type rat struct
     num: int  # numerator  Go: num, den int64
     den: int  # denominator
 

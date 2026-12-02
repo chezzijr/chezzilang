@@ -1,7 +1,7 @@
 protocol Factory:
     fn make() -> Self
 
-struct Point:
+struct Point(Factory):
     x: int
 
     fn zero() -> Point:

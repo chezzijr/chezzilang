@@ -9,6 +9,7 @@
 # Rust — `assert` cannot catch a runtime fault's message, so they have no in-language equivalent.
 
 import Add from std.ops
+import Comparable, Eq from std.cmp
 import std.time
 
 # ---- first / last / reversed (non-mutating) ----
@@ -88,7 +89,7 @@ test fn min_max_by_scalar():
     assert ys.min_by(fn(s: str) -> int: s.len()) == ?"bb"
     assert ys.max_by(fn(s: str) -> int: s.len()) == ?"bb"
 
-struct P:
+struct P(Comparable, Eq):
     k: int
     tag: str
     fn compare(self, other: P) -> int:
@@ -113,7 +114,7 @@ test fn min_max_comparable_struct():
 # TICKET-104: a Comparable ENUM (compare()+eq() implemented like P above) must order the same way
 # a Comparable struct does — sort() must not silently no-op, and min()/max()/sort_by_key() must not
 # fault with "not comparable".
-enum Rank:
+enum Rank(Comparable, Eq):
     Low
     Mid
     High
@@ -141,7 +142,7 @@ test fn sort_min_max_comparable_enum():
 # TICKET-104 / DEC-015: an enum sort re-enters user code too, so a mutating compare must fault.
 w104_es := [Rank104M.B, Rank104M.A]
 
-enum Rank104M:
+enum Rank104M(Comparable, Eq):
     A
     B
     fn compare(self, other: Rank104M) -> int:
@@ -426,7 +427,7 @@ w84_ns := [W84N(2), W84N(1)]
 struct W84Box:
     xs: List[int]
 
-struct W84N:
+struct W84N(Comparable, Eq):
     n: int
     fn compare(self, other: W84N) -> int:
         w84_ns.push(W84N(0))

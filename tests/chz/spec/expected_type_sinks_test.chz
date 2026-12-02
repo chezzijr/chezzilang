@@ -7,11 +7,11 @@
 protocol Sh:
     fn area(self) -> int
 
-struct Sq:
+struct Sq(Sh):
     s: int
     fn area(self) -> int: self.s * self.s
 
-struct Tr:
+struct Tr(Sh):
     b: int
     fn area(self) -> int: self.b
 
@@ -39,7 +39,7 @@ test fn closure_float_return_through_alias_holds_a_float():
 protocol P:
     fn m(self, x: float) -> float
 
-struct S:
+struct S(P):
     fn m(self, x: float) -> float:
         return x
 
@@ -54,7 +54,7 @@ test fn protocol_receiver_takes_a_float_arg():
 protocol Q:
     fn n(self, xs: List[float]) -> float
 
-struct SQ:
+struct SQ(Q):
     fn n(self, xs: List[float]) -> float:
         return xs[0]
 
@@ -63,14 +63,14 @@ test fn protocol_receiver_takes_a_float_list_element():
     assert q.n([1.0, 2.0]) / 2 == 0.5
 
 # A GENERIC struct witness declares its own param as the type parameter `T`, not literally `float`.
-protocol P2:
-    fn m2(self, x: float) -> float
+protocol P2[T]:
+    fn m2(self, x: T) -> T
 
-struct GS[T]:
+struct GS[T](P2[T]):
     v: T
     fn m2(self, x: T) -> T:
         return x
 
 test fn protocol_receiver_takes_a_float_arg_through_generic_witness():
-    p2: P2 = GS(1.0)
+    p2: P2[float] = GS(1.0)
     assert p2.m2(1.0) / 2 == 0.5

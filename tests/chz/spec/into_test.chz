@@ -12,7 +12,7 @@
 
 import Into, TryInto from std.convert
 
-struct Rat:
+struct Rat(Into[float], Into[str], TryInto[int]):
     n: int
     d: int
     fn into(self) -> float:
@@ -24,7 +24,7 @@ struct Rat:
             return !"{self.n}/{self.d} is not an int"
         return ?self.n
 
-enum Sign:
+enum Sign(Into[int]):
     Pos
     Neg
     fn into(self) -> int:
@@ -32,7 +32,7 @@ enum Sign:
             Sign.Pos: return 1
             Sign.Neg: return -1
 
-struct Box[T]:
+struct Box[T](Into[T]):
     v: T
     fn into(self) -> T:
         return self.v

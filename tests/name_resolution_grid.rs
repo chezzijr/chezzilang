@@ -841,7 +841,7 @@ fn files(name: &str, fs: &[(&str, &str)], expect: Expect) -> Cell {
 /// caller `T`; pinned by annotation; HOF argument), and `.decode[T]` on every receiver kind.
 fn t187_cells() -> Vec<Cell> {
     let named = "protocol Named:\n    fn name(self) -> str\n";
-    let show = "struct A:\n    fn name(self) -> str:\n        return \"a\"\nfn show[T: N](x: T) -> str:\n    return x.name()\nprint(show(A()))\n";
+    let show = "struct A(N):\n    fn name(self) -> str:\n        return \"a\"\nfn show[T: N](x: T) -> str:\n    return x.name()\nprint(show(A()))\n";
     let pick = |tp: &str, f: &str| {
         format!(
             "import std.cmp\nstruct P:\n    x: int\nfn pick[{tp}](a: {tp}, b: {tp}) -> {tp}:\n    f := {f}\n    return f(a, b)\nprint(pick(P(1), P(2)).x)\n"
@@ -940,7 +940,7 @@ fn t187_cells() -> Vec<Cell> {
 
 /// TICKET-300 (P4-1): `import a.b` binds the module path `a.b`; a binder named `a` hides it, so
 /// `a.b.K` reads the binder's field chain (Go `fmt := 1; fmt.Println` fails: the local wins).
-const FULL_HEAD: &str = "import a.b\nstruct B:\n    K: int\nstruct A:\n    b: B\n    fn error(self) -> str:\n        return \"e\"\n";
+const FULL_HEAD: &str = "import a.b\nstruct B:\n    K: int\nstruct A(Error):\n    b: B\n    fn error(self) -> str:\n        return \"e\"\n";
 
 /// A program that binds `a` with `binder` and reads `a.b.K`; `V` is `A(b=B(K=9))`.
 fn full_path_body(b: Binder) -> &'static str {

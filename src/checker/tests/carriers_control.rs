@@ -28,7 +28,7 @@ fn err_payload_typed_as_concrete_err() {
 #[test]
 fn custom_struct_error_ok() {
     ok(
-        "struct DbErr:\n    code: int\n    fn error(self) -> str:\n        return \"db\"\nfn q() -> int!DbErr:\n    return !DbErr(503)\n",
+        "struct DbErr(Error):\n    code: int\n    fn error(self) -> str:\n        return \"db\"\nfn q() -> int!DbErr:\n    return !DbErr(503)\n",
     );
 }
 
@@ -246,7 +246,7 @@ fn closure_question_mark_inferred_return_rejected() {
 fn iterates_struct_with_next_ok() {
     // A struct with `next(self) -> Option[int]` is iterable; `x` binds the element type (int).
     ok(
-        "struct Counter:\n    n: int\n    limit: int\n    fn next(self) -> int?:\n        if self.n >= self.limit:\n            return None\n        v := self.n\n        self.n = self.n + 1\n        return ?v\nfn main():\n    for x in Counter(0, 5):\n        print(x)\nmain()\n",
+        "import Iterator from std.iter\nstruct Counter(Iterator[int]):\n    n: int\n    limit: int\n    fn next(self) -> int?:\n        if self.n >= self.limit:\n            return None\n        v := self.n\n        self.n = self.n + 1\n        return ?v\nfn main():\n    for x in Counter(0, 5):\n        print(x)\nmain()\n",
     );
 }
 
@@ -254,7 +254,7 @@ fn iterates_struct_with_next_ok() {
 fn struct_iter_two_vars_rejected() {
     // A struct iterator binds exactly one loop variable (no key/value form).
     rejects(
-        "struct Counter:\n    n: int\n    limit: int\n    fn next(self) -> int?:\n        if self.n >= self.limit:\n            return None\n        v := self.n\n        self.n = self.n + 1\n        return ?v\nfn main():\n    for k, v in Counter(0, 5):\n        print(k)\nmain()\n",
+        "import Iterator from std.iter\nstruct Counter(Iterator[int]):\n    n: int\n    limit: int\n    fn next(self) -> int?:\n        if self.n >= self.limit:\n            return None\n        v := self.n\n        self.n = self.n + 1\n        return ?v\nfn main():\n    for k, v in Counter(0, 5):\n        print(k)\nmain()\n",
         "tuple pattern cannot match a value of type int",
     );
 }
@@ -272,7 +272,7 @@ fn struct_without_next_not_iterable_still_errors() {
 fn struct_iter_binds_element_type() {
     // The bound element is `int`, so using it as a str (`x + \"s\"`) is a type error.
     rejects(
-        "struct Counter:\n    n: int\n    limit: int\n    fn next(self) -> int?:\n        if self.n >= self.limit:\n            return None\n        v := self.n\n        self.n = self.n + 1\n        return ?v\nfn main():\n    for x in Counter(0, 5):\n        print(x + \"s\")\nmain()\n",
+        "import Iterator from std.iter\nstruct Counter(Iterator[int]):\n    n: int\n    limit: int\n    fn next(self) -> int?:\n        if self.n >= self.limit:\n            return None\n        v := self.n\n        self.n = self.n + 1\n        return ?v\nfn main():\n    for x in Counter(0, 5):\n        print(x + \"s\")\nmain()\n",
         "cannot apply + to int and str",
     );
 }
@@ -581,7 +581,7 @@ fn valid_param_default_ok() {
 
 // A struct iterator used as a conformance witness across the tests below.
 const COUNTER: &str = "\
-struct Counter:
+struct Counter(Iterator[int]):
     n: int
     fn next(self) -> int?:
         if self.n <= 0:
@@ -755,7 +755,7 @@ fn iterator_adapter_struct_ok() {
     // the declared `T?` return. This proves `.next()` on a bounded param recovers the element type.
     let src = "\
 import Iterator from std.iter
-struct Take[I: Iterator[T], T]:
+struct Take[I: Iterator[T], T](Iterator[T]):
     inner: I
     left: int
     fn next(self) -> T?:
@@ -874,7 +874,8 @@ fn map_is_not_sliceable() {
 }
 
 const BUF: &str = "\
-struct Buf:
+import Index, IndexSet, Slice from std.ops
+struct Buf(Index[int, int], IndexSet[int, int], Slice[Buf]):
     xs: List[int]
     fn index(self, k: int) -> int:
         return self.xs[k]
@@ -953,7 +954,7 @@ struct NS:
 fn generic_over_index_protocol_ok() {
     // A struct AND a built-in list both satisfy `Index[int, V]`; the bound recovers `V`.
     ok(&format!(
-        "import Index from std.ops\n{BUF}fn first[C: Index[int, V], V](c: C) -> V:\n    return c[0]\n\
+        "{BUF}fn first[C: Index[int, V], V](c: C) -> V:\n    return c[0]\n\
          b := Buf([1, 2, 3])\nn: int = first(b)\nm: int = first([10, 20])\n"
     ));
 }
@@ -1007,7 +1008,7 @@ struct TwoArg:
 fn generic_indexset_param_assign_ok() {
     // A bounded `[C: IndexSet[int, int]]` param is index-assignable inside the generic body.
     ok(&format!(
-        "import IndexSet from std.ops\n{BUF}fn put[C: IndexSet[int, int]](c: C):\n    c[0] = 42\n\
+        "{BUF}fn put[C: IndexSet[int, int]](c: C):\n    c[0] = 42\n\
          b := Buf([1, 2, 3])\nput(b)\n"
     ));
 }
@@ -1017,9 +1018,7 @@ fn generic_indexset_rejects_str() {
     // `str` is immutable — it satisfies `Index` but NOT `IndexSet`, so a generic bounded by
     // `IndexSet` must reject a str argument.
     rejects(
-        &format!(
-            "import IndexSet from std.ops\n{BUF}fn put[C: IndexSet[int, int]](c: C):\n    c[0] = 42\nput(\"hi\")\n"
-        ),
+        &format!("{BUF}fn put[C: IndexSet[int, int]](c: C):\n    c[0] = 42\nput(\"hi\")\n"),
         "does not satisfy IndexSet",
     );
 }
@@ -1028,7 +1027,7 @@ fn generic_indexset_rejects_str() {
 fn generic_over_slice_protocol_ok() {
     // A struct AND a built-in list both satisfy `Slice[R]`; the bound recovers `R`.
     ok(&format!(
-        "import Slice from std.ops\n{BUF}fn mid[C: Slice[R], R](c: C) -> R:\n    return c[1..2]\n\
+        "{BUF}fn mid[C: Slice[R], R](c: C) -> R:\n    return c[1..2]\n\
          b := Buf([1, 2, 3])\nc: Buf = mid(b)\nd: List[int] = mid([1, 2, 3])\n"
     ));
 }
@@ -1327,7 +1326,7 @@ fn opt_chain_on_non_option_does_not_leak_temp_name() {
 /// with a bad argument still reports the argument once (TICKET-239).
 #[test]
 fn a_failed_optchain_call_reports_once_and_names_no_temp() {
-    let k = "import Into from std.convert\nstruct K:\n    n: int\n    fn into(self) -> int:\n        return self.n\n    fn into(self) -> str:\n        return \"k\"\n    fn get[U](self, u: U) -> U:\n        return u\n    fn put(self, x: int):\n        pass\n";
+    let k = "import Into from std.convert\nstruct K(Into[int], Into[str]):\n    n: int\n    fn into(self) -> int:\n        return self.n\n    fn into(self) -> str:\n        return \"k\"\n    fn get[U](self, u: U) -> U:\n        return u\n    fn put(self, x: int):\n        pass\n";
     let cells = [
         (
             "    r: K? = ?K(1)\n    x := r?.into()\n    print(x)\n",
@@ -1362,7 +1361,7 @@ fn a_failed_optchain_call_reports_once_and_names_no_temp() {
 /// and no discarded-value warning (the failed call has no value to discard).
 #[test]
 fn a_failed_optchain_pick_statement_reports_only_the_pick_error() {
-    let src = "import Into from std.convert\nstruct R:\n    n: int\n    fn into(self) -> float:\n        return 1.0\n    fn into(self) -> str:\n        return \"s\"\nr: R? = ?R(1)\nr?.into()\n";
+    let src = "import Into from std.convert\nstruct R(Into[float], Into[str]):\n    n: int\n    fn into(self) -> float:\n        return 1.0\n    fn into(self) -> str:\n        return \"s\"\nr: R? = ?R(1)\nr?.into()\n";
     let t = TmpDir::new();
     let entry = t.write("main.chz", src);
     let graph = crate::resolver::build_graph(&entry).expect("resolve should succeed");
@@ -1649,7 +1648,7 @@ fn sort_by_key_int_key_ok() {
 fn sort_by_key_struct_key_ok() {
     // A key function returning a Comparable struct is accepted (compared via `compare`).
     ok(
-        "struct M:\n    n: int\n    fn compare(self, other: M) -> int:\n        return self.n - other.n\n    fn eq(self, other: M) -> bool:\n        return self.n == other.n\nxs := [M(2), M(1)]\nxs.sort_by_key(fn(m: M) -> M: m)\n",
+        "import Comparable, Eq from std.cmp\nstruct M(Comparable, Eq):\n    n: int\n    fn compare(self, other: M) -> int:\n        return self.n - other.n\n    fn eq(self, other: M) -> bool:\n        return self.n == other.n\nxs := [M(2), M(1)]\nxs.sort_by_key(fn(m: M) -> M: m)\n",
     );
 }
 
@@ -1660,7 +1659,7 @@ fn sort_by_key_non_comparable_key_rejected() {
     // by the loop-back, then enforced — the uniform protocol-conformance diagnostic (was bespoke).
     rejects(
         "struct B:\n    n: int\nxs := [B(2), B(1)]\nxs.sort_by_key(fn(b: B) -> B: b)\n",
-        "does not satisfy Comparable (missing method 'compare')",
+        "does not satisfy Comparable",
     );
 }
 

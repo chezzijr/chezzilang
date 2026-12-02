@@ -3,8 +3,9 @@
 # the prebuilt `Add`/`Sub`/`Mul`/`Div`/`Mod` protocols (powering `+`/`-`/`*`/`/`/`%`); `neg(self) ->
 # Self` satisfies `Neg` (unary `-`). See examples/arithmetic_protocol.chz for div/mod/neg + embedding.
 
-import Add, Mul from std.ops
-struct Vec2:
+import Add, Mul, Sub from std.ops
+import Stringable from std.string
+struct Vec2(Add, Sub, Mul, Stringable):
     x: int
     y: int
     fn add(self, other: Vec2) -> Vec2:

@@ -717,6 +717,19 @@ fn overlay_type(ty: &crate::ast::Type, map: &mut std::collections::HashMap<(usiz
     }
 }
 
+/// Mark each entry of a protocol list (`struct Sq(Shape, From[int]):`) `TYPE`, and its type args.
+fn overlay_listed(
+    protocols: &[crate::ast::ListedProtocol],
+    map: &mut std::collections::HashMap<(usize, usize), u32>,
+) {
+    for p in protocols {
+        overlay_mark(map, p.span, TYPE);
+        for a in &p.bound.args {
+            overlay_type(a, map);
+        }
+    }
+}
+
 /// Mark a function/method's signature: the name (`FUNCTION`), each param name (`PARAMETER`) and its
 /// type, the generic-bound args, the return type, and recurse the body.
 fn overlay_fndecl(
@@ -778,8 +791,12 @@ fn overlay_stmt(stmt: &crate::ast::Stmt, map: &mut std::collections::HashMap<(us
         }
         StmtKind::Fn(decl) => overlay_fndecl(decl, map),
         StmtKind::Struct {
-            fields, methods, ..
+            protocols,
+            fields,
+            methods,
+            ..
         } => {
+            overlay_listed(protocols, map);
             for f in fields {
                 overlay_mark(map, f.name_span, PROPERTY);
                 overlay_type(&f.ty, map);
@@ -802,8 +819,12 @@ fn overlay_stmt(stmt: &crate::ast::Stmt, map: &mut std::collections::HashMap<(us
             }
         }
         StmtKind::Enum {
-            variants, methods, ..
+            protocols,
+            variants,
+            methods,
+            ..
         } => {
+            overlay_listed(protocols, map);
             for v in variants {
                 for t in &v.payload {
                     overlay_type(t, map);
@@ -889,7 +910,10 @@ fn overlay_stmt(stmt: &crate::ast::Stmt, map: &mut std::collections::HashMap<(us
                 overlay_type(ret, map);
             }
         }
-        StmtKind::NativeStruct { fields, .. } => {
+        StmtKind::NativeStruct {
+            protocols, fields, ..
+        } => {
+            overlay_listed(protocols, map);
             // A `native struct` decl carries body-less field type annotations (prelude/std-only, so this
             // rarely fires on a user buffer). Role the field names as properties + their types, like a
             // real struct's fields; the overlay is a total function over `StmtKind`.
@@ -899,8 +923,12 @@ fn overlay_stmt(stmt: &crate::ast::Stmt, map: &mut std::collections::HashMap<(us
             }
         }
         StmtKind::NativeEnum {
-            variants, methods, ..
+            protocols,
+            variants,
+            methods,
+            ..
         } => {
+            overlay_listed(protocols, map);
             // A `native enum` decl (Option/Result shape mirror, prelude/std-only) carries body-less
             // variant payload types + body-less `native fn` method sigs. Role them like a real enum's
             // variants + methods; the overlay is a total function over `StmtKind`.

@@ -9,7 +9,7 @@
 
 # The classic lazy adapters (see iter_adapters.chz) — bounded over ANY inner `Iterator[T]`.
 import Iterable, Iterator from std.iter
-struct Take[I: Iterator[T], T]:
+struct Take[I: Iterator[T], T](Iterator[T]):
     inner: I
     left: int
     fn next(self) -> T?:
@@ -18,7 +18,7 @@ struct Take[I: Iterator[T], T]:
         self.left = self.left - 1
         return self.inner.next()
 
-struct Mapped[I: Iterator[T], T, U]:
+struct Mapped[I: Iterator[T], T, U](Iterator[U]):
     inner: I
     f: fn(T) -> U
     fn next(self) -> U?:
@@ -29,7 +29,7 @@ struct Mapped[I: Iterator[T], T, U]:
                 return None
 
 # A finite struct iterator (has `next`) — itself `Iterable` (iter() == self).
-struct Counter:
+struct Counter(Iterator[int]):
     n: int
     limit: int
     fn next(self) -> int?:
@@ -41,7 +41,7 @@ struct Counter:
 
 # A PURE-`Iterable` struct: it has `iter()` but NO `next()`. It is for-iterable via a one-time
 # `.iter()` that hands back a cursor.
-struct Wrap:
+struct Wrap(Iterable[int]):
     xs: List[int]
     fn iter(self) -> Iterator[int]:
         return self.xs.iter()

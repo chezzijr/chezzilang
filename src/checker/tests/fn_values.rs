@@ -1248,7 +1248,7 @@ fn list_any_annotation_accepts_heterogeneous() {
 #[test]
 fn list_protocol_annotation_accepts_mixed_concrete() {
     let errs = check_desugared(
-        "protocol Shape:\n    fn area(self) -> int\n\nstruct Circle:\n    r: int\n    fn area(self) -> int:\n        return self.r\n\nstruct Square:\n    s: int\n    fn area(self) -> int:\n        return self.s\n\nfn main():\n    shapes: List[Shape] = [Circle(r=2), Square(s=3)]\n    n := shapes.len()\n",
+        "protocol Shape:\n    fn area(self) -> int\n\nstruct Circle(Shape):\n    r: int\n    fn area(self) -> int:\n        return self.r\n\nstruct Square(Shape):\n    s: int\n    fn area(self) -> int:\n        return self.s\n\nfn main():\n    shapes: List[Shape] = [Circle(r=2), Square(s=3)]\n    n := shapes.len()\n",
     );
     assert!(errs.is_empty(), "expected clean, got: {errs:?}");
 }
@@ -2369,7 +2369,7 @@ fn generic_fn_value_into_map_bound_violation_rejected() {
     // enforce_bounds under the pin (the helper mirrors Scope A's bound enforcement).
     rejects(
         "import Comparable from std.cmp\nstruct Tag:\n    n: int\n\nfn cmp[T: Comparable](x: T) -> T:\n    return x\n\nfn main():\n    xs := [Tag(1), Tag(2)].map(cmp)\n    print(xs)\n",
-        "does not satisfy Comparable (missing method 'compare')",
+        "does not satisfy Comparable",
     );
 }
 
@@ -2417,7 +2417,7 @@ fn generic_user_method_too_few_args_reports_not_panics() {
 #[test]
 fn param_parameterized_protocol_accepts() {
     ok(
-        "protocol Container[T]:\n    fn get(self, i: int) -> T\nstruct Bag:\n    fn get(self, i: int) -> int:\n        return 7\nfn f(c: Container[int]) -> int:\n    return c.get(0)\nfn main():\n    print(f(Bag()))\n",
+        "protocol Container[T]:\n    fn get(self, i: int) -> T\nstruct Bag(Container[int]):\n    fn get(self, i: int) -> int:\n        return 7\nfn f(c: Container[int]) -> int:\n    return c.get(0)\nfn main():\n    print(f(Bag()))\n",
     );
 }
 
@@ -2426,7 +2426,7 @@ fn param_parameterized_protocol_accepts() {
 #[test]
 fn param_protocol_wrong_arg_rejected() {
     rejects(
-        "protocol Container[T]:\n    fn get(self, i: int) -> T\nstruct Bag:\n    fn get(self, i: int) -> int:\n        return 7\nfn f(c: Container[str]) -> int:\n    return 0\nfn main():\n    f(Bag())\n",
+        "protocol Container[T]:\n    fn get(self, i: int) -> T\nstruct Bag(Container[int]):\n    fn get(self, i: int) -> int:\n        return 7\nfn f(c: Container[str]) -> int:\n    return 0\nfn main():\n    f(Bag())\n",
         "expected Container[str], found Bag",
     );
 }
@@ -2436,7 +2436,7 @@ fn param_protocol_wrong_arg_rejected() {
 #[test]
 fn bare_protocol_still_accepts() {
     ok(
-        "protocol Show:\n    fn show(self) -> str\nstruct Bag:\n    fn show(self) -> str:\n        return \"bag\"\nfn f(c: Show) -> str:\n    return c.show()\nfn main():\n    print(f(Bag()))\n",
+        "protocol Show:\n    fn show(self) -> str\nstruct Bag(Show):\n    fn show(self) -> str:\n        return \"bag\"\nfn f(c: Show) -> str:\n    return c.show()\nfn main():\n    print(f(Bag()))\n",
     );
 }
 
@@ -2444,7 +2444,7 @@ fn bare_protocol_still_accepts() {
 #[test]
 fn bare_not_equal_parameterized_reject_into_param() {
     rejects(
-        "protocol Container[T]:\n    fn get(self, i: int) -> T\nstruct Bag:\n    fn get(self, i: int) -> int:\n        return 7\nfn g(c: Container) -> Container[int]:\n    return c\nfn main():\n    pass\n",
+        "protocol Container[T]:\n    fn get(self, i: int) -> T\nstruct Bag(Container[int]):\n    fn get(self, i: int) -> int:\n        return 7\nfn g(c: Container) -> Container[int]:\n    return c\nfn main():\n    pass\n",
         "expected",
     );
 }
@@ -2453,7 +2453,7 @@ fn bare_not_equal_parameterized_reject_into_param() {
 #[test]
 fn parameterized_not_equal_bare_reject_into_bare() {
     rejects(
-        "protocol Container[T]:\n    fn get(self, i: int) -> T\nstruct Bag:\n    fn get(self, i: int) -> int:\n        return 7\nfn g(c: Container[int]) -> Container:\n    return c\nfn main():\n    pass\n",
+        "protocol Container[T]:\n    fn get(self, i: int) -> T\nstruct Bag(Container[int]):\n    fn get(self, i: int) -> int:\n        return 7\nfn g(c: Container[int]) -> Container:\n    return c\nfn main():\n    pass\n",
         "expected",
     );
 }
@@ -2462,7 +2462,7 @@ fn parameterized_not_equal_bare_reject_into_bare() {
 #[test]
 fn param_protocol_method_return_recovered() {
     ok(
-        "protocol Container[T]:\n    fn get(self, i: int) -> T\nstruct Bag:\n    fn get(self, i: int) -> int:\n        return 7\nfn f(c: Container[int]) -> int:\n    x := c.get(0)\n    return x + 1\nfn main():\n    print(f(Bag()))\n",
+        "protocol Container[T]:\n    fn get(self, i: int) -> T\nstruct Bag(Container[int]):\n    fn get(self, i: int) -> int:\n        return 7\nfn f(c: Container[int]) -> int:\n    x := c.get(0)\n    return x + 1\nfn main():\n    print(f(Bag()))\n",
     );
 }
 
@@ -2497,10 +2497,10 @@ fn param_protocol_reassign_site_rejects() {
 #[test]
 fn param_protocol_nesting_accepts_and_wrong_rejects() {
     ok(
-        "protocol Container[T]:\n    fn get(self, i: int) -> T\nstruct Bag:\n    fn get(self, i: int) -> int:\n        return 7\nfn h(xs: List[Container[int]]) -> int:\n    return xs[0].get(0)\nfn main():\n    print(h([Bag()]))\n",
+        "protocol Container[T]:\n    fn get(self, i: int) -> T\nstruct Bag(Container[int]):\n    fn get(self, i: int) -> int:\n        return 7\nfn h(xs: List[Container[int]]) -> int:\n    return xs[0].get(0)\nfn main():\n    print(h([Bag()]))\n",
     );
     rejects(
-        "protocol Container[T]:\n    fn get(self, i: int) -> T\nstruct Bag:\n    fn get(self, i: int) -> int:\n        return 7\nfn h(xs: List[Container[str]]) -> int:\n    return 0\nfn main():\n    h([Bag()])\n",
+        "protocol Container[T]:\n    fn get(self, i: int) -> T\nstruct Bag(Container[int]):\n    fn get(self, i: int) -> int:\n        return 7\nfn h(xs: List[Container[str]]) -> int:\n    return 0\nfn main():\n    h([Bag()])\n",
         "list element: expected Container[str], found Bag",
     );
 }
@@ -2534,7 +2534,7 @@ fn pathlike_is_satisfied_by_the_three_byte_spellings() {
     );
     // A struct with its OWN `as_path(self) -> bytes` conforms structurally (this is `path.Path`).
     ok(
-        "import PathLike from std.path\nstruct P:\n    raw: bytes\n    fn as_path(self) -> bytes:\n        return self.raw\nfn f(p: PathLike) -> bytes:\n    return p.as_path()\nprint(f(P(b\"a\")).len())\n",
+        "import PathLike from std.path\nstruct P(PathLike):\n    raw: bytes\n    fn as_path(self) -> bytes:\n        return self.raw\nfn f(p: PathLike) -> bytes:\n    return p.as_path()\nprint(f(P(b\"a\")).len())\n",
     );
     // ...and a type WITHOUT one still does not.
     rejects(

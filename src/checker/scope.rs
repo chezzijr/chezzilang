@@ -96,6 +96,7 @@ impl Checker {
                                     .get(&key)
                                     .cloned()
                                     .unwrap_or_default(),
+                                listed: self.enum_listed.get(&key).cloned().unwrap_or_default(),
                                 doc: self.name_docs.get(name).cloned(),
                             },
                         );

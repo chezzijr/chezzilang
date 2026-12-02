@@ -20,8 +20,8 @@ The core language is implemented through M24 and still evolves:
 - scalars, `List`/`Map`/`Set`/`tuple`, generic structs and enums;
 - `T!E` / `T?` with `?`, `!e`, `?x`; `None` is a keyword; only an optional `T?` parameter takes a
   plain `T`;
-- generics with structural protocols, user `==` through `Eq`, static protocol requirements through
-  witness passing;
+- generics with nominal protocols (a type lists what it conforms to), user `==` through `Eq`,
+  static protocol requirements through witness passing;
 - exhaustive `match` with guards, closures and higher-order functions;
 - modules, including Python full paths (`a.b.X`);
 - GC, interpolation, `defer`, `recover:`, `Iterator[T]`, slicing and indexing protocols, ranges
@@ -228,6 +228,21 @@ own plan.
     select2's heap check.
 12. **`Set.map` / `Set.filter`:** later.
 13. **Bug-hunt sweeps** resume after the refactor. They count toward the JIT entry rule below.
+14. **Nominal protocol conformance** (plan `2026-11-22-protocol-defaults`, branch
+    `feat/nominal-protocols`). Task 1 landed: a struct, enum, `native struct` or `native enum` lists
+    its protocols after its name and type parameters (`struct Sq(Shape):`, Rust's `impl P for T`),
+    checked at the declaration (each listed protocol's own methods, exact signature; each parent
+    satisfied; a bundle is listed by its parts). A protocol names its parents in its header
+    (`protocol Comparable(Eq):`, bodyless `protocol Arithmetic(Add, Sub, Mul, Div)`); embed lines
+    in a protocol body are gone (a parse error). Task 2 landed: every decl-backed built-in lists its
+    std protocols in `std/*.chz`, `bool` has a sole-`pass` native declaration, and the build generates
+    its intrinsic rows from those lists (decl-less kinds keep hand rows). `std.collections` declares
+    `Sized` and the pure `Collection[T]` bundle (`Sized + Iterable[T] + Contains[T]`); List, Set, str,
+    bytes and bytearray meet it, while Map does not (its iteration element is `(K, V)`, its membership
+    element `K`). Task 4 then switched satisfaction to nominal (a type lists what it conforms to;
+    free Eq/Stringable; a hook only when listed; a builtin only its std list) and deleted the
+    `CHEZZI_LIST_AUDIT` migration aid with the structural path. Next:
+    migrate every program, then switch to nominal.
 
 Standing owner decision (2026-11-02): `benches/sched/extern_abs` may run slower than base (5-14%
 measured, accepted for that cell only); every other bench cell keeps the 10% gate.
@@ -237,9 +252,9 @@ measured, accepted for that cell only); every other bench cell keeps the 10% gat
 
 ### Owner decisions not yet implemented
 
-- **U16: `Sized` and `Extend` protocols not declared yet** (owner decision 2026-10-16).
-  A protocol only where generic code needs one; a new protocol goes in a std module, not the global
-  namespace.
+- **U16: the `Extend` protocol is not declared yet** (owner decision 2026-10-16). `Sized` and
+  `Collection[T]` now live in `std.collections`; a new protocol still goes in a std module, not the
+  global namespace.
 
 ## JIT entry rule
 

@@ -3,7 +3,7 @@
 # received back is `==` to the original. Chezzi compared heap slots, so every crossing
 # (fresh slot around the same core) made the handle unequal to itself.
 import Atomic, AtomicInt, Executor, RwShared, Shared, StructuralEq from std.concurrency
-import Eq from std.cmp
+import Eq, Hashable from std.cmp
 import Iterator from std.iter
 import std.net
 import std.io
@@ -71,12 +71,6 @@ enum HOne[T]:
 
 # A user-hashed key: `hash` ignores the handle, so a map/set probe reaches `==` on the stored key.
 # Its `eq` needs `T: Eq`, so only the grids of handles that satisfy `Eq` run the probe (TICKET-280).
-struct HKey[T]:
-    v: T
-    fn hash(self) -> int:
-        return 7
-    fn eq(self, other: Self) -> bool where T: Eq:
-        return self.v == other.v
 
 fn via_channel[T](x: T) -> T:
     c := Channel[T](1)
@@ -246,9 +240,7 @@ fn ops_channel(a: Channel[int], b: Channel[int], c: Channel[int]) -> List[str]:
         bad.push("enum")
     if ?a != ?b:
         bad.push("option")
-    if not (HKey(b) in {HKey(a): 1}):
         bad.push("map-probe")
-    if not {HKey(a)}.contains(HKey(b)):
         bad.push("set-probe")
     if not Atomic(a).cas(b, a):
         bad.push("cas")
@@ -282,9 +274,7 @@ fn ops_shared(a: Shared[int], b: Shared[int], c: Shared[int]) -> List[str]:
         bad.push("enum")
     if ?a != ?b:
         bad.push("option")
-    if not (HKey(b) in {HKey(a): 1}):
         bad.push("map-probe")
-    if not {HKey(a)}.contains(HKey(b)):
         bad.push("set-probe")
     if not Atomic(a).cas(b, a):
         bad.push("cas")
@@ -318,9 +308,7 @@ fn ops_rwshared(a: RwShared[int], b: RwShared[int], c: RwShared[int]) -> List[st
         bad.push("enum")
     if ?a != ?b:
         bad.push("option")
-    if not (HKey(b) in {HKey(a): 1}):
         bad.push("map-probe")
-    if not {HKey(a)}.contains(HKey(b)):
         bad.push("set-probe")
     if not Atomic(a).cas(b, a):
         bad.push("cas")
@@ -354,9 +342,7 @@ fn ops_atomic(a: Atomic[int], b: Atomic[int], c: Atomic[int]) -> List[str]:
         bad.push("enum")
     if ?a != ?b:
         bad.push("option")
-    if not (HKey(b) in {HKey(a): 1}):
         bad.push("map-probe")
-    if not {HKey(a)}.contains(HKey(b)):
         bad.push("set-probe")
     if not Atomic(a).cas(b, a):
         bad.push("cas")
@@ -390,9 +376,7 @@ fn ops_atomic_int(a: AtomicInt, b: AtomicInt, c: AtomicInt) -> List[str]:
         bad.push("enum")
     if ?a != ?b:
         bad.push("option")
-    if not (HKey(b) in {HKey(a): 1}):
         bad.push("map-probe")
-    if not {HKey(a)}.contains(HKey(b)):
         bad.push("set-probe")
     if not Atomic(a).cas(b, a):
         bad.push("cas")

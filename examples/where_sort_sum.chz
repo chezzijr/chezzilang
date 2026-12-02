@@ -5,7 +5,9 @@
 # the output is a deterministic golden — the behavior-preservation gate for the where-clause feature.
 # Run with: chezzi run examples/where_sort_sum.chz
 
-struct Point:
+import Comparable, Eq from std.cmp
+
+struct Point(Comparable, Eq):
     n: int
     fn compare(self, other: Point) -> int:
         return self.n - other.n

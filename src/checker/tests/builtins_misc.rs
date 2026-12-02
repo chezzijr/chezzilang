@@ -611,7 +611,7 @@ fn iter_method_on_collections_types_as_iterator() {
 fn iter_cursor_drives_existing_adapters() {
     // The headline win: a list cursor composes into a struct adapter bounded `[I: Iterator[T]]`.
     ok(
-        "import Iterator from std.iter\nstruct Take[I: Iterator[T], T]:\n    inner: I\n    left: int\n    fn next(self) -> T?:\n        if self.left <= 0:\n            return None\n        self.left = self.left - 1\n        return self.inner.next()\nfn main():\n    t := Take([10, 20, 30].iter(), 2)\n    for v in t:\n        print(v)\nmain()\n",
+        "import Iterator from std.iter\nstruct Take[I: Iterator[T], T](Iterator[T]):\n    inner: I\n    left: int\n    fn next(self) -> T?:\n        if self.left <= 0:\n            return None\n        self.left = self.left - 1\n        return self.inner.next()\nfn main():\n    t := Take([10, 20, 30].iter(), 2)\n    for v in t:\n        print(v)\nmain()\n",
     );
 }
 
@@ -636,7 +636,7 @@ fn iter_idempotent_on_generator_and_cursor() {
 fn iterable_struct_with_only_iter() {
     // A user struct with iter(self) -> Iterator[E] (but no next) satisfies Iterable and is for-iterable.
     ok(
-        "import Iterator from std.iter\nstruct Wrap:\n    xs: List[int]\n    fn iter(self) -> Iterator[int]:\n        return self.xs.iter()\nfn main():\n    w := Wrap([1, 2, 3])\n    for x in w:\n        print(x)\nmain()\n",
+        "import Iterable, Iterator from std.iter\nstruct Wrap(Iterable[int]):\n    xs: List[int]\n    fn iter(self) -> Iterator[int]:\n        return self.xs.iter()\nfn main():\n    w := Wrap([1, 2, 3])\n    for x in w:\n        print(x)\nmain()\n",
     );
 }
 
@@ -745,7 +745,7 @@ fn container_invariance_stays_rejected_for_iterable() {
     );
     // List[Sq] -> List[Shape] (a struct that DOES satisfy the protocol)
     entry_rejects(
-        "protocol Shape:\n    fn area(self) -> int\nstruct Sq:\n    s: int\n    fn area(self) -> int:\n        return self.s * self.s\nfn f(xs: List[Shape]) -> int:\n    return 0\nfn main():\n    ys: List[Sq] = [Sq(2)]\n    print(f(ys))\nmain()\n",
+        "protocol Shape:\n    fn area(self) -> int\nstruct Sq(Shape):\n    s: int\n    fn area(self) -> int:\n        return self.s * self.s\nfn f(xs: List[Shape]) -> int:\n    return 0\nfn main():\n    ys: List[Sq] = [Sq(2)]\n    print(f(ys))\nmain()\n",
         "expected List[Shape], found List[Sq]",
     );
     // Iterable[int] -> Iterable[Any] (the NEW neighbour: protocol args stay invariant)
@@ -764,10 +764,10 @@ fn container_invariance_stays_rejected_for_iterable() {
 #[test]
 fn value_level_widening_still_ok() {
     entry_ok(
-        "protocol Shape:\n    fn area(self) -> int\nstruct Sq:\n    s: int\n    fn area(self) -> int:\n        return self.s * self.s\nfn f(x: Shape) -> int:\n    return x.area()\nfn main():\n    print(f(Sq(3)))\nmain()\n",
+        "protocol Shape:\n    fn area(self) -> int\nstruct Sq(Shape):\n    s: int\n    fn area(self) -> int:\n        return self.s * self.s\nfn f(x: Shape) -> int:\n    return x.area()\nfn main():\n    print(f(Sq(3)))\nmain()\n",
     );
     entry_ok(
-        "protocol Shape:\n    fn area(self) -> int\nstruct Sq:\n    s: int\n    fn area(self) -> int:\n        return self.s * self.s\nfn wide(x: Any) -> int:\n    return 0\nfn f(x: Shape) -> int:\n    return wide(x)\nfn main():\n    print(f(Sq(3)))\nmain()\n",
+        "protocol Shape:\n    fn area(self) -> int\nstruct Sq(Shape):\n    s: int\n    fn area(self) -> int:\n        return self.s * self.s\nfn wide(x: Any) -> int:\n    return 0\nfn f(x: Shape) -> int:\n    return wide(x)\nfn main():\n    print(f(Sq(3)))\nmain()\n",
     );
 }
 
@@ -809,15 +809,15 @@ fn documented_iterable_bound_forms_unchanged() {
 fn iter_only_struct_bound_recovers_its_element() {
     // BOUND position: `T` is recovered from the `iter` hook.
     ok(
-        "import Iterable, Iterator from std.iter\nstruct Wrap:\n    xs: List[int]\n    fn iter(self) -> Iterator[int]:\n        return self.xs.iter()\nfn to_list[S: Iterable[T], T](xs: S) -> List[T]:\n    out: List[T] = []\n    for x in xs:\n        out.push(x)\n    return out\nfn main():\n    print(to_list(Wrap([1, 2])))\nmain()\n",
+        "import Iterable, Iterator from std.iter\nstruct Wrap(Iterable[int]):\n    xs: List[int]\n    fn iter(self) -> Iterator[int]:\n        return self.xs.iter()\nfn to_list[S: Iterable[T], T](xs: S) -> List[T]:\n    out: List[T] = []\n    for x in xs:\n        out.push(x)\n    return out\nfn main():\n    print(to_list(Wrap([1, 2])))\nmain()\n",
     );
     // …and the concrete-arg workaround the docs prescribe still works.
     ok(
-        "import Iterable, Iterator from std.iter\nstruct Wrap:\n    xs: List[int]\n    fn iter(self) -> Iterator[int]:\n        return self.xs.iter()\nfn count[S: Iterable[int]](xs: S) -> int:\n    n := 0\n    for x in xs:\n        n += x\n    return n\nfn main():\n    print(\"{count(Wrap([1, 2]))}\")\nmain()\n",
+        "import Iterable, Iterator from std.iter\nstruct Wrap(Iterable[int]):\n    xs: List[int]\n    fn iter(self) -> Iterator[int]:\n        return self.xs.iter()\nfn count[S: Iterable[int]](xs: S) -> int:\n    n := 0\n    for x in xs:\n        n += x\n    return n\nfn main():\n    print(\"{count(Wrap([1, 2]))}\")\nmain()\n",
     );
     // ANNOTATION position: works (the edge decision).
     ok(
-        "import Iterable, Iterator from std.iter\nstruct Wrap:\n    xs: List[int]\n    fn iter(self) -> Iterator[int]:\n        return self.xs.iter()\nfn f(xs: Iterable[int]) -> int:\n    n := 0\n    for v in xs:\n        n += v\n    return n\nfn main():\n    print(\"{f(Wrap([1, 2]))}\")\nmain()\n",
+        "import Iterable, Iterator from std.iter\nstruct Wrap(Iterable[int]):\n    xs: List[int]\n    fn iter(self) -> Iterator[int]:\n        return self.xs.iter()\nfn f(xs: Iterable[int]) -> int:\n    n := 0\n    for v in xs:\n        n += v\n    return n\nfn main():\n    print(\"{f(Wrap([1, 2]))}\")\nmain()\n",
     );
 }
 
@@ -827,23 +827,23 @@ fn iter_only_struct_bound_recovers_its_element() {
 #[test]
 fn a_nonconforming_next_is_an_ordinary_method() {
     // (a) extra param on `next` + a conforming `iter`: `next` is an ordinary method, `iter` is the hook.
-    let odd = "import Iterator from std.iter\nstruct Odd:\n    xs: List[int]\n    n: int\n    fn next(self, k: int) -> int?:\n        self.n += 1\n        if self.n > 3:\n            return None\n        return ?self.n\n    fn iter(self) -> Iterator[int]:\n        return self.xs.iter()\n";
+    let odd = "import Iterator from std.iter\nstruct Odd(Iterable[int]):\n    xs: List[int]\n    n: int\n    fn next(self, k: int) -> int?:\n        self.n += 1\n        if self.n > 3:\n            return None\n        return ?self.n\n    fn iter(self) -> Iterator[int]:\n        return self.xs.iter()\n";
     ok(&format!(
         "import Iterable from std.iter\n{odd}fn viaList(xs: Iterable[int]) -> List[int]:\n    return List.from_iter(xs)\nfn main():\n    print(\"{{viaList(Odd([9, 9], 0))}}\")\nmain()\n"
     ));
     ok(&format!(
-        "{odd}fn main():\n    for v in Odd([9, 9], 0):\n        print(\"{{v}}\")\nmain()\n"
+        "import Iterable from std.iter\n{odd}fn main():\n    for v in Odd([9, 9], 0):\n        print(\"{{v}}\")\nmain()\n"
     ));
     ok(&format!(
         "import Iterable from std.iter\n{odd}fn count[S: Iterable[int]](xs: S) -> int:\n    return 0\nfn main():\n    print(\"{{count(Odd([9, 9], 0))}}\")\nmain()\n"
     ));
     // (b) a non-`Option` return on `next` is the same class.
     ok(
-        "import Iterable, Iterator from std.iter\nstruct Bad:\n    xs: List[int]\n    fn next(self) -> int:\n        return 1\n    fn iter(self) -> Iterator[int]:\n        return self.xs.iter()\nfn f(xs: Iterable[int]) -> List[int]:\n    return List.from_iter(xs)\nfn main():\n    print(\"{f(Bad([1, 2]))}\")\nmain()\n",
+        "import Iterable, Iterator from std.iter\nstruct Bad(Iterable[int]):\n    xs: List[int]\n    fn next(self) -> int:\n        return 1\n    fn iter(self) -> Iterator[int]:\n        return self.xs.iter()\nfn f(xs: Iterable[int]) -> List[int]:\n    return List.from_iter(xs)\nfn main():\n    print(\"{f(Bad([1, 2]))}\")\nmain()\n",
     );
     // (c) a conforming `next` alongside `iter`: `iter` is the hook `for` drives.
     ok(
-        "import Iterable, Iterator from std.iter\nstruct Both:\n    n: int\n    xs: List[int]\n    fn next(self) -> int?:\n        if self.n <= 0:\n            return None\n        self.n -= 1\n        return ?self.n\n    fn iter(self) -> Iterator[int]:\n        return self.xs.iter()\nfn f(xs: Iterable[int]) -> int:\n    n := 0\n    for v in xs:\n        n += v\n    return n\nfn main():\n    print(\"{f(Both(3, [9]))}\")\nmain()\n",
+        "import Iterable, Iterator from std.iter\nstruct Both(Iterable[int], Iterator[int]):\n    n: int\n    xs: List[int]\n    fn next(self) -> int?:\n        if self.n <= 0:\n            return None\n        self.n -= 1\n        return ?self.n\n    fn iter(self) -> Iterator[int]:\n        return self.xs.iter()\nfn f(xs: Iterable[int]) -> int:\n    n := 0\n    for v in xs:\n        n += v\n    return n\nfn main():\n    print(\"{f(Both(3, [9]))}\")\nmain()\n",
     );
 }
 
@@ -867,7 +867,7 @@ fn two_var_for_over_iterable_annotation_names_the_type() {
     );
     // a struct iterator is one more iterable: its element (`int`) is not a tuple.
     rejects(
-        "struct Counter:\n    n: int\n    fn next(self) -> int?:\n        return None\nfn main():\n    for k, v in Counter(0):\n        print(\"{k}\")\nmain()\n",
+        "import Iterator from std.iter\nstruct Counter(Iterator[int]):\n    n: int\n    fn next(self) -> int?:\n        return None\nfn main():\n    for k, v in Counter(0):\n        print(\"{k}\")\nmain()\n",
         "tuple pattern cannot match a value of type int",
     );
 }
@@ -878,7 +878,7 @@ fn two_var_for_over_iterable_annotation_names_the_type() {
 #[test]
 fn for_multi_name_over_struct_next_tuple_destructures() {
     ok(
-        "struct Pairs:\n    n: int\n    fn next(self) -> (int, str)?:\n        if self.n <= 0:\n            return None\n        self.n -= 1\n        return ?(self.n, \"x\")\nfn main():\n    for a, b in Pairs(2):\n        print(\"{a}:{b}\")\nmain()\n",
+        "import Iterator from std.iter\nstruct Pairs(Iterator[(int, str)]):\n    n: int\n    fn next(self) -> (int, str)?:\n        if self.n <= 0:\n            return None\n        self.n -= 1\n        return ?(self.n, \"x\")\nfn main():\n    for a, b in Pairs(2):\n        print(\"{a}:{b}\")\nmain()\n",
     );
 }
 
@@ -908,7 +908,7 @@ fn for_multi_name_over_every_tuple_source_checks() {
     );
     // (f) a pure-`Iterable` struct (`iter`, no `next`)
     ok(
-        "import Iterator from std.iter\nstruct Wrap:\n    xs: List[(int, str)]\n    fn iter(self) -> Iterator[(int, str)]:\n        return self.xs.iter()\nfn main():\n    for a, b in Wrap([(1, \"x\")]):\n        print(a + 1, b.len())\nmain()\n",
+        "import Iterable, Iterator from std.iter\nstruct Wrap(Iterable[(int, str)]):\n    xs: List[(int, str)]\n    fn iter(self) -> Iterator[(int, str)]:\n        return self.xs.iter()\nfn main():\n    for a, b in Wrap([(1, \"x\")]):\n        print(a + 1, b.len())\nmain()\n",
     );
     // (g) a `Channel[(int, str)]`
     ok(
@@ -946,7 +946,7 @@ fn for_multi_name_rejects_non_tuple_and_wrong_arity() {
         "tuple pattern has 2 element(s), but the value has 3",
     );
     rejects(
-        "struct Pairs:\n    n: int\n    fn next(self) -> (int, str)?:\n        return None\nfn main():\n    for a, b, c in Pairs(0):\n        print(a)\nmain()\n",
+        "import Iterator from std.iter\nstruct Pairs(Iterator[(int, str)]):\n    n: int\n    fn next(self) -> (int, str)?:\n        return None\nfn main():\n    for a, b, c in Pairs(0):\n        print(a)\nmain()\n",
         "tuple pattern has 3 element(s), but the value has 2",
     );
     rejects(
@@ -1319,7 +1319,7 @@ fn enum_str_satisfies_stringable_ok() {
 #[test]
 fn enum_add_bound_into_generic_fn_ok() {
     ok(
-        "import Add from std.ops\nenum Money:\n    Cents(int)\n    fn add(self, other: Money) -> Money:\n        match self:\n            Money.Cents(a):\n                match other:\n                    Money.Cents(b): return Money.Cents(a + b)\nfn twice[T: Add](x: T) -> T:\n    return x + x\nfn main():\n    m := twice(Money.Cents(3))\n    print(m.add(m) == Money.Cents(12))\nmain()\n",
+        "import Add from std.ops\nenum Money(Add):\n    Cents(int)\n    fn add(self, other: Money) -> Money:\n        match self:\n            Money.Cents(a):\n                match other:\n                    Money.Cents(b): return Money.Cents(a + b)\nfn twice[T: Add](x: T) -> T:\n    return x + x\nfn main():\n    m := twice(Money.Cents(3))\n    print(m.add(m) == Money.Cents(12))\nmain()\n",
     );
 }
 

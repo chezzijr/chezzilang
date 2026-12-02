@@ -66,7 +66,7 @@ fn write_bytes(p: PathLike, data: bytes) -> None!:
 # loses the tail (Go's footgun) — mitigated by a best-effort flush on the handle's drop, but explicit
 # `close()` is the contract. `flush()` on unbuffered `stdout` is an honest no-op; `buffered(...).flush()`
 # is the real thing. Every fallible entry returns a `T!E` (open: perms/missing dir; write: ENOSPC).
-native struct Writer:
+native struct Writer(Eq, Stringable):
     native fn write(self, data: str) -> int!
     native fn write_bytes(self, data: bytes) -> int!
     native fn flush(self) -> None!
@@ -122,7 +122,7 @@ native fn buffered(w: Writer, size: int = 8192) -> Writer
 # — the file is NOT snapshotted; the generator suspends between lines. A mid-read non-UTF-8 fault
 # surfaces from the underlying `read_line()` exactly as the `while` form — carry and stickiness
 # included, so a `lines()` loop cannot step over an undecodable line (drain it with `read_bytes`).
-native struct Reader:
+native struct Reader(Eq, Stringable):
     native fn read_line(self) -> str?
     native fn read_bytes(self, n: int) -> bytes!
     native fn close(self) -> None!

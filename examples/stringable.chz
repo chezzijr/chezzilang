@@ -4,7 +4,7 @@
 # it works as a generic bound.
 
 import Stringable from std.string
-struct Point:
+struct Point(Stringable):
     x: int
     y: int
     fn str(self) -> str:

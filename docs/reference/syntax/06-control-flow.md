@@ -232,8 +232,9 @@ struct Unit:           # zero fields → `Unit()` takes no args
     pass
 ```
 
-- An empty protocol is satisfied by every type. This is how `Any` (§5) is defined: `fn f(x: Top)`
-  accepts an `int`, a `str`, a struct; `xs: List[Top] = [1, "a", true]` checks.
+- Conformance is nominal, so a user empty protocol is a MARKER: a type satisfies `Top` only when its
+  declaration lists it (`struct S(Top):`). The reserved `Any` (§5) is the one accept-all top type:
+  `fn f(x: Any)` accepts an `int`, a `str`, a struct; `xs: List[Any] = [1, "a", true]` checks.
 - An empty struct: `Unit()` constructs it, prints as `Unit()`, and two `Unit()` are equal. It is no
   key on its own: a `Set` element or `Map` key needs `hash` and `eq`. It still heap-allocates.
 - `pass` must be the only line of such a body; mixed with a field/method or repeated it is a parse error.

@@ -27,7 +27,7 @@ protocol Item:  # Go: type item interface
     fn pr(self) -> str  # Go: pr()
     fn eq(self, other: Item) -> bool  # Go: eq(c item) bool
 
-struct Rat:  # Go: type rat struct
+struct Rat(Item):  # Go: type rat struct
     num: int  # numerator  Go: num, den int64
     den: int  # denominator
 

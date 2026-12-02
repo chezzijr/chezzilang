@@ -16,11 +16,11 @@ test fn iterable_tuple_bound_recovers_both_params():
 protocol Named:
     fn name(self) -> str
 
-struct A:
+struct A(Named):
     fn name(self) -> str:
         return "a"
 
-struct C:
+struct C(Named):
     fn name(self) -> str:
         return "c"
 

@@ -2,7 +2,7 @@
 # (Go's `Error() string`). Each row is one way a value answers it: a user struct raised by `!`, a bare
 # `str`, the std `RecvError`, and a str error re-raised by `panic(e.error())`, which keeps its origin.
 
-struct DiskErr:
+struct DiskErr(Error):
     code: int
     fn error(self) -> str:
         return "disk {self.code}"

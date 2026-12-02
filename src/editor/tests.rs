@@ -805,6 +805,16 @@ fn hover_protocol_decl_name() {
 }
 
 #[test]
+fn hover_listed_protocol() {
+    // A protocol in a struct's or enum's list hovers as the protocol.
+    let src = "protocol Bar:\n    fn f(self) -> int\nstruct S(Bar):\n    x: int\n    fn f(self) -> int:\n        return 1\nenum E(Bar):\n    A\n    fn f(self) -> int:\n        return 2\n";
+    let h = hov(src, 2, 9).expect("hover on a struct's listed protocol");
+    assert_eq!(h.display, "Bar");
+    let h = hov(src, 6, 7).expect("hover on an enum's listed protocol");
+    assert_eq!(h.display, "Bar");
+}
+
+#[test]
 fn hover_type_param_decl_fn() {
     // Hovering `T` at the fn DECLARATION `fn id[T](...)` reports the param name.
     let h = hov("fn id[T](x: T) -> T:\n    return x\n", 0, 6).expect("hover on fn type-param decl");
@@ -915,6 +925,25 @@ fn overlay_roles() {
     // A plain local binding + a param USE stay variable (only DECL sites are roled).
     assert_eq!(role_at(&toks, 7, 0), Some(VARIABLE), "plain local");
     assert_eq!(role_at(&toks, 1, 11), Some(VARIABLE), "param use");
+}
+
+/// Each protocol a struct or enum lists is a type name, and so is a type argument of one.
+#[test]
+fn protocol_list_roles() {
+    let src = "protocol P:\n    fn f(self) -> int\nstruct S(P, m.Q[int]):\n    x: int\nenum E(P):\n    A\n";
+    let toks = semantic_tokens(src);
+    assert_eq!(role_at(&toks, 2, 9), Some(TYPE), "listed protocol");
+    assert_eq!(
+        role_at(&toks, 2, 12),
+        Some(TYPE),
+        "qualified listed protocol"
+    );
+    assert_eq!(
+        role_at(&toks, 2, 16),
+        Some(TYPE),
+        "listed protocol's type argument"
+    );
+    assert_eq!(role_at(&toks, 4, 7), Some(TYPE), "enum's listed protocol");
 }
 
 /// `from` is a keyword, but as a member or method name it is highlighted as one; `import a from m`

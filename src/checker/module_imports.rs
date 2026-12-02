@@ -161,6 +161,7 @@ impl Checker {
         self.enum_type_params.clear();
         self.enum_methods.clear();
         self.enum_overloads.clear();
+        self.enum_listed.clear();
         self.variants.clear();
         self.variant_owners.clear();
         self.struct_names.clear();
@@ -384,6 +385,7 @@ impl Checker {
             self.enum_methods.insert(key.clone(), edef.methods.clone());
             self.enum_overloads
                 .insert(key.clone(), edef.overloads.clone());
+            self.enum_listed.insert(key.clone(), edef.listed.clone());
             for (vname, vinfo) in edef.variant_names.iter().zip(&edef.variants) {
                 let mut vi = vinfo.clone();
                 vi.enum_name = key.clone();
@@ -574,6 +576,7 @@ impl Checker {
                         self.enum_methods.insert(key.clone(), edef.methods.clone());
                         self.enum_overloads
                             .insert(key.clone(), edef.overloads.clone());
+                        self.enum_listed.insert(key.clone(), edef.listed.clone());
                         for (vname, vinfo) in edef.variant_names.iter().zip(&edef.variants) {
                             let mut vi = vinfo.clone();
                             vi.enum_name = key.clone();

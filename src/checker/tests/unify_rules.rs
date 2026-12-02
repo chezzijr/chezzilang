@@ -338,7 +338,7 @@ fn builtin_add_sub_accept_and_reject_boundaries() {
 /// TICKET-257 — the bit operators ask `BitAnd`..`Shr`. A struct with `bitor` gets `|` only.
 #[test]
 fn bit_operator_protocols_accept_and_reject_boundaries() {
-    let decl = "struct B:\n    n: int\n    fn bitor(self, other: Self) -> Self:\n        return B(self.n)\n";
+    let decl = "import BitOr from std.ops\nstruct B(BitOr):\n    n: int\n    fn bitor(self, other: Self) -> Self:\n        return B(self.n)\n";
     ok(&format!(
         "{decl}x := B(1) | B(2)\ny := {{1}} | {{2}}\nz := 1 << 2\n"
     ));

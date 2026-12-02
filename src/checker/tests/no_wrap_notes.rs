@@ -77,7 +77,7 @@ fn plain_value_at_carrier_slot_names_the_fix() {
 #[test]
 fn plain_value_names_the_fix_at_every_message_shape() {
     let fix = " — write ?x (a plain value is never wrapped on its own)";
-    let o2 = "import From from std.convert\nstruct O2:\n    n: int\n    fn from(x: int?) -> O2:\n        return O2(x ?? -1)\n    \
+    let o2 = "import From from std.convert\nstruct O2(From[int?], From[str]):\n    n: int\n    fn from(x: int?) -> O2:\n        return O2(x ?? -1)\n    \
               fn from(x: str) -> O2:\n        return O2(x.len())\n";
     let clo = "struct Box[T]:\n    v: T\nfn upd[T](b: Box[T], f: fn(T) -> T):\n    b.v = f(b.v)\n\
                fn take(f: fn(int?) -> int?):\n    print(f(None))\nfn h(x: int?) -> int:\n    \

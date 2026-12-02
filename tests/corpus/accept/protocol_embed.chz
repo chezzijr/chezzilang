@@ -1,10 +1,13 @@
-# rule: protocolDecl, embedLine, boundList, bound
+# rule: protocolDecl, protocolList, bound
 import Add, Div, Mul, Sub from std.ops
-protocol Arithmetic:
-    Add + Sub + Mul + Div
+protocol Arithmetic(Add, Sub, Mul, Div)
 
-protocol Vector:
-    Add + Sub
+protocol Vector(Add, Sub, Mul):
     fn dot(self, o: Self) -> float
-    Mul
     fn norm(self) -> float
+
+protocol Ord2[T](Container[T], m.Eq,):
+    fn rank(self) -> T
+
+protocol Marker:
+    pass

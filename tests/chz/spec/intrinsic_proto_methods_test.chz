@@ -198,7 +198,7 @@ test fn hash_method_reachable_through_a_protocol_value():
     y: Hashable = "a"
     assert y.hash() == hash_m("a")
 
-struct OwnHash:
+struct OwnHash(Eq, Hashable):
     fn hash(self) -> int:
         return 42
     fn eq(self, other: OwnHash) -> bool:
@@ -301,7 +301,7 @@ test fn bytes_and_bytearray_index_slice_methods():
 # so the two spellings must still answer identically for EVERY receiver — the intrinsic scalar grants
 # and a struct with its own `eq`.
 
-struct Tol:
+struct Tol(Eq):
     n: int
     fn eq(self, other: Tol) -> bool:
         # deliberately unstructural: equal within ±1, so a structural answer is distinguishable
@@ -347,7 +347,7 @@ test fn scalar_compare_and_str_controls():
     assert str_m(true) == "true"
     assert str_m("hi") == "hi"
 
-struct Vec2:
+struct Vec2(Add, Neg):
     x: int
     fn add(self, other: Vec2) -> Vec2:
         return Vec2(self.x + other.x)
@@ -359,7 +359,7 @@ test fn user_struct_methods_still_win():
     assert neg_m(Vec2(4)).x == -4
     assert total([Vec2(1), Vec2(2)], Vec2(0)).x == 3
 
-struct Cell:
+struct Cell(Index[int, int], IndexSet[int, int]):
     xs: List[int]
     fn index(self, k: int) -> int:
         return self.xs[k]
@@ -436,7 +436,7 @@ fn ones() -> Iterator[int]:
     yield 1
     yield 1
 
-struct Down:
+struct Down(Iterator[int]):
     n: int
     fn next(self) -> int?:
         if self.n <= 0:
@@ -478,7 +478,7 @@ test fn iterator_bound_is_cursors_iterable_bound_is_collections():
 # `checker::tests::iterable_type_position_*`; what is asserted here is that every accepted shape
 # really iterates.
 
-struct Wrap:
+struct Wrap(Iterable[int]):
     xs: List[int]
     fn iter(self) -> Iterator[int]:
         return self.xs.iter()
@@ -542,7 +542,7 @@ test fn iterable_typed_value_still_mints_a_cursor():
 # `iter` and no `next` — check-OK-then-broken. The ctors' drain (`Vm::drain_resume`) now does the
 # same one-time conversion, so checker-accepts stays a subset of runtime-can-lower.
 
-struct Pairs:
+struct Pairs(Iterable[(str, int)]):
     xs: List[(str, int)]
     fn iter(self) -> Iterator[(str, int)]:
         return self.xs.iter()
@@ -576,7 +576,7 @@ test fn iterable_typed_iter_only_struct_feeds_every_consumer():
 # [9] and never see `next`'s 2,1,0. (A `next` that does not satisfy `Iterator` is an ordinary
 # method; that is `checker::tests::a_nonconforming_next_is_an_ordinary_method`.)
 
-struct Both:
+struct Both(Iterable[int], Iterator[int]):
     n: int
     ys: List[int]
     fn next(self) -> int?:

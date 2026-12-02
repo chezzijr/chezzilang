@@ -5,7 +5,7 @@
 protocol Named:
     fn name(self) -> str
 
-struct A:
+struct A(Named):
     fn name(self) -> str:
         return "a"
 

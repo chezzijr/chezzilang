@@ -692,8 +692,8 @@ fn slice_rows() -> Vec<(&'static str, Model)> {
 
 #[test]
 fn every_slice_row_selects_the_same_elements_in_all_six_sliceable_types() {
-    let src_head = "import std.concurrency\nimport ConcurrentList from std.concurrency.collection\n\n\
-        struct Box:\n    items: List[int]\n\n    fn slice(self, r: Range) -> List[int]:\n        return self.items[r]\n\n";
+    let src_head = "import std.concurrency\nimport ConcurrentList from std.concurrency.collection\nimport Slice from std.ops\n\n\
+        struct Box(Slice[List[int]]):\n    items: List[int]\n\n    fn slice(self, r: Range) -> List[int]:\n        return self.items[r]\n\n";
     let mut body = String::from(
         "import RwShared from std.concurrency\nfn main():\n    xs := [10, 20, 30]\n    cl := ConcurrentList(RwShared([10, 20, 30]))\n    bx := Box([10, 20, 30])\n",
     );
@@ -734,8 +734,8 @@ fn a_plain_index_stays_strict_and_a_range_key_stays_a_key() {
 fn a_struct_with_slice_or_index_agrees_between_check_and_run() {
     // One decider: the checker picks `slice` or `index` for a `Range` subscript, the compiler emits what it picked.
     // A type with ONE of the two hooks is legal; a type with both is the declaration error below.
-    let src = "import Index, Slice from std.ops\nstruct Sl:\n    n: int\n\n    fn slice(self, r: Range) -> List[int]:\n        return [1, 2]\n\n\
-        struct Ix:\n    n: int\n\n    fn index(self, k: Range) -> str:\n        return \"idx\"\n\n\
+    let src = "import Index, Slice from std.ops\nstruct Sl(Slice[List[int]]):\n    n: int\n\n    fn slice(self, r: Range) -> List[int]:\n        return [1, 2]\n\n\
+        struct Ix(Index[Range, str]):\n    n: int\n\n    fn index(self, k: Range) -> str:\n        return \"idx\"\n\n\
         fn via_slice[T: Slice[List[int]]](x: T) -> List[int]:\n    return x[0..1]\n\n\
         fn via_index[T: Index[Range, str]](x: T) -> str:\n    return x[0..1]\n\n\
         fn via_value(x: Index[Range, str]) -> str:\n    return x[0..1]\n\n\
@@ -751,7 +751,7 @@ fn a_struct_with_slice_or_index_agrees_between_check_and_run() {
 #[test]
 fn a_struct_with_slice_and_range_index_is_a_declaration_error_naming_both() {
     // Owner decision 2026-10-13 (TICKET-254): a type takes a range as a slice or as a key, not both.
-    let src = "struct Both:\n    n: int\n\n    fn slice(self, r: Range) -> List[int]:\n        return [1, 2]\n\n    fn index(self, k: Range) -> str:\n        return \"idx\"\n\n\
+    let src = "import Index, Slice from std.ops\nstruct Both(Slice[List[int]], Index[Range, str]):\n    n: int\n\n    fn slice(self, r: Range) -> List[int]:\n        return [1, 2]\n\n    fn index(self, k: Range) -> str:\n        return \"idx\"\n\n\
         fn main():\n    b := Both(0)\n    print(b[0..1])\n\nmain()\n";
     let f = write("both.chz", src);
     for sub in [&["check"][..], &["run"][..]] {

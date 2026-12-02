@@ -103,7 +103,7 @@ its std module: `Add`, `Sub`, `Mul`, `Div`, `Mod`, `Neg`, `BitAnd`, `BitOr`, `Bi
 - `From[S]` (`fn from(x: S) -> Self`, a static method, Rust's `From`) is bound-only
   (`[T: From[str]]`; a value annotation is rejected) and callable through the bound (§7a).
 - `PathLike` (`fn as_path(self) -> bytes`) is the path input of the std filesystem surface:
-  `str`/`bytes`/`bytearray` satisfy it and `path.Path` satisfies it structurally, so `fs.exists("x")`,
+  `str`/`bytes`/`bytearray` list it and `path.Path` lists it, so `fs.exists("x")`,
   `fs.exists(b"x")` and `fs.exists(p)` all work. See [`stdlib.md`](../stdlib/01-builtins.md).
 - A new protocol that does not back syntax belongs in its owning module, imported by its consumers.
 

@@ -386,7 +386,7 @@ fn carrier_enum_grid() {
         Some(
             "protocol Default:\n    fn default() -> Self\nfn mk[T: Default]() -> T:\n    return T.default()\nx := mk[int?]()\n",
         ),
-        Rejects("does not satisfy Default (missing method 'default')"),
+        Rejects("does not satisfy Default"),
     );
 
     // --- variant import (user enums only) -----------------------------------------------------

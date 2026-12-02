@@ -2,7 +2,9 @@
 # The key extractor `fn(T) -> K` is called once per element; keys are compared by their natural
 # order (`K` must be Comparable — int/float/str or a struct with `compare` + `eq`). Stable, like sort_by.
 
-struct Money:
+import Comparable, Eq from std.cmp
+
+struct Money(Comparable, Eq):
     cents: int
 
     fn compare(self, other: Money) -> int:

@@ -7,7 +7,7 @@
 protocol Conv[S]:
     fn conv(self) -> S
 
-struct I:
+struct I(Conv[str]):
     n: int
     fn conv(self) -> str:
         return "i{self.n}"
@@ -25,7 +25,7 @@ fn need[S, B: Conv[S]](u: B, s: S) -> S:
 fn fwd[X, Y: Conv[X]](y: Y, x: X) -> X:
     return need(y, x)
 
-struct K:
+struct K(Conv[I]):
     n: int
     fn conv(self) -> I:
         return I(n=4)

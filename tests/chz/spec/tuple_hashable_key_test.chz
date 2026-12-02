@@ -1,8 +1,8 @@
 # tests/chz/spec/tuple_hashable_key_test.chz — a tuple is Hashable iff every element is (TICKET-161).
 
 import Iterable from std.iter
-import Hashable from std.cmp
-struct P:
+import Eq, Hashable from std.cmp
+struct P(Eq, Hashable):
     x: int
     fn hash(self) -> int:
         return self.x

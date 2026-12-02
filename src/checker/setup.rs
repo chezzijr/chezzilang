@@ -78,6 +78,7 @@ impl Checker {
             enum_type_params: HashMap::new(),
             enum_methods: HashMap::new(),
             enum_overloads: HashMap::new(),
+            enum_listed: HashMap::new(),
             variants: HashMap::new(),
             variant_owners: HashMap::new(),
             struct_names: std::collections::HashSet::new(),
@@ -772,6 +773,13 @@ impl Checker {
         self.enum_overloads
             .get(key)
             .or_else(|| self.owning_enum_def(key).map(|e| &e.overloads))
+    }
+
+    /// An enum's listed protocols by identity key: local table first, else the owning `ModuleSig`.
+    pub(super) fn enum_listed_of(&self, key: &str) -> Option<&Vec<TyBound>> {
+        self.enum_listed
+            .get(key)
+            .or_else(|| self.owning_enum_def(key).map(|e| &e.listed))
     }
 
     /// An enum's type params by identity key: local table first, else the owning `ModuleSig`.

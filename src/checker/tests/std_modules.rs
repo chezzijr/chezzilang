@@ -1913,7 +1913,7 @@ const STD_ROWS: &[IterRow] = &[
 /// A user struct yields through its `iter` hook as a std struct does.
 const USER_ROWS: &[IterRow] = &[IterRow {
     name: "user struct",
-    head: "import Iterator from std.iter\nstruct Bag:\n    xs: List[(str, int)]\n\n    fn iter(self) -> Iterator[(str, int)]:\n        return self.xs.iter()\n",
+    head: "import Iterator, Iterable from std.iter\nstruct Bag(Iterable[(str, int)]):\n    xs: List[(str, int)]\n\n    fn iter(self) -> Iterator[(str, int)]:\n        return self.xs.iter()\n",
     make: "v := Bag([('a', 1), ('b', 2)])",
     elem: "(str, int)",
     want: "[('a', 1), ('b', 2)]",

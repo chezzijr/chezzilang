@@ -688,7 +688,7 @@ impl Checker {
         //
         // Rust is the owning ancestor and refuses the same shape outright: `trait Show { fn show(&self)
         // -> String; }` with `impl Show for G { fn show<U>(&self) -> String }` is `E0049: method 'show'
-        // has 1 type parameter but its trait declaration has 0`. `satisfies_native` has always applied
+        // has 1 type parameter but its trait declaration has 0`. the built-in path has always applied
         // this to builtins ("native method '…' is generic and cannot witness a protocol requirement");
         // this is the same policy for user types, and `recover_bound_args_from` already skips such a
         // method on the recovery side for the same reason.

@@ -7,6 +7,10 @@ use super::*;
 use crate::lexer::Token;
 
 const EMPTY_ENUM: &str = "empty enums are not supported; an enum needs at least one variant";
+const PROTOCOL_BODY_LINE: &str = "a protocol body holds only `fn` signatures; name the protocols \
+     it builds on in its header: `protocol P(Q, R):`";
+const EMPTY_PROTOCOL_LIST: &str =
+    "a protocol list needs at least one protocol; drop the `()` to list none";
 
 impl Parser {
     /// `test fn …` — consume the `test` modifier, parse the following `fn`, and tag it `is_test`.
@@ -167,6 +171,31 @@ impl Parser {
         Ok(Bound { name, args })
     }
 
+    /// Optional `(P, m.Q[X], …)` protocol list after a struct/enum name and its type parameters:
+    /// the protocols the type satisfies (Rust's `impl P for T`). Each entry is a [`parse_bound`];
+    /// a trailing comma is allowed and an empty `()` is an error. Empty when there is no `(`.
+    fn parse_protocol_list(&mut self) -> PResult<Vec<ListedProtocol>> {
+        let mut list = Vec::new();
+        if !self.eat(&Token::LParen) {
+            return Ok(list);
+        }
+        if self.check(&Token::RParen) {
+            return Err(self.err(EMPTY_PROTOCOL_LIST.to_string()));
+        }
+        loop {
+            let span = self.cur_span();
+            list.push(ListedProtocol {
+                bound: self.parse_bound()?,
+                span,
+            });
+            if !self.eat(&Token::Comma) || self.check(&Token::RParen) {
+                break;
+            }
+        }
+        self.expect(&Token::RParen)?;
+        Ok(list)
+    }
+
     /// A body-less method signature inside a `protocol` block: `[native] fn name(params) -> ret` then
     /// NEWLINE. The checker rejects a `native` line outside the stdlib.
     fn parse_fn_sig(&mut self) -> PResult<MethodSig> {
@@ -196,9 +225,27 @@ impl Parser {
         let name = self.expect_ident()?;
         // `protocol Container[T]:` — optional type parameters, reusing the generic fn/struct parser.
         let type_params = self.parse_type_params()?;
+        // `protocol Comparable(Eq):` — the protocols this one builds on (Rust's `trait Ord: Eq`), in
+        // the same list a struct uses. With no `:` after it the protocol is a bodyless bundle:
+        // `protocol Arithmetic(Add, Sub, Mul, Div)`.
+        let embeds: Vec<Bound> = self
+            .parse_protocol_list()?
+            .into_iter()
+            .map(|e| e.bound)
+            .collect();
+        if !embeds.is_empty() && !self.check(&Token::Colon) {
+            self.expect_stmt_end()?;
+            return Ok(StmtKind::Protocol {
+                name,
+                name_span,
+                type_params,
+                methods: Vec::new(),
+                embeds,
+                doc,
+            });
+        }
         self.open_block()?;
         let mut methods = Vec::new();
-        let mut embeds = Vec::new();
         self.skip_newlines();
         // A sole `pass` line = an empty protocol body (zero methods, zero embeds): an accept-all top
         // type (structural ⇒ satisfied by every type, like Go's `any`). `pass` must be the ONLY line:
@@ -223,19 +270,13 @@ impl Parser {
                 doc,
             });
         }
-        // A protocol body line is EITHER an `fn` signature OR an embed line (M22). An embed line is
-        // one-or-more protocol refs joined by `+` (`Add + Sub`, `Iterator[T]`) — order-free, may
-        // interleave with `fn` sigs. The two are unambiguous: an `fn` line starts with `FN` (or
-        // `NATIVE FN`, a runtime-answered default), an embed line with an IDENT (a protocol name).
+        // A protocol body line is an `fn` signature (or `native fn`, a runtime-answered default).
+        // The protocols it builds on go in the header, never in the body.
         while !self.check(&Token::Dedent) && !self.check(&Token::Eof) {
-            if self.check(&Token::Fn) || self.check(&Token::Native) {
-                methods.push(self.parse_fn_sig()?);
-            } else {
-                embeds.push(self.parse_bound()?);
-                while self.eat(&Token::Plus) {
-                    embeds.push(self.parse_bound()?);
-                }
+            if !self.check(&Token::Fn) && !self.check(&Token::Native) {
+                return Err(self.err(PROTOCOL_BODY_LINE.to_string()));
             }
+            methods.push(self.parse_fn_sig()?);
             self.expect_stmt_end()?;
             self.skip_newlines();
         }
@@ -408,11 +449,35 @@ impl Parser {
         let name_span = self.cur_span();
         let name = self.expect_ident()?;
         let type_params = self.parse_type_params()?;
+        let protocols = self.parse_protocol_list()?;
         self.open_block()?;
         let mut fields = Vec::new();
         let mut methods = Vec::new();
         let mut bodied_methods = Vec::new();
         self.skip_newlines();
+        // A sole `pass` line is an empty native struct body (for an intrinsic-only type such as
+        // `bool`), with the same only-line rule as a user struct's empty body.
+        if self.check(&Token::Pass) {
+            self.advance();
+            self.expect_stmt_end()?;
+            self.skip_newlines();
+            if !self.check(&Token::Dedent) {
+                return Err(self.err(
+                    "`pass` must be the only line in an empty native struct body".to_string(),
+                ));
+            }
+            self.expect(&Token::Dedent)?;
+            return Ok(StmtKind::NativeStruct {
+                name,
+                name_span,
+                type_params,
+                protocols,
+                fields,
+                methods,
+                bodied_methods,
+                span,
+            });
+        }
         while !self.check(&Token::Dedent) && !self.check(&Token::Eof) {
             // Phase 4c — a body-less `native fn` inside the struct body is a METHOD sig, harvested into
             // the native type's method table. Its runtime dispatch stays native (name-keyed).
@@ -466,6 +531,7 @@ impl Parser {
             name,
             name_span,
             type_params,
+            protocols,
             fields,
             methods,
             bodied_methods,
@@ -493,6 +559,7 @@ impl Parser {
         let name_span = self.cur_span();
         let name = self.expect_ident()?;
         let type_params = self.parse_type_params()?;
+        let protocols = self.parse_protocol_list()?;
         self.open_block()?;
         let mut variants = Vec::new();
         let mut methods = Vec::new();
@@ -558,6 +625,7 @@ impl Parser {
             name,
             name_span,
             type_params,
+            protocols,
             variants,
             methods,
             span,
@@ -730,6 +798,7 @@ impl Parser {
         let name_span = self.cur_span();
         let name = self.expect_ident()?;
         let type_params = self.parse_type_params()?;
+        let protocols = self.parse_protocol_list()?;
         self.open_block()?;
         let mut fields = Vec::new();
         let mut methods = Vec::new();
@@ -751,6 +820,7 @@ impl Parser {
                 name,
                 name_span,
                 type_params,
+                protocols,
                 fields,
                 methods,
                 doc,
@@ -799,6 +869,7 @@ impl Parser {
             name,
             name_span,
             type_params,
+            protocols,
             fields,
             methods,
             doc,
@@ -840,6 +911,7 @@ impl Parser {
         let name_span = self.cur_span();
         let name = self.expect_ident()?;
         let type_params = self.parse_type_params()?;
+        let protocols = self.parse_protocol_list()?;
         self.open_block()?;
         let mut variants = Vec::new();
         let mut methods = Vec::new();
@@ -906,6 +978,7 @@ impl Parser {
             name,
             name_span,
             type_params,
+            protocols,
             variants,
             methods,
             doc,

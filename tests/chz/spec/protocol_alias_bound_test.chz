@@ -10,7 +10,7 @@ protocol Mk:
 
 type MkAlias = Mk
 
-struct PA:
+struct PA(Tagged, Mk, W1216N):
     v: int
 
     fn name(self) -> str:

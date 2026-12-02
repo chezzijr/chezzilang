@@ -391,7 +391,7 @@ const T254_SHAPES: &[T254Shape] = &[
     // A user `set_index` hook runs user code on a temporary: the warning declines.
     T254Shape {
         name: "set_index_hook",
-        decls: "struct Log:\n    n: int\n    fn index(self, k: int) -> int:\n        return self.n\n    fn set_index(self, k: int, v: int):\n        print(\"set {k}={v}\")\n",
+        decls: "import Index, IndexSet from std.ops\nstruct Log(Index[int, int], IndexSet[int, int]):\n    n: int\n    fn index(self, k: int) -> int:\n        return self.n\n    fn set_index(self, k: int, v: int):\n        print(\"set {k}={v}\")\n",
         params: "g: Log",
         args: "g",
         root: "g := Log(0)\n",
@@ -418,7 +418,7 @@ const T254_SHAPES: &[T254Shape] = &[
     // A user `slice` hook may return a fresh list or its own field; the warning declines either way.
     T254Shape {
         name: "slice_hook_fresh",
-        decls: "struct H:\n    data: List[int]\n    fn slice(self, r: Range) -> List[int]:\n        return [7, 8]\n",
+        decls: "import Slice from std.ops\nstruct H(Slice[List[int]]):\n    data: List[int]\n    fn slice(self, r: Range) -> List[int]:\n        return [7, 8]\n",
         params: "g: H",
         args: "g",
         root: "g := H([1, 2, 3])\n",
@@ -434,7 +434,7 @@ const T254_SHAPES: &[T254Shape] = &[
     },
     T254Shape {
         name: "slice_hook_alias",
-        decls: "struct A:\n    data: List[int]\n    fn slice(self, r: Range) -> List[int]:\n        return self.data\n",
+        decls: "import Slice from std.ops\nstruct A(Slice[List[int]]):\n    data: List[int]\n    fn slice(self, r: Range) -> List[int]:\n        return self.data\n",
         params: "g: A",
         args: "g",
         root: "g := A([1, 2, 3])\n",
@@ -473,7 +473,7 @@ const T254_SHAPES: &[T254Shape] = &[
 fn t254_applies(shape: &T254Shape, ctx: T254Ctx) -> bool {
     match ctx {
         T254Ctx::ImportedFn => shape.decls.is_empty(),
-        T254Ctx::ExecutorJob | T254Ctx::BoxClosure => !shape.decls.starts_with("import"),
+        T254Ctx::ExecutorJob | T254Ctx::BoxClosure => shape.name != "box",
         T254Ctx::Top | T254Ctx::Fn | T254Ctx::SpawnedFn | T254Ctx::SpawnBlock => true,
     }
 }
@@ -707,15 +707,30 @@ fn range_subscript_ambiguity_grid() {
                     T254Use::Literal => "print(x[1..3])\n".to_string(),
                     T254Use::Variable => "r := 1..3\nprint(x[r])\n".to_string(),
                     T254Use::SliceBound => {
-                        "import Slice from std.ops\nfn f[C: Slice[R], R](c: C) -> R:\n    return c[1..2]\nprint(f(x))\n"
+                        "fn f[C: Slice[R], R](c: C) -> R:\n    return c[1..2]\nprint(f(x))\n"
                             .to_string()
                     }
                     T254Use::IndexBound => {
-                        "import Index from std.ops\nfn f[C: Index[Range, V], V](c: C) -> V:\n    return c[1..2]\nprint(f(x))\n"
+                        "fn f[C: Index[Range, V], V](c: C) -> V:\n    return c[1..2]\nprint(f(x))\n"
                             .to_string()
                     }
                 };
-                let src = format!("{head}{methods}{make}{tail}");
+                // A type meets the slice/index hooks only by listing the protocol.
+                let key = if matches!(owner, T254Owner::Keyed) {
+                    "K"
+                } else {
+                    "Range"
+                };
+                let list = match decl {
+                    T254Declares::SliceOnly => format!("Slice[List[{elem}]]"),
+                    T254Declares::IndexRangeOnly => format!("Index[{key}, {elem}]"),
+                    T254Declares::Both => format!("Slice[List[{elem}]], Index[{key}, {elem}]"),
+                    T254Declares::IndexIntAndSlice => {
+                        format!("Slice[List[{elem}]], Index[{key_int}, {elem}]")
+                    }
+                };
+                let head = head.replacen(':', &format!("({list}):"), 1);
+                let src = format!("import Index, Slice from std.ops\n{head}{methods}{make}{tail}");
                 let errs = check_src(&src);
                 let both_err = errs.iter().any(|e| e.message.contains(both_text));
                 let any_err = !errs.is_empty();
@@ -932,7 +947,7 @@ fn a_slice_is_no_place_but_an_element_of_it_and_a_range_key_are() {
 fn a_user_slice_hook_result_is_no_fresh_temporary() {
     for body in ["return self.xs", "return [1, 2]"] {
         let src = format!(
-            "struct S:\n    xs: List[int]\n    fn slice(self, r: Range) -> List[int]:\n        {body}\ns := S([1, 2, 3])\ns[0..2].push(9)\nprint(s.xs)\n"
+            "import Slice from std.ops\nstruct S(Slice[List[int]]):\n    xs: List[int]\n    fn slice(self, r: Range) -> List[int]:\n        {body}\ns := S([1, 2, 3])\ns[0..2].push(9)\nprint(s.xs)\n"
         );
         no_warn(&src);
     }

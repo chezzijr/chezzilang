@@ -40,71 +40,71 @@ fn chezzi(tag: &str, src: &str) -> (bool, String) {
 /// The types every cell reads: each source shape as a set of one (`*1`) and of two (`*2`).
 const PRELUDE: &str = "\
 import From, Into from std.convert
-struct L1:
+struct L1(From[List[int?]]):
     n: int
     fn from(x: List[int?]) -> L1:
         return L1(1)
-struct L2:
+struct L2(From[List[int?]], From[str]):
     n: int
     fn from(x: List[int?]) -> L2:
         return L2(1)
     fn from(x: str) -> L2:
         return L2(2)
-struct M1:
+struct M1(From[Map[str, int?]]):
     n: int
     fn from(x: Map[str, int?]) -> M1:
         return M1(1)
-struct M2:
+struct M2(From[Map[str, int?]], From[str]):
     n: int
     fn from(x: Map[str, int?]) -> M2:
         return M2(1)
     fn from(x: str) -> M2:
         return M2(2)
-struct T1:
+struct T1(From[(int, int?)]):
     n: int
     fn from(x: (int, int?)) -> T1:
         return T1(1)
-struct T2:
+struct T2(From[(int, int?)], From[str]):
     n: int
     fn from(x: (int, int?)) -> T2:
         return T2(1)
     fn from(x: str) -> T2:
         return T2(2)
-struct F1:
+struct F1(From[fn(int) -> int]):
     n: int
     fn from(x: fn(int) -> int) -> F1:
         return F1(x(1))
-struct F2:
+struct F2(From[fn(int) -> int], From[str]):
     n: int
     fn from(x: fn(int) -> int) -> F2:
         return F2(x(1))
     fn from(x: str) -> F2:
         return F2(2)
-struct O1:
+struct O1(From[int?]):
     n: int
     fn from(x: int?) -> O1:
         return O1(x ?? -1)
-struct O2:
+struct O2(From[int?], From[str]):
     n: int
     fn from(x: int?) -> O2:
         return O2(x ?? -1)
     fn from(x: str) -> O2:
         return O2(x.len() * 100)
-struct I1:
+struct I1(From[int]):
     n: int
     fn from(x: int) -> I1:
         return I1(x)
-struct I2:
+struct I2(From[int], From[str]):
     n: int
     fn from(x: int) -> I2:
         return I2(x)
     fn from(x: str) -> I2:
         return I2(x.len())
-struct V1:
+struct V1(Into[float]):
     n: int
     fn into(self) -> float:
         return 1.5
-struct V2:
+struct V2(Into[float], Into[str]):
     n: int
     fn into(self) -> float:
         return 1.5
@@ -337,17 +337,17 @@ const REJECT: &[(&str, &str, &str)] = &[
     (
         "b_wrap1",
         "c: O1 = mk(3)",
-        "type O1 does not satisfy From (method 'from' has the wrong signature)",
+        "type O1 does not satisfy From (O1 does not list From",
     ),
     (
         "b_wrap2",
         "d: O2 = mk(4)",
-        "type O2 does not satisfy From (type O2 has no from for int (it has: int?, str))",
+        "type O2 does not satisfy From (O2 does not list From",
     ),
     (
         "b_wrap_make",
         "a: O2 = make(3)",
-        "type O2 does not satisfy From (type O2 has no from for int (it has: int?, str))",
+        "type O2 does not satisfy From (O2 does not list From",
     ),
     // Every builtin type name is a static head.
     (

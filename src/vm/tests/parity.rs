@@ -395,7 +395,7 @@ fn golden_generic_operator_overload_chz_matches_expected() {
 /// against a literal golden.
 #[test]
 fn struct_div_mod_neg_runs() {
-    let src = "struct V:\n    n: int\n    fn div(self, other: V) -> V:\n        return V(self.n / other.n)\n    fn mod(self, other: V) -> V:\n        return V(self.n % other.n)\n    fn neg(self) -> V:\n        return V(-self.n)\nfn main():\n    a := V(7)\n    b := V(2)\n    print((a / b).n)\n    print((a % b).n)\n    print((-a).n)\nmain()\n";
+    let src = "import Div, Mod, Neg from std.ops\nstruct V(Div, Mod, Neg):\n    n: int\n    fn div(self, other: V) -> V:\n        return V(self.n / other.n)\n    fn mod(self, other: V) -> V:\n        return V(self.n % other.n)\n    fn neg(self) -> V:\n        return V(-self.n)\nfn main():\n    a := V(7)\n    b := V(2)\n    print((a / b).n)\n    print((a % b).n)\n    print((-a).n)\nmain()\n";
     let vm_out = run_capture(src).expect("vm run");
     assert_eq!(vm_out, "3\n1\n-7\n");
 }
@@ -689,7 +689,7 @@ fn enum_with_hash_is_usable_as_map_set_key() {
     // Regression: an enum defining `hash(self) -> int` satisfies Hashable at the CHECKER, so
     // `Set[E]`/`Map[E,V]` type-check — but the runtime must also DISPATCH the enum's hash at
     // runtime (previously they raised "enum is not hashable", crashing a check-clean program).
-    let src = "enum Color:\n    Red\n    Green\n    Blue\n\
+    let src = "import Hashable from std.cmp\nenum Color(Hashable):\n    Red\n    Green\n    Blue\n\
                    \n    fn hash(self) -> int:\n        match self:\n            Color.Red: return 1\n            Color.Green: return 2\n            Color.Blue: return 3\n\
                    s := {Color.Red, Color.Green, Color.Red}\n\
                    print(s.len())\n\
@@ -789,7 +789,7 @@ fn invalid_utf8_decode_is_an_error() {
 /// golden. The map last-wins on a duplicate key mirrors the `{k: v}` literal.
 #[test]
 fn constructors_over_user_iterator_and_dupkey() {
-    let src = "struct C:\n    n: int\n    limit: int\n    fn next(self) -> int?:\n        if self.n >= self.limit:\n            return None\n        v := self.n\n        self.n = self.n + 1\n        return ?v\nfn main():\n    print(List.from_iter(C(0, 4)).sum())\n    print(Set.from_iter(C(0, 4)).len())\n    m := Map.from_iter([(1, \"a\"), (1, \"b\")])\n    print(m.len())\n    print(m[1])\nmain()\n";
+    let src = "import Iterator from std.iter\nstruct C(Iterator[int]):\n    n: int\n    limit: int\n    fn next(self) -> int?:\n        if self.n >= self.limit:\n            return None\n        v := self.n\n        self.n = self.n + 1\n        return ?v\nfn main():\n    print(List.from_iter(C(0, 4)).sum())\n    print(Set.from_iter(C(0, 4)).len())\n    m := Map.from_iter([(1, \"a\"), (1, \"b\")])\n    print(m.len())\n    print(m[1])\nmain()\n";
     let out = run(src);
     assert_eq!(out, "6\n4\n1\nb\n");
 }
@@ -1186,7 +1186,7 @@ fn spawn_bare_builtin_print() {
 /// fixed 1-arg function; the direct call keeps the variadic/`sep=`/`end=` surface.)
 #[test]
 fn print_as_value_arg_rooted_under_gc_stress() {
-    let src = "struct Loud:\n    n: int\n    fn str(self) -> str:\n        return \"L{self.n}\"\n\
+    let src = "import Stringable from std.string\nstruct Loud(Stringable):\n    n: int\n    fn str(self) -> str:\n        return \"L{self.n}\"\n\
                    fn main():\n    f := print\n    f(Loud(7))\nmain()\n";
     let stressed = run_capture_stress(src);
     assert_eq!(stressed, "L7\n");

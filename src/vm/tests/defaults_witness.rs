@@ -27,7 +27,7 @@ const W_T: &str = "$w:T:default()";
 
 /// The shared preamble: a static requirement, a type that answers it, and a witness-taking free fn.
 const W_PRELUDE: &str = "protocol Default:\n    fn default() -> Self\n\
-     struct Counter:\n    n: int\n    fn default() -> Counter:\n        return Counter(0)\n\
+     struct Counter(Default):\n    n: int\n    fn default() -> Counter:\n        return Counter(0)\n\
      fn reset[T: Default](old: T) -> T:\n    return T.default()\n";
 
 #[test]
@@ -149,7 +149,7 @@ fn m24_2_a_parameter_shadowing_a_user_module_keeps_the_witness() {
     std::fs::write(
         dir.join("lib.chz"),
         "protocol Default:\n    fn default() -> Self\n\
-         struct Counter:\n    n: int\n    fn default() -> Counter:\n        return Counter(0)\n\
+         struct Counter(Default):\n    n: int\n    fn default() -> Counter:\n        return Counter(0)\n\
          struct Holder:\n    k: int\n    fn build[T: Default](self, old: T) -> T:\n        \
          return T.default()\n",
     )
@@ -195,7 +195,7 @@ fn m24_2_a_type_named_like_a_user_module_is_rejected() {
     let main = |ty: &str| {
         format!(
             "protocol Default:\n    fn default() -> Self\n\
-             struct Counter:\n    n: int\n    fn default() -> Counter:\n        return Counter(0)\n\
+             struct Counter(Default):\n    n: int\n    fn default() -> Counter:\n        return Counter(0)\n\
              import Shape\n\
              struct {ty}:\n    k: int\n    fn mk[T: Default](x: T) -> T:\n        return T.default()\n\
              fn outer[T: Default](x: T) -> T:\n    seed := T.default()\n    \
@@ -385,12 +385,12 @@ fn a_spliced_default_witness_does_not_alias_the_callers_witness() {
         r#"protocol Default:
     fn default() -> Self
 
-struct Counter:
+struct Counter(Default):
     n: int
     fn default() -> Counter:
         return Counter(7)
 
-struct Other:
+struct Other(Default):
     s: str
     fn default() -> Other:
         return Other("oth")
@@ -1527,7 +1527,7 @@ fn a_nested_full_path_call_to_a_witness_fn_keeps_the_witness() {
     std::fs::write(
         dir.join("a/b.chz"),
         "protocol Default:\n    fn default() -> Self\n\
-         struct Counter:\n    n: int\n    fn default() -> Counter:\n        return Counter(0)\n\
+         struct Counter(Default):\n    n: int\n    fn default() -> Counter:\n        return Counter(0)\n\
          fn build[T: Default](old: T) -> T:\n    return T.default()\n",
     )
     .expect("write");
