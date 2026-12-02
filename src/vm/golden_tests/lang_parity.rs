@@ -490,7 +490,7 @@ fn cmp_max_float_parity() {
 #[test]
 fn cmp_max_struct_parity() {
     // The generic max over a Comparable struct must be byte-identical.
-    let src = "import std.cmp\nstruct P:\n    n: int\n    fn compare(self, other: P) -> int:\n        return self.n - other.n\n    fn eq(self, other: P) -> bool:\n        return self.n == other.n\nfn main():\n    print(cmp.max(P(2), P(9)).n)\n    print(cmp.min(P(2), P(9)).n)\nmain()\n";
+    let src = "import std.cmp\nimport Comparable, Eq from std.cmp\nstruct P(Comparable, Eq):\n    n: int\n    fn compare(self, other: P) -> int:\n        return self.n - other.n\n    fn eq(self, other: P) -> bool:\n        return self.n == other.n\nfn main():\n    print(cmp.max(P(2), P(9)).n)\n    print(cmp.min(P(2), P(9)).n)\nmain()\n";
     assert_eq!(golden_entry(src), "9\n2\n");
 }
 

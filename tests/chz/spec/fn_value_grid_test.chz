@@ -32,7 +32,7 @@ struct P:
 protocol Named:
     fn name(self) -> str
 
-struct N:
+struct N(Named):
     s: str
     fn name(self) -> str:
         return self.s

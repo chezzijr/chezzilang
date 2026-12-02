@@ -1,17 +1,23 @@
 ### Protocols
 
-**Protocols** are Go-style structural interfaces: a block of body-less method signatures. A type
-satisfies a protocol by *having* the methods; there is no `implements`. `Self` in a signature is the
-conforming type. Another module uses a protocol after `import Drawable from shapes` or as the
-qualified `shapes.Drawable`.
+**Protocols** are named contracts: a block of body-less method signatures. A type satisfies a
+protocol only when its declaration **lists** it, as Rust's `impl P for T`: `struct Sq(Shape):`,
+`enum E(P):`, `struct Box[T](Comparable):`. A listed protocol's own methods must be written with
+the protocol's signature; the declaration is checked. The list is the declaration. `Self` in a
+signature is the conforming type. Another module uses a protocol after
+`import Drawable from shapes` or as the qualified `shapes.Drawable`.
 
-A built-in `List`/`Map`/`Set`/`str`/`bytes`/`bytearray` satisfies a user protocol the same way, from
-its own methods: `protocol Sized: fn len(self) -> int` is satisfied by `[1,2,3]`, `{"a": 1}`,
-`{1, 2}`, `"abc"`, `b"ab"` and `bytearray.from_iter(b"ab")`. Every type also has its intrinsic
-methods (wave 24 F4: the requirement of each std protocol with no type parameters it satisfies, such
-as `str`, `eq`, `hash`, `compare`, `add`), and they witness a user protocol too:
-`protocol Show: fn str(self) -> str` is satisfied by `5`, a struct, a tuple and a handle
-(`Channel`, `Shared`, `Executor`, ...).
+A struct or enum is free `Eq` and `Stringable` with nothing listed (its `==` is structural and its
+display is the default); it lists one only to write its own hook. Listing a protocol that builds on
+another requires listing that parent too (`protocol Greeter(Named):`), except the free `Eq`/
+`Stringable`; a pure bundle (`Arithmetic`, `Collection`) is satisfied by listing its parts and is
+never listed itself. A user protocol never matches a built-in: a built-in satisfies only the std
+protocols its `native struct` declaration lists. A generic `struct Box[T](P)` satisfies the
+element-derived protocols (`Comparable`, `Eq`, `Hashable`) for `Box[X]` only when `X` does.
+
+Every built-in also has its intrinsic std methods (the requirement of each std protocol its
+declaration lists, such as `str`, `eq`, `hash`, `compare`, `add`). Those are std protocols only: a
+`fn str(self) -> str` on a user struct is the display hook only when the struct lists `Stringable`.
 
 **Runtime-answered defaults.** A std protocol may declare a `native fn` line: a method the runtime
 answers for every type that satisfies the protocol. It is not a requirement. A type that
@@ -52,9 +58,9 @@ struct Doc:
         return self.text.replace(old, new)         #   swapped the two arguments
 # ERROR: type Doc does not satisfy Rep (method 'replace' parameter 1 is named 'new', but Rep declares 'old')
 
-struct Doc2:
+struct Doc2(Rep):
     text: str
-    fn replace(self, old: str, new: str) -> str:   # after: same names, conforms
+    fn replace(self, old: str, new: str) -> str:   # after: listed and same names, conforms
         return self.text.replace(old, new)
 ```
 
@@ -81,19 +87,18 @@ top-level annotation) it is `unknown type 'Self'`.
 ### Ordering: `Comparable`
 
 ```chezzi
-protocol Comparable:                 # std protocol — this is its declaration in std/cmp.chz, where
-                                     # `Eq` needs no import; a program imports it from std.cmp
-    Eq                               # embedded: ordered ⇒ equatable (Rust's `Ord: Eq`)
+protocol Comparable(Eq):             # std protocol — this is its declaration in std/cmp.chz, where
+                                     # `Eq` needs no import; a program imports it from std.cmp.
+                                     # `(Eq)`: its parent, ordered ⇒ equatable (Rust's `Ord: Eq`)
     fn compare(self, other: Self) -> int
 
-struct Point:
+struct Point(Comparable):            # lists the protocol; `Point` is Comparable.
     x: int
     y: int
-    fn compare(self, other: Point) -> int:   # ⇒ Point satisfies Comparable, structurally.
+    fn compare(self, other: Point) -> int:
         return (self.x + self.y) - (other.x + other.y)
-    fn eq(self, other: Point) -> bool:       #   `eq` is OPTIONAL here — a struct already satisfies
-        return (self.x + self.y) == (other.x + other.y)   # `Eq` structurally. Write one only to
-                                                          # OVERRIDE `==`, and keep the two agreeing.
+    # `Eq` is free: `==` is structural. To override it, list `Eq` too and write `eq`,
+    # keeping compare and eq in agreement.
 
 print(max(Point(1, 2), Point(3, 0)).x)   # works: Point is Comparable
 ```
@@ -109,19 +114,20 @@ print(max(Point(1, 2), Point(3, 0)).x)   # works: Point is Comparable
   key and `std.cmp` work. A tuple with a non-`Comparable` element is rejected.
 - A struct has no default ordering: write `compare`. `Map`, `Set` and `T!E` are unordered.
 - Operators on a `NaN` pair are all `false`; `sort`/`min`/`max` use the total order of bare floats.
-- `compare` alone is enough: a struct/enum satisfies the embedded `Eq` structurally. Keeping `compare`
-  and `eq` in agreement is your job; the checker cannot verify `eq(a, b) == (compare(a, b) == 0)`.
+- `compare` alone is enough for `Comparable`: its parent `Eq` is free (structural `==`). To override
+  `==`, list `Eq` too and write `eq`; keeping `compare` and `eq` in agreement is your job (the
+  checker cannot verify `eq(a, b) == (compare(a, b) == 0)`).
 
 ```chezzi
 print(Point(1, 1) < Point(5, 5))     # true  — `<` calls Point.compare
 ```
 
 ```chezzi
-struct Ver:
+struct Ver(Comparable):
     maj: int
     fn compare(self, other: Ver) -> int:
         return self.maj - other.maj
-    # no `eq` needed — Ver satisfies Comparable, and `==` stays structural
+    # no `eq` needed — Ver lists Comparable, and `==` stays structural
 ```
 
 ### Equality: `Eq`
@@ -341,18 +347,28 @@ print((-Vec2(1, 2)).x)               # -1   — unary `-` calls Vec2.neg
 
 ### Protocol embedding (super-protocols)
 
-A protocol body may list **embed lines** (protocol refs joined by `+`) among its `fn` signatures, in
-any order; a body of only embed lines is a bundle. A type satisfies the protocol if it satisfies every
-embed (transitively) and has every own method. A type that fails an embed is reported under the
-protocol you asked for, with the embed's reason: `type N does not satisfy Ord2 (missing method
-'compare')` for `protocol Ord2: Comparable`.
+A protocol names the protocols it builds on (its **parents**, Rust's supertraits `trait Ord: Eq`) in
+its header, in the list a struct uses: `protocol Ord2(Comparable):`. A protocol with parents and no
+body is a **bundle**, written with no `:`: `protocol Arithmetic(Add, Sub, Mul, Div)`. A body holds
+only `fn` signatures; a protocol name on a body line is a parse error (*a protocol body holds only
+`fn` signatures; name the protocols it builds on in its header*). A type satisfies the protocol if it
+satisfies every parent (transitively) and has every own method. A type that fails a parent is
+reported under the protocol you asked for, with the parent's reason: `type N does not satisfy Ord2
+(missing method 'compare')` for `protocol Ord2(Comparable):`.
 
-- **`Arithmetic`** is `Add + Sub + Mul + Div`.
-- **`Num`** is `Arithmetic + Mod + Neg + Comparable`, satisfied by `int` and `float` only (sealed). A
+A struct that **lists** a protocol (`struct G(Greeter):`, §7) writes that protocol's own methods and
+must satisfy each of its parents: `struct G(Greeter):` where `protocol Greeter(Named):` is an error
+at `Greeter` (*'G' lists Greeter, which needs Named: list (Named)*) until `G` satisfies `Named`.
+Listing a protocol does not list its parents. A bundle cannot be listed (*Arithmetic is a bundle;
+list its parts*): `struct V(Add, Sub, Mul, Div):` lists the parts, and `V` then meets a
+`[T: Arithmetic]` bound.
+
+- **`Arithmetic`** is `(Add, Sub, Mul, Div)`.
+- **`Num`** is `(Arithmetic, Mod, Neg, Comparable)`, satisfied by `int` and `float` only (sealed). A
   `T: Num` body gets `+ - * / %`, unary `-` and `< <= > >= == !=`, each on `T`; `x + 1` on a `T` is
   refused (no int/float mix, Rust's rule).
-- An own `fn` that matches an embedded method name is an error. Two embeds that require one method
-  with the same signature merge (`Arithmetic + Add` is fine); with different signatures it is an
+- An own `fn` that matches an embedded method name is an error. Two parents that require one method
+  with the same signature merge (`(Arithmetic, Add)` is fine); with different signatures it is an
   error. A cyclic embed is an error.
 - The embed set applies at every use: through a protocol value and through a bounded type parameter,
   an embedded method is callable, `in` uses an embedded `Contains`, `[]`/`[a..b]` an embedded
@@ -360,13 +376,12 @@ protocol you asked for, with the embed's reason: `type N does not satisfy Ord2 (
 - A protocol value satisfies the protocols it embeds (a `Person` that embeds `Named` is accepted where
   a `Named` is wanted). Type arguments stay invariant: a `Container[str]` never satisfies `Container[int]`.
 - An embed's type argument must name a real type. It may use the owner's type parameter, whole
-  (`protocol Bag[T]: Contains[T]`) or nested (`Contains[List[T]]`).
+  (`protocol Bag[T](Contains[T])`) or nested (`Contains[List[T]]`).
 
 ```chezzi
-import Arithmetic, Neg, Num from std.ops   # Arithmetic embeds Add + Sub + Mul + Div (std/ops.chz)
+import Arithmetic, Neg, Num from std.ops   # protocol Arithmetic(Add, Sub, Mul, Div) (std/ops.chz)
 
-protocol VectorSpace:       # embeds two protocols and adds its own requirement
-    Arithmetic + Neg
+protocol VectorSpace(Arithmetic, Neg):   # two parents, and its own requirement
     fn dot(self, o: Self) -> int
 
 fn combine[T: Arithmetic](a: T, b: T) -> T:   # +, -, *, / all available on T
@@ -378,8 +393,7 @@ fn twice[T: Num](x: T) -> T:   # int or float, never a mix
 protocol Named:
     fn name(self) -> str
 
-protocol Person:            # embeds Named, adds its own requirement
-    Named
+protocol Person(Named):     # Named is its parent; it adds its own requirement
     fn age(self) -> int
 
 fn only_named(n: Named) -> str:
@@ -529,6 +543,6 @@ b := W.parse("ab")    # the str overload
 
 > **A protocol crosses a module boundary like any other declaration.** `mod.Named` and
 > `import Named from mod` (with or without `as`) resolve, in a bound too: `[T: mod.Named]`,
-> `where T: mod.Named`, `[T: mod.A + mod.B]`, `[S: mod.Container[int]]` and an embed line
-> `mod.Named`. A static requirement dispatches as for `[T: Named]`. The last segment is the protocol
+> `where T: mod.Named`, `[T: mod.A + mod.B]`, `[S: mod.Container[int]]` and a parent
+> `protocol P(mod.Named):`. A static requirement dispatches as for `[T: Named]`. The last segment is the protocol
 > and the rest is the module: `[T: a.b.Named]` names module `a.b` and needs an un-aliased `import a.b`.

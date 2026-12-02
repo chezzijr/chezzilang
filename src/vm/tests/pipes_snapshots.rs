@@ -383,7 +383,7 @@ fn intrinsic_grants_all_have_vm_arms() {
         ),
         r(
             RecvKind::Struct,
-            "struct Cur:\n    fn next(self) -> int?:\n        return None\n",
+            "import Iterator from std.iter\nstruct Cur(Iterator[int]):\n    fn next(self) -> int?:\n        return None\n",
             "Cur()",
             "-",
             "-",
@@ -447,7 +447,7 @@ fn intrinsic_grants_all_have_vm_arms() {
         // Protocol("Sized_", [])`, not `Ty::Struct("Tag", [])`. Only the `eq` template applies.
         r(
             RecvKind::Protocol,
-            "protocol Sized_:\n    fn size(self) -> int\nstruct Tag:\n    n: int\n    fn size(self) -> int:\n        return self.n\nfn mkp() -> Sized_:\n    return Tag(1)\n",
+            "protocol Sized_:\n    fn size(self) -> int\nstruct Tag(Sized_):\n    n: int\n    fn size(self) -> int:\n        return self.n\nfn mkp() -> Sized_:\n    return Tag(1)\n",
             "mkp()",
             "-",
             "-",
@@ -541,6 +541,7 @@ fn intrinsic_grants_all_have_vm_arms() {
         ("Hashable", "()"),
         ("Error", "()"),
         ("PathLike", "()"),
+        ("Sized", "()"),
         ("Iterable", "()"),
         ("Iterator", "()"),
         ("Index", "({k})"),
@@ -584,7 +585,7 @@ fn intrinsic_grants_all_have_vm_arms() {
         // check error (`has no method 'iter'`). So this one row is probed through a bound.
         if protocol == "Iterable" && kind == RecvKind::Struct {
             return Some(format!(
-                "import Iterable, Iterator from std.iter\n{}fn via[S: Iterable[int]](s: S) -> Iterator[int]:\n    return s.{method}()\na := {}\nb := {}\nres := via(a)\n",
+                "import Iterable from std.iter\n{}fn via[S: Iterable[int]](s: S) -> Iterator[int]:\n    return s.{method}()\na := {}\nb := {}\nres := via(a)\n",
                 rv.prelude, rv.lit, rv.lit
             ));
         }
@@ -615,9 +616,17 @@ fn intrinsic_grants_all_have_vm_arms() {
             _ => protocol.to_string(),
         };
         // A std protocol other than the prelude's `Any` and `Error` binds only through an import.
-        let import = match crate::checker::std_protocol_owner(protocol) {
-            Some("std.prelude") | None => String::new(),
-            Some(owner) => format!("import {protocol} from {owner}\n"),
+        let already = rv
+            .prelude
+            .lines()
+            .any(|l| l.starts_with("import ") && l.contains(protocol));
+        let import = if already {
+            String::new()
+        } else {
+            match crate::checker::std_protocol_owner(protocol) {
+                Some("std.prelude") | None => String::new(),
+                Some(owner) => format!("import {protocol} from {owner}\n"),
+            }
         };
         format!(
             "{import}{}fn probe[T: {bound}](a: T):\n    pass\nprobe({})\n",
@@ -868,7 +877,7 @@ fn cross_module_witness_defer_target_runs() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(
         dir.join("lib.chz"),
-        "protocol Default:\n    fn default() -> Self\nstruct Counter:\n    n: int\n    fn default() -> Counter:\n        return Counter(7)\nstruct Tag:\n    s: str\n    fn default() -> Tag:\n        return Tag(\"none\")\nfn reset[T: Default](old: T) -> T:\n    print(T.default())\n    return T.default()\n",
+        "protocol Default:\n    fn default() -> Self\nstruct Counter(Default):\n    n: int\n    fn default() -> Counter:\n        return Counter(7)\nstruct Tag:\n    s: str\n    fn default() -> Tag:\n        return Tag(\"none\")\nfn reset[T: Default](old: T) -> T:\n    print(T.default())\n    return T.default()\n",
     )
     .unwrap();
     let entry = dir.join("main.chz");
@@ -1740,7 +1749,7 @@ fn a_user_err_records_its_origin_and_an_unraised_value_none() {
     let src = "fn a() -> int!:\n    return !\"boom\"\nfn main():\n    match a():\n        ?v: print(v)\n        !e:\n            match e.origin():\n                ?o: print(o.line, o.col, o.file.ends_with(\".chz\"))\n                None: print(\"no origin\")\nmain()\n";
     assert_eq!(run(src), "2 12 true\n");
 
-    let src_struct = "struct MyErr:\n    code: int\n    fn error(self) -> str:\n        return \"code {self.code}\"\nfn b() -> int!:\n    return !MyErr(7)\nfn main():\n    match b():\n        ?v: print(v)\n        !e: print(e.origin() != None)\n    e: Error = MyErr(8)\n    print(e.origin())\nmain()\n";
+    let src_struct = "struct MyErr(Error):\n    code: int\n    fn error(self) -> str:\n        return \"code {self.code}\"\nfn b() -> int!:\n    return !MyErr(7)\nfn main():\n    match b():\n        ?v: print(v)\n        !e: print(e.origin() != None)\n    e: Error = MyErr(8)\n    print(e.origin())\nmain()\n";
     assert_eq!(run(src_struct), "true\nNone\n");
 }
 

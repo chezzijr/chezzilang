@@ -7,6 +7,8 @@
 
 # --- plain enum: a method matching on self, and one returning a new variant ---
 import Add from std.ops
+import Comparable, Eq from std.cmp
+import Stringable from std.string
 enum Light:
     Red
     Yellow
@@ -34,7 +36,7 @@ enum Box[T]:
             Box.Val(x): return x
 
 # --- enum str(self) satisfying Stringable (overrides the default repr) ---
-enum Color:
+enum Color(Stringable):
     Crimson
     Teal
     fn str(self) -> str:
@@ -43,7 +45,7 @@ enum Color:
             Color.Teal: return "teal"
 
 # --- enum satisfying Add + Comparable, used through a generic bound and direct operators ---
-enum Money:
+enum Money(Add, Comparable, Eq):
     Cents(int)
     fn amount(self) -> int:
         match self:

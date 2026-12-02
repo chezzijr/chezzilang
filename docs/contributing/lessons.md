@@ -12,7 +12,7 @@ Live bug rows are in [`gaps.md`](gaps.md); the hunt strategy is in [`bug-discove
 | surface | ancestor | examples |
 |---|---|---|
 | syntax, scripting feel, `Executor` ergonomics | Python | indentation, interpolation, slicing, truthiness |
-| interfaces + concurrency | Go | structural `protocol`s, `spawn`/`parallel:` nursery, `Channel`, cancellation points, `defer` |
+| interfaces + concurrency | Go | nominal `protocol`s (list to conform), `spawn`/`parallel:` nursery, `Channel`, cancellation points, `defer` |
 | types, errors, control flow | Rust | `enum` + exhaustive `match`, `T!E`/`T?` + `?`, `panic`/`recover` |
 
 - **Correctness is judged against the ancestor's measured output.** Write the Go, Python or Rust
@@ -68,7 +68,7 @@ Live bug rows are in [`gaps.md`](gaps.md); the hunt strategy is in [`bug-discove
   TICKET-196 exported the record as `ModuleSig::members`).
 - **A fact pushed for one cause and polled for another is two deciders** (TICKET-188). Derive both
   from one wake set.
-- **A structural protocol's parameter names are part of its contract** (TICKET-187). Conformance
+- **A protocol's parameter names are part of its contract** (TICKET-187). Conformance
   checks names at every arity, and a protocol call never borrows an implementor's default. A table
   keyed by METHOD NAME across all structs never replaces the receiver's own declaration.
 - **A remaining, bounded exception in a Decisions section is a cell to measure.** A "bounded" 5 ms

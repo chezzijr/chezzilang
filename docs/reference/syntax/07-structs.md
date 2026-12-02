@@ -18,6 +18,35 @@ print(p.dist())         # method call
 
 No inheritance (by design). Composition only.
 
+**A protocol list** names the protocols the struct satisfies, after its name and type parameters
+(Rust's `impl P for T`): `struct Sq(Shape):`, `struct Box[T](Comparable, m.Tagged):`,
+`struct Rat(From[int], From[str]):`. Each entry is a protocol (bare, module-qualified, or with type
+arguments, like a type-parameter bound); a trailing comma is allowed and an empty `()` is a parse
+error. The list is checked at the declaration (Rust's `impl P for T` with supertraits): each listed
+protocol must have its own methods written on the struct with the protocol's signature, and the
+struct must satisfy each of the protocol's parents (`protocol Greeter(Named):` needs `Named`; listing
+`Greeter` does not list `Named`). A miss is an error at the entry:
+
+```chezzi
+import Stringable from std.string
+
+struct P(Stringable):
+    x: int
+    fn str(self, pad: int) -> str:   # error at `Stringable`: 'P' lists Stringable but does not satisfy
+        return "p"                   # it (method 'str' has the wrong signature): Stringable needs
+                                     # `fn str(self) -> str`
+```
+
+An entry that is a type (`struct S(Pt):`, `struct S(int):`), an unknown name, or a protocol with the
+wrong number of type arguments (`From` for `From[int]`) is an error at the entry, and so is a bundle
+(`struct W(Arithmetic):` is *'W' lists Arithmetic, but Arithmetic is a bundle; list its parts: (Add,
+Sub, Mul, Div)*): list the parts, and the struct then meets the bundle (§9). A missing parent reads
+*'G' lists Greeter, which needs Named: list (Named)*. A method's own
+`where` bound is a condition of the instantiation, not a miss: `struct Box[T](Comparable):` with
+`fn compare(self, other: Box[T]) -> int where T: Comparable` is accepted. Satisfaction is NOMINAL: a struct or enum satisfies a protocol only when its declaration
+lists it. Every struct and enum is free `Eq` and `Stringable` with nothing listed (structural `==`,
+default display); it lists one only to write its own hook.
+
 **Struct instances are REFERENCE values (Python's object model, not Go's).** `q := p` binds the same
 instance, so a write through either name is visible through both, and a callee can mutate a struct
 passed to it. The same holds for a struct in a `List` or as a `Map` value:
@@ -55,10 +84,11 @@ print(p.x)                # 1  -- independent instances
 protocol with no type parameters that it satisfies with no declaration behind it — `str`
 (`Stringable`), `eq` (`Eq`), `hash` (`Hashable`), `compare` (`Comparable`), the operator methods
 (`add`, `neg`, …) and `as_path` (`PathLike`). An intrinsic method is an ordinary method: `(5).str()`
-is `"5"`, `P(1).eq(P(1))` is `true`, and `int` meets a user `protocol Show: fn str(self) -> str` (Go's
-structural rule). Each one is only as wide as its protocol's grant: a struct with no `hash`/`eq` hooks
-has no `hash()`. A field of the same name shadows it (`p.str()` on a `str: int` field is "is a
-field"). Like a native method it has no proto, so `P.str` is not a value: *'str' is an intrinsic
+is `"5"`, `P(1).eq(P(1))` is `true`. A built-in satisfies only the std protocols its `native struct`
+declaration lists; it never meets a user protocol. Each intrinsic method is only as wide as its
+protocol's grant: `hash()` and `compare()` exist only on a type that lists `Hashable`/`Comparable`
+(or a built-in whose declaration lists them). A field of the same name shadows it (`p.str()` on a
+`str: int` field is "is a field"). Like a native method it has no proto, so `P.str` is not a value: *'str' is an intrinsic
 method of 'P' -- an intrinsic method is not a value*; wrap it (`fn(x): x.str()`).
 
 A struct is snapshotted only as a `Map`/`Set` **key** or a `Set` **element** (see [Hashing](10-protocol-hooks.md#hashing-hashable)). A `spawn:`/`parallel:` boundary copies nothing: a task gets the struct by handle (M3.4, §11b).

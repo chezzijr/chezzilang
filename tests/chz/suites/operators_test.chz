@@ -1,7 +1,10 @@
 # tests/chz/suites/operators_test.chz — operator overloading via the numeric protocols, dogfooded with
 # `assert` (the print-and-golden twin is examples/operators.chz).
 
-struct Vec2:
+import Eq from std.cmp
+import Add, Mul, Sub from std.ops
+
+struct Vec2(Add, Eq, Mul, Sub):
     x: int
     y: int
     fn add(self, other: Vec2) -> Vec2:

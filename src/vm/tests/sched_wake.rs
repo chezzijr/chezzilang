@@ -1974,7 +1974,7 @@ fn witness_cross_module_runs() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(
         dir.join("lib.chz"),
-        "protocol Default:\n    fn default() -> Self\n\nstruct Counter:\n    n: int\n    fn default() -> Counter:\n        return Counter(7)\n\nfn reset[T: Default](old: T) -> T:\n    return T.default()\n",
+        "protocol Default:\n    fn default() -> Self\n\nstruct Counter(Default):\n    n: int\n    fn default() -> Counter:\n        return Counter(7)\n\nfn reset[T: Default](old: T) -> T:\n    return T.default()\n",
     )
     .unwrap();
     // A THIRD module in the middle: its `twice` forwards its own still-abstract witness into `lib`'s
@@ -1987,7 +1987,7 @@ fn witness_cross_module_runs() {
     let entry = dir.join("main.chz");
     std::fs::write(
         &entry,
-        "import lib\nimport mid\nimport reset, Default from lib\nimport reset as again from lib\n\nstruct Local:\n    k: str\n    fn default() -> Local:\n        return Local(\"loc\")\n\nfn mine[T: Default](x: T) -> T:\n    return T.default()\n\nfn fwd[U: Default](x: U) -> U:\n    return lib.reset(x)\n\nfn main():\n    print(lib.reset(lib.Counter(1)).n)\n    print(reset(lib.Counter(1)).n)\n    print(again(lib.Counter(1)).n)\n    print(lib.reset[lib.Counter](lib.Counter(1)).n)\n    print(reset(Local(\"x\")).k)\n    print(mine(lib.Counter(1)).n)\n    print(fwd(lib.Counter(1)).n)\n    print(fwd(Local(\"y\")).k)\n    print(mid.twice(Local(\"z\")).k)\n    print(mid.twice(lib.Counter(1)).n)\nmain()\n",
+        "import lib\nimport mid\nimport reset, Default from lib\nimport reset as again from lib\n\nstruct Local(Default):\n    k: str\n    fn default() -> Local:\n        return Local(\"loc\")\n\nfn mine[T: Default](x: T) -> T:\n    return T.default()\n\nfn fwd[U: Default](x: U) -> U:\n    return lib.reset(x)\n\nfn main():\n    print(lib.reset(lib.Counter(1)).n)\n    print(reset(lib.Counter(1)).n)\n    print(again(lib.Counter(1)).n)\n    print(lib.reset[lib.Counter](lib.Counter(1)).n)\n    print(reset(Local(\"x\")).k)\n    print(mine(lib.Counter(1)).n)\n    print(fwd(lib.Counter(1)).n)\n    print(fwd(Local(\"y\")).k)\n    print(mid.twice(Local(\"z\")).k)\n    print(mid.twice(lib.Counter(1)).n)\nmain()\n",
     )
     .unwrap();
     let graph = crate::resolver::build_graph(&entry).expect("resolve");
@@ -2015,13 +2015,13 @@ fn witness_member_cross_module_runs() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(
         dir.join("lib.chz"),
-        "protocol Default:\n    fn default() -> Self\n\nstruct Counter:\n    n: int\n    fn default() -> Counter:\n        return Counter(7)\n\nstruct Holder:\n    v: int\n    fn make[T: Default](self, old: T) -> T:\n        return T.default()\n    fn build[T: Default](old: T) -> T:\n        return T.default()\n",
+        "protocol Default:\n    fn default() -> Self\n\nstruct Counter(Default):\n    n: int\n    fn default() -> Counter:\n        return Counter(7)\n\nstruct Holder:\n    v: int\n    fn make[T: Default](self, old: T) -> T:\n        return T.default()\n    fn build[T: Default](old: T) -> T:\n        return T.default()\n",
     )
     .unwrap();
     let entry = dir.join("main.chz");
     std::fs::write(
         &entry,
-        "import lib\nimport Holder, Counter from lib\n\nstruct Local:\n    k: str\n    fn default() -> Local:\n        return Local(\"loc\")\n\nfn main():\n    print(lib.Holder(1).make(lib.Counter(9)).n)\n    print(lib.Holder(1).make(Local(\"x\")).k)\n    print(lib.Holder.build(lib.Counter(9)).n)\n    print(lib.Holder.build(Local(\"x\")).k)\n    print(Holder(2).make(Counter(1)).n)\n    print(Holder.build(Local(\"y\")).k)\nmain()\n",
+        "import lib\nimport Holder, Counter, Default from lib\n\nstruct Local(Default):\n    k: str\n    fn default() -> Local:\n        return Local(\"loc\")\n\nfn main():\n    print(lib.Holder(1).make(lib.Counter(9)).n)\n    print(lib.Holder(1).make(Local(\"x\")).k)\n    print(lib.Holder.build(lib.Counter(9)).n)\n    print(lib.Holder.build(Local(\"x\")).k)\n    print(Holder(2).make(Counter(1)).n)\n    print(Holder.build(Local(\"y\")).k)\nmain()\n",
     )
     .unwrap();
     let graph = crate::resolver::build_graph(&entry).expect("resolve");
@@ -2181,6 +2181,7 @@ fn a_halted_defer_join_never_runs_children_on_a_handed_over_stack() {
     // `park`'s `defer` sleep keeps the cancelled child running while the join reads the halt, so
     // the join always reaches its handover wait. The fixed code passes in either order.
     const HEAD: &str = "import std.time
+import Eq, Hashable from std.cmp
 import Executor from std.concurrency
 
 ready := Channel[int](1)
@@ -2192,7 +2193,7 @@ fn park():
     ready.send(1)
     _ := never.recv()
 
-struct H:
+struct H(Eq, Hashable):
     n: int
     fn eq(self, other: H) -> bool: return self.n == other.n
     fn hash(self) -> int:

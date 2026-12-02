@@ -1,0 +1,4 @@
+# rule: protocolList
+# expect: a protocol list needs at least one protocol
+struct S():
+    x: int

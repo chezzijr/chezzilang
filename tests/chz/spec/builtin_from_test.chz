@@ -9,7 +9,7 @@
 
 import From, TryFrom from std.convert
 
-struct Rat:
+struct Rat(TryFrom[str]):
     n: int
     d: int
     fn try_from(x: str) -> Self!:

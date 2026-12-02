@@ -72,7 +72,7 @@ test fn a_closure_equals_itself():
 # structural equality" (two `Box(g)` structs holding the same handle would be structurally equal
 # either way, so a `return true` stub could not distinguish them).
 
-struct Box[T]:
+struct Box[T](Eq):
     val: T
     fn eq(self, other: Box[T]) -> bool where T: Eq:
         return self.val == other.val

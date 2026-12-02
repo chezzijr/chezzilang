@@ -9,7 +9,7 @@ mod grid_cell;
 use grid_cell::{Cell, Expect, run_grid};
 
 /// The functions every cell may call.
-const LIB: &str = "struct IoErr:
+const LIB: &str = "struct IoErr(Error):
     code: int
     fn error(self) -> str:
         return \"io\"

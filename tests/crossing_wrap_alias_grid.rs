@@ -53,7 +53,7 @@ const ROOTS: [(&str, &str, &str, &str, &str); 6] = [
         "S",
         "S([0])",
         "buf.xs = [1]",
-        "struct S:\n    xs: List[int]\n    fn error(self) -> str:\n        return \"e\"\n",
+        "struct S(Error):\n    xs: List[int]\n    fn error(self) -> str:\n        return \"e\"\n",
     ),
 ];
 

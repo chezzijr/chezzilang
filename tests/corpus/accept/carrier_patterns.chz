@@ -1,5 +1,5 @@
 # Carrier patterns: `?v` (present / success), `!e` (error), `None` (absent), nested.
-struct IoErr:
+struct IoErr(Error):
     code: int
     fn error(self) -> str:
         return "io {self.code}"

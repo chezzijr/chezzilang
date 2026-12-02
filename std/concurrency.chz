@@ -42,7 +42,7 @@
 protocol StructuralEq:
     pass
 
-native struct Shared[T]:
+native struct Shared[T](Eq, Stringable):
     native fn get(self) -> T
     native fn set(self, v: T) -> None
     native fn update(self, f: fn(T) -> T) -> None
@@ -54,13 +54,13 @@ native struct Shared[T]:
 # A `_` name a std module declares is internal to std: the checker hides it from user modules
 # (TICKET-243). The `_` container primitives of a box (`RWSHARED_VIEWS`, `src/checker/expr.rs`) are
 # such names; only std calls them.
-native struct RwShared[T]:
+native struct RwShared[T](Eq, Stringable):
     native fn get(self) -> T
     native fn set(self, v: T) -> None
     native fn write(self, f: fn(T) -> T) -> None
     native fn read(self, f)
 
-native struct Atomic[T]:
+native struct Atomic[T](Eq, Stringable):
     native fn load(self) -> T
     native fn store(self, v: T) -> None
     native fn exchange(self, v: T) -> T
@@ -77,7 +77,7 @@ native struct Atomic[T]:
 # `[T]`, nothing to widen, so it is ALWAYS a lock-free `std::sync::atomic::AtomicI64`. `add`/`sub` are
 # ALWAYS valid (int is always numeric — no residual numeric gate) and keep the i64-overflow FAULT via a
 # checked compare_exchange CAS-loop (NOT raw fetch_add, which wraps silently).
-native struct AtomicInt:
+native struct AtomicInt(Eq, Stringable):
     native fn load(self) -> int
     native fn store(self, v: int) -> None
     native fn exchange(self, v: int) -> int
@@ -85,7 +85,7 @@ native struct AtomicInt:
     native fn add(self, v: int) -> int
     native fn sub(self, v: int) -> int
 
-native struct Executor:
+native struct Executor(Eq, Stringable):
     native fn shutdown(self) -> None
     # Cancel every held and running job and mark the Executor shut. It does not wait: a held job
     # never starts, a running job is cut at its next wait or loop back-edge, and each cut job's

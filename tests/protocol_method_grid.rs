@@ -12,6 +12,7 @@ use std::process::Command;
 
 use chezzi::ast::StmtKind;
 use chezzi::base::hooks::{HOOKS, Hook, HookRow, Unhooked};
+use chezzi::base::intrinsic::INTRINSIC_PROTO_METHODS;
 
 /// One std protocol decl: its module, its own method names in decl order, and whether every own
 /// method is static (no receiver).
@@ -338,6 +339,10 @@ fn cells() -> Vec<Cell> {
         let s = spec(protocol, owner);
         let import = if decl.module == "std.prelude" {
             String::new()
+        } else if protocol == "IndexSet" {
+            format!("import Index, IndexSet from {}\n", decl.module)
+        } else if protocol == "Hashable" {
+            format!("import Eq, Hashable from {}\n", decl.module)
         } else {
             format!("import {protocol} from {}\n", decl.module)
         };
@@ -347,12 +352,22 @@ fn cells() -> Vec<Cell> {
         } else {
             ""
         };
-        let ty = format!("{cursor}struct S:\n    n: int\n{}", s.methods);
+        // A type meets a protocol only by listing it; `IndexSet` also lists its `Index` parent.
+        let list = if protocol == "IndexSet" {
+            format!("Index[int, int], {}", s.bound)
+        } else if protocol == "Hashable" {
+            // The `hash` spec also writes `eq`; listing `Eq` makes it the hook so the collision
+            // dedups.
+            format!("Eq, {}", s.bound)
+        } else {
+            s.bound.clone()
+        };
+        let ty = format!("{cursor}struct S({list}):\n    n: int\n{}", s.methods);
         let via = |body: &str| format!("fn via[T: {}](a: T, b: T):\n    {body}\n", s.bound);
         if let Some((op, want)) = &s.op {
             out.push(Cell {
                 name: format!("{protocol}/struct/operator"),
-                src: format!("{ty}\n{op}\n"),
+                src: format!("{import}{ty}\n{op}\n"),
                 want: want.clone(),
             });
         }
@@ -419,11 +434,18 @@ fn every_hook_method_is_its_std_decls_method() {
         }
     }
     let target_keyed = chezzi::checker::std_target_keyed_protocols();
+    // A protocol with an intrinsic row is a built-in method, not a hook: the row table is its owner
+    // (`Sized.len` on List/Map/Set/str/…; the builtin grid pins those cells).
+    let intrinsic: std::collections::HashSet<&str> = INTRINSIC_PROTO_METHODS
+        .iter()
+        .map(|(protocol, _)| *protocol)
+        .collect();
     for (name, d) in &decls {
         if !d.methods.is_empty()
             && Owner::of(name).is_none()
             && !d.is_static
             && !target_keyed.contains(name)
+            && !intrinsic.contains(name.as_str())
         {
             bad.push(format!(
                 "std protocol {name} has an instance method and no hook or Unhooked owner"

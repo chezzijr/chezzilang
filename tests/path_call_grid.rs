@@ -559,7 +559,7 @@ fn hint_cells(out: &mut Vec<Cell>) {
 
 /// A bound's instance method through its type parameter.
 fn param_cells(out: &mut Vec<Cell>) {
-    const G: &str = "protocol Getter:\n    fn get(self) -> int\nstruct P:\n    n: int\n    fn get(self) -> int:\n        return self.n\n    fn set(self, n: int):\n        self.n = n\n    fn mk() -> P:\n        return P(9)\nfn ap[A](f: fn(A) -> int, a: A) -> int:\n    return f(a)\n";
+    const G: &str = "protocol Getter:\n    fn get(self) -> int\nprotocol Setter:\n    fn set(self, n: int)\nprotocol Mk:\n    fn mk() -> Self\nstruct P(Getter, Setter, Mk):\n    n: int\n    fn get(self) -> int:\n        return self.n\n    fn set(self, n: int):\n        self.n = n\n    fn mk() -> P:\n        return P(9)\nfn ap[A](f: fn(A) -> int, a: A) -> int:\n    return f(a)\n";
     let cases: &[(&str, &str, Expect)] = &[
         (
             "call",
@@ -593,12 +593,12 @@ fn param_cells(out: &mut Vec<Cell>) {
         ),
         (
             "defer",
-            "protocol Setter:\n    fn set(self, n: int)\nfn f[T: Setter](v: T):\n    defer T.set(v, 9)\n    print(\"body\")\np := P(1)\nf(p)\nprint(p.n)",
+            "fn f[T: Setter](v: T):\n    defer T.set(v, 9)\n    print(\"body\")\np := P(1)\nf(p)\nprint(p.n)",
             prints("body\n9"),
         ),
         (
             "static_guard",
-            "protocol Mk:\n    fn mk() -> Self\nfn make[T: Mk]() -> T:\n    return T.mk()\nprint(make[P]().n)",
+            "fn make[T: Mk]() -> T:\n    return T.mk()\nprint(make[P]().n)",
             prints("9"),
         ),
         (

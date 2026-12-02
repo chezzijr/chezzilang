@@ -16,7 +16,7 @@ import std.time as time
 
 # ---- the Duration value (access as duration.Duration) ----
 
-struct Duration:
+struct Duration(Add, Sub):
     ms: int    # milliseconds; sub-ms is unrepresentable (see header)
 
     # Whole milliseconds (the exact stored value).

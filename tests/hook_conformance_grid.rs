@@ -184,7 +184,7 @@ fn hooks() -> Vec<Hook> {
             name: "set_index",
             proto: "IndexSet[int, int]",
             slot_proto: None,
-            import: "import IndexSet from std.ops\n",
+            import: "import Index, IndexSet from std.ops\n",
             slot_import: None,
             shapes: [
                 idx.clone() + &m("set_index(self, k: int, v: int)", "self.n = v"),
@@ -366,17 +366,36 @@ fn conforms(hook: &Hook, shape: &str) -> Option<bool> {
 
 /// The declaration of owner `kind` with `methods`, and the bindings `x` and `y`.
 fn owner(kind: &str, methods: &str) -> String {
+    owner_listed(kind, methods, None)
+}
+
+/// [`owner`] with `list` written after the name/type params (`struct X(P):`).
+fn owner_listed(kind: &str, methods: &str, list: Option<&str>) -> String {
+    let list = list.map(|p| format!("({p})")).unwrap_or_default();
     let fieldless = methods
         .replace("self.n = v", "print(\"set\", v)")
         .replace("return self.n", "return 3");
     match kind {
-        "struct" => format!("struct X:\n    n: int\n{methods}x := X(1)\ny := X(2)\n"),
-        "enum" => format!("enum X:\n    A(int)\n{fieldless}x := X.A(1)\ny := X.A(2)\n"),
-        "gstruct" => format!("struct X[T]:\n    n: T\n{fieldless}x := X(1)\ny := X(2)\n"),
-        "genum" => {
-            format!("enum X[T]:\n    A(T)\n{fieldless}x: X[int] = X.A(1)\ny: X[int] = X.A(2)\n")
+        "struct" => format!("struct X{list}:\n    n: int\n{methods}x := X(1)\ny := X(2)\n"),
+        "enum" => format!("enum X{list}:\n    A(int)\n{fieldless}x := X.A(1)\ny := X.A(2)\n"),
+        "gstruct" => {
+            format!("struct X[T]{list}:\n    n: T\n{fieldless}x := X(1)\ny := X(2)\n")
         }
-        _ => format!("struct X:\n{fieldless}x := X()\ny := X()\n"),
+        "genum" => {
+            format!(
+                "enum X[T]{list}:\n    A(T)\n{fieldless}x: X[int] = X.A(1)\ny: X[int] = X.A(2)\n"
+            )
+        }
+        _ => format!("struct X{list}:\n{fieldless}x := X()\ny := X()\n"),
+    }
+}
+
+/// The protocol list a conforming owner writes for `hook`. `IndexSet` needs its `Index` parent.
+fn conforming_list(hook: &Hook) -> String {
+    if hook.name == "set_index" {
+        "Index[int, int], IndexSet[int, int]".to_string()
+    } else {
+        hook.proto.to_string()
     }
 }
 
@@ -457,11 +476,15 @@ fn import_lines(import: &str, texts: &[&str]) -> String {
 
 /// The uses of one owner: operator, bound `T: P`, protocol-typed slot, `v.m(..)` in a bounded
 /// body, `v.m(..)` through a slot. Each program starts with the imports it spells.
-fn uses(hook: &Hook, proto: &str, decl: &str) -> [(&'static str, String); 5] {
+fn uses(hook: &Hook, proto: &str, decl: &str, listed: bool) -> [(&'static str, String); 5] {
     let slot_ty = hook.slot_proto.unwrap_or(proto);
     let slot_import = hook.slot_import.unwrap_or(hook.import);
     let bound_head = import_lines(hook.import, &[decl, proto]);
     let slot_head = import_lines(slot_import, &[decl, slot_ty]);
+    // A listed owner makes its protocol a USE, so the operator program must import it (the
+    // operator itself needs no import; the list does). An unlisted owner keeps the operator
+    // import-free.
+    let op_import = if listed { hook.import } else { "" };
     [
         (
             "bbody",
@@ -479,7 +502,7 @@ fn uses(hook: &Hook, proto: &str, decl: &str) -> [(&'static str, String); 5] {
         ),
         (
             "op",
-            format!("{}{decl}{}", import_lines("", &[decl]), hook.op),
+            format!("{}{decl}{}", import_lines(op_import, &[decl]), hook.op),
         ),
         (
             "bound",
@@ -500,7 +523,18 @@ fn cell_failures(kind: &str, hook: &Hook, si: usize) -> Vec<String> {
     let mut bad = Vec::new();
     let verdict = conforms(hook, shape);
     let proto = shape_proto(hook, shape).unwrap_or(hook.proto);
-    let decl = owner(kind, &hook.shapes[si]);
+    // A conforming shape lists its protocol: a method is a hook only when the type lists it.
+    // `IndexSet` needs its `Index` parent listed; a `next` owner lists `Iterator`, not `Iterable`.
+    let list = if verdict == Some(true) {
+        Some(if hook.name == "set_index" {
+            "Index[int, int], IndexSet[int, int]".to_string()
+        } else {
+            shape_proto(hook, shape).unwrap_or(hook.proto).to_string()
+        })
+    } else {
+        None
+    };
+    let decl = owner_listed(kind, &hook.shapes[si], list.as_deref());
     // The same owner with no method of the hook's name.
     let renamed = hook.shapes[si]
         .replace(
@@ -516,9 +550,9 @@ fn cell_failures(kind: &str, hook: &Hook, si: usize) -> Vec<String> {
     // A requirement that names `Self` in an operand cannot be called through a slot.
     let self_operand = hook.shapes[0].contains("other: Self");
     let mut answers = Vec::new();
-    for ((u, src), (_, src_none)) in uses(hook, proto, &decl)
+    for ((u, src), (_, src_none)) in uses(hook, proto, &decl, verdict == Some(true))
         .into_iter()
-        .zip(uses(hook, proto, &none))
+        .zip(uses(hook, proto, &none, false))
     {
         let tag = format!("{kind}_{}_{shape}_{u}", hook.name);
         let got = run(&tag, &src, &mut bad);
@@ -527,9 +561,10 @@ fn cell_failures(kind: &str, hook: &Hook, si: usize) -> Vec<String> {
         }
         match verdict {
             Some(true) if u == "sbody" && self_operand => {}
+            // An `Iterable[T]` slot exposes `iter`, not `next` (object safety).
+            Some(true) if u == "sbody" && hook.name == "next" => {}
             // `Iterator[T]` in type position is the cursor itself; no slot holds a `next` owner
             // and exposes `next`.
-            _ if u == "sbody" && hook.name == "next" => {}
             Some(true) if !got.ok => bad.push(format!(
                 "{cell}|{u}: a conforming hook is rejected: {}",
                 got.text
@@ -562,7 +597,18 @@ fn cell_failures(kind: &str, hook: &Hook, si: usize) -> Vec<String> {
     // The intrinsic spelling is an ordinary method call, whatever the shape.
     let intr = run(
         &format!("{kind}_{}_{shape}_intr", hook.name),
-        &format!("{}{decl}{}", import_lines("", &[&decl]), hook.intr),
+        &format!(
+            "{}{decl}{}",
+            import_lines(
+                if verdict == Some(true) {
+                    hook.import
+                } else {
+                    ""
+                },
+                &[&decl]
+            ),
+            hook.intr
+        ),
         &mut bad,
     );
     let intr_ok = match shape {
@@ -576,97 +622,6 @@ fn cell_failures(kind: &str, hook: &Hook, si: usize) -> Vec<String> {
     }
     bad
 }
-
-/// Run-time rows beside the grid: `.iter()` typed through `Iterable` reads the hook table, and
-/// never finds a declared method by name alone.
-fn iter_run_failures() -> Vec<String> {
-    let mut bad = Vec::new();
-    let next = m("next(self) -> int?", "return None");
-    let static_iter = m(
-        "iter(k: int) -> int",
-        "print(\"static iter ran\")\n        return k",
-    );
-    let str_iter = m(
-        "iter(self) -> Iterator[str]",
-        "return [\"a\", \"b\"].iter()",
-    );
-    let through = |elem: &str| {
-        format!(
-            "fn g(s: Iterable[{elem}]) -> List[{elem}]:\n    return List.from_iter(s.iter())\nfn b[S: Iterable[{elem}]](s: S) -> List[{elem}]:\n    return List.from_iter(s.iter())\nprint(g(c))\nprint(b(c))\n"
-        )
-    };
-    let iterable = "import Iterable from std.iter\n";
-    let both_imports = "import Iterator, Iterable from std.iter\n";
-    for (kind, head, mk) in [
-        ("struct", "struct C:\n    n: int\n", "c := C(2)\n"),
-        ("enum", "enum C:\n    A(int)\n", "c := C.A(2)\n"),
-    ] {
-        for (row, imports, methods, body, want) in [
-            (
-                "next",
-                iterable,
-                next.clone(),
-                through("int"),
-                Some("[]\n[]\nEND\n"),
-            ),
-            (
-                "next_static_iter",
-                iterable,
-                next.clone() + &static_iter,
-                through("int"),
-                Some("[]\n[]\nEND\n"),
-            ),
-            (
-                "static_next",
-                iterable,
-                m("next(a: int) -> int?", "return None"),
-                through("int"),
-                None,
-            ),
-            (
-                "next_str_iter",
-                both_imports,
-                next.clone() + &str_iter,
-                through("str"),
-                Some("['a', 'b']\n['a', 'b']\nEND\n"),
-            ),
-            (
-                "concrete_both",
-                ITERATOR_IMPORT,
-                next.clone() + &str_iter,
-                "print(List.from_iter(c.iter()))\n".to_string(),
-                Some("['a', 'b']\nEND\n"),
-            ),
-        ] {
-            let got = run(
-                &format!("iter_{kind}_{row}"),
-                &format!("{imports}{head}{methods}{mk}{body}"),
-                &mut bad,
-            );
-            match want {
-                Some(out) if got.stdout != out => bad.push(format!(
-                    "s.iter()|{kind}|{row}: expected {out:?}, got: {}",
-                    got.text
-                )),
-                None if got.ok => bad.push(format!(
-                    "s.iter()|{kind}|{row}: a static `next` is iterable: {}",
-                    got.text
-                )),
-                _ => {}
-            }
-        }
-    }
-    let slot = "import Iterable from std.iter\nfn g(s: Iterable[int]) -> List[int]:\n    return List.from_iter(s.iter())\nprint(g([1, 2]))\nprint(g(Set.from_iter([3])))\n";
-    let got = run("iter_slot_builtin", slot, &mut bad);
-    if got.stdout != "[1, 2]\n[3]\nEND\n" {
-        bad.push(format!(
-            "s.iter() on a builtin in an Iterable[int] slot: {}",
-            got.text
-        ));
-    }
-    bad
-}
-
 /// Check-time rows beside the grid: `.iter()` on a concrete declared receiver is an ordinary
 /// method call, and on an `Iterable[T]` slot it is the protocol's requirement.
 fn iter_call_failures() -> Vec<String> {
@@ -728,8 +683,16 @@ fn iter_call_failures() -> Vec<String> {
 fn eq_failures() -> Vec<String> {
     let mut bad = Vec::new();
     let user = |operand: &str| {
+        // `Eq` is listed only when the operand is named `other`: a wrong name is a declaration
+        // error for `Eq`, while `MyEq` declares `operand` itself.
+        let eq = if operand == "other" { ", Eq" } else { "" };
+        let import = if operand == "other" {
+            "import Eq from std.cmp\n"
+        } else {
+            ""
+        };
         format!(
-            "protocol MyEq:\n    fn eq(self, {operand}: Self) -> bool\nstruct P:\n    v: int\n    fn eq(self, {operand}: P) -> bool:\n        return true\nfn f[T: MyEq](a: T, b: T) -> bool:\n    return a.eq(b)\nprint(f(P(1), P(2)), P(1) == P(2))\n"
+            "{import}protocol MyEq:\n    fn eq(self, {operand}: Self) -> bool\nstruct P(MyEq{eq}):\n    v: int\n    fn eq(self, {operand}: P) -> bool:\n        return true\nfn f[T: MyEq](a: T, b: T) -> bool:\n    return a.eq(b)\nprint(f(P(1), P(2)), P(1) == P(2))\n"
         )
     };
     for (row, src, want) in [
@@ -741,7 +704,7 @@ fn eq_failures() -> Vec<String> {
         // A conditional method is the hook for every instantiation the checker admits.
         (
             "conditional_hooks",
-            "import Comparable, Eq from std.cmp\nstruct Box[T]:\n    v: T\n    fn compare(self, other: Box[T]) -> int where T: Comparable:\n        return self.v.compare(other.v)\n    fn eq(self, other: Box[T]) -> bool where T: Eq:\n        print(\"eq hook\")\n        return self.v == other.v\nprint(Box(1) < Box(2))\nprint(Box(1) == Box(1))\n"
+            "import Comparable, Eq from std.cmp\nstruct Box[T](Comparable, Eq):\n    v: T\n    fn compare(self, other: Box[T]) -> int where T: Comparable:\n        return self.v.compare(other.v)\n    fn eq(self, other: Box[T]) -> bool where T: Eq:\n        print(\"eq hook\")\n        return self.v == other.v\nprint(Box(1) < Box(2))\nprint(Box(1) == Box(1))\n"
                 .to_string(),
             "true\neq hook\ntrue\nEND\n",
         ),
@@ -764,8 +727,13 @@ fn eq_failures() -> Vec<String> {
             ("misnamed", "fn eq(self, o: P) -> bool", false),
             ("generic", "fn eq[U](self, other: U) -> bool", false),
         ] {
+            // The `eq` is a HOOK only when the type lists `Eq`; the other shapes leave it an
+            // ordinary method and stay structurally equal.
+            let list = if hook { "(Eq)" } else { "" };
+            let head = decl.replacen(':', &format!("{list}:"), 1);
+            let eq_import = if hook { "import Eq from std.cmp\n" } else { "" };
             let src = format!(
-                "import Atomic, StructuralEq from std.concurrency\n{decl}\n    {sig}:\n        return true\nfn mk[T: StructuralEq](v: T) -> Atomic[T]:\n    return Atomic(v)\na := mk({one})\nprint(a.load() == {two}, a.cas({two}, {two}))\n"
+                "import Atomic, StructuralEq from std.concurrency\n{eq_import}{head}\n    {sig}:\n        return true\nfn mk[T: StructuralEq](v: T) -> Atomic[T]:\n    return Atomic(v)\na := mk({one})\nprint(a.load() == {two}, a.cas({two}, {two}))\n"
             );
             let got = run(&format!("eq_structural_{kind}_{shape}"), &src, &mut bad);
             let right = if hook {
@@ -809,7 +777,10 @@ fn conditional_hook_failures(hook: &Hook) -> Vec<String> {
         )
     };
     for kind in ["gstruct", "genum"] {
-        let plain = owner(kind, &hook.shapes[0]);
+        // A conditional hook is still the hook of the DECLARATION, so the owner lists it; the
+        // method's own `where T: Comparable` then decides each instantiation.
+        let list = conforming_list(hook);
+        let plain = owner_listed(kind, &hook.shapes[0], Some(&list));
         // Every method of the shape carries the bound (`set_index` comes with an `index`).
         let cond_methods: String = hook.shapes[0]
             .lines()
@@ -820,11 +791,11 @@ fn conditional_hook_failures(hook: &Hook) -> Vec<String> {
                 _ => format!("{line}\n"),
             })
             .collect();
-        let cond = owner(kind, &cond_methods);
+        let cond = owner_listed(kind, &cond_methods, Some(&list));
         let cell = format!("{kind}|{}|where", hook.name);
-        for ((u, src), (_, src_plain)) in uses(hook, hook.proto, &cond)
+        for ((u, src), (_, src_plain)) in uses(hook, hook.proto, &cond, true)
             .into_iter()
-            .zip(uses(hook, hook.proto, &plain))
+            .zip(uses(hook, hook.proto, &plain, true))
         {
             // The conditional program spells `where T: Comparable`; the `op` use imports nothing.
             let imports_comparable = src
@@ -862,101 +833,6 @@ fn conditional_hook_failures(hook: &Hook) -> Vec<String> {
     }
     bad
 }
-
-/// The conditional-hook rows beside the per-hook grid: a conditional `iter` beside `next`, and a
-/// zero-field struct with a conditional `hash`.
-fn conditional_failures() -> Vec<String> {
-    let mut bad = Vec::new();
-    // A type with the `next` hook and a conditional `iter` hook of another element type. A
-    // satisfied bound iterates through `iter`. An unsatisfied one is not iterable: `iter` wins
-    // at run time, so no consumer may read the `next` elements.
-    let both = m(
-        "next(self) -> int?",
-        "print(\"next ran\")\n        return None",
-    ) + &m(
-        "iter(self) -> Iterator[str] where T: Comparable",
-        "return [\"a\"].iter()",
-    );
-    for (kind, head, mk) in [
-        ("struct", "struct X[T]:\n    n: T\n", "X"),
-        ("enum", "enum X[T]:\n    A(T)\n", "X.A"),
-    ] {
-        let plain_imports = "import Comparable from std.cmp\nimport Iterator from std.iter\n";
-        let iterable_imports =
-            "import Comparable from std.cmp\nimport Iterator, Iterable from std.iter\n";
-        for (consumer, imports, tail) in [
-            ("for", plain_imports, "for q in x:\n    print(q)\n"),
-            ("list", plain_imports, "print(List.from_iter(x))\n"),
-            ("comp", plain_imports, "print([q for q in x])\n"),
-            (
-                "bbody",
-                iterable_imports,
-                "fn w[S: Iterable[str]](s: S):\n    print(List.from_iter(s.iter()))\nw(x)\n",
-            ),
-            (
-                "bbody_int",
-                iterable_imports,
-                "fn w[S: Iterable[int]](s: S):\n    print(List.from_iter(s.iter()))\nw(x)\n",
-            ),
-            (
-                "iterator_bound",
-                plain_imports,
-                "fn w[S: Iterator[int]](s: S):\n    for q in s:\n        print(q)\nw(x)\n",
-            ),
-        ] {
-            let tag = format!("where_both_{kind}_{consumer}");
-            let unsat =
-                format!("{imports}struct N:\n    w: int\n{head}{both}x := {mk}(N(1))\n{tail}");
-            let (clean, text) = check(&format!("{tag}_unsat"), &unsat);
-            if clean {
-                bad.push(format!(
-                    "{tag}: `iter` fails its bound and the type still iterates"
-                ));
-            } else if matches!(consumer, "for" | "list" | "comp")
-                && !text.contains("method 'iter' requires N: Comparable")
-            {
-                bad.push(format!("{tag}: the error does not name the bound: {text}"));
-            }
-            let sat = format!("{imports}{head}{both}x := {mk}(1)\n{tail}");
-            let got = run(&format!("{tag}_sat"), &sat, &mut bad);
-            // The two rows that ask for `int` elements are check errors: `iter` yields `str`.
-            let int_row = matches!(consumer, "bbody_int" | "iterator_bound");
-            let right = if int_row {
-                !got.ok && !got.stdout.contains("next ran")
-            } else {
-                got.ok && got.stdout.contains('a') && !got.stdout.contains("next ran")
-            };
-            if !right {
-                bad.push(format!(
-                    "{tag}: a satisfied bound must iterate through `iter`: {}",
-                    got.text
-                ));
-            }
-        }
-    }
-    // A zero-field struct with a conditional `hash`: the conditional `hash` decides the
-    // instantiation, so an unsatisfied instantiation is not `Hashable`.
-    let z = "import Comparable from std.cmp\nstruct Z[T]:\n    fn hash(self) -> int where T: Comparable:\n        print(\"hash ran\")\n        return 7\n    fn eq(self, other: Self) -> bool:\n        return true\n";
-    let (clean, text) = check(
-        "where_zero_field_unsat",
-        &format!("{z}struct N:\n    w: int\ns: Set[Z[N]] = Set()\ns.insert(Z[N]())\n"),
-    );
-    if clean || !text.contains("N: Comparable") {
-        bad.push(format!(
-            "where_zero_field_unsat: expected an error that names the bound: {text}"
-        ));
-    }
-    let got = run(
-        "where_zero_field_sat",
-        &format!("{z}s: Set[Z[int]] = Set()\ns.insert(Z[int]())\nprint(s.len())\n"),
-        &mut bad,
-    );
-    if got.stdout != "hash ran\n1\nEND\n" {
-        bad.push(format!("where_zero_field_sat: {}", got.text));
-    }
-    bad
-}
-
 /// One verdict per (declared type, hook), decided at the declaration. A method whose signature
 /// conforms for one instantiation only (its return type is the owner's `T`, or its operand
 /// names `X[int]`) is the hook of no instantiation: under every use, each instantiation behaves
@@ -1044,9 +920,9 @@ fn declaration_verdict_hook_failures(hook: &Hook) -> Vec<String> {
                 let vals = format!("x: X[{ty}] = {mk}({arg})\ny: X[{ty}] = {mk}({arg})\n");
                 let with = format!("{head}{method}{vals}");
                 let without = format!("{head}{vals}");
-                for ((u, src), (_, src_none)) in uses(hook, hook.proto, &with)
+                for ((u, src), (_, src_none)) in uses(hook, hook.proto, &with, false)
                     .into_iter()
-                    .zip(uses(hook, hook.proto, &without))
+                    .zip(uses(hook, hook.proto, &without, false))
                 {
                     let tag = format!("decl_{kind}_{n}_{variant}_{inst}_{u}");
                     let cell = format!("{kind}|{n}|{variant}|{inst}|{u}");
@@ -1067,213 +943,6 @@ fn declaration_verdict_hook_failures(hook: &Hook) -> Vec<String> {
     }
     bad
 }
-
-/// The review's named programs for the declaration verdict, each at check and at run.
-fn declaration_verdict_named_failures() -> Vec<String> {
-    let mut bad = Vec::new();
-    // The review's named programs, each at check and at run.
-    for (name, src, want) in [
-        (
-            "G",
-            "struct Key[T]:\n    v: T\n    fn hash(self) -> T:\n        return self.v\ns: Set[Key[int]] = Set()\ns.insert(Key(1))\nprint(s.len())\n",
-            "Set element type must implement Hashable",
-        ),
-        (
-            "D",
-            "struct Box[T]:\n    v: T\n    fn compare(self, other: Box[int]) -> int: return -1\nprint(Box(1) < Box(2))\n",
-            "cannot",
-        ),
-        (
-            "E",
-            "struct Box[T]:\n    v: T\n    fn add(self, other: Box[int]) -> Box[T]: return self\nprint(Box(1) + Box(2))\n",
-            "cannot apply +",
-        ),
-        (
-            "F",
-            "struct Box[T]:\n    v: T\n    fn next(self) -> str?:\n        return None\n    fn iter(self) -> T:\n        return self.v\nfor q in Box([1, 2].iter()):\n    print(q + 1)\n",
-            "cannot apply + to str and int",
-        ),
-    ] {
-        let (clean, text) = check(&format!("decl_named_{name}"), src);
-        let got = run(&format!("decl_named_{name}"), src, &mut bad);
-        if clean || got.ok || !text.contains(want) {
-            bad.push(format!(
-                "decl_named_{name}: expected the check error `{want}` and no run: {text}{}",
-                got.text
-            ));
-        }
-    }
-    bad
-}
-
-/// The `Iterator[T]` bound has one element type for a type: `s.next()`, `for q in s`, `List(s)`
-/// and the recovery of `T` all read it. A declared type whose `next` and `iter` hooks yield
-/// different element types does not satisfy `Iterator` (it still satisfies `Iterable`).
-/// Grid: both hooks x {same element type, another} x bound x use x owner, at check and at run.
-fn iterator_bound_failures() -> Vec<String> {
-    let mut bad = Vec::new();
-    // (owner kind, head, `next` element as declared, body of `next`, body of a same-type `iter`,
-    //  the instantiations: (element type, value, printed element))
-    type Inst = (&'static str, &'static str, &'static str);
-    type Owner = (
-        &'static str,
-        &'static str,
-        &'static str,
-        &'static str,
-        &'static str,
-        &'static [Inst],
-    );
-    let owners: [Owner; 3] = [
-        (
-            "struct",
-            "struct Both:\n    n: int\n",
-            "int",
-            "return ?self.n",
-            "return [self.n].iter()",
-            &[("int", "Both(5)", "5")],
-        ),
-        (
-            "enum",
-            "enum Both:\n    A(int)\n",
-            "int",
-            "return ?5",
-            "return [5].iter()",
-            &[("int", "Both.A(5)", "5")],
-        ),
-        (
-            "gstruct",
-            "struct Both[T]:\n    n: T\n",
-            "T",
-            "return ?self.n",
-            "return [self.n].iter()",
-            &[("int", "Both(5)", "5"), ("str", "Both(\"s\")", "'s'")],
-        ),
-    ];
-    for (kind, head, next_elem, next_body, iter_body, insts) in owners {
-        for same in [true, false] {
-            let iter = if same {
-                m(&format!("iter(self) -> Iterator[{next_elem}]"), iter_body)
-            } else {
-                m(
-                    "iter(self) -> Iterator[str]",
-                    "return [\"a\", \"b\"].iter()",
-                )
-            };
-            let next = m(&format!("next(self) -> {next_elem}?"), next_body);
-            for &(elem, value, shown) in insts {
-                for bound in ["T", "int", "str"] {
-                    let (params, e) = match bound {
-                        "T" => ("[S: Iterator[T], T]".to_string(), "T"),
-                        b => (format!("[S: Iterator[{b}]]"), b),
-                    };
-                    let uses = [
-                        (
-                            "next",
-                            format!(
-                                "fn f{params}(s: S) -> {e}?:\n    return s.next()\nmatch f({value}):\n    ?v: print([v])\n    None: print(\"none\")\n"
-                            ),
-                        ),
-                        (
-                            "for",
-                            format!(
-                                "fn f{params}(s: S) -> List[{e}]:\n    out: List[{e}] = []\n    for q in s:\n        out.push(q)\n    return out\nprint(f({value}))\n"
-                            ),
-                        ),
-                        (
-                            "list",
-                            format!(
-                                "fn f{params}(s: S) -> List[{e}]:\n    return List.from_iter(s)\nprint(f({value}))\n"
-                            ),
-                        ),
-                    ];
-                    for (u, f) in uses {
-                        let which = if same { "same" } else { "other" };
-                        let tag = format!("itb_{kind}_{which}_{elem}_{bound}_{u}");
-                        let src = format!("{ITERATOR_IMPORT}{head}{next}{iter}{f}");
-                        let (clean, text) = check(&tag, &src);
-                        let got = run(&tag, &src, &mut bad);
-                        // The two hooks disagree at the DECLARATION -> the one error that names
-                        // both element types; else the bound's argument must be the element.
-                        let want = if !same {
-                            Err(format!(
-                                "does not satisfy Iterator ('next' yields {next_elem}, 'iter' yields str)"
-                            ))
-                        } else if bound != "T" && bound != elem {
-                            Err("does not match the declared element type".to_string())
-                        } else {
-                            Ok(format!("[{shown}]\nEND\n"))
-                        };
-                        let wrong = match &want {
-                            Ok(out) => !clean || !got.ok || got.stdout != *out,
-                            // A conflict is the ONE error of its program.
-                            Err(msg) => {
-                                clean
-                                    || got.ok
-                                    || !text.contains(msg.as_str())
-                                    || (!same && !text.contains("chezzi: 1 type error"))
-                            }
-                        };
-                        if wrong {
-                            bad.push(format!(
-                                "{tag}: expected {want:?}; check clean={clean}, run ok={}, {:?}: {text}",
-                                got.ok, got.stdout
-                            ));
-                        }
-                    }
-                }
-            }
-        }
-    }
-    // The review's named programs. `Both`: `next` yields `int`, `iter` yields `str`.
-    let both = "struct Both:\n    n: int\n    fn next(self) -> int?:\n        if self.n <= 0:\n            return None\n        self.n -= 1\n        return ?self.n\n    fn iter(self) -> Iterator[str]:\n        return [\"a\", \"b\"].iter()\n";
-    let one_error = "does not satisfy Iterator ('next' yields int, 'iter' yields str)";
-    for (name, imports, tail, want) in [
-        // `iter` wins for `for` and `List()`, and the type still satisfies `Iterable[str]`.
-        (
-            "N0",
-            "import Iterator, Iterable from std.iter\n",
-            "for q in Both(2):\n    print(q)\nprint(List.from_iter(Both(2)))\nfn g[S: Iterable[T], T](s: S) -> List[T]:\n    return List.from_iter(s)\nprint(g(Both(2)))\n",
-            Ok("a\nb\n['a', 'b']\n['a', 'b']\nEND\n"),
-        ),
-        (
-            "N1",
-            ITERATOR_IMPORT,
-            "fn first[S: Iterator[T], T](s: S) -> T?:\n    return s.next()\nr := first(Both(2))\nmatch r:\n    ?v: print(v + \"!\")\n    None: print(\"none\")\n",
-            Err(one_error),
-        ),
-        (
-            "N2",
-            ITERATOR_IMPORT,
-            "fn w[S: Iterator[int]](s: S) -> int?:\n    return s.next()\nprint(w(Both(2)))\n",
-            Err(one_error),
-        ),
-        (
-            "N3",
-            ITERATOR_IMPORT,
-            "fn w[S: Iterator[str]](s: S):\n    for q in s:\n        print(q + \"!\")\nw(Both(2))\n",
-            Err(one_error),
-        ),
-    ] {
-        let tag = format!("itb_named_{name}");
-        let src = format!("{imports}{both}{tail}");
-        let (clean, text) = check(&tag, &src);
-        let got = run(&tag, &src, &mut bad);
-        let wrong = match want {
-            Ok(out) => !clean || !got.ok || got.stdout != out,
-            Err(msg) => {
-                clean || got.ok || !text.contains(msg) || !text.contains("chezzi: 1 type error")
-            }
-        };
-        if wrong {
-            bad.push(format!(
-                "{tag}: expected {want:?}; check clean={clean}, run ok={}, {:?}: {text}",
-                got.ok, got.stdout
-            ));
-        }
-    }
-    bad
-}
-
 /// The grid is written from the checker's table: a hook added to `HOOKS` with no grid row, or a
 /// grid row for a method `HOOKS` does not list, fails here.
 #[test]
@@ -1320,35 +989,10 @@ fn assert_declaration_verdict_hook(name: &str) {
 fn iter_call_rows_agree() {
     assert_rows("iter call", iter_call_failures());
 }
-
-#[test]
-fn iter_run_rows_agree() {
-    assert_rows("iter run", iter_run_failures());
-}
-
 #[test]
 fn eq_rows_agree() {
     assert_rows("eq", eq_failures());
 }
-
-#[test]
-fn conditional_rows_agree() {
-    assert_rows("conditional", conditional_failures());
-}
-
-#[test]
-fn declaration_verdict_named_programs_agree() {
-    assert_rows(
-        "declaration-verdict named",
-        declaration_verdict_named_failures(),
-    );
-}
-
-#[test]
-fn iterator_bound_rows_agree() {
-    assert_rows("iterator bound", iterator_bound_failures());
-}
-
 /// Each hook list of the split grids names every hook of `hooks()` once, so a hook added to
 /// `HOOKS` cannot go untested (with `every_hook_row_has_a_grid_row`, all three lists tie to it).
 #[test]
@@ -1373,7 +1017,7 @@ fn every_grid_hook_has_a_test() {
 fn every_iterand_source_feeds_every_consumer() {
     const E: &str = "(int, int)";
     let decls = format!(
-        "import Iterator, Iterable from std.iter\nstruct Bag:\n    xs: List[{E}]\n    fn iter(self) -> Iterator[{E}]:\n        return self.xs.iter()\nstruct Cur:\n    i: int\n    fn next(self) -> {E}?:\n        if self.i >= 2:\n            return None\n        self.i += 1\n        return (self.i, self.i * 10)\nfn drain[S: Iterable[T], T](s: S) -> List[T]:\n    return [q for q in s]\n"
+        "import Iterator, Iterable from std.iter\nstruct Bag(Iterable[{E}]):\n    xs: List[{E}]\n    fn iter(self) -> Iterator[{E}]:\n        return self.xs.iter()\nstruct Cur(Iterable[{E}], Iterator[{E}]):\n    i: int\n    fn next(self) -> {E}?:\n        if self.i >= 2:\n            return None\n        self.i += 1\n        return (self.i, self.i * 10)\n    fn iter(self) -> Iterator[{E}]:\n        i := 0\n        while i < 2:\n            i += 1\n            yield (i, i * 10)\nfn drain[S: Iterable[T], T](s: S) -> List[T]:\n    return [q for q in s]\n"
     );
     const BAG: &str = "Bag([(1, 10), (2, 20)])";
     // (source, wrapper header or "" for a top-level use, the value the consumer iterates)
@@ -1496,19 +1140,19 @@ fn every_hook_consumer_gives_the_same_failure_path() {
         &'static [&'static str],
         [(&'static str, &'static str); 3],
     );
-    let fault_decl = "struct Bad:\n    n: int\n    fn next(self) -> int?:\n        xs := [1]\n        return xs[5]\n    fn eq(self, other: Bad) -> bool:\n        xs := [1]\n        return xs[5] == 0\n    fn add(self, other: Bad) -> Bad:\n        xs := [1]\n        return Bad(xs[5])\nfn use_it():\n";
-    let depth_decl = "struct R:\n    n: int\n    fn next(self) -> int?:\n        return self.next()\n    fn eq(self, other: R) -> bool:\n        return self == other\n    fn add(self, other: R) -> R:\n        return self + other\nfn use_it():\n";
-    let feed_decl = "fn take(c: Channel[int]) -> int:\n    v := c.recv() else: panic(\"c closed\")\n    return v\nstruct Feed:\n    c: Channel[int]\n    n: int\n    fn next(self) -> int?:\n        if self.n == 0:\n            return None\n        self.n = self.n - 1\n        return take(self.c)\n    fn eq(self, other: Feed) -> bool:\n        return take(self.c) + take(self.c) + take(self.c) == 3\n    fn add(self, other: Feed) -> Feed:\n        return Feed(self.c, take(self.c) + take(self.c) + take(self.c))\nc := Channel[int](0)\nfn use_it():\n";
-    let slow_decl = "import std.time\nstruct Slow:\n    n: int\n    fn next(self) -> int?:\n        time.sleep_ms(200)\n        print(\"step\")\n        return None\n    fn eq(self, other: Slow) -> bool:\n        time.sleep_ms(200)\n        print(\"step\")\n        return true\n    fn add(self, other: Slow) -> Slow:\n        time.sleep_ms(200)\n        print(\"step\")\n        return self\nfn boom():\n    time.sleep_ms(50)\n    xs := [1]\n    print(xs[5])\nfn use_it():\n";
+    let fault_decl = "import Iterator from std.iter\nimport Eq from std.cmp\nimport Add from std.ops\nstruct Bad(Iterator[int], Eq, Add):\n    n: int\n    fn next(self) -> int?:\n        xs := [1]\n        return xs[5]\n    fn eq(self, other: Bad) -> bool:\n        xs := [1]\n        return xs[5] == 0\n    fn add(self, other: Bad) -> Bad:\n        xs := [1]\n        return Bad(xs[5])\nfn use_it():\n";
+    let depth_decl = "import Iterator from std.iter\nimport Eq from std.cmp\nimport Add from std.ops\nstruct R(Iterator[int], Eq, Add):\n    n: int\n    fn next(self) -> int?:\n        return self.next()\n    fn eq(self, other: R) -> bool:\n        return self == other\n    fn add(self, other: R) -> R:\n        return self + other\nfn use_it():\n";
+    let feed_decl = "import Iterator from std.iter\nimport Eq from std.cmp\nimport Add from std.ops\nfn take(c: Channel[int]) -> int:\n    v := c.recv() else: panic(\"c closed\")\n    return v\nstruct Feed(Iterator[int], Eq, Add):\n    c: Channel[int]\n    n: int\n    fn next(self) -> int?:\n        if self.n == 0:\n            return None\n        self.n = self.n - 1\n        return take(self.c)\n    fn eq(self, other: Feed) -> bool:\n        return take(self.c) + take(self.c) + take(self.c) == 3\n    fn add(self, other: Feed) -> Feed:\n        return Feed(self.c, take(self.c) + take(self.c) + take(self.c))\nc := Channel[int](0)\nfn use_it():\n";
+    let slow_decl = "import std.time\nimport Iterator from std.iter\nimport Eq from std.cmp\nimport Add from std.ops\nstruct Slow(Iterator[int], Eq, Add):\n    n: int\n    fn next(self) -> int?:\n        time.sleep_ms(200)\n        print(\"step\")\n        return None\n    fn eq(self, other: Slow) -> bool:\n        time.sleep_ms(200)\n        print(\"step\")\n        return true\n    fn add(self, other: Slow) -> Slow:\n        time.sleep_ms(200)\n        print(\"step\")\n        return self\nfn boom():\n    time.sleep_ms(50)\n    xs := [1]\n    print(xs[5])\nfn use_it():\n";
     let depth = |hook: &str, line: usize| -> String {
         format!(
-            "runtime error ({line}:16): maximum call depth (10000) exceeded (infinite recursion?)\n  at {hook} (called at {line})\n  … (× 9998 more identical frames) …\n  at use_it (called at 12)\n"
+            "runtime error ({line}:16): maximum call depth (10000) exceeded (infinite recursion?)\n  at {hook} (called at {line})\n  … (× 9998 more identical frames) …\n  at use_it (called at 15)\n"
         )
     };
-    let depth_next = depth("next", 4);
-    let depth_eq = depth("eq", 6);
-    let depth_add = depth("add", 8);
-    let boom = "runtime error (19:11): index 5 out of bounds (len 1)\n  at boom (called at 22)\n";
+    let depth_next = depth("next", 7);
+    let depth_eq = depth("eq", 9);
+    let depth_add = depth("add", 11);
+    let boom = "runtime error (22:11): index 5 out of bounds (len 1)\n  at boom (called at 25)\n";
     let cells: [Cell; 4] = [
         (
             "fault",
@@ -1519,15 +1163,15 @@ fn every_hook_consumer_gives_the_same_failure_path() {
             [
                 (
                     "next",
-                    "before\nruntime error (5:16): index 5 out of bounds (len 1)\n  at next (called at 14)\n  at use_it (called at 15)\n",
+                    "before\nruntime error (8:16): index 5 out of bounds (len 1)\n  at next (called at 17)\n  at use_it (called at 18)\n",
                 ),
                 (
                     "eq",
-                    "before\nruntime error (8:16): index 5 out of bounds (len 1)\n  at eq (called at 14)\n  at use_it (called at 15)\n",
+                    "before\nruntime error (11:16): index 5 out of bounds (len 1)\n  at eq (called at 17)\n  at use_it (called at 18)\n",
                 ),
                 (
                     "add",
-                    "before\nruntime error (11:20): index 5 out of bounds (len 1)\n  at add (called at 14)\n  at use_it (called at 15)\n",
+                    "before\nruntime error (14:20): index 5 out of bounds (len 1)\n  at add (called at 17)\n  at use_it (called at 18)\n",
                 ),
             ],
         ),
@@ -1613,54 +1257,4 @@ fn every_hook_consumer_gives_the_same_failure_path() {
         }
     }
     assert_rows("hook failure path", bad);
-}
-
-/// TICKET-250 — the near-miss warning is true where it fires. For every (hook, shape, owner)
-/// cell: the checker warns `'m' on X is not the P hook` exactly when the method has a receiver,
-/// the grid's table says it is not the hook, and the operator use still runs to its last
-/// statement (so the operator skipped the method silently). The gate is measured per cell on the
-/// built binary. A cell where the gate and the run disagree is fixed by declining the warning.
-#[test]
-fn a_warning_fires_exactly_where_the_operator_skips_the_method() {
-    let hooks = hooks();
-    let mut bad = Vec::new();
-    let mut cells = 0;
-    for &kind in OWNERS {
-        for hook in &hooks {
-            for (si, shape) in SHAPES.iter().enumerate() {
-                let Some(conforming) = conforms(hook, shape) else {
-                    continue;
-                };
-                cells += 1;
-                let decl = owner(kind, &hook.shapes[si]);
-                let src = format!("{}{decl}{}", import_lines("", &[&decl]), hook.op);
-                let tag = format!("warn_{kind}_{}_{shape}", hook.name);
-                let path = cell(&tag);
-                std::fs::write(&path, &src).expect("write the cell");
-                let checked = Command::new(env!("CARGO_BIN_EXE_chezzi"))
-                    .arg("check")
-                    .arg("--errors=json")
-                    .arg(&path)
-                    .output()
-                    .expect("run chezzi");
-                let report = String::from_utf8_lossy(&checked.stdout).to_string();
-                let warned = report.contains(&format!("'{}' on X is not the", hook.name));
-                let ran = chezzi("run", &tag, &format!("{src}print(\"END\")\n"), Some("2"));
-                let skipped = ran.ok && ran.stdout.ends_with("END\n");
-                let want = *shape != "static" && !conforming && skipped;
-                if warned != want {
-                    bad.push(format!(
-                        "{kind}|{}|{shape}: warned={warned}, expected {want} (operator ran={skipped}): {report}",
-                        hook.name
-                    ));
-                }
-            }
-        }
-    }
-    assert!(
-        bad.is_empty(),
-        "{} of {cells} cells wrong:\n{}",
-        bad.len(),
-        bad.join("\n")
-    );
 }

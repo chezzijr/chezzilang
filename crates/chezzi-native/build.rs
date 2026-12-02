@@ -31,6 +31,29 @@ fn collect_chz(dir: &Path, rel: &str, out: &mut Vec<String>) {
     }
 }
 
+/// The `RecvKind::name()` of a native struct's reserved runtime kind. Field-backed native structs
+/// (`Match`, `Response`, …) use the ordinary `Struct` hand rows, and `Handle` keeps its hand rows
+/// because it also covers `ptr`, which has no native-struct declaration.
+fn native_recv_kind(name: &str) -> Option<&'static str> {
+    let kind = match name {
+        "int" => "int",
+        "float" => "float",
+        "bool" => "bool",
+        "str" => "str",
+        "bytes" => "bytes",
+        "bytearray" => "bytearray",
+        "List" => "list",
+        "Map" => "map",
+        "Set" => "set",
+        "Channel" => "channel",
+        "Shared" => "shared",
+        "RwShared" => "rwshared",
+        "Atomic" | "AtomicInt" => "atomic",
+        _ => return None,
+    };
+    Some(kind)
+}
+
 fn main() {
     let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets it"));
     let std_dir = manifest
@@ -49,6 +72,10 @@ fn main() {
     let mut protocols = Vec::new();
     let mut protocol_methods = String::new();
     let mut protocol_names = std::collections::HashSet::new();
+    // Protocols whose own requirement is an instance method. Static conversions, markers and pure
+    // bundles have no intrinsic receiver-method row to generate.
+    let mut intrinsic_protocols = std::collections::HashSet::new();
+    let mut declared_protocols = std::collections::BTreeSet::new();
     let mut layouts = String::new();
     let mut json_variants: Vec<String> = Vec::new();
     let (all_ids, ()) = codec::with_id_range(|| {
@@ -71,6 +98,12 @@ fn main() {
                                 protocol_names.insert(name.clone()),
                                 "std/{rel}: protocol `{name}` is declared in two std files"
                             );
+                            if methods
+                                .iter()
+                                .any(|m| !m.native && m.params.first().is_some_and(|p| p.is_self()))
+                            {
+                                intrinsic_protocols.insert(name.clone());
+                            }
                             // A `native fn` line is a runtime-answered default, not a method
                             // the protocol requires.
                             for m in methods.iter().filter(|m| !m.native) {
@@ -78,11 +111,23 @@ fn main() {
                             }
                             protocols.push((i as u32, stmt.clone()));
                         }
-                        if let StmtKind::NativeStruct { name, fields, .. } = &stmt.kind
-                            && !fields.is_empty()
+                        if let StmtKind::NativeStruct {
+                            name,
+                            fields,
+                            protocols: listed,
+                            ..
+                        } = &stmt.kind
                         {
-                            let names: Vec<&str> = fields.iter().map(|f| f.name.as_str()).collect();
-                            let _ = writeln!(layouts, "    ({name:?}, &{names:?}),");
+                            if !fields.is_empty() {
+                                let names: Vec<&str> =
+                                    fields.iter().map(|f| f.name.as_str()).collect();
+                                let _ = writeln!(layouts, "    ({name:?}, &{names:?}),");
+                            }
+                            if let Some(kind) = native_recv_kind(name) {
+                                for entry in listed {
+                                    declared_protocols.insert((entry.bound.name.clone(), kind));
+                                }
+                            }
                         }
                         if let StmtKind::Enum { name, variants, .. } = &stmt.kind
                             && rel == "json.chz"
@@ -122,6 +167,13 @@ fn main() {
         .collect();
     let bin = out_dir.join("std_protocols.bin");
     std::fs::write(&bin, codec::encode(all_ids, &protocols)).expect("write the protocol artifact");
+    let mut declared_rows = String::new();
+    for (protocol, kind) in declared_protocols
+        .into_iter()
+        .filter(|(protocol, _)| intrinsic_protocols.contains(protocol))
+    {
+        let _ = writeln!(declared_rows, "    ({protocol:?}, {kind:?}),");
+    }
 
     let generated = format!(
         "/// Every `std/**/*.chz`, keyed by its path relative to `std/` (forward slashes, `.chz` included).\n\
@@ -133,6 +185,9 @@ fn main() {
          /// One row per method a std `protocol` requires itself, `(protocol, method)`, in decl order:\n\
          /// the owner of every protocol method name (`Hook::method` reads it).\n\
          pub const PROTOCOL_METHODS: &[(&str, &str)] = &[\n{protocol_methods}];\n\n\
+         /// `(protocol, RecvKind::name())` rows listed by decl-backed native structs. Static\n\
+         /// conversions, markers and pure bundles have no receiver-method row here.\n\
+         pub const DECLARED_PROTO_METHODS: &[(&str, &str)] = &[\n{declared_rows}];\n\n\
          /// One row per `native struct` that declares fields, `(struct, field names in decl order)`:\n\
          /// the runtime layout of every native struct value a native fn builds.\n\
          pub const NATIVE_STRUCT_LAYOUTS: &[(&str, &[&str])] = &[\n{layouts}];\n\n\

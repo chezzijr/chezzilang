@@ -5,7 +5,7 @@ Errors are **values**, not exceptions. No hidden control flow.
 ```chezzi
 fn safe_div(a: int, b: int) -> int!:        # int! == int!Error
     if b == 0:
-        return !"divide by zero"             # a str IS an Error (see below)
+        return !"divide by zero"             # str lists Error (see below)
     return ?(a / b)
 
 fn calc() -> int!:
@@ -75,8 +75,9 @@ fn main():
 ```
 
 **The `Error` type (Go-style).** `E` defaults to the built-in `Error` protocol, with one method
-`error(self) -> str` (Go's `Error() string`). `str` conforms (its `error()` is itself), so `!"…"`
-works everywhere. For a structured error, define a struct with `error()` and name it in `T!E`:
+`error(self) -> str` (Go's `Error() string`). `str` lists `Error` in its native declaration, so `!"…"`
+works everywhere. For a structured error, define a struct that LISTS `Error` and writes `error()`, then
+name it in `T!E`:
 
 ```chezzi
 protocol Error:                 # built-in; shown for reference
@@ -266,8 +267,8 @@ match r:
 `panic::Location`, Python's `__traceback__`). For a fault caught by `recover:` it is the coordinate an
 uncaught fault prints (`runtime error (file:line:col): message`). For a value it is where `!x` first
 made it an error (Python's rule: the traceback starts at the `raise`). It is a `native fn` line of
-`protocol Error` (`std/prelude.chz`): not a requirement, so a type with only `error()` still
-satisfies `Error`.
+`protocol Error` (`std/prelude.chz`): not a requirement, so a type that lists `Error` and writes only
+`error()` satisfies it.
 
 ```chezzi
 match e.origin():
@@ -275,10 +276,10 @@ match e.origin():
     None: print("no origin")
 ```
 
-- **The member rule** (Rust's trait default methods): a type that satisfies `Error` may declare
+- **The member rule** (Rust's trait default methods): a type that lists `Error` may declare
   `fn origin(self) -> Location?`, and then it answers with it. Any other member named `origin` is a
   type error at the declaration: a field (`origin: str`), or a method of another signature
-  (`fn origin(self) -> str`). A type that does not satisfy `Error` has no rule. Fields named `line`,
+  (`fn origin(self) -> str`). A type that does not list `Error` has no rule. Fields named `line`,
   `col` or `file` are the type's own.
 
 - The first stamp wins: a `?`, a later `!e` of the same value and a `recover:` keep it. A value

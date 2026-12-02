@@ -60,7 +60,7 @@ exhaustiveness treat them like a user enum. Any module can import the variants o
   - Multi-target / tuple-swap assignment: `a, b = b, a`.
   - **Every** assignment form evaluates its right-hand side first (Python semantics), a plain
     `obj[i] = v` / `obj.f = v` included. See `syntax.md §3/§4`.
-- **Struct methods**: `fn dist(self)` on structs. Composition + structural `protocol`s, no classes or
+- **Struct methods**: `fn dist(self)` on structs. Composition + nominal `protocol`s (list to conform), no classes or
   inheritance.
 - **Tuples**: `(1, "a")`, fixed-arity, immutable; nestable in patterns.
 - **Transparent type aliases**: `type UserId = int`.
@@ -69,7 +69,7 @@ exhaustiveness treat them like a user enum. Any module can import the variants o
 - **`panic(msg: str)`**: user-raised recoverable fault (bottom-typed; unwinds, runs `defer`s, caught by
   `recover:` as `!e`, else aborts).
 
-**Also in the language:** user-defined generics + structural protocols (`Comparable`, `Eq`,
+**Also in the language:** user-defined generics + nominal protocols (`Comparable`, `Eq`,
 `Stringable`, `Hashable`, the operator protocols, protocol embedding, `Num`); generic enums and enum
 methods; static methods and static protocol requirements through a bound; the `Iterator[T]` /
 `Iterable[T]` protocols and `yield` generators; match guards + range patterns; slicing + indexing
@@ -77,8 +77,8 @@ protocols (`xs[a..b]`, negative indexing, `Index`/`IndexSet`/`Slice`); concurren
 in-language test framework (`assert`, `test fn`, `chezzi test`, see [`syntax.md §9c`](../syntax/13-testing-and-entry.md)).
 Milestone history: [`PROGRESS.md`](../../../PROGRESS.md).
 
-**Non-goals (by design):** classes & inheritance (Chezzi is composition-only with structural
-`protocol`s, like Rust/Go); variadic GENERICS (`Foo[T...]`; generics are always fixed-arity);
+**Non-goals (by design):** classes & inheritance (Chezzi is composition-only with nominal
+`protocol`s, like Rust); variadic GENERICS (`Foo[T...]`; generics are always fixed-arity);
 **spread/unpack syntax** (`[*a, *b]`, `{**m}`, `f(*args)`; list concatenation and map merge are plain
 methods/operators); bignum.
 
@@ -93,10 +93,10 @@ trailing positional args into a `List[T]`, sugar over "pass an explicit `list`".
   its surplus and fills its defaults like a direct call; any other value takes the collapsed `List[T]`
   slot (the fixed-value-form rule of `print`).
 
-**`Any`**: the top type, an empty structural protocol satisfied by every type, scalars included. It is
-the element type of a universal display slot (`print(...args: Any)`); it carries no methods, so it is
-not dynamic typing. Any empty protocol (`protocol Name:` with a lone `pass` body) is an accept-all top
-type the same way; `Any` is defined like that in the prelude. A checked downcast off `Any`,
+**`Any`**: the top type, satisfied by every type, scalars included. It is the element type of a
+universal display slot (`print(...args: Any)`); it carries no methods, so it is not dynamic typing.
+A USER empty protocol (`protocol Name:` with a lone `pass` body) is a MARKER and must be listed;
+only the reserved `Any` is the top type. A checked downcast off `Any`,
 `cast[T](val: Any) -> T?`, is **deferred** (it needs runtime type tags; see
 [`roadmap.md`](../../design/roadmap.md)).
 
@@ -243,8 +243,8 @@ main()                                 # no auto-entry — `main` is a normal fn
   body, statement `match` arm, concurrency block); a lone-`pass` body is identical to a lone `return`.
   It is not valid in a closure or an expression-match arm, EXCEPT a closure body right after `:`
   (`fn(): pass` is the no-op closure).
-- As the **sole line** of a `protocol` body it makes a zero-method **accept-all top type** (how `Any` is
-  defined).
+- As the **sole line** of a `protocol` body it makes a zero-method **marker**: a type satisfies it
+  only by listing it (nominal conformance). The reserved `Any` is the one accept-all top type.
 - As the sole line of a `struct` body it makes a **zero-field struct** whose ctor `Name()` takes no args
   (it prints as `Name()`, equals another `Name()`, and is no map key unless it defines `hash` and `eq`; it still
   heap-allocates).

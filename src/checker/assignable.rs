@@ -62,7 +62,9 @@ impl Checker {
             msg.push_str(&self.hook_name_note(t, Hook::Hash));
             return Some(msg);
         }
-        None
+        // A listed `Eq` whose conditional `eq` fails this instantiation still revokes the key
+        // grant: a hash collision compares with `eq`, which would fault.
+        self.eq_bounds_unsatisfied(t)
     }
 
     /// TICKET-161 — the first element of tuple type `ty`, depth-first, that is not `Hashable`, so a
@@ -148,7 +150,7 @@ impl Checker {
             // TICKET-053: the erasure hands `a` the unconditional intrinsic `Eq` grant for a
             // protocol receiver (the `INTRINSIC_PROTO_METHODS` row above), so the witness's own
             // conditional `eq` must be discharged HERE — the same
-            // place `satisfies_methods` (`:2510`) discharges the `Comparable` sibling's — because
+            // place the requirement match (`:2510`) discharges the `Comparable` sibling's — because
             // this is the last point the concrete witness is visible before it is erased.
             (Protocol(p, pargs), a) => {
                 self.satisfies_args(a, p, pargs).is_ok()

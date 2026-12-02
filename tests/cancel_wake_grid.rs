@@ -166,7 +166,8 @@ peer := must(ln.accept())
 ";
 
 const HOOK: &str = "
-struct H:
+import Eq, Hashable from std.cmp
+struct H(Eq, Hashable):
     n: int
     fn eq(self, other: H) -> bool: return self.n == other.n
     fn hash(self) -> int:
@@ -522,7 +523,8 @@ fn park():
     ready.send(1)
     _ := never.recv()
 
-struct H:
+import Eq, Hashable from std.cmp
+struct H(Eq, Hashable):
     n: int
     fn eq(self, other: H) -> bool: return self.n == other.n
     fn hash(self) -> int:

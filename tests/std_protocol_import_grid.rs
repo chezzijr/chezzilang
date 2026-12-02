@@ -35,8 +35,11 @@ fn std_protocols() -> Vec<(String, usize, String)> {
             };
             let head = rest.split(':').next().unwrap_or("").trim();
             let (name, params) = match head.split_once('[') {
-                Some((name, params)) => (name, params.trim_end_matches(']').split(',').count()),
-                None => (head, 0),
+                Some((name, params)) => {
+                    let params = params.split(']').next().expect("closed type parameters");
+                    (name, params.split(',').count())
+                }
+                None => (head.split('(').next().unwrap_or(head).trim(), 0),
             };
             found.push((name.to_string(), params, format!("std.{stem}")));
         }
@@ -80,7 +83,7 @@ const SITES: [(&str, &str, &str); 7] = [
     ),
     (
         "protocol embed",
-        "protocol Q:\n    {b}\n    fn q(self) -> int\n",
+        "protocol Q({b}):\n    fn q(self) -> int\n",
         "embedded in 'Q'",
     ),
 ];
@@ -93,6 +96,14 @@ fn a_std_protocol_needs_its_import_at_every_site() {
         "found {} protocol declarations in std/",
         protocols.len()
     );
+    for (wanted, arity) in [("Sized", 0), ("Collection", 1)] {
+        assert!(
+            protocols.iter().any(|(name, params, module)| name == wanted
+                && *params == arity
+                && module == "std.collections"),
+            "missing {wanted}[{arity}] cells"
+        );
+    }
     let mut cells = Vec::new();
     for (name, params, module) in &protocols {
         let args = if *params == 0 {

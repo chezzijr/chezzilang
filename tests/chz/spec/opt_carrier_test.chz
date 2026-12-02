@@ -21,7 +21,7 @@
 import Shared from std.concurrency
 import Into from std.convert
 
-struct MyErr:
+struct MyErr(Error):
     code: int
     fn error(self) -> str:
         return "err {self.code}"
@@ -553,7 +553,7 @@ test fn a_written_none_carries_its_payload_type():
 # `r?.into[str]()` is `r?.into()` with the target `str`: it picks the `into -> str` of two. A one-arg
 # bracket on a data member keeps its index reading (TICKET-210): `h?.fs[k](10)` indexes then calls.
 
-struct Rat:
+struct Rat(Into[float], Into[str]):
     n: int
     d: int
     fn into(self) -> float:

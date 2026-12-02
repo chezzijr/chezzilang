@@ -109,48 +109,48 @@ struct Cell {
     round: Option<&'static str>,
 }
 
-const DECLS: &str = "import Iterator from std.iter\nstruct PA:
+const DECLS: &str = "import Iterator from std.iter\nimport Add, Neg, Index, Contains from std.ops\nimport Comparable, Eq, Hashable from std.cmp\nimport Stringable from std.string\nimport Iterable from std.iter\nstruct PA(Add, Neg):
     x: int
     fn add(self, other: Self) -> Self:
         return PA(self.x + other.x)
     fn neg(self) -> Self:
         return PA(-self.x)
 
-struct PK:
+struct PK(Comparable):
     x: int
     fn compare(self, other: Self) -> int:
         return self.x - other.x
 
-struct PE:
+struct PE(Eq):
     x: int
     fn eq(self, other: PE) -> bool:
         return self.x == other.x
 
-struct PH:
+struct PH(Eq, Hashable):
     x: int
     fn hash(self) -> int:
         return self.x
     fn eq(self, other: PH) -> bool:
         return self.x == other.x
 
-struct PS:
+struct PS(Stringable):
     x: int
     fn str(self) -> str:
         return \"P\"
 
-struct PI:
+struct PI(Index[int, int], Contains[int]):
     x: int
     fn index(self, k: int) -> int:
         return self.x + k
     fn contains(self, item: int) -> bool:
         return item == self.x
 
-struct PT:
+struct PT(Iterable[int]):
     xs: List[int]
     fn iter(self) -> Iterator[int]:
         return self.xs.iter()
 
-enum EH:
+enum EH(Eq, Hashable):
     A(int)
     fn hash(self) -> int:
         match self:

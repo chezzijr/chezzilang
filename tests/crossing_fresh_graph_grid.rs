@@ -611,7 +611,8 @@ main()
     }
 }
 
-const KEY: &str = "struct Key:
+const KEY: &str = "import Eq, Hashable from std.cmp
+struct Key(Eq, Hashable):
     id: int
     log: List[int]
 

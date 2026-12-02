@@ -15,6 +15,16 @@
 #
 # See docs/reference/stdlib/ §5 for the full contract.
 
+# `Sized` — a finite size (Python `collections.abc.Sized`). A bound needs
+# `import Sized from std.collections`.
+protocol Sized:
+    fn len(self) -> int
+
+# `Collection[T]` — a same-element sized, iterable membership container. This is a pure bundle:
+# listing its three parts satisfies it without listing the alias. `Map[K, V]` is deliberately not
+# one: iteration yields `(K, V)` while `contains` takes `K`, so no one `T` meets both parents.
+protocol Collection[T](Sized, Iterable[T], Contains[T])
+
 # ============================================================================
 # Heap[T] — a binary heap over a backing `List[T]` with a comparator CLOSURE.
 # ============================================================================
@@ -25,7 +35,7 @@
 # to any T: floats, custom priorities, (priority, item) tuples — no Comparable impl required.
 #
 # COMPLEXITY: push O(log n) (sift-up), pop O(log n) (sift-down), peek/len/is_empty O(1).
-struct Heap[T]:
+struct Heap[T](Sized, Iterable[T]):
     data: List[T]
     less: fn(T, T) -> bool
 
@@ -117,7 +127,7 @@ fn from_list[T](xs: List[T], less: fn(T, T) -> bool) -> Heap[T]:
 # peek reads the head/tail without rebalancing, so peek is worst-case O(1).
 #
 # COMPLEXITY: push_front/push_back O(1); pop_front/pop_back amortized O(1); peek_*/len/is_empty O(1).
-struct Deque[T]:
+struct Deque[T](Sized, Iterable[T]):
     front: List[T]
     back: List[T]
 
@@ -196,7 +206,7 @@ struct Deque[T]:
 # ============================================================================
 #
 # COMPLEXITY: add/add_n/count O(1); total O(n); most_common O(n log n) (stable sort).
-struct Counter[T: Hashable]:
+struct Counter[T: Hashable](Iterable[(T, int)]):
     data: Map[T, int]
 
     # Increment the count of `x` by 1. O(1).

@@ -21,14 +21,14 @@ fn must[T](r: T!) -> T:
         ?v: return v
         !e: panic(e.error())
 
-struct P:
+struct P(Eq, Hashable):
     n: int
     fn hash(self) -> int:
         return self.n % 2
     fn eq(self, other: P) -> bool:
         return self.n == other.n
 
-enum Tag:
+enum Tag(Eq, Hashable):
     A
     B(int)
     fn rank(self) -> int:

@@ -10,7 +10,7 @@
 # `dedup`/`unique`, and the recursive container arms) lives in `eq_protocol_containers_test.chz`.
 # Gated by `chz_suite_passes` (`tests/chz_suite.rs`).
 
-import Comparable, Eq from std.cmp
+import Comparable, Eq, Hashable from std.cmp
 fn msg_of[T](r: T!Error, where_: str) -> str:
     match r:
         ?_: assert false, where_ + " must fault"
@@ -19,7 +19,7 @@ fn msg_of[T](r: T!Error, where_: str) -> str:
 
 # ---- the acceptance program: `<`, `>`, `==` must agree on ONE identity ----
 
-struct Ver:
+struct Ver(Comparable, Eq):
     maj: int
     pre: str
     fn compare(self, other: Ver) -> int:
@@ -50,7 +50,7 @@ test fn eq_method_and_operator_agree():
 
 # ---- enums: one `eq` decides ACROSS variants (Rust `PartialEq` / Python `__eq__`) ----
 
-enum Tag:
+enum Tag(Eq):
     Num(int)
     Word(str)
     fn eq(self, other: Tag) -> bool:
@@ -91,14 +91,14 @@ test fn struct_without_eq_stays_structural():
 protocol Sized_:
     fn size(self) -> int
 
-struct Sq:
+struct Sq(Eq, Sized_):
     s: int
     fn size(self) -> int:
         return self.s
     fn eq(self, other: Sq) -> bool:
         return true
 
-struct Ci:
+struct Ci(Sized_):
     r: int
     fn size(self) -> int:
         return self.r
@@ -155,7 +155,7 @@ test fn a_generic_operand_eq_is_an_ordinary_method():
 # `Ty::Func`/`Ty::Protocol`. `k1 == k2` staying `false` while `k1.eq(k2)` answers
 # `true` is the proof that `==` really is structural here, not routed through the escape hatch.
 
-struct Key:
+struct Key(Hashable):
     n: int
     fn hash(self) -> int:
         return 1
@@ -171,7 +171,7 @@ test fn non_hook_eq_satisfies_eq_too():
 
 # ---- a faulting `eq` propagates to the operator's caller ----
 
-struct Boom:
+struct Boom(Eq):
     n: int
     fn eq(self, other: Boom) -> bool:
         return 1 / "".len() == 0
@@ -225,7 +225,7 @@ protocol Named:
 
 eq_calls: List[int] = []
 
-struct Witness:
+struct Witness(Eq, Named):
     n: int
     fn name(self) -> str:
         return "w"
@@ -287,7 +287,7 @@ test fn one_eq_bound_covers_every_join_point():
 #       def __eq__(self, o): return self.v < o.v or self.v == o.v
 #   Box(1) == Box("x")   →  TypeError: '<' not supported between instances of 'int' and 'str'
 
-struct EBox[T: Comparable]:
+struct EBox[T: Comparable](Eq):
     v: T
     fn eq(self, other: EBox[T]) -> bool:
         return self.v < other.v or self.v == other.v
@@ -347,7 +347,7 @@ test fn the_method_and_the_operator_agree_on_every_granted_receiver():
 # `error[E0369]` and compiles `Boxy(1) == Boxy(2)` — compile-time rejection AND a working satisfying
 # instantiation, which is exactly this pair of tests.
 
-struct Cond[T]:
+struct Cond[T](Eq, Comparable):
     val: T
     fn compare(self, other: Self) -> int where T: Comparable:
         if self.val < other.val:

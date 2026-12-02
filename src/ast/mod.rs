@@ -134,6 +134,8 @@ pub enum StmtKind {
         /// `Param.name_span`. `Span::default()` for any synthesized decl.
         name_span: Span,
         type_params: Vec<TypeParam>,
+        /// The protocol list after the name and type params (`struct Sq(Shape):`), maybe empty.
+        protocols: Vec<ListedProtocol>,
         fields: Vec<Field>,
         methods: Vec<FnDecl>,
         /// Doc-comment (see `Let::doc`). Runtime-inert; surfaced on hover for the struct name.
@@ -150,10 +152,10 @@ pub enum StmtKind {
         name_span: Span,
         type_params: Vec<TypeParam>,
         methods: Vec<MethodSig>,
-        /// Embedded (super-)protocols (M22): `protocol Vector: Add + Sub` → `[Add, Sub]`. A type
-        /// satisfies this protocol iff it satisfies every embed (transitively) AND has every method
-        /// in `methods`. Empty for an ordinary protocol. Reuses [`Bound`] — an embed ref is identical
-        /// to a type-parameter bound (name + optional `[args]`).
+        /// The parent protocols its header lists: `protocol Vector(Add, Sub):` → `[Add, Sub]`; a
+        /// bodyless `protocol Arithmetic(Add, Sub, Mul, Div)` is a bundle. A type satisfies it iff it
+        /// satisfies every parent (transitively) AND has every method in `methods`. Empty for an
+        /// ordinary protocol. Reuses [`Bound`] (name + optional `[args]`, as a type-param bound).
         embeds: Vec<Bound>,
         /// Doc-comment (see `Let::doc`). Runtime-inert; surfaced on hover for the protocol name.
         doc: Option<String>,
@@ -167,6 +169,7 @@ pub enum StmtKind {
         /// (decl-site hover); runtime-inert, like `Struct::name_span`.
         name_span: Span,
         type_params: Vec<TypeParam>,
+        protocols: Vec<ListedProtocol>,
         variants: Vec<Variant>,
         methods: Vec<FnDecl>,
         /// Doc-comment (see `Let::doc`). Runtime-inert; surfaced on hover for the enum name.
@@ -263,6 +266,7 @@ pub enum StmtKind {
         name: String,
         name_span: Span,
         type_params: Vec<TypeParam>,
+        protocols: Vec<ListedProtocol>,
         fields: Vec<Field>,
         methods: Vec<NativeDecl>,
         /// Phase 4c-followup: BODIED Chezzi methods on a native handle (`fn lines(self) -> …: <body>`),
@@ -286,6 +290,7 @@ pub enum StmtKind {
         name: String,
         name_span: Span,
         type_params: Vec<TypeParam>,
+        protocols: Vec<ListedProtocol>,
         variants: Vec<Variant>,
         methods: Vec<NativeDecl>,
         span: Span,
@@ -543,6 +548,14 @@ pub struct TypeParam {
 pub struct Bound {
     pub name: String,
     pub args: Vec<Type>,
+}
+
+/// One entry of a struct's, enum's or native decl's protocol list (`Shape` in `struct Sq(Shape):`):
+/// a [`Bound`] and the span of its first name token (the checker's error site, the editor's role).
+#[derive(Debug, Clone, PartialEq, borsh::BorshSerialize, borsh::BorshDeserialize)]
+pub struct ListedProtocol {
+    pub bound: Bound,
+    pub span: Span,
 }
 
 /// A protocol method signature — like an [`FnDecl`] but body-less. `Self` (as `Type::Named("Self")`)

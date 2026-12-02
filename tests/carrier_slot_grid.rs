@@ -95,7 +95,7 @@ const SLOTS: &[Slot] = &[
     },
     Slot {
         name: "user_index_set",
-        decls: "struct U:\n    val: {C}\n    fn index(self, k: int) -> {C}:\n        return self.val\n    fn set_index(self, k: int, v: {C}):\n        self.val = v\n",
+        decls: "import Index, IndexSet from std.ops\nstruct U(Index[int, {C}], IndexSet[int, {C}]):\n    val: {C}\n    fn index(self, k: int) -> {C}:\n        return self.val\n    fn set_index(self, k: int, v: {C}):\n        self.val = v\n",
         body: "u := U(val={SEED})\nu[0] = {v}\nshow(u[0])",
         reject: "cannot assign",
         tail: false,
@@ -846,7 +846,7 @@ fn open_carrier_join_grid() {
 /// each arm (outputs from the base binary). The `!e` report lands on the `!e` arm in either order
 /// and in a `match`, once per statement.
 fn seed_join_and_report_cells(cells: &mut Vec<Cell>) {
-    const P: &str = "protocol P:\n    fn n(self) -> int\nstruct A:\n    x: int\n    fn n(self) -> int:\n        return 1\nstruct B:\n    x: int\n    fn n(self) -> int:\n        return 2\n";
+    const P: &str = "protocol P:\n    fn n(self) -> int\nstruct A(P):\n    x: int\n    fn n(self) -> int:\n        return 1\nstruct B(P):\n    x: int\n    fn n(self) -> int:\n        return 2\n";
     let joins = [
         (
             "any_eq",

@@ -20,9 +20,10 @@ protocol Iterator[Elem]:
     fn next(self) -> Option[Elem]
 
 # `Iterable[Elem]` -- "can produce a fresh cursor": its `iter(self) -> Iterator[Elem]` returns the
-# reserved `Iterator[T]` value type (`Ty::Struct("Iterator",[Elem])`). Conformance stays checker-wired
-# (`satisfies_args`: built-in collections and any `Iterator[T]` intrinsically, since every Iterator IS
-# Iterable via `iter() == self`; plus a user struct with a structural `iter`). The reverse is NOT
+# reserved `Iterator[T]` value type (`Ty::Struct("Iterator",[Elem])`). Conformance is nominal: a
+# built-in collection satisfies it through its std declared list, an `Iterator[T]` intrinsically
+# subsumes it (every Iterator IS Iterable via `iter() == self`), and a user struct satisfies it only
+# by listing `Iterable[Elem]`. The reverse is NOT
 # true: `Iterator` needs a real cursor and a raw collection does not satisfy it. The bound's `[Elem]`
 # recovers the element type at call sites (`infer_method_call`'s `Iterable.iter` case).
 protocol Iterable[Elem]:

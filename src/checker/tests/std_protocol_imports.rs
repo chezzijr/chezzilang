@@ -46,7 +46,7 @@ fn positions(x: &str) -> [(&'static str, String); 5] {
         ),
         (
             "p5 embed",
-            format!("protocol P:\n    {x}\n    fn m(self) -> int\n"),
+            format!("protocol P({x}):\n    fn m(self) -> int\n"),
         ),
     ]
 }
@@ -241,8 +241,8 @@ fn hashable_bound_licenses_eq() {
     // Must still fail: `hash` alone does not make `Box[Tag]` a key when its `eq` needs `compare`.
     // The message names the `Eq` half, which is the half that fails.
     rejects(
-        "import Comparable from std.cmp\nstruct Tag:\n    n: int\nstruct Box[T]:\n    val: T\n    fn hash(self) -> int:\n        return 0\n    fn eq(self, other: Box[T]) -> bool where T: Comparable:\n        return self.val.compare(other.val) == 0\nprint(Set.from_iter([Box(Tag(1))]).len())\n",
-        "type Box[Tag] does not satisfy Hashable (Box[Tag]'s `eq` requires Tag: Comparable)",
+        "import Comparable, Eq, Hashable from std.cmp\nstruct Tag:\n    n: int\nstruct Box[T](Eq, Hashable):\n    val: T\n    fn hash(self) -> int:\n        return 0\n    fn eq(self, other: Box[T]) -> bool where T: Comparable:\n        return self.val.compare(other.val) == 0\nprint(Set.from_iter([Box(Tag(1))]).len())\n",
+        "Box[Tag]'s `eq` requires Tag: Comparable",
     );
 }
 
@@ -253,7 +253,7 @@ fn operators_need_no_import() {
         "a := 1 + 2\nb := 3 < 4\nc := \"x\" == \"y\"\nxs := [1, 2, 3]\nd := xs[0]\nxs[1] = 5\ne := 2 in xs\nfor v in xs:\n    print(v)\nm := {1: 2}\nprint(a, b, c, d, e, \"{m}\", \"{xs}\")\n",
     );
     ok(
-        "struct P:\n    n: int\n    fn add(self, other: P) -> P:\n        return P(self.n + other.n)\n    fn str(self) -> str:\n        return \"P\"\nprint(P(1) + P(2))\n",
+        "import Add from std.ops\nimport Stringable from std.string\nstruct P(Add, Stringable):\n    n: int\n    fn add(self, other: P) -> P:\n        return P(self.n + other.n)\n    fn str(self) -> str:\n        return \"P\"\nprint(P(1) + P(2))\n",
     );
 }
 

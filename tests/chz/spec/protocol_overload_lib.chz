@@ -5,7 +5,7 @@
 protocol Parse[S]:
     fn parse(x: S) -> Self
 
-struct Tag:
+struct Tag(Parse[int], Parse[str]):
     s: str
     fn parse(x: int) -> Tag:
         return Tag("int {x}")

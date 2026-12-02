@@ -3,9 +3,10 @@
 # Built-in list/set/map/str `in` is unchanged; this adds user structs/enums.
 
 import Eq from std.cmp
+import Contains from std.ops
 
 # A struct membership test over its own field.
-struct Bag:
+struct Bag(Contains[int]):
     items: List[int]
     fn contains(self, item: int) -> bool:
         for it in self.items:
@@ -15,13 +16,13 @@ struct Bag:
 
 # Generic: the `contains` param type is the INSTANTIATED type arg (`Box[str]` → `str`). `x == self.v`
 # compares two `T`s, so `T` must be bounded by `Eq` (W7-53), matching rustc/Go at the definition.
-struct Box[T: Eq]:
+struct Box[T: Eq](Contains[T]):
     v: T
     fn contains(self, item: T) -> bool:
         return item == self.v
 
 # Enums satisfy `Contains` for free via the shared protocol machinery.
-enum Palette:
+enum Palette(Contains[str]):
     RGB
     Gray
     fn contains(self, item: str) -> bool:

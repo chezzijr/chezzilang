@@ -7,11 +7,13 @@
 # programs the bug-hunt wave filed, one `test fn` each, judged against CPython's output.
 
 import Iterable, Iterator from std.iter
+import Eq, Hashable from std.cmp
+import Contains, Index from std.ops
 import Atomic, StructuralEq from std.concurrency
 
 # ---- D1: a hook written with `yield` ----
 
-struct Countdown:
+struct Countdown(Iterable[int]):
     n: int
     fn iter(self) -> Iterator[int]:
         i := self.n
@@ -29,7 +31,7 @@ fn doubled(c: Countdown) -> Iterator[int]:
     for x in c:
         yield x * 2
 
-struct Table:
+struct Table(Index[int, Iterator[int]]):
     step: int
     fn index(self, k: int) -> Iterator[int]:
         i := 0
@@ -85,7 +87,7 @@ test fn a_str_with_the_wrong_return_never_runs():
 
 # ---- D3: an enum gets every hook a struct gets ----
 
-enum Grid:
+enum Grid(Index[int, int], Iterable[int], Contains[int]):
     Sq(int)
     fn index(self, k: int) -> int:
         return k * 3
@@ -103,7 +105,7 @@ test fn an_enum_has_index_iter_and_contains_hooks():
 
 # ---- `iter` wins over `next` ----
 
-struct Both:
+struct Both(Iterable[str], Iterator[int]):
     n: int
     fn next(self) -> int?:
         if self.n <= 0:
@@ -128,12 +130,12 @@ test fn iter_wins_over_next_everywhere():
 
 # ---- D6: every consumer accepts what `for` accepts ----
 
-struct Bag:
+struct Bag(Iterable[int]):
     xs: List[int]
     fn iter(self) -> Iterator[int]:
         return self.xs.iter()
 
-struct Pairs:
+struct Pairs(Iterable[(str, int)]):
     fn iter(self) -> Iterator[(str, int)]:
         return [("k", 9)].iter()
 
@@ -146,7 +148,7 @@ test fn list_set_map_and_inference_accept_an_iter_only_struct():
 
 # ---- D4: a type may ask conformance of itself ----
 
-struct Node:
+struct Node(Eq, Hashable):
     id: int
     fn hash(self) -> int:
         return self.id

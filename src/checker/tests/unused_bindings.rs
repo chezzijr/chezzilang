@@ -164,7 +164,7 @@ fn unused_local_warn_table_stays_silent() {
 
 // === TICKET-173: module-qualified protocol bounds ===
 
-const QPB_LIB: &str = "protocol QpbFactory:\n    fn default() -> Self\nprotocol QpbTagged:\n    fn tag(self) -> str\nstruct QpbPoint:\n    x: int\n    fn default() -> QpbPoint:\n        return QpbPoint(0)\n";
+const QPB_LIB: &str = "protocol QpbFactory:\n    fn default() -> Self\nprotocol QpbTagged:\n    fn tag(self) -> str\nstruct QpbPoint(QpbFactory):\n    x: int\n    fn default() -> QpbPoint:\n        return QpbPoint(0)\n";
 
 #[test]
 fn a_qualified_bound_checks_through_a_whole_module_import() {
@@ -236,10 +236,7 @@ fn a_qualified_bound_naming_a_struct_is_refused() {
 fn a_qualified_bound_is_enforced_at_the_call_site() {
     assert_qpb_error(
         "import lib as qp\nfn make[T: qp.QpbFactory](s: T) -> T:\n    return T.default()\nprint(make(5))\n",
-        &[
-            "type int does not satisfy",
-            "QpbFactory (missing method 'default')",
-        ],
+        &["type int does not satisfy", "does not satisfy QpbFactory"],
         None,
     );
 }

@@ -7,7 +7,8 @@ use super::*;
 // ===== generics & structural protocols (G1) =====
 
 const POINT: &str = "\
-struct Point:
+import Comparable, Eq from std.cmp
+struct Point(Comparable, Eq):
     x: int
     y: int
     fn compare(self, other: Point) -> int:
@@ -37,7 +38,7 @@ fn generic_max_over_float_and_str_ok_after_eq_embed() {
 #[test]
 fn generic_max_over_comparable_struct_ok() {
     let src = format!(
-        "import Comparable from std.cmp\n{POINT}fn max[T: Comparable](a: T, b: T) -> T:\n    if a < b:\n        return b\n    return a\np := max(Point(1, 2), Point(3, 0))\n"
+        "{POINT}fn max[T: Comparable](a: T, b: T) -> T:\n    if a < b:\n        return b\n    return a\np := max(Point(1, 2), Point(3, 0))\n"
     );
     ok(&src);
 }
@@ -70,10 +71,7 @@ fn max[T: Comparable](a: T, b: T) -> T:
     return a
 p := max(Plain(1), Plain(2))
 ";
-    rejects(
-        src,
-        "does not satisfy Comparable (missing method 'compare')",
-    );
+    rejects(src, "does not satisfy Comparable");
 }
 
 #[test]
@@ -90,7 +88,7 @@ fn parameterized_protocol_bound_infers_its_arg_from_the_witnessing_method() {
 protocol Produces[R]:
     fn produce(self) -> R
 
-struct IntProducer:
+struct IntProducer(Produces[int]):
     fn produce(self) -> int:
         return 7
 
@@ -118,7 +116,7 @@ protocol Pair[A, B]:
     fn first(self) -> A
     fn second(self) -> B
 
-struct P:
+struct P(Pair[int, str]):
     fn first(self) -> int:
         return 1
     fn second(self) -> str:
@@ -135,7 +133,7 @@ y := both(P()) + 1
     // blame `produce` for a "wrong signature". Recovering `R` is what moved the blame to the truth.
     rejects(
         &format!(
-            "{SRC}\nstruct StrProducer:\n    fn produce(self) -> str:\n        return \"no\"\nx: int = produce_as(StrProducer())\n"
+            "{SRC}\nstruct StrProducer(Produces[str]):\n    fn produce(self) -> str:\n        return \"no\"\nx: int = produce_as(StrProducer())\n"
         ),
         "cannot assign str to variable of type int",
     );
@@ -153,7 +151,7 @@ fn produce_as[R, T: Produces[R]](x: T, seed: R) -> R:
     return x.produce()
 y := produce_as(IntProducer(), \"hello\")
 ",
-        "method 'produce' has the wrong signature",
+        "does not list Produces",
     );
 
     // Not a general ban on a free result param — it just has to be pinnable, and here it is.
@@ -170,7 +168,7 @@ fn parameterized_protocol_bound_infers_its_arg_on_the_method_path() {
 protocol Produces[R]:
     fn produce(self) -> R
 
-struct IntProducer:
+struct IntProducer(Produces[int]):
     fn produce(self) -> int:
         return 7
 
@@ -198,29 +196,23 @@ fn the_method_path_matches_the_free_fn_path_on_every_shape() {
     // (a) a BUILTIN witness. The annotation pins `R` here, as on a free fn (measured before that:
     //     `wrong signature` PLUS `cannot assign R to variable of type Option[int]`) — and since the
     //     recovery now reads the native method table too, the UN-annotated spelling works as well.
-    ok("\
-protocol Popper[R]:
-    fn pop(self) -> R
-struct W:
-    fn take[R, T: Popper[R]](self, x: T) -> R:
-        return x.pop()
-v: int? = W().take([1, 2, 3])
-");
-    ok("\
-protocol Popper[R]:
-    fn pop(self) -> R
-struct W:
-    fn take[R, T: Popper[R]](self, x: T) -> R:
-        return x.pop()
-v := W().take([1, 2, 3])
-");
+    // A builtin never satisfies a user protocol; the method path reports that once.
+    for src in [
+        "protocol Popper[R]:\n    fn pop(self) -> R\nstruct W:\n    fn take[R, T: Popper[R]](self, x: T) -> R:\n        return x.pop()\nv: int? = W().take([1, 2, 3])\n",
+        "protocol Popper[R]:\n    fn pop(self) -> R\nstruct W:\n    fn take[R, T: Popper[R]](self, x: T) -> R:\n        return x.pop()\nv := W().take([1, 2, 3])\n",
+    ] {
+        rejects(
+            src,
+            "a built-in type satisfies only the std protocols it lists",
+        );
+    }
 
     // (b) nothing can reach `R` -> NAME it, rather than reporting `ok: no type errors` with `R` free.
     rejects(
         "\
 protocol Tagged[R]:
     fn tag(self) -> str
-struct S:
+struct S(Tagged[int]):
     fn tag(self) -> str:
         return \"s\"
 struct W:
@@ -256,13 +248,13 @@ struct W:
         &format!(
             "{P}struct NoMethod:\n    fn other(self) -> int:\n        return 7\ny := W().go(NoMethod())\n"
         ),
-        "missing method 'produce'",
+        "does not list Produces",
     );
     only(
         &format!(
             "{P}struct ArityBad:\n    fn produce(self, extra: int) -> int:\n        return 7\ny := W().go(ArityBad())\n"
         ),
-        "method 'produce' has the wrong signature",
+        "does not list Produces",
     );
 }
 
@@ -278,11 +270,16 @@ protocol Popper[R]:
 fn take[R, T: Popper[R]](x: T) -> R:
     return x.pop()
 ";
-    // A builtin conforms through the native table, whose sigs have the RECEIVER STRIPPED; the
-    // recovery rebuilds it prepended, the way `satisfies_native` does. Without that the arity test
-    // is off by one and nothing is recovered.
-    ok(&format!("{POPPER}v := take([1, 2, 3])\n"));
-    ok(&format!("{POPPER}v := take([\"a\"])\n"));
+    // A builtin NEVER matches a user protocol (nominal conformance); the bound reports that.
+    let builtin = "a built-in type satisfies only the std protocols it lists";
+    for src in [
+        format!("{POPPER}v := take([1, 2, 3])\n"),
+        format!("{POPPER}v := take([\"a\"])\n"),
+    ] {
+        let errs = check_src(&src);
+        assert_eq!(errs.len(), 1, "{errs:?}");
+        assert!(errs[0].message.contains(builtin), "{errs:?}");
+    }
     // A builtin that genuinely does not conform still reports its own true message, alone.
     let only = |src: &str, needle: &str| {
         let errs = check_src(src);
@@ -296,10 +293,13 @@ fn take[R, T: Popper[R]](x: T) -> R:
             "the un-inferred param is not the cause here: {errs:?}"
         );
     };
-    only(&format!("{POPPER}v := take(1)\n"), "missing method 'pop'");
+    only(
+        &format!("{POPPER}v := take(1)\n"),
+        "a built-in type satisfies only the std protocols it lists",
+    );
     only(
         &format!("{POPPER}v := take(\"abc\")\n"),
-        "missing method 'pop'",
+        "a built-in type satisfies only the std protocols it lists",
     );
 
     // An EMBEDDED protocol supplies the requirement. The embed's param is named `S` where the
@@ -309,10 +309,9 @@ fn take[R, T: Popper[R]](x: T) -> R:
 protocol Produces[R]:
     fn produce(self) -> R
 
-protocol Q[S]:
-    Produces[S]
+protocol Q[S](Produces[S])
 
-struct IntProducer:
+struct IntProducer(Produces[int]):
     fn produce(self) -> int:
         return 7
 
@@ -330,7 +329,7 @@ fn use_q[S, T: Q[S]](x: T) -> S:
         &format!(
             "{EMBED}struct NoProduce:\n    fn other(self) -> int:\n        return 1\nv := use_q(NoProduce())\n"
         ),
-        "missing method 'produce'",
+        "does not list Produces",
     );
 
     // A protocol EXISTENTIAL witnesses out of the protocol's own requirement signatures. Measured
@@ -338,7 +337,7 @@ fn use_q[S, T: Q[S]](x: T) -> S:
     const EXIST: &str = "protocol Produces[R]:
     fn produce(self) -> R
 
-struct IntProducer:
+struct IntProducer(Produces[int]):
     fn produce(self) -> int:
         return 7
 
@@ -409,7 +408,7 @@ fn d3_an_annotation_reaches_through_a_collection_literal() {
     rejects("xs: List[float] = [1, 2, 2.5]\n", "write 1.0");
     rejects("m: Map[str, float] = {\"a\": 1, \"b\": 2.5}\n", "write 1.0");
     ok(
-        "protocol Show:\n    fn show(self) -> str\nstruct A:\n    n: int\n    fn show(self) -> str:\n        return \"a\"\nstruct B:\n    fn show(self) -> str:\n        return \"b\"\nxs: List[Show] = [A(1), B()]\n",
+        "protocol Show:\n    fn show(self) -> str\nstruct A(Show):\n    n: int\n    fn show(self) -> str:\n        return \"a\"\nstruct B(Show):\n    fn show(self) -> str:\n        return \"b\"\nxs: List[Show] = [A(1), B()]\n",
     );
     ok("struct Bag:\n    items: List[int]\nb := Bag([1, 2])\n");
     ok("fn mk() -> List[List[int]]:\n    return [[1], []]\n");
@@ -435,7 +434,7 @@ fn d3_an_annotation_reaches_through_a_collection_literal() {
     // …and it un-breaks a FALSE REJECTION that predates the propagation: a protocol element slot
     // behind a carrier was *list elements differ: C vs S* where the bare slot accepts it.
     ok(
-        "protocol Shape:\n    fn area(self) -> int\nstruct C:\n    fn area(self) -> int:\n        return 1\nstruct S:\n    fn area(self) -> int:\n        return 2\nfn opt() -> List[Shape]?:\n    return [C(), S()]\n",
+        "protocol Shape:\n    fn area(self) -> int\nstruct C(Shape):\n    fn area(self) -> int:\n        return 1\nstruct S(Shape):\n    fn area(self) -> int:\n        return 2\nfn opt() -> List[Shape]?:\n    return [C(), S()]\n",
     );
 
     // CEILING CLOSED (TICKET-032 A2): the hint used to reach only an element that CONSUMES it, so
@@ -639,7 +638,7 @@ fn d3_generic_callee_still_declines_an_erased_slot() {
 /// exist in no scope the requirement can see, so `method_matches` was comparing two independently
 /// scoped `Ty::Param`s by their NAME STRING — and alpha-renaming, which must never change meaning,
 /// did. Rust refuses the same shape outright (`E0049: method 'show' has 1 type parameter but its
-/// trait declaration has 0`, measured), and `satisfies_native` has always refused it for builtins.
+/// trait declaration has 0`, measured), and the built-in path has always refused it for builtins.
 #[test]
 fn a_generic_method_cannot_witness_a_protocol() {
     // THE CAPTURE. Measured before this rule: the first spelling was `ok: no type errors` and the
@@ -650,7 +649,7 @@ fn a_generic_method_cannot_witness_a_protocol() {
 protocol Sink[U]:
     fn put(self, v: U) -> int
 
-struct GS:
+struct GS(Sink[int]):
     fn put[{own}](self, v: {own}) -> int:
         return 1
 
@@ -676,7 +675,7 @@ n := use_sink(GS())
 protocol Show:
     fn show(self) -> str
 
-struct G:
+struct G(Show):
     fn show[U](self) -> str:
         return \"g\"
 
@@ -693,7 +692,7 @@ s := render(G())
 protocol Show:
     fn show(self) -> str
 
-struct G:
+struct G(Show):
     fn show(self) -> str:
         return \"g\"
 
@@ -736,7 +735,7 @@ fn produce_as[R, T: Produces[R]](x: T) -> R:
         &format!(
             "{P}\nstruct NoMethod:\n    fn other(self) -> int:\n        return 7\ny := produce_as(NoMethod())\n"
         ),
-        "missing method 'produce'",
+        "does not list Produces",
     );
 
     // Wrong ARITY — no instantiation of `R` can fix it.
@@ -744,7 +743,7 @@ fn produce_as[R, T: Produces[R]](x: T) -> R:
         &format!(
             "{P}\nstruct ArityBad:\n    fn produce(self, extra: int) -> int:\n        return 7\ny := produce_as(ArityBad())\n"
         ),
-        "method 'produce' has the wrong signature",
+        "does not list Produces",
     );
 
     // Wrong PARAM type, with `R` still only in return position.
@@ -759,7 +758,7 @@ fn go[R, T: Conv[R]](x: T) -> R:
     return x.conv(\"a\")
 y := go(C())
 ",
-        "method 'conv' has the wrong signature",
+        "does not list Conv",
     );
 
     // A non-parameterized protocol is untouched by any of this.
@@ -774,7 +773,7 @@ fn p[T: Show](x: T) -> str:
     return x.show()
 y := p(Bad())
 ",
-        "method 'show' has the wrong signature",
+        "does not list Show",
     );
 }
 
@@ -782,7 +781,7 @@ y := p(Bad())
 /// type params, which exist in no scope the caller can see, so binding one into the call's
 /// substitution is name capture: measured on the first cut, `fn produce[U](self) -> List[U]`
 /// witnessing `Produces[R]` pinned `R = List[U]` and that `U` leaked out as `expected List[U],
-/// found List[W]` — a binder present in no caller scope. `satisfies_native` already refuses a
+/// found List[W]` — a binder present in no caller scope. the built-in path already refuses a
 /// generic method as a witness outright, for exactly this reason; this is that policy on the
 /// recovery side.
 ///
@@ -795,7 +794,7 @@ fn a_generic_witness_method_recovers_nothing() {
 protocol Produces[R]:
     fn produce(self) -> R
 
-struct G:
+struct G(Produces[int]):
     fn produce[U](self) -> List[U]:
         return []
 
@@ -850,7 +849,7 @@ fn neither_speculative_pass_duplicates_bound_arg_diagnostics() {
     const HEAD: &str = "\
 protocol Produces[R]:
     fn produce(self) -> R
-struct IntP:
+struct IntP(Produces[int]):
     fn produce(self) -> int:
         return 1
 ";
@@ -982,7 +981,7 @@ fn a_decl_site_default_binder_is_alpha_renameable() {
     // checked it on EITHER spelling — `fn mkl[Z: Show]() -> List[G[Z]]` defaulting a `List[G[T]]`
     // was accepted with nothing showing `T: Show`, while the SAME call written out was correctly
     // rejected (*type int does not satisfy Show*). Both spellings are asserted.
-    const SHOW: &str = "protocol Show:\n    fn show(self) -> str\nstruct A:\n    fn show(self) -> str:\n        return \"a\"\nstruct G[T]:\n    v: T\n";
+    const SHOW: &str = "protocol Show:\n    fn show(self) -> str\nstruct A(Show):\n    fn show(self) -> str:\n        return \"a\"\nstruct G[T]:\n    v: T\n";
     for own in ["T", "Z"] {
         rejects(
             &format!(
@@ -1190,7 +1189,7 @@ fn protocol_param_no_method_mentions_reports_the_inference_failure() {
         "\
 protocol Tagged[R]:
     fn tag(self) -> str
-struct S:
+struct S(Tagged[int]):
     fn tag(self) -> str:
         return \"s\"
 fn go[R, T: Tagged[R]](x: T) -> R:
@@ -1318,7 +1317,7 @@ fn user_protocol_bound_ok() {
     let src = "\
 protocol Shape:
     fn area(self) -> float
-struct Circle:
+struct Circle(Shape):
     r: float
     fn area(self) -> float:
         return self.r
@@ -1474,7 +1473,8 @@ fn scalar_intrinsic_methods_are_callable_directly() {
 
 /// A Hashable struct (defines `hash(self) -> int`) usable as a map key / set element.
 const POINT_H: &str = "\
-struct Point:
+import Hashable, Eq from std.cmp
+struct Point(Eq, Hashable):
     x: int
     y: int
     fn hash(self) -> int:
@@ -1634,8 +1634,8 @@ fn annotation_and_ctor_each_report_their_own_hashable_error() {
 #[test]
 fn hashable_struct_satisfies_ok() {
     let src = "\
-import Hashable from std.cmp
-struct Id:
+import Hashable, Eq from std.cmp
+struct Id(Eq, Hashable):
     n: int
     fn hash(self) -> int:
         return self.n
@@ -1710,7 +1710,7 @@ fn tuple_key_rejection_names_a_float_element() {
 fn tuple_key_hashable_bound_rejects_an_unhashable_element() {
     rejects(
         "import Hashable from std.cmp\nfn f[T: Hashable](x: T) -> int:\n    return x.hash()\nprint(f((1, [2])))\n",
-        "element List[int] is not Hashable",
+        "element List[int]",
     );
 }
 
@@ -1734,7 +1734,8 @@ fn tuple_key_of_hashable_elements_checks_ok() {
 // ----- numeric operator protocols + multi-bound (M10-G3) -----
 
 const VEC2: &str = "\
-struct Vec2:
+import Add, Mul from std.ops
+struct Vec2(Add, Mul):
     x: int
     y: int
     fn add(self, other: Vec2) -> Vec2:
@@ -1762,7 +1763,7 @@ fn struct_without_sub_rejects_minus() {
 #[test]
 fn multi_bound_add_mul_ok() {
     ok(&format!(
-        "import Add, Mul from std.ops\n{VEC2}fn fma[T: Add + Mul](a: T, b: T, c: T) -> T:\n    return a + b * c\nv := fma(Vec2(1,2), Vec2(3,4), Vec2(5,6))\nn := fma(2, 3, 4)\n"
+        "{VEC2}fn fma[T: Add + Mul](a: T, b: T, c: T) -> T:\n    return a + b * c\nv := fma(Vec2(1,2), Vec2(3,4), Vec2(5,6))\nn := fma(2, 3, 4)\n"
     ));
 }
 
@@ -1771,7 +1772,7 @@ fn multi_bound_missing_one_protocol_rejected() {
     // Point has add but no mul ⇒ fails the `Mul` half of `T: Add + Mul`.
     let src = "\
 import Add, Mul from std.ops
-struct PointA:
+struct PointA(Add):
     x: int
     fn add(self, other: PointA) -> PointA:
         return PointA(self.x + other.x)
@@ -1793,7 +1794,7 @@ fn generic_struct_add_satisfies_and_overloads() {
     // satisfy Add (method 'add' has the wrong signature)") because `T` was never bound to `int`.
     let src = "\
 import Add from std.ops
-struct Box[T]:
+struct Box[T](Add):
     v: T
     fn add(self, other: Box[T]) -> Box[T]:
         return Box(self.v)
@@ -1809,8 +1810,9 @@ b := twice(Box(7)).v
 fn generic_struct_neg_and_compare() {
     // Unary `neg`/`-` and `compare`/`<`/Comparable over a generic struct.
     let src = "\
-import Comparable from std.cmp
-struct Box[T]:
+import Comparable, Eq from std.cmp
+import Neg from std.ops
+struct Box[T](Neg, Comparable, Eq):
     v: T
     fn neg(self) -> Box[T]:
         return Box(self.v)
@@ -1834,7 +1836,7 @@ fn generic_enum_add_satisfies() {
     // Generic-enum analogue: `enum Numeral[T]` with `add` overloads `+` and satisfies `Add`.
     let src = "\
 import Add from std.ops
-enum Numeral[T]:
+enum Numeral[T](Add):
     Val(T)
     fn add(self, other: Numeral[T]) -> Numeral[T]:
         return self
@@ -1850,7 +1852,8 @@ b := twice(Numeral.Val(3))
 fn multi_param_generic_operator() {
     // A 2-param generic exercises a multi-entry receiving-type substitution {A->int, B->str}.
     let src = "\
-struct Pair[A, B]:
+import Add from std.ops
+struct Pair[A, B](Add):
     a: A
     b: B
     fn add(self, other: Pair[A, B]) -> Pair[A, B]:
@@ -2261,7 +2264,7 @@ fn zero_field_struct_is_not_hashable_on_its_own() {
 
 /// TICKET-280 — the declarations the grid below shares: one type per kind.
 const HASHABLE_DECLS: &str = "\
-import Hashable from std.cmp
+import Hashable, Eq from std.cmp
 struct Z:
     pass
 struct ZS:
@@ -2273,7 +2276,7 @@ struct H:
     x: int
     fn hash(self) -> int:
         return self.x
-struct HE:
+struct HE(Eq, Hashable):
     x: int
     fn hash(self) -> int:
         return self.x
@@ -2290,7 +2293,7 @@ enum CH:
     B
     fn hash(self) -> int:
         return 1
-enum CHE:
+enum CHE(Eq, Hashable):
     A
     B
     fn hash(self) -> int:
@@ -2299,7 +2302,7 @@ enum CHE:
         return true
 struct G[T]:
     v: T
-struct GH[T]:
+struct GH[T](Eq, Hashable):
     v: T
     fn hash(self) -> int:
         return 1

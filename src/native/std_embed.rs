@@ -23,7 +23,8 @@ pub fn checkout_root() -> std::path::PathBuf {
     root
 }
 
-// `STD_FILES`, `STD_ASTS` and `STD_PROTOCOLS`, written by `crates/chezzi-native/build.rs` from `std/`.
+// `STD_FILES`, `STD_ASTS`, `STD_PROTOCOLS` and the decl-backed intrinsic rows, written by
+// `crates/chezzi-native/build.rs` from `std/`.
 include!(concat!(env!("OUT_DIR"), "/std_files.rs"));
 
 /// The decoded AST and identifier words of `STD_FILES[index]`, or `None` when the file did not parse

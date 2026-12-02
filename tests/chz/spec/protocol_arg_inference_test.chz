@@ -11,15 +11,15 @@ protocol Pair[A, B]:
     fn first(self) -> A
     fn second(self) -> B
 
-struct IntProducer:
+struct IntProducer(Produces[int]):
     fn produce(self) -> int:
         return 7
 
-struct StrProducer:
+struct StrProducer(Produces[str]):
     fn produce(self) -> str:
         return "hi"
 
-struct P:
+struct P(Pair[int, str]):
     fn first(self) -> int:
         return 1
     fn second(self) -> str:
@@ -129,17 +129,23 @@ protocol Popper[R]:
 fn take[R, T: Popper[R]](x: T) -> R:
     return x.pop()
 
-test fn a_builtin_witnesses_a_parameterized_bound():
-    # `List` conforms through the native table, which has the receiver STRIPPED — the recovery
-    # rebuilds it with the receiver prepended, the way `satisfies_native` does. Without that the
-    # arity test is off by one and this call was `cannot infer type parameter R for 'take'`.
-    v := take([1, 2, 3])
+struct IntPopper(Popper[int?]):
+    fn pop(self) -> int?:
+        return ?3
+
+struct StrPopper(Popper[str?]):
+    fn pop(self) -> str?:
+        return ?"b"
+
+test fn a_user_witness_recovers_the_arg():
+    # NOMINAL: a built-in never satisfies a USER protocol, so the witness is a user type that
+    # LISTS the protocol. The recovery reads its `pop` return and pins `R`.
+    v := take(IntPopper())
     assert v == ?3
-    s := take(["a", "b"])
+    s := take(StrPopper())
     assert s == ?"b"
 
-protocol Q[S]:
-    Produces[S]
+protocol Q[S](Produces[S])
 
 fn use_q[S, T: Q[S]](x: T) -> S:
     return x.produce()

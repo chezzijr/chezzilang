@@ -3,6 +3,7 @@
 # to a parent's value land too (`crossing_task_write_lands_test.chz`).
 import std.concurrency
 import std.net
+import Index, IndexSet from std.ops
 
 gl_read := [1, 2]
 
@@ -157,7 +158,7 @@ test fn an_outer_task_pushing_after_an_inner_nursery_read_is_silent():
             ys.push(2)
             assert ys == [1, 2]
 
-struct Tally:
+struct Tally(Index[int, int], IndexSet[int, int]):
     s: concurrency.Shared[int]
 
     fn index(self, k: int) -> int:

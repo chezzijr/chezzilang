@@ -273,7 +273,7 @@ fn kinds() -> Vec<Kind> {
             wrap: tagged("m"),
             build: |p, a| {
                 main_only(format!(
-                    "protocol P:\n    fn m(self, a: int, b: int, c: int) -> str\nstruct S:\n    x: int\n{}p: P = S(0)\nprint(p.m({a}))\n",
+                    "protocol P:\n    fn m(self, a: int, b: int, c: int) -> str\nstruct S(P):\n    x: int\n{}p: P = S(0)\nprint(p.m({a}))\n",
                     fn_decl("m", "m", &format!("self, {p}"), "    ")
                 ))
             },
@@ -290,7 +290,7 @@ fn kinds() -> Vec<Kind> {
             wrap: tagged("s"),
             build: |p, a| {
                 main_only(format!(
-                    "protocol Mk:\n    fn mk(a: int, b: int, c: int) -> str\nstruct S:\n    x: int\n{}fn via[T: Mk]() -> str:\n    return T.mk({a})\nprint(via[S]())\n",
+                    "protocol Mk:\n    fn mk(a: int, b: int, c: int) -> str\nstruct S(Mk):\n    x: int\n{}fn via[T: Mk]() -> str:\n    return T.mk({a})\nprint(via[S]())\n",
                     fn_decl("mk", "s", p, "    ")
                 ))
             },
@@ -716,7 +716,7 @@ fn t187_cells() -> Vec<Cell> {
     let rep = "protocol Rep:\n    fn replace(self, old: str, new: str) -> str\nfn run(p: Rep) -> str:\n    return p.replace(old=\"a\", new=\"b\")\n";
     let doc = |params: &str| {
         format!(
-            "struct Doc:\n    text: str\n    fn replace(self, {params}) -> str:\n        return self.text.replace(old, new)\n"
+            "struct Doc(Rep):\n    text: str\n    fn replace(self, {params}) -> str:\n        return self.text.replace(old, new)\n"
         )
     };
     let f2 = "fn f(a: int, b: int) -> str:\n    return \"{a}{b}\"\n";
@@ -746,12 +746,12 @@ fn t187_cells() -> Vec<Cell> {
         cell(
             "t187/protocol/builtin_conformer_named",
             &format!("{rep}print(run(\"aaa\"))\n"),
-            prints("bbb"),
+            Expect::Rejects("a built-in type satisfies only the std protocols it lists"),
         ),
         cell(
             "t187/protocol/builtin_conformer_positional",
             "protocol Rep:\n    fn replace(self, old: str, new: str) -> str\nfn run(p: Rep) -> str:\n    return p.replace(\"a\", \"b\")\nprint(run(\"aaa\"))\n",
-            prints("bbb"),
+            Expect::Rejects("a built-in type satisfies only the std protocols it lists"),
         ),
         cell(
             "t187/builtin_str/named",
@@ -760,17 +760,17 @@ fn t187_cells() -> Vec<Cell> {
         ),
         cell(
             "t187/protocol/one_param_mismatch",
-            "protocol Sh:\n    fn put(self, item: int) -> int\nstruct B:\n    fn put(self, x: int) -> int:\n        return x\nfn use_it(s: Sh) -> int:\n    return s.put(1)\nprint(use_it(B()))\n",
+            "protocol Sh:\n    fn put(self, item: int) -> int\nstruct B(Sh):\n    fn put(self, x: int) -> int:\n        return x\nfn use_it(s: Sh) -> int:\n    return s.put(1)\nprint(use_it(B()))\n",
             Expect::Rejects("declares 'item'"),
         ),
         cell(
             "t187/protocol/prelude_mismatch",
-            "struct P:\n    x: int\n    fn eq(self, other: P) -> bool:\n        return self.x == other.x\n    fn compare(self, o: P) -> int:\n        return self.x - o.x\nfn lo[T: Comparable](a: T, b: T) -> T:\n    return a\nprint(lo(P(1), P(2)).x)\n",
+            "import Comparable from std.cmp\nstruct P(Comparable):\n    x: int\n    fn eq(self, other: P) -> bool:\n        return self.x == other.x\n    fn compare(self, o: P) -> int:\n        return self.x - o.x\nfn lo[T: Comparable](a: T, b: T) -> T:\n    return a\nprint(lo(P(1), P(2)).x)\n",
             Expect::Rejects("declares 'other'"),
         ),
         cell(
             "t187/protocol/two_implementors_named",
-            "protocol Sh:\n    fn put(self, item: int, n: int) -> str\nstruct A:\n    fn put(self, item: int, n: int) -> str:\n        return \"A{item}{n}\"\nstruct B:\n    fn put(self, item: int, n: int) -> str:\n        return \"B{item}{n}\"\nfn use_it(s: Sh) -> str:\n    return s.put(n=2, item=1)\nprint(use_it(A()))\nprint(use_it(B()))\n",
+            "protocol Sh:\n    fn put(self, item: int, n: int) -> str\nstruct A(Sh):\n    fn put(self, item: int, n: int) -> str:\n        return \"A{item}{n}\"\nstruct B(Sh):\n    fn put(self, item: int, n: int) -> str:\n        return \"B{item}{n}\"\nfn use_it(s: Sh) -> str:\n    return s.put(n=2, item=1)\nprint(use_it(A()))\nprint(use_it(B()))\n",
             prints("A12\nB12"),
         ),
         cell(

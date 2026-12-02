@@ -1,7 +1,9 @@
 # `Self` in inherent struct/enum method signatures + bodies (not protocols-only).
 # `Self` names the enclosing type: a param type, a return type, or a body annotation.
 
-struct P:
+import Add from std.ops
+
+struct P(Add):
     x: int
     # `-> Self` returns the enclosing struct.
     fn dup(self) -> Self:

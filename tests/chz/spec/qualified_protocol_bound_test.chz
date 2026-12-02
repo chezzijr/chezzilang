@@ -15,8 +15,7 @@ fn unbox[B: qp.QpbBox[int]](b: B) -> int:
 fn make_alias[T: qp.QpbMaker](sample: T) -> T:
     return T.default()
 
-protocol LocalTagged:
-    qp.QpbTagged
+protocol LocalTagged(qp.QpbTagged)
 
 fn show_local[T: LocalTagged](x: T) -> str:
     return x.tag()

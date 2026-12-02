@@ -9,7 +9,7 @@
 protocol Dup:
     fn copy(self) -> Self
 
-struct P:
+struct P(Dup):
     x: int
     tag: str = "none"
 

@@ -490,6 +490,11 @@ impl Checker {
                             })
                             .collect();
                         let resolved = self.carrier_default_args(&key, resolved);
+                        if key == "Result"
+                            && let Some(err) = resolved.get(1).cloned()
+                        {
+                            self.conformance_obligation(Obligation::ErrorType { ty: err, span });
+                        }
                         if key == "Option" && resolved.first() == Some(&Ty::Nil) {
                             self.error(
                                 span,

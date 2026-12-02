@@ -2,7 +2,7 @@
 
 A fast, statically-typed, Python-feel scripting language. Hand-built in Rust.
 
-> **Status:** the core language, generics and structural protocols, modules, iterators and
+> **Status:** the core language, generics and nominal protocols, modules, iterators and
 > generators, `defer` + `recover:`, and concurrency (`spawn` / `parallel:`, `Channel`/`Shared`/
 > `Executor`, an OS-thread M:N scheduler + netpoller + `std.net`) are implemented. This spec owns the
 > *language design*. Build status and what comes next live in [`PROGRESS.md`](../../../PROGRESS.md).
@@ -24,6 +24,7 @@ Closest existing cousins (read, don't copy): **Crystal**, **Nim**.
 | Type system | **Static, local inference** (explicit param and return types; inferred locals; an inline expression body takes its expression's type) |
 | Surface syntax | **Indentation blocks** (Python-feel; lexer emits INDENT/DEDENT) |
 | Errors | **`T!E` / `T?` + `?`** (errors as values, no hidden control flow) |
-| Code organization | **Composition, not inheritance**: structs + methods + interfaces (structural `protocol`s), like Rust/Go. No classes, no inheritance. |
+| Code organization | **Composition, not inheritance**: structs + methods + interfaces (nominal `protocol`s: a type lists what it conforms to), like Rust. No classes, no
+inheritance. |
 | Memory | **Mark-sweep GC** (hand-built; primitives unboxed) |
 | Name / ext / binary | **Chezzi** / `.chz` / `chezzi run foo.chz` |

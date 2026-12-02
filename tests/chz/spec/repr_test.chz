@@ -7,6 +7,7 @@
 # golden corpus compares (`docs/contributing/gaps.md` §W7-25).
 
 import Shared from std.concurrency
+import Stringable from std.string
 
 # ---- the motivating ambiguity ----
 
@@ -70,7 +71,7 @@ test fn carrier_payload_is_quoted_only_when_nested():
 
 # ---- a display hook's own output is NOT a nested value ----
 
-struct Tag:
+struct Tag(Stringable):
     v: int
 
     fn str(self) -> str:

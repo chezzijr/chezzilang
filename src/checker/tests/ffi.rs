@@ -346,7 +346,7 @@ fn from_witness_static_slot_only() {
     // so the bound-check runs at the call site then erases.
     // POSITIVE — a genuine static ctor witness.
     entry_ok(
-        "import From from std.convert\nstruct Port:\n    n: int\n    fn from(x: int) -> Port:\n        return Port(n=x)\nfn use2[T: From[int]](x: int) -> int:\n    return x\nfn main():\n    print(use2[Port](5))\nmain()\n",
+        "import From from std.convert\nstruct Port(From[int]):\n    n: int\n    fn from(x: int) -> Port:\n        return Port(n=x)\nfn use2[T: From[int]](x: int) -> int:\n    return x\nfn main():\n    print(use2[Port](5))\nmain()\n",
     );
     // IMPOSTER 1 — self-only `from(self) -> Self`: arity matches the static `from(x: S)` slot (1
     // param each), so ONLY the `is_static` check rejects it. This is the exact value-model hole: a value
@@ -402,7 +402,7 @@ fn from_bound_only_not_value_type() {
     );
     // let-binding annotation
     entry_rejects(
-        "import From from std.convert\nstruct Port:\n    n: int\n    fn from(x: int) -> Port:\n        return Port(n=x)\nfn main():\n    x: From[int] = Port(n=1)\n    print(x)\nmain()\n",
+        "import From from std.convert\nstruct Port(From[int]):\n    n: int\n    fn from(x: int) -> Port:\n        return Port(n=x)\nfn main():\n    x: From[int] = Port(n=1)\n    print(x)\nmain()\n",
         needle,
     );
     // bare protocol name (no args) used as a value type
@@ -447,7 +447,7 @@ fn static_call_through_type_param_is_clear_error() {
     // unchanged (a concrete turbofish type was never the erased case).
     // NOW OK — `T.from(x)` under `[T: From[int]]`, the From/From driver.
     entry_ok(
-        "import From from std.convert\nstruct Port:\n    n: int\n    fn from(x: int) -> Port:\n        return Port(n=x)\nfn build[T: From[int]](x: int) -> T:\n    return T.from(x)\nfn main():\n    print(build[Port](5).n)\nmain()\n",
+        "import From from std.convert\nstruct Port(From[int]):\n    n: int\n    fn from(x: int) -> Port:\n        return Port(n=x)\nfn build[T: From[int]](x: int) -> T:\n    return T.from(x)\nfn main():\n    print(build[Port](5).n)\nmain()\n",
     );
     // STILL AN ERROR — `mk[T]` has NO bound at all, so nothing declares a static `empty`.
     entry_rejects(
@@ -483,18 +483,18 @@ fn from_embed_launders_static_requirement_bound_only() {
     // (no own static method) returned false and was admitted as a value-annotation type, re-opening the
     // exact spike hole (a plain value inhabiting a static-ctor existential).
     entry_rejects(
-        "import From from std.convert\nprotocol MakeInt:\n    From[int]\nstruct Port:\n    n: int\n    fn from(x: int) -> Port:\n        return Port(n=x)\nfn takes(c: MakeInt) -> int:\n    return 0\nfn main():\n    p := Port(n=7)\n    print(takes(p))\nmain()\n",
+        "import From from std.convert\nprotocol MakeInt(From[int])\nstruct Port(From[int]):\n    n: int\n    fn from(x: int) -> Port:\n        return Port(n=x)\nfn takes(c: MakeInt) -> int:\n    return 0\nfn main():\n    p := Port(n=7)\n    print(takes(p))\nmain()\n",
         "has a static method",
     );
     // Two levels deep — a bundle embedding a bundle that embeds `From` is still gated.
     entry_rejects(
-        "import From from std.convert\nprotocol MakeInt:\n    From[int]\nprotocol MakeInt2:\n    MakeInt\nfn takes(c: MakeInt2):\n    pass\nfn main():\n    pass\nmain()\n",
+        "import From from std.convert\nprotocol MakeInt(From[int])\nprotocol MakeInt2(MakeInt)\nfn takes(c: MakeInt2):\n    pass\nfn main():\n    pass\nmain()\n",
         "has a static method",
     );
     // REGRESSION — a bundle embedding ONLY an instance-method protocol stays a valid value type (the
     // transitive gate must not over-reject).
     entry_ok(
-        "protocol Container[T]:\n    fn get(self, i: int) -> T\nprotocol Box2:\n    Container[int]\nfn takes(c: Box2):\n    pass\nfn main():\n    pass\nmain()\n",
+        "protocol Container[T]:\n    fn get(self, i: int) -> T\nprotocol Box2(Container[int])\nfn takes(c: Box2):\n    pass\nfn main():\n    pass\nmain()\n",
     );
 }
 
@@ -520,7 +520,7 @@ fn from_cross_module_alias_bound_only() {
     };
     // selective-import form (`import X from mod`)
     let errs = check(
-        "import Foo from a\nstruct Port:\n    n: int\n    fn from(x: int) -> Port:\n        return Port(n=x)\nfn takes(c: Foo):\n    pass\nfn main():\n    takes(Port(n=1))\nmain()\n",
+        "import Foo from a\nstruct Port(From[int]):\n    n: int\n    fn from(x: int) -> Port:\n        return Port(n=x)\nfn takes(c: Foo):\n    pass\nfn main():\n    takes(Port(n=1))\nmain()\n",
     );
     assert!(
         errs.iter()
@@ -529,7 +529,7 @@ fn from_cross_module_alias_bound_only() {
     );
     // qualified form `import a` + `a.Foo`
     let errs = check(
-        "import a\nstruct Port:\n    n: int\n    fn from(x: int) -> Port:\n        return Port(n=x)\nfn takes(c: a.Foo):\n    pass\nfn main():\n    takes(Port(n=1))\nmain()\n",
+        "import a\nstruct Port(From[int]):\n    n: int\n    fn from(x: int) -> Port:\n        return Port(n=x)\nfn takes(c: a.Foo):\n    pass\nfn main():\n    takes(Port(n=1))\nmain()\n",
     );
     assert!(
         errs.iter()
@@ -556,7 +556,7 @@ fn protocol_bound_and_typeparam_named_protocol_still_ok() {
     // like a protocol. (a) a user type that satisfies a prebuilt protocol used via its bound; and
     // (b) a type param spelled `Comparable` shadowing the protocol locally — both stay legal.
     entry_ok(
-        "import Comparable from std.cmp\nstruct P:\n    v: int\n    fn compare(self, other: P) -> int:\n        return self.v - other.v\n    fn eq(self, other: P) -> bool:\n        return self.v == other.v\nfn pick[T: Comparable](a: T) -> T:\n    return a\nfn main():\n    print(pick(P(v=5)).compare(P(v=3)))\nmain()\n",
+        "import Comparable, Eq from std.cmp\nstruct P(Comparable, Eq):\n    v: int\n    fn compare(self, other: P) -> int:\n        return self.v - other.v\n    fn eq(self, other: P) -> bool:\n        return self.v == other.v\nfn pick[T: Comparable](a: T) -> T:\n    return a\nfn main():\n    print(pick(P(v=5)).compare(P(v=3)))\nmain()\n",
     );
     entry_ok(
         "import Comparable from std.cmp\nfn id[Comparable](x: Comparable) -> Comparable:\n    return x\nfn main():\n    print(id(1))\nmain()\n",

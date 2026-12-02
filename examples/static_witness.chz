@@ -15,17 +15,17 @@ import From from std.convert
 protocol Default:
     fn default() -> Self
 
-struct Counter:
+struct Counter(Default):
     n: int
     fn default() -> Counter:          # STATIC: first param is not `self`
         return Counter(0)
 
-struct Tag:
+struct Tag(Default):
     s: str
     fn default() -> Tag:
         return Tag("none")
 
-enum Color:
+enum Color(Default):
     Red
     Blue
     fn default() -> Color:            # an enum hosts the static requirement too
@@ -70,7 +70,7 @@ fn logged[T: Default](x: T, sink: List[str], ch: Channel[str]):
 
 # The reserved `From[S]` protocol is witnessed by a static `from(x: S) -> Self`, so it works
 # through a bound exactly the same way.
-struct Port:
+struct Port(From[int]):
     v: int
     fn from(x: int) -> Port:
         return Port(x + 1)

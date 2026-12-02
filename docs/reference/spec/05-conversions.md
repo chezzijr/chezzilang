@@ -106,9 +106,10 @@ collection holds no cursor position); iterate it with `for`, or call `.iter()` f
 - `cast[T](val: Any) -> T?` (a checked downcast off `Any`) is **deferred**: it needs runtime type tags,
   because generics are erased ([`roadmap.md`](../../design/roadmap.md)).
 
-**`From[S]`: bound-only conversion protocol.** A reserved builtin, structural, target-keyed
-protocol. A type **witnesses** `From[S]` by declaring a **static** method `fn from(x: S) -> Self`
-(no `self` receiver); an instance `from(self, …)` does NOT witness it.
+**`From[S]`: bound-only conversion protocol.** A reserved builtin protocol. A type satisfies
+`From[S]` by LISTING it in its declaration (`struct Rat(From[int], From[str]):`) and writing a
+**static** method `fn from(x: S) -> Self` (no `self` receiver); an instance `from(self, …)` does NOT
+satisfy it.
 - It is usable **only as a generic bound** `[T: From[S]]`. It is rejected as a value-annotation type
   (param/field/return/binding, also nested `List[From[int]]`/`…?`/tuple, a type alias, and a
   protocol that *embeds* a static-ctor protocol), by the static-slot rule of any static-ctor protocol.

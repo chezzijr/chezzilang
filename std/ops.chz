@@ -1,10 +1,10 @@
 # std.ops -- the operator and container protocols; a bound needs an import, an operator does not.
 #
 # `[T: Add]` needs `import Add from std.ops`. The operator `+` needs no import: it lowers to the
-# `add` hook whether or not the name `Add` is bound. These `protocol` declarations are the one source
-# of each shape (`Checker::seed_std_protocols`). Conformance stays checker-wired: `satisfies` grants
-# `int` and `float` the arithmetic protocols intrinsically, and a user struct satisfies one
-# structurally through its methods.
+# `add` hook whether or not the name `Add` is bound, when the type LISTS `Add`. These `protocol`
+# declarations are the one source of each shape (`Checker::seed_std_protocols`). Conformance is
+# nominal: `int` and `float` list the arithmetic protocols in their `native struct`, and a user
+# struct satisfies one by listing it (`struct V(Add):`) and writing `add`.
 
 protocol Add:
     fn add(self, other: Self) -> Self
@@ -39,19 +39,16 @@ protocol Shl:
 protocol Shr:
     fn shr(self, other: Self) -> Self
 
-protocol Arithmetic:
-    Add + Sub + Mul + Div
+protocol Arithmetic(Add, Sub, Mul, Div)
 
 # `Num` -- int and float only (sealed in satisfies_args_d); the operators a [T: Num] body may use.
-protocol Num:
-    Arithmetic + Mod + Neg + Comparable
+protocol Num(Arithmetic, Mod, Neg, Comparable)
 
 protocol Index[K, V]:
     fn index(self, k: K) -> V
 
 # `IndexSet` is `Index` plus `set_index` (Rust `IndexMut: Index`): a compound `b[k] += v` reads first.
-protocol IndexSet[K, V]:
-    Index[K, V]
+protocol IndexSet[K, V](Index[K, V]):
     fn set_index(self, k: K, v: V) -> None
 
 # Slicing: `xs[a..b]`, `xs[a..]`, `xs[..b]`, `xs[..]` and `xs[Range(a, b, step)]` hand the `Range` value
@@ -62,7 +59,8 @@ protocol Slice[R]:
     fn slice(self, r: Range) -> R
 
 # `Contains[Item]` -- the membership protocol (Python `__contains__`): `x in obj` dispatches to
-# `contains(self, item) -> bool`. Built-in list/set/map/str test membership intrinsically; a user
-# struct/enum satisfies it structurally. `Item` (the element type) is recovered at the `in` site.
+# `contains(self, item) -> bool`. Built-in list/set/map/str list it in their `native struct`; a
+# user struct/enum satisfies it by listing it (`struct Bag(Contains[int]):`). `Item` (the element
+# type) is recovered at the `in` site.
 protocol Contains[Item]:
     fn contains(self, item: Item) -> bool

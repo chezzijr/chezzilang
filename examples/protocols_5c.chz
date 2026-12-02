@@ -7,9 +7,11 @@
 # `for`; builtin indexing/slicing (Index/Slice); a user IndexSet struct via `[]` get + set.
 
 # --- A 4-operator + Comparable + Stringable struct ---------------------------------------------------
-import Comparable from std.cmp
-import Arithmetic from std.ops
-struct Vec2:
+import Comparable, Eq from std.cmp
+import Arithmetic, Add, Div, Index, IndexSet, Mul, Sub from std.ops
+import Stringable from std.string
+import Iterator from std.iter
+struct Vec2(Add, Sub, Mul, Div, Comparable, Eq, Stringable):
     x: int
     y: int
     fn add(self, other: Vec2) -> Vec2:
@@ -39,7 +41,7 @@ fn maxOf[T: Comparable](a: T, b: T) -> T:
     return b
 
 # --- A user Iterator struct ---------------------------------------------------------------------------
-struct Squares:
+struct Squares(Iterator[int]):
     n: int
     limit: int
     fn next(self) -> int?:
@@ -50,7 +52,7 @@ struct Squares:
         return ?v
 
 # --- A user IndexSet struct (index + set_index) -------------------------------------------------------
-struct Grid:
+struct Grid(Index[int, int], IndexSet[int, int]):
     cells: List[int]
     fn index(self, k: int) -> int:
         return self.cells[k]

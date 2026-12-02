@@ -3,8 +3,9 @@
 # builtin `Arithmetic` (= Add + Sub + Mul + Div) and a user `VectorSpace` protocol (which EMBEDS
 # `Arithmetic + Neg` plus its own `dot`) drive bounded generics over both structs and ints.
 
-import Arithmetic, Neg from std.ops
-struct Vec2:
+import Arithmetic, Add, Div, Mod, Mul, Neg, Sub from std.ops
+import Stringable from std.string
+struct Vec2(Add, Sub, Mul, Div, Mod, Neg, Stringable, VectorSpace):
     x: int
     y: int
     fn add(self, other: Vec2) -> Vec2:
@@ -29,8 +30,7 @@ fn combine[T: Arithmetic](a: T, b: T) -> T:
     return (a + b) * (a - b) / b
 
 # A user protocol that EMBEDS `Arithmetic` + `Neg` and adds its own `dot` requirement (transitive).
-protocol VectorSpace:
-    Arithmetic + Neg
+protocol VectorSpace(Arithmetic, Neg):
     fn dot(self, o: Self) -> int
 
 fn analyze[T: VectorSpace](a: T, b: T) -> int:

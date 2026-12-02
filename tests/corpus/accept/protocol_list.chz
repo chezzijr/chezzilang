@@ -1,0 +1,16 @@
+# rule: structDecl, enumDecl, nativeStructDecl, nativeEnumDecl, protocolList, bound
+# A struct or enum lists the protocols it satisfies after its name and type parameters.
+struct S(P):
+    x: int
+struct G[T](P[T], m.P):
+    x: T
+struct Trail(P, Q,):
+    pass
+enum E(P):
+    A
+enum F[T](P, Q[T]):
+    A(T)
+native struct L[T](P[T]):
+    n: int
+native enum O[T](P):
+    A(T)

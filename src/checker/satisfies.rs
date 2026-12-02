@@ -3,8 +3,6 @@
 //! Split out of `src/checker/proto.rs`. `super::*` is the parent module.
 
 use super::proto::Grant;
-use super::proto::HookMiss;
-use super::proto::RecvKind;
 use super::proto::ReqMiss;
 use super::*;
 use std::collections::{HashMap, HashSet};
@@ -328,429 +326,49 @@ impl Checker {
                 ));
             }
         }
-        // An EMPTY structural protocol (zero embeds AND zero methods — e.g. the `Any` top type) is
-        // satisfied by EVERY type, scalars included. Without this short-circuit a zero-method/zero-embed
-        // protocol would fall past every intrinsic arm to the `_ => Err` at the bottom for Int/Float/
-        // Bool/Str/Nil (structs pass via the vacuous `satisfies_methods` over zero methods, but scalars
-        // have no structural arm). This makes any empty protocol a genuine top type for every `Ty`.
-        if pinfo.embeds.is_empty() && pinfo.methods.is_empty() {
+        // The accept-all TOP type `Any` (a global std marker). Every OTHER marker must be listed.
+        let want_key = self.protocol_key(protocol);
+        if want_key == "Any" {
             return Ok(Grant::no_intrinsic_method());
         }
-        // M22 — embedded (super-)protocols: a type satisfies `protocol` iff it satisfies every embed
-        // (transitively) AND has every OWN method below. A PURE bundle (`Arithmetic` = embeds only,
-        // no own methods) short-circuits once its embeds pass — this is what lets int/float/struct
-        // satisfy `Arithmetic` (each embed recurses into the intrinsic/structural arms). A `Ty::Param`
-        // is NOT flattened here — it forwards through its declared bounds in the `Ty::Param` arm below
-        // (which knows, via `protocol_provides`, that an `Arithmetic`-bound param provides Add/Sub/…).
-        if !pinfo.embeds.is_empty() && !matches!(ty, Ty::Param(_)) {
-            // A VISITED SET, not a depth cap: `ty` is fixed across the whole walk, so revisiting
-            // one (protocol, args) pair can only re-derive the same answer, while a depth bound of
-            // 64 over a branching graph is 2^64 visits — a 42-protocol DAG hung `check` (and the
-            // LSP) past 25 s. Same class the sibling walkers close; this one is the third.
-            {
-                // The embed args were resolved at the declaration (TICKET-202, not by a use-site
-                // `resolve_ty_ro`, which read the CALLER scope) and then bound to the args actually
-                // being required. Without both,
-                // `protocol Bag[T]: Contains[T]` witnessed conformance against an `Unknown` element
-                // and `PBag[str] = B` (a `contains(self, int)`) passed — the CONFORMANCE half of the
-                // same bug the read side had, and the thing that makes the read side's substitution
-                // sound to trust.
-                let omap: HashMap<String, Ty> = pinfo
-                    .type_params
-                    .iter()
-                    .cloned()
-                    .zip(args.iter().cloned())
-                    .collect();
-                for emb in &pinfo.embeds {
-                    let eargs: Vec<Ty> = emb.args.iter().map(|t| subst(t, &omap)).collect();
-                    let key = format!(
-                        "{}[{}]",
-                        emb.name,
-                        eargs
-                            .iter()
-                            .map(|a| a.to_string())
-                            .collect::<Vec<_>>()
-                            .join(",")
-                    );
-                    if !seen.insert(key) {
-                        continue; // already answered on this walk — an embed diamond, not new work
-                    }
-                    let _: Grant = self
-                        .satisfies_args_d(ty, &emb.name, &eargs, seen)
-                        .map_err(|why| embed_miss_text(why, ty, &emb.name, &protocol_display))?;
-                }
-            }
-            if pinfo.methods.is_empty() {
-                // Pure bundle — all embeds satisfied, no own methods to check. Each embed already
-                // registered its own intrinsic grant (or needed none), so this is not itself a grant.
-                return Ok(Grant::no_intrinsic_method());
-            }
-        }
-        // A scalar satisfies a protocol with no type parameters exactly when its
-        // `INTRINSIC_PROTO_METHODS` row exists. A row has no arguments, so a parameterized protocol
-        // (`Contains[int]` on a `str`) is decided by its own arm below.
-        if pinfo.type_params.is_empty()
-            && Self::intrinsic_recv_kind(ty).is_some_and(RecvKind::is_scalar)
-            && Self::has_intrinsic_row(protocol, ty)
+        // A PURE BUNDLE alias (`Arithmetic`, `Collection`: parents, no own methods) is satisfied
+        // exactly when every part is, and is never listed (Rust: a trait alias cannot be
+        // implemented). A `Ty::Param` / `Ty::Protocol` forwards through its own declared
+        // bounds / protocol below.
+        if pinfo.methods.is_empty()
+            && !pinfo.embeds.is_empty()
+            && !matches!(ty, Ty::Param(_) | Ty::Protocol(..))
         {
-            return self.grant_intrinsic(protocol, ty);
-        }
-        if protocol == "Contains"
-            && let Some(verdict) =
-                self.builtin_contains_verdict(ty, args.first().unwrap_or(&Ty::Unknown))
-        {
-            return match verdict {
-                Ok(()) => self.grant_intrinsic(protocol, ty),
-                Err(None) => Err(format!("type {ty} does not satisfy Contains")),
-                Err(Some(why)) => Err(format!("type {ty} does not satisfy Contains ({why})")),
-            };
-        }
-        if protocol == "Comparable" {
-            // TICKET-146: a tuple / `List` is Comparable when every element type is; `T?` never is
-            // (owner decision 4 of TICKET-265). Each element is asked through `satisfies` with a
-            // FRESH `seen` set: the shared one is keyed by embed name without the subject type, so
-            // reusing it would skip the element's own `Eq` embed.
-            let elems: Option<Vec<&Ty>> = match ty {
-                Ty::Tuple(es) => Some(es.iter().collect()),
-                Ty::List(e) => Some(vec![&**e]),
-                Ty::Option(_)
-                | Ty::Int
-                | Ty::Float
-                | Ty::Bool
-                | Ty::Str
-                | Ty::Bytes
-                | Ty::ByteArray
-                | Ty::Nil
-                | Ty::Map(..)
-                | Ty::Set(_)
-                | Ty::Func { .. }
-                | Ty::Struct(..)
-                | Ty::Enum(..)
-                | Ty::Param(_)
-                | Ty::Result(..)
-                | Ty::Channel(_)
-                | Ty::Shared(_)
-                | Ty::Atomic(_)
-                | Ty::AtomicInt
-                | Ty::RwShared(_)
-                | Ty::Executor
-                | Ty::Socket
-                | Ty::Listener
-                | Ty::Writer
-                | Ty::Reader
-                | Ty::Ptr
-                | Ty::Width(_)
-                | Ty::Protocol(..)
-                | Ty::Module(_)
-                | Ty::Unknown
-                | Ty::Var(_) => None,
-            };
-            if let Some(elems) = elems {
-                // A protocol VALUE whose protocol takes `Self` (object safety) is not orderable:
-                // the `Ty::Protocol` arm below deliberately skips that guard, but ordering pairs two
-                // values, which may hold two different witnesses.
-                let unorderable = |e: &Ty| match e {
-                    Ty::Protocol(p, _) => self.protocol_self_param_method(p).is_some(),
-                    Ty::Int
-                    | Ty::Float
-                    | Ty::Bool
-                    | Ty::Str
-                    | Ty::Bytes
-                    | Ty::ByteArray
-                    | Ty::Nil
-                    | Ty::List(_)
-                    | Ty::Map(..)
-                    | Ty::Set(_)
-                    | Ty::Func { .. }
-                    | Ty::Tuple(_)
-                    | Ty::Struct(..)
-                    | Ty::Enum(..)
-                    | Ty::Param(_)
-                    | Ty::Result(..)
-                    | Ty::Option(_)
-                    | Ty::Channel(_)
-                    | Ty::Shared(_)
-                    | Ty::Atomic(_)
-                    | Ty::AtomicInt
-                    | Ty::RwShared(_)
-                    | Ty::Executor
-                    | Ty::Socket
-                    | Ty::Listener
-                    | Ty::Writer
-                    | Ty::Reader
-                    | Ty::Ptr
-                    | Ty::Width(_)
-                    | Ty::Module(_)
-                    | Ty::Unknown
-                    | Ty::Var(_) => false,
-                };
-                if elems
-                    .iter()
-                    .any(|e| unorderable(e) || self.satisfies(e, "Comparable").is_err())
-                {
-                    return Err(format!("type {ty} does not satisfy Comparable"));
-                }
-                return self.grant_intrinsic(protocol, ty);
-            }
-        }
-        // **D1 — `Eq` satisfaction IS what `==` accepts.** Chezzi's structural `==` is an automatic
-        // derive (`Vm::values_equal`) that never told the protocol system: `[1] == [1]`,
-        // `(1,2) == (1,2)`, `Some(1) == Some(1)`, `P(1) == P(2)` for a plain struct — every one of
-        // them works, while `where T: Eq` used to reject all of them because the grant was the four
-        // scalars and nothing else. That is what made `where T: Eq` unwritable and got the first
-        // W7-41 fix reverted (`docs/contributing/gaps.md` W7-41). **Rust owns this** — `Vec<i32>`, `(i32,i32)`,
-        // `Option<i32>`, `Vec<u8>` and `#[derive(PartialEq, Eq)] struct P` all satisfy `Eq` and all
-        // compile under `struct Boxy<T: Eq>` (measured, rustc 1.97.0); only a type with no
-        // `PartialEq` at all is `E0277`.
-        //
-        // **MEMBERSHIP IS THE RECEIVER KIND, not `may_be_equal`.** The rule is stated above in terms
-        // of `==`, but the gate below is a KIND test, and that is deliberate rather than an
-        // approximation: `may_be_equal(ty, ty)` is reflexively `true` for every kind that reaches
-        // here, so calling it would decide nothing (it was here, dead, and is gone). What actually
-        // decides membership is `intrinsic_recv_kind(ty) != "?"` — "a shape the W6-3 ratchet can key
-        // a row on", which is exactly the precondition for an INTRINSIC grant: no row means no probe
-        // means no proof the method is callable at runtime.
-        //
-        // Four gates:
-        // * kind ≠ `"?"`. That covers `Module` and `Ty::Param` (`Func` graduated into the `"func"`
-        //   kind in W7-54, `Ty::Protocol` into the `"protocol"` kind in W7-52, the handles into
-        //   their kinds in TICKET-257 and wave 24 F4 (`"handle"`: `Executor`/`Socket`/…/`ptr`, by
-        //   core identity as `==` compares them), so none lands here any more). `Ty::Param` MUST
-        //   fall through — `may_be_equal` treats a
-        //   `Param` as ERASED, so admitting it would make every UNBOUNDED `T` satisfy `Eq` (a
-        //   soundness hole). `Ty::Protocol` no longer falls through: at runtime a protocol-typed value
-        //   IS its concrete witness, so its `Eq`-ness is exactly as decidable as any other receiver's
-        //   — undecidable here, deferred to the witness the same way `Ty::Result`'s error slot already
-        //   defers (`eq_bounds_unsatisfied_rec`'s `Ty::Protocol` catch-all, below), matching Go's
-        //   interface `==` (defers to the dynamic type, panics if it's uncomparable — W7-52).
-        // * kind ≠ `"nil"`: a nil-typed expression cannot be used as a value at all, so `nil == nil`
-        //   is not a writable program and the grant would have no probeable receiver.
-        // * not the built-in cursor ([`Self::is_cursor_ty`]) — a `Ty::Struct` whose runtime arms
-        //   expose only `next`/`iter`, so the `"struct"` row does not speak for it.
-        // * the type does not declare the `eq` HOOK. A NON-hook `eq` (the ordinary-method escape
-        //   hatch, `fn eq(self, x: T)` with a generic operand) is dispatched by name only from an
-        //   explicit `.eq(b)` call — `==` never sees it and stays structural — so such a type is
-        //   graded the same as one with no `eq` at all (C1, W7-53 follow-up: before this, `Key` below
-        //   had `==` structural and working while `[T: Eq]`/`.eq()` refused it — the exact
-        //   two-spellings-disagree shape Tasks 1/2 closed for `Ty::Func`/
-        //   `Ty::Protocol`):
-        //   ```text
-        //   struct Key: fn hash(self) -> int: return 1
-        //               fn eq[U](self, o: U) -> bool: return true   # non-hook: generic operand
-        //   ```
-        //   A type that DOES declare the hook is decided structurally below: an erased `[T: Eq]`
-        //   body's `a.eq(b)` dispatches by NAME to it, handing it an operand it never declared.
-        //   [`Self::eq_sig_is_hook`] is the single question — same predicate `validate_eq_shape`
-        //   (`sig.rs`) enforces at the declaration, so the two can never disagree about which shape a
-        //   program's `eq` is.
-        //
-        // …and then the real question: [`Self::eq_bounds_unsatisfied`] — nothing the structural
-        // equality walk REACHES is a declared `eq` whose `where` bounds fail for this instantiation
-        // (W7-41's actual defect). Its `Some` is the refusal, and **its `None` is this grant**, which
-        // is why every "cannot tell" inside it answers `Some`.
-        // TICKET-257: the handles (`Channel`/`Shared`/`RwShared`/`Atomic`) and the built-in cursor are
-        // `Eq` by IDENTITY, exactly as `==` already accepts them; each has a `RecvKind` and a row.
-        if protocol == "Eq"
-            && Self::intrinsic_recv_kind(ty).is_some()
-            && self.hook_method(ty, Hook::Eq).is_none()
-        {
-            return match self.eq_bounds_unsatisfied(ty) {
-                Some(why) => Err(format!("type {ty} does not satisfy Eq ({why})")),
-                None => self.grant_intrinsic(protocol, ty),
-            };
-        }
-        // `Stringable` (sole method `str(self) -> str`) is satisfied intrinsically by every scalar —
-        // all four stringify (int/float/bool/str), so a `[T: Stringable]` generic accepts them (the
-        // erased body's `v.str()` is answered by `Vm::intrinsic_proto_method` on the method miss).
-        // Note the membership is all FOUR scalars, as for Comparable (Hashable has no Float).
-        // TICKET-257 (owner rule U5): `print` and `"{x}"` accept every value, so every kind a
-        // `RecvKind` names is `Stringable`. A method that is not the hook is invisible to `print`, so
-        // a type whose `str` has the wrong shape is graded like one with no `str` (the hook grid pins
-        // this). Only the hook itself (`Ok`) and a hook failing its own `where` bound (`Bound`) fall
-        // through to the structural `satisfies_methods` below.
-        if protocol == "Stringable"
-            && Self::intrinsic_recv_kind(ty).is_some()
-            && matches!(
-                self.hook_verdict(ty, Hook::Str),
-                Err(HookMiss::Absent | HookMiss::Static | HookMiss::Shape(_))
-            )
-        {
-            return self.grant_intrinsic(protocol, ty);
-        }
-        // TICKET-161: a tuple is `Hashable` exactly when every element type is (CPython's rule),
-        // asked through `satisfies` per element like the `Comparable` arm above. The `Err` names the
-        // innermost failing element, the way CPython's `unhashable type: 'list'` does.
-        if protocol == "Hashable" && matches!(ty, Ty::Tuple(_)) {
-            if let Some(bad) = self.unhashable_tuple_elem(ty) {
-                return Err(format!(
-                    "type {ty} does not satisfy Hashable: element {bad} is not Hashable"
-                ));
-            }
-            return self.grant_intrinsic(protocol, ty);
-        }
-        // TICKET-280 (owner decision U15): a struct or enum is `Hashable` only when it declares both
-        // hooks, `hash` and `eq`, as Rust needs `Hash` and `Eq`. No declared type is a key on its
-        // own: a zero-field struct needs both hooks, and structural `==` does not count as the `Eq`
-        // half. A type without the `hash` hook falls through to the structural check below, which
-        // names `hash`. `declares_hook` is false for every type that is not a struct or an enum.
-        if protocol == "Hashable"
-            && self.declares_hook(ty, Hook::Hash)
-            && !self.declares_hook(ty, Hook::Eq)
-        {
-            return Err(format!(
-                "type {ty} does not satisfy Hashable (missing method '{}')",
-                Hook::Eq.method()
-            ));
-        }
-        // `Iterator` conformance is "HOLDS a cursor position" — a real cursor/generator
-        // (`Ty::Struct("Iterator", [E])`, minted by `.iter()` or returned by a generator) or a user
-        // struct with a structural `next(self) -> Option[E]`. NOT a raw collection: `next` is stateful
-        // and a bare list/set/map/str/bytes holds no position, so the old can-be-iterated
-        // predicate check-OK'd `c.next()` and then faulted at runtime (W6-3b). A raw
-        // collection satisfies `Iterable` instead — `[S: Iterable[T], T]` is the migration form, and it
-        // recovers `T` the same way (see `recover_iter_elems`). A `Ty::Param` falls through to the
-        // declared-bounds check below (so a `[S: Iterator[T]]` value forwards into another
-        // iterator-generic call), since neither predicate can see through a bare param.
-        if protocol == "Iterator" && !matches!(ty, Ty::Param(_) | Ty::Protocol(..)) {
-            // `for` in a `[S: Iterator[T]]` body iterates the value as it iterates any other, so
-            // the bound also needs `iterable_elem`, the one reader of what that yields.
-            let elem = match self.iterator_bound_elem(ty) {
-                Ok(elem) => elem,
-                Err(why) => return Err(format!("type {ty} does not satisfy Iterator {why}")),
-            };
-            let has_next = self.struct_iter_elem(ty).is_some();
-            return if has_next && elem.is_some() {
-                // A declared type's own `next` hook: a real method, not an intrinsic grant.
-                Ok(Grant::no_intrinsic_method())
-            } else if Self::is_cursor_ty(ty) {
-                self.grant_intrinsic(protocol, ty)
-            } else if !has_next && elem.is_some() {
-                // ITERABLE but position-less (a raw collection): every remedy below actually applies
-                // to it, so spell them out — this is the W6-3b migration path.
-                Err(format!(
-                    "type {ty} does not satisfy Iterator — `next` needs a cursor that holds a \
-                     position. Iterate it with `for`, take a cursor with `.iter()`, or bound the \
-                     parameter `[S: Iterable[T], T]`{}",
-                    self.bound_hint("Iterable")
-                ))
-            } else {
-                // NOT iterable at all (`int`, a plain struct): `for`/`.iter()`/`Iterable` are all dead
-                // ends for it, so appending that advice would misdirect. Keep the bare pre-W6-3b text.
-                let note = self.iter_hook_note(ty);
-                Err(format!("type {ty} does not satisfy Iterator{note}"))
-            };
-        }
-        // `Iterable` conformance is "can produce a fresh cursor". Built-in collections satisfy it
-        // intrinsically; ANY `Iterator[T]`-satisfying type satisfies it too (every Iterator IS
-        // Iterable — `iter()` returns self), so `iterable_elem`, which covers both and the `iter` hook,
-        // is the predicate. The bound's `[T]` arg, if supplied and concrete,
-        // must match the element type (mirrors the parameterized-`Index` arg check). A `Ty::Param`
-        // falls through to the declared-bounds check below (so `[S: Iterable[T]]` forwards), and so
-        // does a `Ty::Protocol` existential (an `Iterable[T]`-ANNOTATED value): its runtime receiver
-        // is whatever concrete thing witnesses it, whose own intrinsic row already exists, so it is
-        // decided by the protocol-existential arm below — `Iterable[int]` satisfies `Iterable[int]`
-        // and nothing wider (that arm is where the strict arg invariance lives).
-        if protocol == "Iterable" && !matches!(ty, Ty::Param(_) | Ty::Protocol(..)) {
-            let Some(elem) = self.iterable_elem(ty) else {
-                let note = self.iter_hook_note(ty);
-                return Err(format!("type {ty} does not satisfy Iterable{note}"));
-            };
-            if let Some(want) = args.first()
-                && !want.is_unknown()
-                && !elem.is_unknown()
-                && !self.join_ty(want, &elem)
-            {
-                return Err(format!("type {ty} does not satisfy Iterable"));
-            }
-            // A declared type iterates through its own hook, not through an intrinsic grant.
-            return if self.nominal_method_table(ty).is_some() {
-                Ok(Grant::no_intrinsic_method())
-            } else {
-                self.grant_intrinsic(protocol, ty)
-            };
-        }
-        // `Index`/`IndexSet`/`Slice` — built-in `list`/`map`/`str` conform intrinsically (a struct
-        // conforms structurally, falling through to the matcher below; a `Ty::Param` forwards to its
-        // declared bounds). `str` is immutable, so it satisfies `Index`/`Slice` but NOT `IndexSet`.
-        if matches!(protocol, "Index" | "IndexSet" | "Slice")
-            && !matches!(
-                ty,
-                Ty::Param(_) | Ty::Struct(..) | Ty::Enum(..) | Ty::Protocol(..)
-            )
-        {
-            let provided: Vec<Ty> = match protocol {
-                "Slice" => match self.slice_result(ty) {
-                    Some(r) => vec![r],
-                    None => return Err(format!("type {ty} does not satisfy Slice")),
-                },
-                _ => {
-                    if protocol == "IndexSet"
-                        && !matches!(ty, Ty::List(_) | Ty::Map(_, _) | Ty::ByteArray)
-                    {
-                        return Err(format!("type {ty} does not satisfy IndexSet"));
-                    }
-                    match self.index_kv(ty) {
-                        Some((k, v)) => vec![k, v],
-                        None => {
-                            return Err(format!("type {ty} does not satisfy {protocol_display}"));
-                        }
-                    }
-                }
-            };
-            // Any args the bound supplied must match what the built-in actually provides.
-            for (want, got) in args.iter().zip(&provided) {
-                if !want.is_unknown() && !got.is_unknown() && !self.join_ty(want, got) {
-                    return Err(format!("type {ty} does not satisfy {protocol_display}"));
-                }
-            }
-            return self.grant_intrinsic(protocol, ty);
-        }
-        // A protocol existential value satisfies a protocol iff it IS that protocol, or EMBEDS it
-        // (M22, transitively — a `Person` value is accepted where `Named` is wanted, matching Go's
-        // interface-to-interface assignment), or STRUCTURALLY has its methods (so a `Vecish` that
-        // declares `add(self, o: Self) -> Self` witnesses the builtin `Add`, which is what makes
-        // `a + b` work on two `Vecish` values). Arg matching stays STRICT throughout — invariance
-        // when a Protocol VALUE is the subject: a bare `Container` value does NOT satisfy
-        // `Container[int]` (0 args vs 1) and vice-versa, and `Container[str]` ≠ `Container[int]`.
-        if let Ty::Protocol(p, pargs) = ty {
-            // OBJECT SAFETY is deliberately NOT enforced here: this arm answers plain assignability
-            // too, and `fn takes(p: Vecish)` fed a `Vecish` value is sound — nothing pairs two
-            // witnesses. Placed here it rejected `expected Vecish, found Vecish`. The pairing sites
-            // each carry their own guard instead: `enforce_bounds` (a generic type param, whose two
-            // slots could hold two different witnesses), the existential method-call arm in
-            // `expr.rs`, and `op_overload_result`/`ordering_allowed` (which simply have no
-            // `Ty::Protocol` arm at all). See `self_in_param_position`.
-            if self.protocol_provides(p, pargs, protocol, args) {
-                return Ok(Grant::no_intrinsic_method());
-            }
-            // Structural: does `p` (own + flattened embeds) supply every method `protocol` requires?
-            // Only meaningful when `protocol` has own methods — a pure bundle already returned above
-            // once its embeds passed.
-            let provided: HashMap<String, FnSig> = pinfo
-                .methods
+            let omap: HashMap<String, Ty> = pinfo
+                .type_params
                 .iter()
-                .filter_map(|(n, _)| self.protocol_method_sig(p, n).map(|s| (n.clone(), s)))
+                .cloned()
+                .zip(args.iter().cloned())
                 .collect();
-            return if !pinfo.methods.is_empty()
-                && self
-                    .satisfies_methods(ty, protocol, args, pinfo, &provided)
-                    .is_ok()
-            {
-                Ok(Grant::no_intrinsic_method())
-            } else {
-                Err(format!("type {ty} does not satisfy {protocol_display}"))
-            };
+            for emb in &pinfo.embeds {
+                let eargs: Vec<Ty> = emb.args.iter().map(|t| subst(t, &omap)).collect();
+                let key = format!(
+                    "{}[{}]",
+                    emb.name,
+                    eargs
+                        .iter()
+                        .map(|a| a.to_string())
+                        .collect::<Vec<_>>()
+                        .join(",")
+                );
+                if !seen.insert(key) {
+                    continue;
+                }
+                let _: Grant = self
+                    .satisfies_args_d(ty, &emb.name, &eargs, seen)
+                    .map_err(|why| embed_miss_text(why, ty, &emb.name, &protocol_display))?;
+            }
+            return Ok(Grant::no_intrinsic_method());
         }
-        // The operator protocols a BUILTIN type satisfies (`builtin_arith_kind`): int/float natively,
-        // plus `+` on str, bytes, bytearray and List and `-` on Set (TICKET-257, owner rule U5).
-        if Self::builtin_arith_kind(protocol, ty) {
-            return self.grant_intrinsic(protocol, ty);
-        }
-        // A bound type parameter satisfies a protocol if that protocol is among its declared bounds —
-        // this is what lets a generic forward its `T: P` value into another `[U: P]` call. For a
-        // parameterized protocol the bound's type args must also match the required ones, so a
-        // `Container[str]` value is NOT accepted where `Container[int]` is required (forwarding hole),
-        // and an abstract arg matches only by identity (TICKET-202).
+        // A bound type parameter satisfies a protocol if that protocol is among its declared
+        // bounds — this is what lets a generic forward its `T: P` value into another `[U: P]`
+        // call. For a parameterized protocol the bound's type args must also match the required
+        // ones, and an abstract arg matches only by identity.
         if let Ty::Param(name) = ty {
             let matched = self.type_params.get(name).is_some_and(|bs| {
                 bs.iter()
@@ -768,36 +386,115 @@ impl Checker {
                 ))
             };
         }
-        // A built-in witnesses a USER protocol out of its own harvested `native struct` method
-        // table (TICKET-024, W8-32) -- reserved protocols are excluded because each already has a
-        // hand-written intrinsic arm above whose grant is a W6-3 promise about a method with no
-        // user code behind it; routing them through the native table too would silently re-decide
-        // conformance for every built-in (a builtin whose signature matched a protocol method would otherwise witness it).
-        if !is_std_protocol(protocol)
-            && let Some(key) = Self::native_witness_key(ty)
+        // A protocol existential value satisfies a protocol iff it IS that protocol, or EMBEDS it
+        // (M22, transitively). A same-shaped method does NOT witness it: `protocol A: fn area` is
+        // not `protocol Shape: fn area`. Arg matching stays strict (invariance when a Protocol
+        // VALUE is the subject). Anything else falls to the built-in hand rows (`Eq`/`Stringable`
+        // on a protocol receiver) or the nominal rejection.
+        if let Ty::Protocol(p, pargs) = ty
+            && self.protocol_provides(p, pargs, protocol, args)
         {
-            return self
-                .satisfies_native(ty, protocol, args, pinfo, key)
-                .map(|()| Grant::no_intrinsic_method());
+            return Ok(Grant::no_intrinsic_method());
         }
-        match ty {
-            Ty::Struct(sname, _) => {
-                // MISS-ONLY identity-key fallback (gap #4): a named-fn-imported factory result carries
-                // its owning module's `Ty::Struct` key but injects nothing into the local `self.structs`
-                // table, so resolve the shape from the owning `ModuleSig` on a local miss — otherwise a
-                // structurally-conforming value is spuriously rejected at a protocol bound (the same
-                // three-import-forms inconsistency the member-access fix already closed).
-                let Some(info) = self.struct_shape(sname) else {
-                    return Err(format!("type {ty} does not satisfy {protocol_display}"));
-                };
-                let methods = self.with_intrinsic_methods(ty, protocol, pinfo, &info.methods);
-                self.satisfies_methods(ty, protocol, args, pinfo, &methods)
-                    .map(|()| Grant::no_intrinsic_method())
+        // A USER struct/enum satisfies P only when its declaration lists P (exact name + args),
+        // or it is free `Eq`/`Stringable`, or P is a pure bundle its parts satisfy (above).
+        if let Some(verdict) = self.user_nominal_satisfies(ty, &want_key, args, pinfo) {
+            return verdict;
+        }
+        // A BUILT-IN satisfies only the std protocols its declaration lists (generated rows), or
+        // the hand rows for a decl-less kind. A USER protocol never matches a built-in.
+        self.builtin_satisfies(&protocol_display, ty, &want_key, args, pinfo)
+    }
+
+    /// Does `listed`, the owner's resolved protocol list, contain `want` (a protocol key) with
+    /// `args`, the owner's type parameters substituted with this instantiation's type arguments?
+    pub(super) fn lists_bound(
+        &self,
+        listed: &[TyBound],
+        tps: &[TyParam],
+        targs: &[Ty],
+        want: &str,
+        args: &[Ty],
+    ) -> bool {
+        let map: HashMap<String, Ty> = tps
+            .iter()
+            .map(|tp| tp.name.clone())
+            .zip(targs.iter().cloned())
+            .collect();
+        let matching: Vec<&TyBound> = listed
+            .iter()
+            .filter(|b| self.protocol_key(&b.name) == *want)
+            .collect();
+        // An inference variable cannot pick between two listed instantiations whose args differ
+        // (`struct Rat(From[List[int]], From[List[str]])` with `make([])`): that is ambiguous, not
+        // a grant. A concrete arg picks by `arg_matches` below.
+        if args.iter().any(|a| super::tyvar::has_var(a) || is_holey(a)) {
+            let mut shown: HashSet<String> = HashSet::new();
+            for b in &matching {
+                // Only entries the holey requirement could actually fit participate: `From[str]`
+                // cannot take a `[]`, so `ListFirst(From[List[int]], From[str])` is unambiguous.
+                if b.args.len() != args.len()
+                    || !b.args.iter().zip(args).all(|(x, y)| {
+                        let listed = subst(x, &map);
+                        arg_matches(&listed, y, |a, b| self.join_ty(a, b))
+                    })
+                {
+                    continue;
+                }
+                shown.insert(
+                    b.args
+                        .iter()
+                        .map(|x| subst(x, &map).to_string())
+                        .collect::<Vec<_>>()
+                        .join(","),
+                );
             }
-            // Enum conformance is structural exactly like a struct's: the enum satisfies `protocol`
-            // iff its `methods` map carries every protocol method with a matching signature. This
-            // unlocks Stringable/Hashable/Add/Sub/Mul/Comparable for enums and protocol-bound generics.
-            // A carrier that no intrinsic arm above granted reads its (empty) method table here too.
+            if shown.len() > 1 {
+                return false;
+            }
+        }
+        matching.iter().any(|b| {
+            b.args.len() == args.len()
+                && b.args.iter().zip(args).all(|(x, y)| {
+                    let listed = subst(x, &map);
+                    arg_matches(&listed, y, |a, b| self.join_ty(a, b))
+                })
+        })
+    }
+
+    /// The nominal conformance of a USER struct/enum: its declaration lists `want`, or it is free
+    /// `Eq`/`Stringable`. `None` when `ty` is not a user struct/enum (a built-in or a param).
+    fn user_nominal_satisfies(
+        &self,
+        ty: &Ty,
+        want: &str,
+        args: &[Ty],
+        pinfo: &ProtocolInfo,
+    ) -> Option<Result<Grant, String>> {
+        let (key, targs, tps, listed, methods, is_enum) = match ty {
+            Ty::Struct(k, targs) => {
+                let info = self.struct_shape(k)?;
+                // A native declaration (`field_slots == None`) is a built-in; a Chezzi `struct`
+                // (even one declared in a std module, like `std.collections.Heap`) is a user
+                // type and follows the declared-list rule.
+                info.field_slots.as_ref()?;
+                (
+                    k.as_str(),
+                    targs,
+                    &info.type_params[..],
+                    &info.listed[..],
+                    Some(&info.methods),
+                    false,
+                )
+            }
+            Ty::Enum(k, targs) => (
+                k.as_str(),
+                targs,
+                &self.enum_type_params_of(k)?[..],
+                &self.enum_listed_of(k)?[..],
+                self.enum_methods_of(k),
+                true,
+            ),
             Ty::Int
             | Ty::Float
             | Ty::Bool
@@ -810,7 +507,6 @@ impl Checker {
             | Ty::Set(_)
             | Ty::Func { .. }
             | Ty::Tuple(_)
-            | Ty::Enum(..)
             | Ty::Param(_)
             | Ty::Result(..)
             | Ty::Option(_)
@@ -829,41 +525,278 @@ impl Checker {
             | Ty::Protocol(..)
             | Ty::Module(_)
             | Ty::Unknown
-            | Ty::Var(_) => match ty.as_enum() {
-                Some((ename, _)) => {
-                    // MISS-ONLY identity-key fallback (gap #4): resolve a named-fn-imported enum
-                    // value's method table from the owning `ModuleSig` on a local-table miss (see
-                    // the struct arm).
-                    let Some(methods) = self.enum_methods_of(ename) else {
-                        return Err(format!("type {ty} does not satisfy {protocol_display}"));
-                    };
-                    let methods = self.with_intrinsic_methods(ty, protocol, pinfo, methods);
-                    self.satisfies_methods(ty, protocol, args, pinfo, &methods)
-                        .map(|()| Grant::no_intrinsic_method())
-                }
-                // A builtin witnesses a protocol of STATIC requirements only (`From[bool]`) by the
-                // statics of its `native struct` decl (`int.from`): a static has no receiver, so
-                // no intrinsic arm above can stand for it.
-                None => match Self::native_witness_key(ty)
-                    .and_then(|key| self.struct_shape(key))
-                    .filter(|_| {
-                        !pinfo.methods.is_empty() && pinfo.methods.iter().all(|(_, s)| s.is_static)
-                    }) {
-                    Some(info) => self
-                        .satisfies_methods(ty, protocol, args, pinfo, &info.methods)
-                        .map(|()| Grant::no_intrinsic_method()),
-                    // A carrier with no declared methods (a tuple, a fn, an `Option`, a handle)
-                    // meets a user protocol by its intrinsic methods alone.
-                    None if !is_std_protocol(protocol) => {
-                        let none = HashMap::new();
-                        let methods = self.with_intrinsic_methods(ty, protocol, pinfo, &none);
-                        self.satisfies_methods(ty, protocol, args, pinfo, &methods)
-                            .map(|()| Grant::no_intrinsic_method())
+            | Ty::Var(_) => return None,
+        };
+        if self.lists_bound(listed, tps, targs, want, args) {
+            // A listed conditional `eq` whose `where` bound fails this instantiation revokes the
+            // grant (the runtime `==` walk would fault), and its reason is the eq-bound one.
+            if matches!(want, "Eq" | "Comparable" | "Hashable")
+                && let Some(why) = self.eq_bounds_unsatisfied(ty)
+            {
+                return Some(Err(format!(
+                    "type {ty} does not satisfy {} ({why})",
+                    crate::base::words::bare_display(want)
+                )));
+            }
+            // Conditional conformance: a method whose `where` bound names the owner's type
+            // parameter is the hook only for the instantiations that meet it. The declaration
+            // check met the signature; here the concrete type arguments decide the bound.
+            if let Some(methods) = methods {
+                for (mname, _) in pinfo.methods.iter() {
+                    if let Err(ReqMiss::Bound { ty, protocol, why }) =
+                        self.requirement_matches(ty, want, args, pinfo, mname, methods)
+                    {
+                        return Some(Err(format!(
+                            "type {ty} does not satisfy {protocol} ({why})"
+                        )));
                     }
-                    None => Err(format!("type {ty} does not satisfy {protocol_display}")),
-                },
-            },
+                }
+            }
+            // Rust's derive rule for the element-derived protocols: `Box[X]` meets P only when
+            // `X` does (a concrete `Box[Pt]` is not `Comparable` when `Pt` is not). An abstract
+            // argument (`Box[T]` inside its own declaration) defers.
+            if is_element_derived(want) {
+                for targ in targs {
+                    if matches!(targ, Ty::Unknown) {
+                        continue;
+                    }
+                    if self.satisfies_args(targ, want, args).is_err() {
+                        return Some(Err(format!(
+                            "type {ty} does not satisfy {} \
+                             (type argument {targ} does not satisfy it)",
+                            crate::base::words::bare_display(want)
+                        )));
+                    }
+                }
+            }
+            return Some(Ok(Grant::no_intrinsic_method()));
         }
+        // Free conformance: every struct/enum is `Eq` and `Stringable` with nothing listed; it
+        // lists one only to write its own hook.
+        if want == "Eq" {
+            // The free grant still revokes when the structural `==` walk reaches a declared `eq`
+            // whose `where` bound fails: `==` on the field would fault at runtime. A generic
+            // owner still being checked (`X[T]`, its argument a rigid param) defers.
+            if !targs.iter().any(|t| matches!(t, Ty::Param(_)))
+                && let Some(why) = self.eq_bounds_unsatisfied(ty)
+            {
+                return Some(Err(format!("type {ty} does not satisfy Eq ({why})")));
+            }
+            return Some(Ok(Grant::no_intrinsic_method()));
+        }
+        if want == "Stringable" {
+            return Some(Ok(Grant::no_intrinsic_method()));
+        }
+        // Subsumption: every `Iterator[T]` IS `Iterable[T]` (its `iter()` returns self). Listing
+        // `Iterator` therefore grants `Iterable`, as `protocol_provides` already answers for a
+        // bound or existential.
+        if want == "Iterable" && self.lists_protocol(ty, "Iterator") {
+            // An `Iterator` is `Iterable`, but a conditional `next` still decides the instantiation.
+            return Some(match self.satisfies_args(ty, "Iterator", args) {
+                Ok(_) => Ok(Grant::no_intrinsic_method()),
+                Err(why) => Err(why),
+            });
+        }
+        // A user type that IS iterable but not a cursor gets the migration advice.
+        if want == "Iterator" && self.lists_protocol(ty, "Iterable") {
+            return Some(Err(format!(
+                "type {ty} does not satisfy Iterator — `next` needs a cursor that holds a \
+                 position. Iterate it with `for`, take a cursor with `.iter()`, or bound the \
+                 parameter `[S: Iterable[T], T]`"
+            )));
+        }
+        Some(Err(missing_list_text(ty, key, want, is_enum)))
+    }
+
+    /// The native `struct` declaration name behind a decl-backed built-in (`List`, `str`, `Match`),
+    /// or `None` for a decl-less kind (tuple, `T?`, `T!E`, fn, cursor, a handle).
+    fn builtin_decl_name<'a>(&self, ty: &'a Ty) -> Option<&'a str> {
+        match ty.scalar() {
+            Ty::Int => Some("int"),
+            Ty::Float => Some("float"),
+            Ty::Bool => Some("bool"),
+            Ty::Str => Some("str"),
+            Ty::Bytes => Some("bytes"),
+            Ty::ByteArray => Some("bytearray"),
+            Ty::List(_) => Some("List"),
+            Ty::Map(..) => Some("Map"),
+            Ty::Set(_) => Some("Set"),
+            Ty::Channel(_) => Some("Channel"),
+            Ty::Shared(_) => Some("Shared"),
+            Ty::RwShared(_) => Some("RwShared"),
+            Ty::Atomic(_) => Some("Atomic"),
+            Ty::AtomicInt => Some("AtomicInt"),
+            Ty::Struct(k, _) => {
+                let info = self.struct_shape(k)?;
+                info.field_slots.is_none().then_some(k.as_str())
+            }
+            Ty::Enum(..)
+            | Ty::Nil
+            | Ty::Func { .. }
+            | Ty::Tuple(_)
+            | Ty::Param(_)
+            | Ty::Result(..)
+            | Ty::Option(_)
+            | Ty::Executor
+            | Ty::Socket
+            | Ty::Listener
+            | Ty::Writer
+            | Ty::Reader
+            | Ty::Ptr
+            | Ty::Width(_)
+            | Ty::Protocol(..)
+            | Ty::Module(_)
+            | Ty::Unknown
+            | Ty::Var(_) => None,
+        }
+    }
+
+    /// True when the built-in's conformance is owned by its std `native struct` list (the generated
+    /// rows); false for a decl-less kind that keeps the hand rows (tuple, `T?`, `T!E`, fn, cursor).
+    /// A field-backed native struct (`Match`, `Response`, `FileInfo`, `ProcResult`) has a decl even
+    /// though it has no generated receiver row, so `builtin_decl_name` names it: its own empty list
+    /// decides, and the coarse `RecvKind::Struct` hand rows must not grant it `Iterable`/`Iterator`.
+    fn builtin_has_decl_list(&self, ty: &Ty) -> bool {
+        matches!(
+            ty.scalar(),
+            Ty::Int
+                | Ty::Float
+                | Ty::Bool
+                | Ty::Str
+                | Ty::Bytes
+                | Ty::ByteArray
+                | Ty::List(_)
+                | Ty::Map(..)
+                | Ty::Set(_)
+                | Ty::Channel(_)
+                | Ty::Shared(_)
+                | Ty::RwShared(_)
+                | Ty::Atomic(_)
+                | Ty::AtomicInt
+        ) || self.builtin_decl_name(ty).is_some()
+    }
+
+    /// The conformance of a BUILT-IN: its std declared list (decl-backed kinds) or the hand rows
+    /// (decl-less kinds). A user protocol never matches a built-in.
+    fn builtin_satisfies(
+        &self,
+        protocol_display: &str,
+        ty: &Ty,
+        want: &str,
+        args: &[Ty],
+        pinfo: &ProtocolInfo,
+    ) -> Result<Grant, String> {
+        if !is_std_protocol(want) {
+            // A protocol-typed (existential) value conforms only to its own protocol and the
+            // parents that protocol lists; say that, not the built-in rule.
+            if let Ty::Protocol(p, _) = ty {
+                let wanted = if args.is_empty() {
+                    protocol_display.to_string()
+                } else {
+                    format!(
+                        "{protocol_display}[{}]",
+                        args.iter()
+                            .map(|a| a.to_string())
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    )
+                };
+                return Err(if p == want {
+                    // Same protocol, different type arguments.
+                    format!("type {ty} does not satisfy {wanted}")
+                } else {
+                    format!(
+                        "type {ty} does not satisfy {wanted} ({} does not list it)",
+                        crate::base::words::bare_display(p)
+                    )
+                });
+            }
+            return Err(format!(
+                "type {ty} does not satisfy {protocol_display} \
+                 (a built-in type satisfies only the std protocols it lists)"
+            ));
+        }
+        // A receiver that IS iterable (a raw collection) but not a cursor gets the migration
+        // advice the old `Iterator` arm gave: `next` needs a position.
+        if want == "Iterator"
+            && !Self::has_intrinsic_row("Iterator", ty)
+            && Self::has_intrinsic_row("Iterable", ty)
+        {
+            return Err(format!(
+                "type {ty} does not satisfy Iterator — `next` needs a cursor that holds a \
+                 position. Iterate it with `for`, take a cursor with `.iter()`, or bound the \
+                 parameter `[S: Iterable[T], T]`"
+            ));
+        }
+        // Element-derived protocols: every element type must satisfy it too (tuple `Hashable`/
+        // `Comparable`, a container's `Comparable`), before either the list or the hand rows grant.
+        if is_element_derived(want)
+            && let Some(elems) = element_tys(ty)
+        {
+            for e in elems {
+                if matches!(e, Ty::Unknown) {
+                    continue;
+                }
+                // A protocol VALUE whose protocol takes `Self` is not orderable: ordering pairs
+                // two witnesses, which may be different concrete types at runtime.
+                if want == "Comparable"
+                    && let Ty::Protocol(p, _) = &e
+                    && self.protocol_self_param_method(p).is_some()
+                {
+                    return Err(format!("type {ty} does not satisfy {protocol_display}"));
+                }
+                if let Err(why) = self.satisfies_args(&e, want, args) {
+                    return Err(format!(
+                        "type {ty} does not satisfy {protocol_display} (element {e}: {why})"
+                    ));
+                }
+            }
+        }
+        let grant = || {
+            if Self::has_intrinsic_row(want, ty) {
+                self.grant_intrinsic(want, ty)
+            } else {
+                Ok(Grant::no_intrinsic_method())
+            }
+        };
+        // Free conformance for every struct, native or user: `Eq`/`Stringable` with nothing
+        // listed. A field-backed native struct (`Match`, `Response`, `ProcResult`) is compared by
+        // the runtime's structural `==` and displayed like any struct, so its empty list must not
+        // revoke the hand row; a USER struct reached this far was refused above.
+        if matches!(want, "Eq" | "Stringable")
+            && matches!(ty.scalar(), Ty::Struct(..))
+            && Self::has_intrinsic_row(want, ty)
+        {
+            return self.grant_intrinsic(want, ty);
+        }
+        if self.builtin_has_decl_list(ty) {
+            let targs = own_type_args(ty);
+            let Some(name) = self.builtin_decl_name(ty) else {
+                return Err(format!("type {ty} does not satisfy {protocol_display}"));
+            };
+            let Some(info) = self.struct_shape(name) else {
+                return Err(format!("type {ty} does not satisfy {protocol_display}"));
+            };
+            if self.lists_bound(&info.listed, &info.type_params, &targs, want, args) {
+                return grant();
+            }
+            return Err(format!("type {ty} does not satisfy {protocol_display}"));
+        }
+        // A decl-less kind: the hand rows. A one-parameter protocol (`Iterable[E]` on a cursor)
+        // must also agree with the kind's own element argument.
+        if Self::has_intrinsic_row(want, ty) {
+            if pinfo.type_params.len() == 1
+                && let (Some(have), Some(want_arg)) =
+                    (own_type_args(ty).first().cloned(), args.first())
+                && !want_arg.is_unknown()
+                && !have.is_unknown()
+                && !self.join_ty(want_arg, &have)
+            {
+                return Err(format!("type {ty} does not satisfy {protocol_display}"));
+            }
+            return self.grant_intrinsic(want, ty);
+        }
+        Err(format!("type {ty} does not satisfy {protocol_display}"))
     }
 
     /// A native method's DISPATCH-TIME residual that a `FnSig` alone can't express (TICKET-024,
@@ -879,51 +812,6 @@ impl Checker {
                 .then(|| "native method 'sum' needs a numeric element type".to_string());
         }
         None
-    }
-
-    /// `declared` plus, for each requirement of the USER protocol `pinfo` that `declared` lacks,
-    /// `ty`'s intrinsic method of the name ([`Self::intrinsic_method`]): an intrinsic method meets
-    /// a user protocol of its shape, as a declared one does (Go's structural rule). A std
-    /// protocol's own arm above decides its intrinsic grant, so it is left as declared.
-    pub(super) fn with_intrinsic_methods<'a>(
-        &self,
-        ty: &Ty,
-        protocol: &str,
-        pinfo: &ProtocolInfo,
-        declared: &'a HashMap<String, FnSig>,
-    ) -> std::borrow::Cow<'a, HashMap<String, FnSig>> {
-        let mut methods = std::borrow::Cow::Borrowed(declared);
-        if is_std_protocol(protocol) {
-            return methods;
-        }
-        for (name, _) in pinfo.methods.iter() {
-            if !declared.contains_key(name)
-                && !self.declares_member(ty, name)
-                && let Some(sig) = self.intrinsic_method(ty, name)
-            {
-                methods.to_mut().insert(name.clone(), sig);
-            }
-        }
-        methods
-    }
-
-    /// Structural conformance check shared by the struct and enum arms of [`satisfies_args`]: a type
-    /// satisfies `protocol` iff `methods` carries every protocol method with a matching signature
-    /// (the protocol's own type params substituted from the bound's `args`; `Self` handled inside
-    /// `method_matches`).
-    pub(super) fn satisfies_methods(
-        &self,
-        ty: &Ty,
-        protocol: &str,
-        args: &[Ty],
-        pinfo: &ProtocolInfo,
-        methods: &HashMap<String, FnSig>,
-    ) -> Result<(), String> {
-        for (mname, _) in pinfo.methods.iter() {
-            self.requirement_matches(ty, protocol, args, pinfo, mname, methods)
-                .map_err(ReqMiss::text)?;
-        }
-        Ok(())
     }
 }
 
@@ -942,4 +830,184 @@ fn embed_miss_text(why: String, ty: &Ty, embed: &str, protocol: &str) -> String 
         }
         Some(_) | None => why,
     }
+}
+
+/// Does `t` contain an unconstrained `Unknown` anywhere? A holey arg cannot choose between two
+/// listed instantiations (`From[List[?]]` against `From[List[int]]` and `From[List[str]]`).
+fn is_holey(t: &Ty) -> bool {
+    if t.is_unknown() {
+        return true;
+    }
+    match t {
+        Ty::List(e)
+        | Ty::Set(e)
+        | Ty::Channel(e)
+        | Ty::Shared(e)
+        | Ty::RwShared(e)
+        | Ty::Atomic(e)
+        | Ty::Option(e) => is_holey(e),
+        Ty::Map(a, b) | Ty::Result(a, b) => is_holey(a) || is_holey(b),
+        Ty::Tuple(es) => es.iter().any(is_holey),
+        Ty::Func { params, ret, .. } => params.iter().any(is_holey) || is_holey(ret),
+        Ty::Struct(_, a) | Ty::Enum(_, a) | Ty::Protocol(_, a) => a.iter().any(is_holey),
+        Ty::Int
+        | Ty::Float
+        | Ty::Bool
+        | Ty::Str
+        | Ty::Bytes
+        | Ty::ByteArray
+        | Ty::Nil
+        | Ty::Param(_)
+        | Ty::AtomicInt
+        | Ty::Executor
+        | Ty::Socket
+        | Ty::Listener
+        | Ty::Writer
+        | Ty::Reader
+        | Ty::Ptr
+        | Ty::Width(_)
+        | Ty::Module(_)
+        | Ty::Unknown
+        | Ty::Var(_) => false,
+    }
+}
+
+/// Does a listed type argument meet a required one? `Unknown`/an inference var match anything; a
+/// rigid `Ty::Param` matches only itself (an abstract arg, not a concrete one); otherwise the two
+/// join (`join_ty`).
+fn arg_matches(listed: &Ty, required: &Ty, join: impl Fn(&Ty, &Ty) -> bool) -> bool {
+    match required {
+        Ty::Unknown | Ty::Var(_) => true,
+        Ty::Param(p) => matches!(listed, Ty::Param(q) if p == q),
+        Ty::Int
+        | Ty::Float
+        | Ty::Bool
+        | Ty::Str
+        | Ty::Bytes
+        | Ty::ByteArray
+        | Ty::Nil
+        | Ty::List(_)
+        | Ty::Map(..)
+        | Ty::Set(_)
+        | Ty::Func { .. }
+        | Ty::Tuple(_)
+        | Ty::Struct(..)
+        | Ty::Enum(..)
+        | Ty::Result(..)
+        | Ty::Option(_)
+        | Ty::Channel(_)
+        | Ty::Shared(_)
+        | Ty::Atomic(_)
+        | Ty::AtomicInt
+        | Ty::RwShared(_)
+        | Ty::Executor
+        | Ty::Socket
+        | Ty::Listener
+        | Ty::Writer
+        | Ty::Reader
+        | Ty::Ptr
+        | Ty::Width(_)
+        | Ty::Protocol(..)
+        | Ty::Module(_) => join(listed, required),
+    }
+}
+
+/// The protocols whose conformance a container or generic derives from its element/type arguments:
+/// `Box[X]` is `Comparable` exactly when `X` is, `List[X]` likewise. Deliberately NARROW: not
+/// `Iterable`/`Sized`/`Contains`/`Index`, which a container meets regardless of its element
+/// (`List[int]` is `Iterable[int]` though `int` is not iterable). A blanket derive would make
+/// `Heap[T](Sized, Iterable[T])` unsatisfiable for `Heap[int]` and `List[int]` non-iterable.
+fn is_element_derived(protocol: &str) -> bool {
+    matches!(protocol, "Comparable" | "Eq" | "Hashable")
+}
+
+/// The element types an element-derived protocol is derived from: `List`/`Set`/`T?` yield one,
+/// `Map`/`T!E` two, a tuple each of its parts. `None` for a kind with no element — including
+/// `Channel[T]`, which compares by identity (like `Shared[T]`), so `Channel[X]` is `Eq` even when
+/// `X` is not.
+fn element_tys(ty: &Ty) -> Option<Vec<Ty>> {
+    match ty {
+        Ty::List(e) | Ty::Set(e) => Some(vec![(**e).clone()]),
+        Ty::Map(k, v) => Some(vec![(**k).clone(), (**v).clone()]),
+        Ty::Tuple(es) => Some(es.clone()),
+        Ty::Option(e) => Some(vec![(**e).clone()]),
+        Ty::Result(a, b) => Some(vec![(**a).clone(), (**b).clone()]),
+        Ty::Int
+        | Ty::Float
+        | Ty::Bool
+        | Ty::Str
+        | Ty::Bytes
+        | Ty::ByteArray
+        | Ty::Nil
+        | Ty::Func { .. }
+        | Ty::Struct(..)
+        | Ty::Enum(..)
+        | Ty::Param(_)
+        | Ty::Channel(_)
+        | Ty::Shared(_)
+        | Ty::Atomic(_)
+        | Ty::AtomicInt
+        | Ty::RwShared(_)
+        | Ty::Executor
+        | Ty::Socket
+        | Ty::Listener
+        | Ty::Writer
+        | Ty::Reader
+        | Ty::Ptr
+        | Ty::Width(_)
+        | Ty::Protocol(..)
+        | Ty::Module(_)
+        | Ty::Unknown
+        | Ty::Var(_) => None,
+    }
+}
+
+/// A type's own type arguments as written: `List[int]` -> `[int]`, `Map[K, V]` -> `[K, V]`,
+/// `Box[int, str]` -> `[int, str]`. Empty for a kind with none.
+fn own_type_args(ty: &Ty) -> Vec<Ty> {
+    match ty {
+        Ty::List(e)
+        | Ty::Set(e)
+        | Ty::Channel(e)
+        | Ty::Shared(e)
+        | Ty::RwShared(e)
+        | Ty::Atomic(e) => vec![(**e).clone()],
+        Ty::Map(k, v) => vec![(**k).clone(), (**v).clone()],
+        Ty::Struct(_, args) | Ty::Enum(_, args) | Ty::Protocol(_, args) => args.clone(),
+        Ty::Option(e) => vec![(**e).clone()],
+        Ty::Result(a, b) => vec![(**a).clone(), (**b).clone()],
+        Ty::Int
+        | Ty::Float
+        | Ty::Bool
+        | Ty::Str
+        | Ty::Bytes
+        | Ty::ByteArray
+        | Ty::Nil
+        | Ty::Func { .. }
+        | Ty::Tuple(_)
+        | Ty::Param(_)
+        | Ty::AtomicInt
+        | Ty::Executor
+        | Ty::Socket
+        | Ty::Listener
+        | Ty::Writer
+        | Ty::Reader
+        | Ty::Ptr
+        | Ty::Width(_)
+        | Ty::Module(_)
+        | Ty::Unknown
+        | Ty::Var(_) => Vec::new(),
+    }
+}
+
+/// The nominal rejection of a user type that does not list `want`: the reason and the fix (as Rust
+/// names the missing `impl P for T`).
+fn missing_list_text(ty: &Ty, key: &str, want: &str, is_enum: bool) -> String {
+    let name = crate::base::words::bare_display(key);
+    let proto = crate::base::words::bare_display(want);
+    let kw = if is_enum { "enum" } else { "struct" };
+    format!(
+        "type {ty} does not satisfy {proto} \
+         ({name} does not list {proto}; add it: `{kw} {name}({proto}):`)"
+    )
 }

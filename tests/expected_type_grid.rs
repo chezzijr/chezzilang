@@ -477,18 +477,31 @@ fn verdict(k: &str, p: &Pair) -> Result<String, Vec<&'static str>> {
     }
 }
 
-const JOIN_DECLS: &str = "fn a() -> int!str:\n    return !\"bad\"\nfn b() -> int!str:\n    return 5\nfn f() -> int!int:\n    return 5\n";
+const JOIN_DECLS: &str = "struct JErr(Error):\n    fn error(self) -> str:\n        return \"j\"\nfn a() -> int!str:\n    return !\"bad\"\nfn b() -> int!str:\n    return 5\nfn f() -> int!JErr:\n    return 5\n";
 
 fn join_program(body: &[String], last: &str, in_fn: bool) -> String {
     let mut src = JOIN_DECLS.to_string();
+    // `w` is only bound for the pairs that use it (`T? + T`); binding it for the others is an
+    // unused-variable warning, which the run harness treats as a failure.
+    let uses_w = body.iter().any(|l| l.contains('w')) || last.contains('w');
     let (head, indent, tail) = if in_fn {
         (
-            "fn main(c: bool, n: int):\n    w: int? = 5\n",
+            &format!(
+                "fn main(c: bool, n: int):\n{}",
+                if uses_w { "    w: int? = 5\n" } else { "" }
+            ),
             "    ",
             "main(true, 0)\n",
         )
     } else {
-        ("c := true\nn := 0\nw: int? = 5\n", "", "")
+        (
+            &format!(
+                "c := true\nn := 0\n{}",
+                if uses_w { "w: int? = 5\n" } else { "" }
+            ),
+            "",
+            "",
+        )
     };
     src.push_str(head);
     for l in body.iter().map(String::as_str).chain([last]) {

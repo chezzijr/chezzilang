@@ -13,7 +13,7 @@ import Tag from protocol_overload_lib
 protocol Parse[S]:
     fn parse(x: S) -> Self
 
-struct W:
+struct W(Parse[int], Parse[str]):
     n: int
     fn parse(x: int) -> W:
         return W(x)
@@ -24,14 +24,14 @@ struct W:
 protocol Build[S]:
     fn build(n: int, x: S) -> Self
 
-struct M:
+struct M(Build[int], Build[str]):
     n: int
     fn build(n: int, x: int) -> M:
         return M(n + x)
     fn build(n: int, x: str) -> M:
         return M(n * 100 + x.len())
 
-struct Lone:
+struct Lone(Parse[int]):
     n: int
     fn parse(x: int) -> Lone:
         return Lone(x * 2)

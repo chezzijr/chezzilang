@@ -176,14 +176,14 @@ fn program(shape: &str, o: &Operands, stmt: &str) -> String {
         "key" => (String::new(), format!("    m: Map[str, {ty}] = {{\"k\": {init}}}\n"), "m[\"k\"]"),
         "hook_index" => (
             format!(
-                "struct Bag:\n    v: {ty}\n    fn index(self, k: int) -> {ty}:\n        return self.v\n    fn set_index(self, k: int, v: {ty}):\n        self.v = v\n"
+                "import Index, IndexSet from std.ops\nstruct Bag(Index[int, {ty}], IndexSet[int, {ty}]):\n    v: {ty}\n    fn index(self, k: int) -> {ty}:\n        return self.v\n    fn set_index(self, k: int, v: {ty}):\n        self.v = v\n"
             ),
             format!("    g := Bag({init})\n"),
             "g[0]",
         ),
         "hook_index_split" => (
-            "struct Split:\n    f: float\n    fn index(self, k: int) -> int:\n        return self.f.to_int() ?? 0\n    fn set_index(self, k: int, v: float):\n        self.f = v\n".to_string(),
-            "    g := Split(12.0)\n".to_string(),
+            "import Index, IndexSet from std.ops\nstruct Split(Index[int, float], IndexSet[int, float]):\n    f: float\n    fn index(self, k: int) -> float:\n        return self.f\n    fn set_index(self, k: int, v: float):\n        self.f = v\n".to_string(),
+            format!("    g := Split({init})\n"),
             "g[0]",
         ),
         other => panic!("unknown shape {other}"),
@@ -237,7 +237,7 @@ fn assert_shape(shape: &str) {
     let mut defined = 0;
     for (i, (compound, bin)) in ops.iter().enumerate() {
         for o in OPERANDS {
-            if shape == "hook_index_split" && o.name != "int_float" {
+            if shape == "hook_index_split" && o.name != "float" {
                 continue;
             }
             let cell = format!("{shape}_{}_{i}", o.name);

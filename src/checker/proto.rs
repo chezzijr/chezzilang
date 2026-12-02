@@ -18,17 +18,14 @@ pub struct Grant(());
 impl Grant {
     /// This conformance grants NO intrinsically-callable method, so it needs no runtime arm and no
     /// [`INTRINSIC_PROTO_METHODS`] row. Valid ONLY when the method the caller will go on to invoke is
-    /// a real user method or nothing at all: the `Ty::Unknown` don't-cascade guard, an empty
-    /// (top-type) protocol, a pure-embed bundle (each embed grants its own methods and is registered
-    /// separately), a `Ty::Param` forwarding to its declared bounds, a protocol existential matching
-    /// itself, structural satisfaction via a user method table, and — a FOURTH case, TICKET-024,
-    /// W8-32 — a built-in (`List`/`Map`/`Set`/`str`/`bytes`/`bytearray`, or a scalar with no method
-    /// table) witnessing a USER protocol out of its own harvested `native struct` method table
-    /// (`Checker::satisfies_native`). That fourth case is still the right constructor even though the
-    /// method IS callable: the method is a real native `fn` the direct-call path already type-checks
-    /// and the VM already dispatches by name, so it needs no NEW runtime arm and no
-    /// `INTRINSIC_PROTO_METHODS` row — unlike this table's rows, it carries no promise about a method
-    /// with no code behind it.
+    /// a real declared method or nothing at all: the `Ty::Unknown` don't-cascade guard, the `Any`
+    /// top type, a pure-embed bundle (each embed grants its own methods and is registered
+    /// separately), a `Ty::Param` forwarding to its declared bounds, and a protocol existential
+    /// matching itself. A built-in satisfies a std protocol from its own std `native struct` list;
+    /// that grant still uses this constructor because the method behind it is a real native `fn`
+    /// the direct-call path already type-checks and the VM already dispatches by name, so it needs
+    /// no NEW runtime arm — unlike this table's rows, it carries no promise about a method with no
+    /// code behind it.
     ///
     /// If the arm you are writing makes a BUILT-IN satisfy a RESERVED protocol with no user method
     /// behind it, this is the WRONG constructor — use [`Checker::grant_intrinsic`] and add the row.

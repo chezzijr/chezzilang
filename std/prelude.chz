@@ -61,7 +61,7 @@ native ctor bytearray() -> bytearray
 # `from_iter` takes any iterable whose elements are the type's elements: a list, a `Range`, a
 # generator, `m.items()`, a Map (its `(k, v)` pairs), a str (its chars), bytes (its ints).
 
-native struct List[T]:
+native struct List[T](Comparable, Eq, Stringable, Contains[T], Iterable[T], Index[int, T], IndexSet[int, T], Slice[List[T]], Add, Sized, Collection[T]):
     native fn from_iter[S: Iterable[T]](xs: S) -> List[T]
     native fn len(self) -> int
     native fn push(self, v: T) -> None
@@ -116,7 +116,7 @@ native struct List[T]:
     # TICKET-160 — shallow: a new container holding the same element handles (Python list/dict/set.copy()).
     native fn copy(self) -> List[T]
 
-native struct Map[K: Hashable, V]:
+native struct Map[K: Hashable, V](Eq, Stringable, Contains[K], Iterable[(K, V)], Index[K, V], IndexSet[K, V], Sized):
     # Last wins on a repeated key, as in the `{k: v}` literal; `Map.from_iter(m)` copies `m`.
     native fn from_iter[S: Iterable[(K, V)]](pairs: S) -> Map[K, V]
     native fn len(self) -> int
@@ -133,7 +133,7 @@ native struct Map[K: Hashable, V]:
     native fn items(self) -> List[(K, V)]
     native fn copy(self) -> Map[K, V]
 
-native struct Set[T: Hashable]:
+native struct Set[T: Hashable](Eq, Stringable, Contains[T], Iterable[T], Sub, BitAnd, BitOr, BitXor, Sized, Collection[T]):
     native fn from_iter[S: Iterable[T]](xs: S) -> Set[T]
     native fn len(self) -> int
     native fn contains(self, v: T) -> bool
@@ -151,7 +151,7 @@ native struct Set[T: Hashable]:
 # harvested into the reserved type's method table (re-seeded by `seed_stdlib_structs`), looked up via
 # `native_handle_method` with the channel's element type substituted for `Ty::Param("T")` — the
 # file-backed replacement for the retired bespoke `channel_method_sig` arm.
-native struct Channel[T]:
+native struct Channel[T](Eq, Stringable, Iterable[T], Sized):
     # `send(v)` hands `v` to the receiver by handle (Go `chan T`).
     # Faults `send on a closed channel` after `close()` (Go: `panic: send on closed channel`,
     # identical). `try_send` is the non-faulting sibling.
@@ -185,7 +185,7 @@ native struct Channel[T]:
 # table (re-seeded by `seed_stdlib_structs`), looked up via `native_handle_method` with no type args (the
 # scalars are non-generic) — the file-backed replacement for the retired bespoke `str_method_sig` /
 # `bytes_method_sig` / `bytearray_method_sig` arms.
-native struct str:
+native struct str(Comparable, Eq, Stringable, Hashable, Error, PathLike, Contains[str], Iterable[str], Index[int, str], Slice[str], Add, Sized, Collection[str]):
     native fn len(self) -> int
     native fn upper(self) -> str
     native fn lower(self) -> str
@@ -228,10 +228,15 @@ native struct str:
     native fn to_int(self) -> int!
     native fn to_float(self) -> float!
 
+# `bool` has no declared methods: ordering, equality, hashing, display and structural equality are
+# intrinsic. The sole `pass` is its empty declaration body.
+native struct bool(Eq, Comparable, Hashable, Stringable, StructuralEq):
+    pass
+
 # The numeric conversions. `int` to `float` is total (Rust `n as f64`: past 2^53 it rounds to the
 # nearest float). `float` to `int` truncates toward zero and gives `None` for NaN, the infinities and
 # a value outside i64 (Rust `f64::to_i64` in `num-traits`), so no NaN becomes a silent number.
-native struct int:
+native struct int(Comparable, Eq, Stringable, Hashable, Add, Sub, Mul, Div, Mod, Neg, BitAnd, BitOr, BitXor, Shl, Shr, From[bool], TryFrom[str]):
     native fn to_float(self) -> float
     # The int as `len` bytes (1 to 8), big- or little-endian (Rust `to_be_bytes`, Python
     # `n.to_bytes(len, "big")`). Unsigned by default, as Python: a negative int needs `signed=true`
@@ -249,7 +254,7 @@ native struct int:
     fn try_from(x: str) -> int!:
         return x.to_int()
 
-native struct float:
+native struct float(Comparable, Eq, Stringable, Add, Sub, Mul, Div, Mod, Neg, From[bool], TryFrom[str]):
     native fn to_int(self) -> Option[int]
     # Rust `f64::from(true)`: `true` is 1.0, `false` is 0.0. No `float.from(int)`: an int past
     # 2^53 does not round-trip (rustc: `f64: From<i64>` is E0277); write `n.to_float()`.
@@ -262,7 +267,7 @@ native struct float:
 # `bytes` (immutable byte sequence): `decode() -> str!` (UTF-8; invalid UTF-8 gives an error that
 # names the byte, `!"decode: invalid UTF-8 at byte 2 (0xff)"`) and `len()` (byte count). `extend` is
 # NOT a bytes method (bytes is immutable).
-native struct bytes:
+native struct bytes(Comparable, Eq, Stringable, Hashable, PathLike, Contains[int], Contains[bytes], Contains[bytearray], Iterable[int], Index[int, int], Slice[bytes], Add, Sized, Collection[int]):
     # Each element is one byte, an int in 0..=255 (a fault names any other).
     native fn from_iter[S: Iterable[int]](xs: S) -> bytes
     # `n` zero bytes (Python `bytes(n)`); a negative `n` faults.
@@ -277,7 +282,7 @@ native struct bytes:
 # `bytearray` (mutable byte buffer): `len`, `push(int)` (appends one byte, 0-255 validated at runtime),
 # `pop() -> int?` (removes the last), `decode() -> str!` (UTF-8, as `bytes.decode()`),
 # `copy() -> bytearray` (a new buffer), `extend(bytes|bytearray|List[int])`.
-native struct bytearray:
+native struct bytearray(Comparable, Eq, Stringable, PathLike, Contains[int], Contains[bytes], Contains[bytearray], Iterable[int], Index[int, int], IndexSet[int, int], Slice[bytearray], Add, Sized, Collection[int]):
     native fn from_iter[S: Iterable[int]](xs: S) -> bytearray
     native fn zeroed(n: int) -> bytearray
     native fn len(self) -> int
@@ -312,12 +317,12 @@ import Ok, Err from Result
 
 # The two GLOBAL protocols, in scope in every module with no import (Go keeps `any` and `error` global
 # the same way). Every other std protocol is declared in the `std.*` module that owns its topic
-# (`std.ops`, `std.cmp`, `std.iter`, `std.string`, `std.path`, `std.convert`) and a bound on it needs an
-# import. These `protocol` declarations are the only source of each shape: `Checker::seed_std_protocols`
+# (`std.ops`, `std.cmp`, `std.iter`, `std.string`, `std.path`, `std.convert`, `std.collections`) and a
+# bound on it needs an import. These `protocol` declarations are the only source of each shape: `Checker::seed_std_protocols`
 # harvests them. Conformance and operator lowering stay checker-wired (`satisfies`, `iter_elem`,
 # `check_bounds`).
 
-# `Any` -- the accept-all TOP type: an EMPTY structural protocol (zero methods, zero embeds), so every
+# `Any` -- the accept-all TOP type: a reserved empty protocol (zero methods, zero embeds), so every
 # type satisfies it. Written with the `pass` empty-body marker.
 protocol Any:
     pass
@@ -340,7 +345,7 @@ struct Location:
 
 # `RecvError` — what `Channel.recv` returns once the channel is closed and drained (Rust std
 # `mpsc::RecvError`, same message). Like `Range`, every module sees it with no import.
-struct RecvError:
+struct RecvError(Error):
     fn error(self) -> str:
         return "receiving on a closed channel"
 
@@ -349,7 +354,8 @@ struct RecvError:
 # counts down). It is an ordinary struct: `iter` makes it `Iterable[int]` (NOT an `Iterator`: one value
 # iterates any number of times), `contains` makes it `Contains[int]`, `hash` + structural `==` make it a
 # map key, `str` is the source form. A slice takes a `Range`: `xs[a..b]`, `xs[Range(0, 10, 2)]`.
-struct Range:
+# These parts also satisfy the `Collection[int]` bundle (`Sized + Iterable[int] + Contains[int]`).
+struct Range(Sized, Iterable[int], Contains[int], Hashable, Eq, Stringable):
     start: int?
     end: int?
     step: int = 1

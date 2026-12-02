@@ -1328,7 +1328,7 @@ const PLACES: [Place; 6] = [
     Place::HashHook,
     Place::JsonDefault,
 ];
-const LEAVE_HEAD: &str = "import std.time\nimport std.json as json\nup: Channel[int] = Channel[int](2)\ng1: Channel[int] = Channel[int](1)\ng2: Channel[int] = Channel[int](1)\nready: Channel[int] = Channel[int](1)\nfn kid(tag: str, gate: Channel[int]):\n    defer:\n        _ := gate.recv()\n        print(tag)\n    up.send(1)\n    while true:\n        time.sleep_ms(1)\nfn bad() -> int!str:\n    return !\"q\"\nfn boom():\n    panic(\"child boom\")\nfn faulty():\n    _ := ready.recv()\n    panic(\"sib\")\n";
+const LEAVE_HEAD: &str = "import std.time\nimport std.json as json\nimport Eq, Hashable from std.cmp\nup: Channel[int] = Channel[int](2)\ng1: Channel[int] = Channel[int](1)\ng2: Channel[int] = Channel[int](1)\nready: Channel[int] = Channel[int](1)\nfn kid(tag: str, gate: Channel[int]):\n    defer:\n        _ := gate.recv()\n        print(tag)\n    up.send(1)\n    while true:\n        time.sleep_ms(1)\nfn bad() -> int!str:\n    return !\"q\"\nfn boom():\n    panic(\"child boom\")\nfn faulty():\n    _ := ready.recv()\n    panic(\"sib\")\n";
 const LEAVE_SPIN: &str = "while true:\n    time.sleep_ms(1)";
 /// TICKET-299: a same-frame `recover:` catches a child fault (the owner's cut is
 /// `Cut::Delivered`) while a level is open. The level leaves first (`B C`), then the recover block's
@@ -1387,7 +1387,7 @@ fn leave_program(exit: Exit, place: Place) -> String {
             leave_indent(&levels, 12)
         ),
         Place::HashHook => format!(
-            "{body}struct Key:\n    n: int\n    fn hash(self) -> int:\n        {call}\n        return self.n\n    fn eq(self, other: Key) -> bool:\n        return self.n == other.n\nfn run():\n{k}        m: Map[Key, int] = {{}}\n        m[Key(1)] = 1\n"
+            "{body}struct Key(Eq, Hashable):\n    n: int\n    fn hash(self) -> int:\n        {call}\n        return self.n\n    fn eq(self, other: Key) -> bool:\n        return self.n == other.n\nfn run():\n{k}        m: Map[Key, int] = {{}}\n        m[Key(1)] = 1\n"
         ),
         Place::JsonDefault => format!(
             "{body}fn mk() -> int:\n    {call}\n    return 0\nstruct Cfg:\n    name: str\n    v: int = mk()\nfn run():\n{k}        _ := json.decode[Cfg](r'{{\"name\":\"x\"}}')\n"

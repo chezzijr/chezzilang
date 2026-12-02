@@ -6,7 +6,7 @@ import std.cmp
 import std.bisect
 import std.collections as col
 
-enum Lv:
+enum Lv(Comparable):
     Lo
     Hi(int)
     fn compare(self, other: Lv) -> int:
@@ -16,7 +16,7 @@ enum Lv:
             Lv.Lo: 0
             Lv.Hi(n): n
 
-struct LvS:
+struct LvS(Comparable):
     n: int
     fn compare(self, other: LvS) -> int:
         return self.n - other.n

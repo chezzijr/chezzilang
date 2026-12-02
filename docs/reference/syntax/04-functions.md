@@ -78,14 +78,13 @@ fn produce_as[R, T: Produces[R]](x: T) -> R:
 x := produce_as(IntProducer())   # R = int
 ```
 
-- Conformance is structural, so the witnessing method is unique. Every protocol param is recovered
-  independently (`Pair[A, B]` pins both), on a generic method too.
+- A type conforms by LISTING the protocol, and the witnessing method is unique. Every protocol param
+  is recovered independently (`Pair[A, B]` pins both), on a generic method too.
 - Precedence: turbofish > arguments > this recovery > a result annotation. A recovered type that
   disagrees with an argument is discarded, and the mismatch is reported.
-- The witness may be a **builtin** (`take([1, 2, 3])` against `Popper[R]` infers `R = int?`), a
-  **protocol existential** (a value annotated `Produces[int]` gives `R = int`), or come from an
-  **embedded** protocol (`protocol Q[S]` with the embed line `Produces[S]`, used as `[T: Q[S]]`,
-  recovers `S`).
+- The witness may be a type that lists the protocol, a **protocol existential** (a value annotated
+  `Produces[int]` gives `R = int`), or an **embedded** protocol (`protocol Q[S](Produces[S])`, used
+  as `[T: Q[S]]`, recovers `S`). A builtin never satisfies a user protocol.
 - The one case it cannot reach: no requirement method mentions the param
   (`protocol Tagged[R]: fn tag(self) -> str`). The error is `cannot infer type parameter R for
   'produce_as'; add a result annotation or explicit type arguments`, and both escapes work.
@@ -106,8 +105,8 @@ its own conformance message. A generic witness method recovers nothing.
 `struct Box[T]` names the receiver's `T`: `Box(v="s").pick(i)` needs `Conv[str]`. An abstract argument
 satisfies `P[X]` only through its own bound `P[X]` for the same `X` (as in Rust and Go): inside
 `fn go[X, Y: Conv[str]](y: Y, x: X)`, the call `need(y, x)` to `fn need[S, B: Conv[S]](u: B, s: S)` is
-`type Y does not satisfy Conv[X]`. An embed line resolves in its own protocol, so `protocol Bag[T]:`
-with the embed line `Contains[List[T]]` is accepted.
+`type Y does not satisfy Conv[X]`. A parent resolves in its own protocol, so
+`protocol Bag[T](Contains[List[T]])` is accepted.
 
 **A return-only type parameter must be pinnable** (Rust's `E0282`):
 
@@ -389,10 +388,11 @@ labeled("dash: ", 4, 5, 6, sep="-")    # keyword-only `sep`
 
 ### `Any` (the top type)
 
-`Any` is an empty structural protocol: every type satisfies it, scalars and `None` included. It is the
+`Any` is the top type: every type satisfies it, scalars and `None` included (a USER empty protocol is a
+marker and must be listed). It is the
 element type of a universal slot such as `print(...args: Any)`, and can annotate any binding or
 parameter (`x: Any = 42`, `fn log(v: Any) -> None`). An `Any` value has no methods: you can pass and
 display it, not call methods on it (a downcast `cast[T]` is future work, see
 [`roadmap.md`](../../design/roadmap.md)). The prelude defines it as `protocol Any:` with a lone `pass`
-body, and any user empty protocol behaves the same (see [`pass`](06-control-flow.md#the-pass-keyword)).
+body. A user empty protocol is only a MARKER (see [`pass`](06-control-flow.md#the-pass-keyword)).
 A module that declares its own `Any` shadows it.

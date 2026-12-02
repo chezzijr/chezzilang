@@ -296,7 +296,7 @@ main()";
 /// M10-G1: a self-referential `Stringable` `str` must hit the depth guard, not loop forever.
 #[test]
 fn self_referential_stringable_hits_depth_limit() {
-    let src = "struct Loop:\n    n: int\n    fn str(self) -> str:\n        return \"{self}\"\nprint(Loop(1))\n";
+    let src = "import Stringable from std.string\nstruct Loop(Stringable):\n    n: int\n    fn str(self) -> str:\n        return \"{self}\"\nprint(Loop(1))\n";
     assert!(run_err(src).contains("maximum call depth"));
 }
 

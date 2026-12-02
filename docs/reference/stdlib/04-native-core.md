@@ -27,8 +27,9 @@ apart from a real abort.
 Functions: `abs`, `floor`, `ceil`, `round`, `pow(base, exp)`, `sqrt`, `sin`, `cos`, `tan`,
 `asin`, `acos`, `atan`, `atan2(y, x)`, `exp`, `ln`, `log2`, `log10`, `log(value, base)`.
 
-- `abs` is `abs[T: Num](x: T) -> T` (`int`→`int`, `float`→`float`; `Num` is the builtin protocol
-  satisfied by `int` and `float` only); the rest take/return `float`. `abs` and `sign` are values like
+- `abs` is `abs[T: Num](x: T) -> T` (`int`→`int`, `float`→`float`; `Num` is the pure bundle of the
+  arithmetic parts that `int` and `float` list, and only those types satisfy it); the rest take/return
+  `float`. `abs` and `sign` are values like
   any generic fn: `[-1, 2].map(math.abs)` is `[1, 2]`, `math.abs[int]` is a `fn(int) -> int`, and an
   unpinned `g := math.abs` is rejected with the instantiate hint (`math.abs[<T>]`), as Go rejects
   `g := Abs`.
@@ -269,9 +270,9 @@ Python's `surrogateescape`, this is **not reversible**: the original bytes are g
 keys that decode to the same string collide (last one wins). Hostile bytes **never crash the CLI**.
 
 <a id="pathpath-input"></a>
-**`PathLike`: the path INPUT position.** A reserved universe protocol with one method,
-`as_path(self) -> bytes`. `str` / `bytes` / `bytearray` satisfy it **intrinsically**; `path.Path`
-satisfies it structurally. Every path-taking fn in `std.fs` / `std.io` / `std.os` / `std.path` takes
+**`PathLike`: the path INPUT position.** A protocol with one method,
+`as_path(self) -> bytes`. `str` / `bytes` / `bytearray` list it in their native declarations;
+`path.Path` lists it and writes `as_path`. Every path-taking fn in `std.fs` / `std.io` / `std.os` / `std.path` takes
 one, so a raw byte path never has to pass through a `str`, which cannot represent it. (`argv`/`env` are
 a separate surface and stay lossy.)
 
