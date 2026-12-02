@@ -1,0 +1,127 @@
+# A struct or enum lists the protocols it satisfies after its name and type parameters, as Rust's
+# `impl P for T`: `struct Sq(Shape):`, `enum Col(Stringable):`, `struct Box[T](Comparable):`. The
+# declaration is checked: every method of each listed protocol is written with the protocol's
+# signature, and the type satisfies each of the protocol's parents (Rust's supertraits). A bundle
+# (`Num`) is listed by its parts. The checker rejections are `tests/protocol_list_grid.rs`.
+
+import Stringable from std.string
+import Comparable from std.cmp
+import Add, Sub, Mul, Div, Mod, Neg, Arithmetic from std.ops
+import From from std.convert
+
+protocol Shape:
+    fn area(self) -> float
+
+# A user protocol and a std hook protocol, trailing comma.
+struct Sq(Shape, Stringable,):
+    side: float
+    fn area(self) -> float:
+        return self.side * self.side
+    fn str(self) -> str:
+        return "Sq"
+
+fn area_of(s: Shape) -> float:
+    return s.area()
+
+test fn a_struct_that_lists_a_user_protocol_is_one():
+    assert area_of(Sq(2.0)) == 4.0
+
+test fn a_listed_std_hook_runs():
+    assert "{Sq(1.0)}" == "Sq"
+    assert Sq(1.0).str() == "Sq"
+
+# An enum lists a protocol.
+enum Col(Shape, Stringable):
+    Red
+    Green
+    fn area(self) -> float:
+        return 1.0
+    fn str(self) -> str:
+        match self:
+            Col.Red: return "red"
+            Col.Green: return "green"
+
+test fn an_enum_that_lists_protocols_is_one():
+    assert area_of(Col.Red) == 1.0
+    assert "{Col.Green}" == "green"
+
+# A generic struct lists a std protocol.
+struct Box[T](Comparable):
+    v: int
+    fn eq(self, other: Box[T]) -> bool:
+        return self.v == other.v
+    fn compare(self, other: Box[T]) -> int:
+        return self.v - other.v
+
+test fn a_generic_struct_that_lists_comparable_orders():
+    a: Box[str] = Box(1)
+    b: Box[str] = Box(2)
+    assert a < b
+    assert not (b < a)
+    assert a == Box[str](1)
+
+# A bundle is listed by its parts (`protocol Arithmetic(Add, Sub, Mul, Div)`), and the type then
+# meets the bundle with no listing of it. Comparable's parent Eq is met by `eq`.
+struct V(Add, Sub, Mul, Div, Mod, Neg, Comparable):
+    n: int
+    fn add(self, other: V) -> V:
+        return V(self.n + other.n)
+    fn sub(self, other: V) -> V:
+        return V(self.n - other.n)
+    fn mul(self, other: V) -> V:
+        return V(self.n * other.n)
+    fn div(self, other: V) -> V:
+        return V(self.n / other.n)
+    fn mod(self, other: V) -> V:
+        return V(self.n % other.n)
+    fn neg(self) -> V:
+        return V(-self.n)
+    fn eq(self, other: V) -> bool:
+        return self.n == other.n
+    fn compare(self, other: V) -> int:
+        return self.n - other.n
+
+fn twice[T: Arithmetic](x: T) -> T:
+    return x + x
+
+test fn a_type_that_lists_the_parts_meets_the_bundle():
+    assert twice(V(4)).n == 8
+
+test fn the_listed_parts_are_its_operators():
+    assert (V(7) + V(3)).n == 10
+    assert (V(7) - V(3)).n == 4
+    assert (V(7) * V(3)).n == 21
+    assert (V(7) / V(2)).n == 3
+    assert (V(7) % V(3)).n == 1
+    assert (-V(7)).n == -7
+    assert V(1) < V(2)
+    assert V(2) == V(2)
+
+# A parent listed next to its child (`protocol Greeter(Named)`).
+protocol Named:
+    fn name(self) -> str
+
+protocol Greeter(Named):
+    fn greet(self) -> str
+
+struct G(Named, Greeter):
+    n: str
+    fn name(self) -> str:
+        return self.n
+    fn greet(self) -> str:
+        return "hi " + self.name()
+
+fn hello(g: Greeter) -> str:
+    return g.greet()
+
+test fn a_type_lists_a_protocol_and_its_parent():
+    assert hello(G("ada")) == "hi ada"
+
+# A parameterized std protocol: `From[int]`.
+struct Rat(From[int]):
+    num: int
+    fn from(x: int) -> Rat:
+        return Rat(x)
+
+test fn a_listed_from_converts():
+    assert Rat.from(3).num == 3

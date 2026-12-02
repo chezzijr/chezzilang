@@ -1,0 +1,5 @@
+# rule: protoLine
+# expect: a protocol body holds only `fn` signatures
+protocol Ord2:
+    Comparable
+    fn tag(self) -> str

@@ -62,7 +62,9 @@ impl Checker {
             msg.push_str(&self.hook_name_note(t, Hook::Hash));
             return Some(msg);
         }
-        None
+        // A listed `Eq` whose conditional `eq` fails this instantiation still revokes the key
+        // grant: a hash collision compares with `eq`, which would fault.
+        self.eq_bounds_unsatisfied(t)
     }
 
     /// TICKET-161 — the first element of tuple type `ty`, depth-first, that is not `Hashable`, so a
@@ -147,7 +149,7 @@ impl Checker {
             // TICKET-053: the erasure hands `a` the unconditional intrinsic `Eq` grant for a
             // protocol receiver (the `INTRINSIC_PROTO_METHODS` row above), so the witness's own
             // conditional `eq` must be discharged HERE — the same
-            // place `satisfies_methods` (`:2510`) discharges the `Comparable` sibling's — because
+            // place the requirement match (`:2510`) discharges the `Comparable` sibling's — because
             // this is the last point the concrete witness is visible before it is erased.
             (Protocol(p, pargs), a) => {
                 self.satisfies_args(a, p, pargs).is_ok()
@@ -453,9 +455,11 @@ impl Checker {
         }
     }
 
-    /// W8-21 / TICKET-227 (D3) — which implicit wrap (if any) a plain value of type `ty` gets at a
-    /// typed slot of type `ret`. `None` means "no wrap" — the slot keeps its existing `assignable`
-    /// diagnostic unchanged. Called only by [`Self::meet_slot`].
+    /// W8-21 / TICKET-227 — which carrier layer a plain value of type `ty` would take at a typed
+    /// slot of type `ret`. `None` means "no wrap" — the slot keeps its existing `assignable`
+    /// diagnostic unchanged. [`Self::meet_slot`] reads it for an optional parameter's slot only
+    /// (and wraps only its `Some`); `differ_by_carrier` (the join note) and `slot_note` (the `?x`
+    /// fix-it) ask it as a predicate only.
     ///
     /// Order matters: `assignable` first (rule a — an already-legal value is never wrapped), then
     /// "already a carrier" (never re-wrap `Option[Option[T]]`/`Result[Option[T],E]`), then

@@ -121,7 +121,7 @@ fn main():
     # Interpolation of an enum value.
     s := Shape.Circle(8)
     print("shape is {s}, area {shape_area(s)}")
-    o: int? = 42
+    o: int? = ?42
     print("opt is {o}")
 
     # `T!E`/`T?` + `?`.

@@ -356,6 +356,7 @@ fn parser_rules_match_fns() {
         ("typeParams", "parse_type_params"),
         ("whereClause", "parse_where_bounds"),
         ("bound", "parse_bound"),
+        ("protocolList", "parse_protocol_list"),
         ("fnSig", "parse_fn_sig"),
         ("ifStmt", "parse_if"),
         ("forStmt", "parse_for"),
@@ -526,6 +527,7 @@ fn corpus_covers_the_grammar() {
         "postfix",
         "rangeExpr",
         "bound",
+        "protocolList",
     ];
     for r in required {
         assert!(covered.contains(r), "no accept corpus file exercises '{r}'");

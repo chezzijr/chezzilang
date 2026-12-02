@@ -387,7 +387,7 @@ impl Checker {
     ///    the next struct field) may still be unsound.
     ///
     /// **It extracts the `where_bounds` walk and must never answer by calling `satisfies`/
-    /// `satisfies_methods` on the receiver instead.** Doing so re-asks the whole conformance
+    /// the requirement match on the receiver instead.** Doing so re-asks the whole conformance
     /// question and so rejects both in-tree ordinary-method escape hatches (`enum Opt2[T]: fn
     /// eq(self, x: T)` → *"method 'eq' has the wrong signature"*), which run fine today.
     ///
@@ -770,7 +770,7 @@ impl Checker {
     }
 
     /// One declared `eq`'s `where` bounds, resolved under the RECEIVER's own param→arg substitution
-    /// (`{T -> Tag}` for a `Box[Tag]`). The same walk [`Self::satisfies_methods`] runs for a
+    /// (`{T -> Tag}` for a `Box[Tag]`). The same walk [`Self::requirement_matches`] runs for a
     /// conditional protocol method — extracted rather than re-asked through `satisfies`, so a method
     /// that is not the `Eq` hook at all cannot turn into a conformance failure here.
     fn eq_where_unsatisfied(&self, ty: &Ty, sig: &FnSig) -> Option<String> {

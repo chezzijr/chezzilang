@@ -104,7 +104,7 @@ protocol Job:
 
 # A job whose payload is a RECURSIVE CLOSURE (recursive-local-fn-sendable path,
 # nested protocol > struct > closure across a channel, by handle).
-struct ApplyJob:
+struct ApplyJob(Job):
     seed: int
     op: fn(int) -> int
     tag: str
@@ -112,7 +112,7 @@ struct ApplyJob:
     fn label(self) -> str: self.tag
 
 # A job that sums a captured list — plain sendable data.
-struct SumJob:
+struct SumJob(Job):
     xs: List[int]
     fn run(self) -> int: self.xs.sum()
     fn label(self) -> str: "sum/{self.xs.len()}"

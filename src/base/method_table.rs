@@ -498,7 +498,7 @@ impl MethodTable {
         for row in fixed..rows {
             defaults(row, &mut set);
         }
-        // The intrinsic rows.
+        // The generated std-decl rows plus the hand rows for decl-less kinds.
         for (protocol, kind) in INTRINSIC_PROTO_METHODS {
             let (Some(method), Some(which)) =
                 (protocol_method(protocol), Intrinsic::of_protocol(protocol))

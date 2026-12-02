@@ -19,7 +19,7 @@ Start with the [syntax reference](reference/syntax/01-lexical-and-literals.md). 
 | File | Contents |
 |---|---|
 | [owners.md](contributing/owners.md) | The one owner of each fact, and the file for each topic. Read it before you search. |
-| [code-conventions.md](contributing/code-conventions.md) | Code rules in full (CLAUDE.md has the one-line versions) |
+| [code-conventions.md](contributing/code-conventions.md) | Code rules in full (AGENTS.md has the one-line versions) |
 | [dev-commands.md](contributing/dev-commands.md) | Build, test, lint and bench commands |
 | [lessons.md](contributing/lessons.md) | Engineering rules learned from past defects |
 | [special-cases.md](contributing/special-cases.md) | Special-case rules in the language and the owner decision for each |
@@ -46,4 +46,4 @@ Start with the [syntax reference](reference/syntax/01-lexical-and-literals.md). 
 
 ## History
 
-[progress/2026-12.md](history/progress/2026-12.md) is this month's dated log of finished work, newest first; [progress/2026-11.md](history/progress/2026-11.md) is last month's. Older records are in git: `git log -- docs/history`.
+[progress/2026-12.md](history/progress/2026-12.md) is this month's dated log of finished work, newest first ([2026-11](history/progress/2026-11.md) keeps November). Older records are in git: `git log -- docs/history`.

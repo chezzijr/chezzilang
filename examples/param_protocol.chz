@@ -5,7 +5,7 @@ protocol Container[T]:
     fn get(self, i: int) -> T
     fn size(self) -> int
 
-struct IntBox:
+struct IntBox(Container[int]):
     items: List[int]
     fn get(self, i: int) -> int:
         return self.items[i]

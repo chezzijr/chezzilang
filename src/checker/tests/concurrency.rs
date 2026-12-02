@@ -293,7 +293,7 @@ fn spawn_arg_closure_capturing_protocol_local_ok() {
     // sendable; the old rejection was a false positive. An FFI/native handle crosses too — see
     // `vm::golden_tests::modules::ffi_handle_crosses_spawn_arg`.
     entry_ok(
-        "protocol NS:\n    fn tag(self) -> int\nstruct Boxy:\n    v: int\n    fn tag(self) -> int:\n        return self.v\nfn run(f: fn() -> int):\n    print(f())\nfn main():\n    p: NS = Boxy(0)\n    g := fn() -> int: p.tag()\n    parallel:\n        spawn run(g)\nmain()\n",
+        "protocol NS:\n    fn tag(self) -> int\nstruct Boxy(NS):\n    v: int\n    fn tag(self) -> int:\n        return self.v\nfn run(f: fn() -> int):\n    print(f())\nfn main():\n    p: NS = Boxy(0)\n    g := fn() -> int: p.tag()\n    parallel:\n        spawn run(g)\nmain()\n",
     );
 }
 
@@ -303,7 +303,7 @@ fn spawn_keyword_arg_closure_capturing_protocol_local_ok() {
     // through a function VALUE, is now ACCEPTED — a protocol existential is sendable (witness `Boxy`
     // crosses by handle). Both spellings agree (the capture gate routes both through
     // `self.sendable()`). An FFI handle crosses too.
-    let prelude = "protocol NS:\n    fn tag(self) -> int\nstruct Boxy:\n    v: int\n    fn tag(self) -> int:\n        return self.v\nfn run(f: fn() -> int):\n    print(f())\n";
+    let prelude = "protocol NS:\n    fn tag(self) -> int\nstruct Boxy(NS):\n    v: int\n    fn tag(self) -> int:\n        return self.v\nfn run(f: fn() -> int):\n    print(f())\n";
     entry_ok(&format!(
         "{prelude}fn main():\n    h := run\n    p: NS = Boxy(0)\n    g := fn() -> int: p.tag()\n    parallel:\n        spawn h(f=g)\nmain()\n"
     ));
@@ -318,7 +318,7 @@ fn spawn_protocol_value_keyword_arg_ok() {
     // Task 2 (option a): a protocol-typed value passed by label OR positionally to a spawned function
     // value is ACCEPTED — a protocol existential crosses by handle like any value. Both spellings
     // agree.
-    let prelude = "protocol NS:\n    fn tag(self) -> int\nstruct Boxy:\n    v: int\n    fn tag(self) -> int:\n        return self.v\nfn run(r: NS):\n    print(r.tag())\n";
+    let prelude = "protocol NS:\n    fn tag(self) -> int\nstruct Boxy(NS):\n    v: int\n    fn tag(self) -> int:\n        return self.v\nfn run(r: NS):\n    print(r.tag())\n";
     entry_ok(&format!(
         "{prelude}fn main():\n    h := run\n    b: NS = Boxy(0)\n    parallel:\n        spawn h(r=b)\nmain()\n"
     ));
@@ -377,7 +377,7 @@ fn spawn_protocol_struct_field_arg_ok() {
     // Task 2 (option a): a struct carrying a protocol-typed field is a SENDABLE spawn arg — the whole
     // aggregate (`Holder{f: Boxy(0)}`) crosses by deep value copy. (Was rejected under the old rule.)
     entry_ok(
-        "protocol NS:\n    fn tag(self) -> int\nstruct Boxy:\n    v: int\n    fn tag(self) -> int:\n        return self.v\nstruct Holder:\n    f: NS\nfn run_it(h: Holder):\n    print(h.f.tag())\nfn main():\n    h := Holder(Boxy(0))\n    parallel:\n        spawn run_it(h)\nmain()\n",
+        "protocol NS:\n    fn tag(self) -> int\nstruct Boxy(NS):\n    v: int\n    fn tag(self) -> int:\n        return self.v\nstruct Holder:\n    f: NS\nfn run_it(h: Holder):\n    print(h.f.tag())\nfn main():\n    h := Holder(Boxy(0))\n    parallel:\n        spawn run_it(h)\nmain()\n",
     );
 }
 
@@ -1177,7 +1177,7 @@ fn submit_protocol_capture_ok() {
     // protocol existential is sendable (witness `Boxy` crosses by deep value copy to the pool thread).
     // (Was rejected under the old rule; the submit capture gate routes through `self.sendable()`.)
     entry_ok(
-        "import Executor from std.concurrency.executor\nprotocol NS:\n    fn tag(self) -> int\nstruct Boxy:\n    v: int\n    fn tag(self) -> int:\n        return self.v\nfn main():\n    p: NS = Boxy(0)\n    ex := Executor.new(1)\n    ex.submit(fn(_): print(p.tag()))\n    ex.shutdown()\nmain()\n",
+        "import Executor from std.concurrency.executor\nprotocol NS:\n    fn tag(self) -> int\nstruct Boxy(NS):\n    v: int\n    fn tag(self) -> int:\n        return self.v\nfn main():\n    p: NS = Boxy(0)\n    ex := Executor.new(1)\n    ex.submit(fn(_): print(p.tag()))\n    ex.shutdown()\nmain()\n",
     );
 }
 
@@ -1239,7 +1239,7 @@ fn protocol_local_captured_by_spawn_callee_closure_ok() {
     // spawn CALLEE is now ACCEPTED — a protocol existential is sendable (witness `Boxy` crosses by
     // handle). (Was rejected under the old rule.)
     entry_ok(
-        "protocol NS:\n    fn tag(self) -> int\nstruct Boxy:\n    v: int\n    fn tag(self) -> int:\n        return self.v\nfn main():\n    p: NS = Boxy(0)\n    grab := fn() -> int: p.tag()\n    parallel:\n        spawn grab()\nmain()\n",
+        "protocol NS:\n    fn tag(self) -> int\nstruct Boxy(NS):\n    v: int\n    fn tag(self) -> int:\n        return self.v\nfn main():\n    p: NS = Boxy(0)\n    grab := fn() -> int: p.tag()\n    parallel:\n        spawn grab()\nmain()\n",
     );
 }
 
@@ -1249,7 +1249,7 @@ fn module_global_nonsendable_spawn_callee_ok() {
     // resolvable in every task (like a free fn), NOT a per-task local capture — the scope-0 exclusion
     // must keep it out of the gate even when a task READS it.
     entry_ok(
-        "protocol NS:\n    fn tag(self) -> int\nstruct Boxy:\n    v: int\n    fn tag(self) -> int:\n        return self.v\ng: NS = Boxy(42)\nfn work(ch: Channel[int]):\n    ch.send(g.tag())\nfn main():\n    ch := Channel[int]()\n    parallel:\n        spawn work(ch)\n    v := ch.recv() else: panic(\"ch closed\")\n    print(v)\nmain()\n",
+        "protocol NS:\n    fn tag(self) -> int\nstruct Boxy(NS):\n    v: int\n    fn tag(self) -> int:\n        return self.v\ng: NS = Boxy(42)\nfn work(ch: Channel[int]):\n    ch.send(g.tag())\nfn main():\n    ch := Channel[int]()\n    parallel:\n        spawn work(ch)\n    v := ch.recv() else: panic(\"ch closed\")\n    print(v)\nmain()\n",
     );
 }
 

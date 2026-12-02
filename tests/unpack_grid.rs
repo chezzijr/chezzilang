@@ -357,14 +357,10 @@ enum E:
 fn program(site: Site, shape: Shape, source: Source) -> String {
     let (value, ty) = shape.value();
     let import = match source {
-        Source::Generator | Source::IterHook => "import Iterator from std.iter\n",
+        Source::Generator | Source::IterHook => "import Iterator, Iterable from std.iter\n",
         Source::ParamBound | Source::IterableAnn => "import Iterable from std.iter\n",
-        Source::Tuple
-        | Source::ListOf
-        | Source::SetOf
-        | Source::Map
-        | Source::Channel
-        | Source::NextHook => "",
+        Source::NextHook => "import Iterator from std.iter\n",
+        Source::Tuple | Source::ListOf | Source::SetOf | Source::Map | Source::Channel => "",
     };
     let mut out = String::from(import);
     out.push_str(DECLS);
@@ -411,7 +407,7 @@ fn program(site: Site, shape: Shape, source: Source) -> String {
         }
         Source::IterHook => {
             out.push_str(&format!(
-                "struct Bag:\n    xs: List[{ty}]\n    fn iter(self) -> Iterator[{ty}]:\n        return self.xs.iter()\n"
+                "struct Bag(Iterable[{ty}]):\n    xs: List[{ty}]\n    fn iter(self) -> Iterator[{ty}]:\n        return self.xs.iter()\n"
             ));
             main_lines.extend(site_lines(
                 site,
@@ -423,7 +419,7 @@ fn program(site: Site, shape: Shape, source: Source) -> String {
         }
         Source::NextHook => {
             out.push_str(&format!(
-                "struct Once:\n    done: bool\n    v: {ty}\n    fn next(self) -> {ty}?:\n        if self.done:\n            return None\n        self.done = true\n        x := self.v\n        return ?x\n"
+                "struct Once(Iterator[{ty}]):\n    done: bool\n    v: {ty}\n    fn next(self) -> {ty}?:\n        if self.done:\n            return None\n        self.done = true\n        x := self.v\n        return ?x\n"
             ));
             main_lines.extend(site_lines(
                 site,

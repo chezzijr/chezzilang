@@ -1528,7 +1528,8 @@ print([Set.from_iter([1, 2])] == [Set.from_iter([2, 1])])
 #[test]
 fn sort_over_comparable_structs_on_vm() {
     let src = "\
-struct P:
+import Comparable, Eq from std.cmp
+struct P(Comparable, Eq):
     n: int
     t: str
     fn compare(self, other: P) -> int:
@@ -1548,7 +1549,8 @@ for x in xs:
 #[test]
 fn struct_ordering_dispatches_to_compare_on_vm() {
     let src = "\
-struct P:
+import Comparable, Eq from std.cmp
+struct P(Comparable, Eq):
     n: int
     fn compare(self, other: P) -> int:
         return self.n - other.n
@@ -1567,7 +1569,8 @@ print(P(5) >= P(5))
 #[test]
 fn contains_protocol_struct_dispatches() {
     let src = "\
-struct Bag:
+import Contains from std.ops
+struct Bag(Contains[int]):
     items: List[int]
     fn contains(self, item: int) -> bool:
         for it in self.items:
@@ -1586,7 +1589,8 @@ print(9 in b)
 #[test]
 fn contains_generic_box_runs() {
     let src = "\
-struct Box[T]:
+import Contains from std.ops
+struct Box[T](Contains[T]):
     v: T
     fn contains(self, item: T) -> bool:
         return item == self.v
@@ -1601,7 +1605,8 @@ print(3 in b)
 #[test]
 fn contains_protocol_enum_dispatches() {
     let src = "\
-enum Dir:
+import Contains from std.ops
+enum Dir(Contains[int]):
     N
     S
     fn contains(self, item: int) -> bool:
@@ -1619,7 +1624,8 @@ print(1 in d)
 #[test]
 fn contains_through_generic_bound_runs() {
     let src = "\
-struct Bag:
+import Contains from std.ops
+struct Bag(Contains[int]):
     xs: List[int]
     fn contains(self, item: int) -> bool:
         for e in self.xs:
@@ -1690,7 +1696,8 @@ print(sum_to(5000))
 #[test]
 fn native_reentry_hof_compare_defer_parity() {
     let src = "\
-struct P:
+import Comparable, Eq from std.cmp
+struct P(Comparable, Eq):
     v: int
     fn compare(self, other: P) -> int:
         return self.v - other.v
@@ -1817,13 +1824,13 @@ fn golden_calc_chz_matches_expected() {
 
 #[test]
 fn for_over_struct_iterator_counts() {
-    let src = "struct Counter:\n    n: int\n    limit: int\n    fn next(self) -> int?:\n        if self.n >= self.limit:\n            return None\n        v := self.n\n        self.n = self.n + 1\n        return ?v\nfn main():\n    for x in Counter(0, 5):\n        print(x)\nmain()\n";
+    let src = "import Iterator from std.iter\nstruct Counter(Iterator[int]):\n    n: int\n    limit: int\n    fn next(self) -> int?:\n        if self.n >= self.limit:\n            return None\n        v := self.n\n        self.n = self.n + 1\n        return ?v\nfn main():\n    for x in Counter(0, 5):\n        print(x)\nmain()\n";
     assert_eq!(run(src), "0\n1\n2\n3\n4\n");
 }
 
 #[test]
 fn for_over_struct_iterator_break_lazy() {
-    let src = "struct Fib:\n    a: int\n    b: int\n    fn next(self) -> int?:\n        v := self.a\n        nb := self.a + self.b\n        self.a = self.b\n        self.b = nb\n        return ?v\nfn main():\n    for x in Fib(0, 1):\n        if x > 10:\n            break\n        print(x)\nmain()\n";
+    let src = "import Iterator from std.iter\nstruct Fib(Iterator[int]):\n    a: int\n    b: int\n    fn next(self) -> int?:\n        v := self.a\n        nb := self.a + self.b\n        self.a = self.b\n        self.b = nb\n        return ?v\nfn main():\n    for x in Fib(0, 1):\n        if x > 10:\n            break\n        print(x)\nmain()\n";
     assert_eq!(run(src), "0\n1\n1\n2\n3\n5\n8\n");
 }
 
@@ -2029,14 +2036,14 @@ fn str_hook_nonstr_return_enum_falls_back() {
 #[test]
 fn str_hook_used_when_it_returns_str_annotated_inferred_or_aliased() {
     // Annotated `-> str`.
-    let annotated = "struct S:\n    n: int\n    fn str(self) -> str:\n        return \"A{self.n}\"\nfn main(): print(S(5))\nmain()\n";
+    let annotated = "import Stringable from std.string\nstruct S(Stringable):\n    n: int\n    fn str(self) -> str:\n        return \"A{self.n}\"\nfn main(): print(S(5))\nmain()\n";
     assert_mc_parity(annotated, "A5\n");
     // Inferred str (un-annotated) — a syntactic `-> str` gate would wrongly drop this; the
     // returned-value check keeps it working.
-    let inferred = "struct S:\n    n: int\n    fn str(self) -> str:\n        return \"custom<{self.n}>\"\nfn main(): print(S(5))\nmain()\n";
+    let inferred = "import Stringable from std.string\nstruct S(Stringable):\n    n: int\n    fn str(self) -> str:\n        return \"custom<{self.n}>\"\nfn main(): print(S(5))\nmain()\n";
     assert_mc_parity(inferred, "custom<5>\n");
     // A str type-alias return also conforms.
-    let aliased = "type MyStr = str\nstruct S:\n    n: int\n    fn str(self) -> MyStr:\n        return \"hi{self.n}\"\nfn main(): print(S(5))\nmain()\n";
+    let aliased = "type MyStr = str\nimport Stringable from std.string\nstruct S(Stringable):\n    n: int\n    fn str(self) -> MyStr:\n        return \"hi{self.n}\"\nfn main(): print(S(5))\nmain()\n";
     assert_mc_parity(aliased, "hi5\n");
     // Same gate applies inside string interpolation.
     let interp = "struct S:\n    n: int\n    fn str(self) -> S:\n        return self\nfn main(): print(\"v={S(5)}\")\nmain()\n";
@@ -2127,7 +2134,7 @@ fn param_protocol_method_return_recovered_runs() {
 fn param_protocol_field_and_nesting_run() {
     // A `Container[int]` struct field and a `List[Container[int]]` param both witness + erase; the
     // stored values dispatch by name identically.
-    let src = "protocol Container[T]:\n    fn get(self, i: int) -> T\nstruct Bag:\n    n: int\n    fn get(self, i: int) -> int:\n        return self.n\nstruct Holder:\n    c: Container[int]\nfn sum2(xs: List[Container[int]]) -> int:\n    return xs[0].get(0) + xs[1].get(0)\nfn main():\n    h := Holder(Bag(10))\n    print(h.c.get(0))\n    print(sum2([Bag(20), Bag(30)]))\nmain()\n";
+    let src = "protocol Container[T]:\n    fn get(self, i: int) -> T\nstruct Bag(Container[int]):\n    n: int\n    fn get(self, i: int) -> int:\n        return self.n\nstruct Holder:\n    c: Container[int]\nfn sum2(xs: List[Container[int]]) -> int:\n    return xs[0].get(0) + xs[1].get(0)\nfn main():\n    h := Holder(Bag(10))\n    print(h.c.get(0))\n    print(sum2([Bag(20), Bag(30)]))\nmain()\n";
     assert_mc_parity(src, "10\n50\n");
 }
 
@@ -2135,7 +2142,7 @@ fn param_protocol_field_and_nesting_run() {
 fn param_protocol_reassign_accept_runs() {
     // DECISION-3 reassignment write-site (accept path): reassigning a different conforming struct into
     // a `Container[int]` local witnesses at the reassign boundary, then dispatches by name identically.
-    let src = "protocol Container[T]:\n    fn get(self, i: int) -> T\nstruct A:\n    fn get(self, i: int) -> int:\n        return 1\nstruct B:\n    fn get(self, i: int) -> int:\n        return 2\nfn f(c: Container[int]) -> int:\n    c = B()\n    return c.get(0)\nfn main():\n    print(f(A()))\nmain()\n";
+    let src = "protocol Container[T]:\n    fn get(self, i: int) -> T\nstruct A(Container[int]):\n    fn get(self, i: int) -> int:\n        return 1\nstruct B:\n    fn get(self, i: int) -> int:\n        return 2\nfn f(c: Container[int]) -> int:\n    c = B()\n    return c.get(0)\nfn main():\n    print(f(A()))\nmain()\n";
     assert_mc_parity(src, "2\n");
 }
 
@@ -2219,7 +2226,7 @@ fn a_from_overload_frame_in_a_trace_reads_from() {
     let entry = dir.join("main.chz");
     std::fs::write(
         &entry,
-        "import From from std.convert\nstruct Rat:\n    n: int\n    fn from(x: int) -> Rat:\n        return Rat(x)\n    fn from(x: str) -> Rat:\n        return Rat([1][9])\nprint(Rat.from(\"a\").n)\n",
+        "import From from std.convert\nstruct Rat(From[int], From[str]):\n    n: int\n    fn from(x: int) -> Rat:\n        return Rat(x)\n    fn from(x: str) -> Rat:\n        return Rat([1][9])\nprint(Rat.from(\"a\").n)\n",
     )
     .unwrap();
     let (_o, _e, res, _c) = run_file(&entry);

@@ -48,9 +48,10 @@ main()
 fn eq_program() -> String {
     format!(
         "import time from std
+import Eq from std.cmp
 ch := Channel[int](0)
 
-struct E:
+struct E(Eq):
     n: int
     fn eq(self, other: E) -> bool:
         match ch.recv():

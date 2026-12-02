@@ -3,8 +3,9 @@
 # Comparable type — int, float, str, AND user structs that implement `compare` + `eq`.
 
 import std.cmp
+import Comparable, Eq from std.cmp
 
-struct Money:
+struct Money(Comparable, Eq):
     cents: int
 
     fn compare(self, other: Money) -> int:

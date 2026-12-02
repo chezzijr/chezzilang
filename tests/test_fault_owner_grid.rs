@@ -967,7 +967,8 @@ fn c37_recover_in_defer_hook_fault_keeps_outer_fault() {
         "c37_test.chz",
         &[],
         r#"import std.time
-struct P:
+import Hashable from std.cmp
+struct P(Hashable):
     x: int
     fn hash(self) -> int:
         panic("inner")
@@ -986,10 +987,10 @@ test fn t():
         panic("daemon boom")
     h()
 "#,
-        r"ERROR t (c37_test.chz:14:5) X
-  at h (called at c37_test.chz:19:5)
-  also ERROR (c37_test.chz:18:9) daemon boom
-  at <spawned task> (called at c37_test.chz:16:5)
+        r"ERROR t (c37_test.chz:15:5) X
+  at h (called at c37_test.chz:20:5)
+  also ERROR (c37_test.chz:19:9) daemon boom
+  at <spawned task> (called at c37_test.chz:17:5)
 
 1 test(s): 0 passed, 0 failed, 1 errored
 ",

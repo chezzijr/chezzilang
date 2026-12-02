@@ -3,12 +3,12 @@
 fn r2(n: int) -> (int, int)!str:
     if n < 0:
         return !"bad"
-    return (n, n + 1)
+    return ?(n, n + 1)
 
 fn o2(n: int) -> (int, int)?:
     if n < 0:
         return None
-    return (n, n + 1)
+    return ?(n, n + 1)
 
 fn sum_r(n: int) -> int:
     a, b := r2(n) else e:

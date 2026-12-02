@@ -6,18 +6,6 @@ use super::eq::EqReach;
 use super::*;
 
 impl Checker {
-    /// Does builtin type `ty` satisfy the arithmetic operator protocol `protocol`? `infer_binary`
-    /// reaches it through [`Self::op_overload_result`] and a `[T: Add]` bound through
-    /// `satisfies_args_d`. Derived: an arithmetic hook (`Hook::is_arithmetic`) whose
-    /// `(protocol, receiver kind)` row is in `INTRINSIC_PROTO_METHODS`, the one builtin grant table.
-    /// A width type reads as its scalar here, as everywhere a width value is read (TICKET-262).
-    pub(super) fn builtin_arith_kind(protocol: &str, ty: &Ty) -> bool {
-        HOOKS
-            .iter()
-            .any(|row| row.protocol == protocol && row.hook.is_arithmetic())
-            && Self::has_intrinsic_row(protocol, ty)
-    }
-
     /// Result type of an overloaded arithmetic operator (`+`/`-`/`*`) on two operands of the *same*
     /// struct or type-parameter that satisfies `protocol` (`Add`/`Sub`/`Mul`). The runtime dispatches
     /// to the `add`/`sub`/`mul` method; the result type is that same type. `None` ⇒ not overloadable.

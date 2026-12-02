@@ -10,7 +10,7 @@ import std.math
 extern "libm.so.6":
     fn cos(x: float) -> float
 
-struct P:
+struct P(Named):
     n: str
     fn name(self) -> str:
         return self.n

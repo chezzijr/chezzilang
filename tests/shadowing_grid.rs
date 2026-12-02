@@ -80,7 +80,7 @@ const CELLS: &[(&str, &str, &str)] = &[
     // A protocol named after a builtin protocol, used as a bound.
     (
         "protocol-Eq",
-        "protocol Eq:\n    fn tag(self) -> int\nstruct P:\n    n: int\n    fn tag(self) -> int:\n        return self.n\nfn f[T: Eq](x: T) -> int:\n    return x.tag()\nprint(f(P(5)))\n",
+        "protocol Eq:\n    fn tag(self) -> int\nstruct P(Eq):\n    n: int\n    fn tag(self) -> int:\n        return self.n\nfn f[T: Eq](x: T) -> int:\n    return x.tag()\nprint(f(P(5)))\n",
         "5\n",
     ),
     // A std.ffi type name, declared with no import of std.ffi.
@@ -155,12 +155,12 @@ const CELLS: &[(&str, &str, &str)] = &[
     // A protocol named after a builtin type, and one named after a builtin protocol, as bounds.
     (
         "protocol-int",
-        "protocol int:\n    fn v(self) -> str\nstruct P:\n    k: int\n    fn v(self) -> str:\n        return \"p\"\nfn f[T: int](x: T) -> str:\n    return x.v()\nprint(f(P(0)))\n",
+        "protocol int:\n    fn v(self) -> str\nstruct P(int):\n    k: int\n    fn v(self) -> str:\n        return \"p\"\nfn f[T: int](x: T) -> str:\n    return x.v()\nprint(f(P(0)))\n",
         "p\n",
     ),
     (
         "protocol-Comparable",
-        "protocol Comparable:\n    fn rank(self) -> int\nstruct P:\n    k: int\n    fn rank(self) -> int:\n        return self.k\nfn f[T: Comparable](x: T) -> int:\n    return x.rank()\nprint(f(P(4)))\n",
+        "protocol Comparable:\n    fn rank(self) -> int\nstruct P(Comparable):\n    k: int\n    fn rank(self) -> int:\n        return self.k\nfn f[T: Comparable](x: T) -> int:\n    return x.rank()\nprint(f(P(4)))\n",
         "4\n",
     ),
     // Type parameters named after builtin types.
@@ -175,7 +175,7 @@ const CELLS: &[(&str, &str, &str)] = &[
     (
         "op-eq-under-user-Eq",
         "protocol Eq:\n    fn zap(self) -> int\nstruct P:\n    a: int\n    fn eq(self, other: P) -> bool:\n        return true\nprint(P(1) == P(2))\n",
-        "true\n",
+        "false\n",
     ),
     (
         "range-literal-under-user-Range",
@@ -189,13 +189,13 @@ const CELLS: &[(&str, &str, &str)] = &[
     ),
     (
         "error-carrier-under-user-Error-struct",
-        "struct Error:\n    code: int\nfn f(x: int) -> int!:\n    return x\nprint(f(3) ?? 0)\n",
+        "struct Error:\n    code: int\nfn f(x: int) -> int!:\n    return ?x\nprint(f(3) ?? 0)\n",
         "3\n",
     ),
     (
         "map-key-under-user-Hashable",
         "protocol Hashable:\n    fn zap(self) -> int\nstruct P:\n    a: int\n    fn hash(self) -> int:\n        return self.a\n    fn eq(self, other: P) -> bool:\n        return self.a == other.a\nm := {P(1): \"x\"}\nprint(m.len())\n",
-        "1\n",
+        "!must implement Hashable",
     ),
     (
         "sort-under-user-Comparable",
@@ -215,7 +215,15 @@ fn a_module_declaration_shadows_the_builtin_of_its_name() {
     let mut wrong = Vec::new();
     for (tag, src, want) in CELLS {
         let (ok, got) = run(tag, src);
-        if !ok || got != *want {
+        if let Some(needle) = want.strip_prefix('!') {
+            // NOMINAL: a module protocol shadows the builtin name, so the type cannot list the
+            // builtin `Hashable` and is not a map key.
+            if ok || !got.contains(needle) {
+                wrong.push(format!(
+                    "{tag}: want a rejection containing {needle:?}, got {got:?}"
+                ));
+            }
+        } else if !ok || got != *want {
             wrong.push(format!("{tag}: want {want:?}, got {got:?}"));
         }
     }

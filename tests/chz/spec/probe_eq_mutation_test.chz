@@ -5,7 +5,9 @@
 # `lookdict` restarts on any mutation (`DKIX_KEY_CHANGED`); the probe restarts too.
 # The base binary and CPython agree: `m.get(K(2))` holds 2 and the map keeps 3 keys.
 
-struct K:
+import Eq, Hashable from std.cmp
+
+struct K(Eq, Hashable):
     a: int
     fn hash(self) -> int:
         if self.a == 99:

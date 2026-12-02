@@ -8,31 +8,31 @@ fn oo(x: int) -> int??:
     return ??x
 
 fn o(x: int) -> int?:
-    return x
+    return ?x
 
 fn op(x: int) -> P??:
     return ??P(x)
 
 fn two_tries(x: int) -> int?:
     y := oo(x)??
-    return y
+    return ?y
 
 fn two_tries_then_minus(x: int) -> int?:
-    return oo(x)?? - 1
+    return ?(oo(x)?? - 1)
 
 fn try_then_range(x: int) -> str?:
     r := o(x)?..5
-    return "{r}"
+    return ?"{r}"
 
 fn try_then_chain(x: int) -> int?:
     return op(x)??.v
 
 fn tries_in_brackets(x: int) -> int?:
     xs := [oo(x)??, 2]
-    return xs[0] + "{oo(x)??}".len()
+    return ?(xs[0] + "{oo(x)??}".len())
 
 fn try_then_coalesce(v: int??) -> int?:
-    return v? ?? 1
+    return ?(v? ?? 1)
 
 test fn postfix_double_question_is_two_tries():
     assert two_tries(1) == ?1

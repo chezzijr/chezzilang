@@ -22,6 +22,7 @@
 
 import std.concurrency
 import Task from std.concurrency.executor
+import Eq, Hashable from std.cmp
 import memoize1 from std.memoize
 import Executor from std.concurrency.executor
 
@@ -281,7 +282,7 @@ test fn a_handoff_receiver_write_is_never_silently_lost():
     assert "{must(t.get())}" == "[1, 5]", "{must(t.get())}"
     assert "{m(1)}" == "[1, 5]", "{m(1)}"
 
-struct Key:
+struct Key(Eq, Hashable):
     id: int
     log: List[int]
 
@@ -315,7 +316,7 @@ test fn a_task_owned_key_reachable_from_a_memo_result_stays_writable():
     assert got == ["write ok", "[1]", "write ok"], "{got}"
     assert "{m(Key(7, [])).log}" == "[1, 2]"
 
-struct NeverEq:
+struct NeverEq(Eq, Hashable):
     id: int
 
     fn hash(self) -> int:

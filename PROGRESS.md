@@ -18,9 +18,10 @@ Finished work is in git (`git log`) and in this month's dated log.
 The core language is implemented through M24 and still evolves:
 
 - scalars, `List`/`Map`/`Set`/`tuple`, generic structs and enums;
-- `T!E` / `T?` with `?`, `!e`, `?x` and implicit wrap; `None` is a keyword;
-- generics with structural protocols, user `==` through `Eq`, static protocol requirements through
-  witness passing;
+- `T!E` / `T?` with `?`, `!e`, `?x`; `None` is a keyword; only an optional `T?` parameter takes a
+  plain `T`;
+- generics with nominal protocols (a type lists what it conforms to), user `==` through `Eq`,
+  static protocol requirements through witness passing;
 - exhaustive `match` with guards, closures and higher-order functions;
 - modules, including Python full paths (`a.b.X`);
 - GC, interpolation, `defer`, `recover:`, `Iterator[T]`, slicing and indexing protocols, ranges
@@ -180,12 +181,12 @@ wakes one worker (2026-11-27), and phase 4 Part B, `Executor` in `std` (2026-12-
    and one judges a task callee over its resolution; `(..5).len()` and `for i in ..5` fault at run
    time from `Range.len` / `Range.iter`, as a range value does (they were check errors).
    F5 landed (2026-11-14): one `pick_input` picks every conversion overload (an argument checked
-   under each key, so `R.from([1])` on `from(x: List[int?])` works with 2+ overloads; `[X]`; an
+   under each key, so `R.from([?1])` on `from(x: List[int?])` works with 2+ overloads; `[X]`; an
    annotation target, which `Any` and an open `U` do not name; a value's fn type by assignability);
    `Rat.from[int]` is a value; `r?.into()` keeps its annotation; every builtin type name heads a
    static call (`bool.zz(1)`: *no static method*). Owner decision (2026-11-14): a bound is met by
    the declared signature, exact (`from(x: int?)` meets `From[int?]`, not `From[int]`); a direct
-   call's argument wraps as at any call.
+   call's argument is an ordinary one (`?3` at `from(x: int?)`; a plain `3` is rejected).
    F4 landed (2026-11-14): one method set per type, its declaration (`Checker::declares_member`)
    plus its intrinsic methods (`Checker::intrinsic_method`, the requirement of each type-parameterless
    std protocol it satisfies with no declaration). Owner decisions: `(5).str()` is `5`; `int` meets a
@@ -239,6 +240,21 @@ wakes one worker (2026-11-27), and phase 4 Part B, `Executor` in `std` (2026-12-
     select2's heap check.
 12. **`Set.map` / `Set.filter`:** later.
 13. **Bug-hunt sweeps** resume after the refactor. They count toward the JIT entry rule below.
+14. **Nominal protocol conformance** (plan `2026-11-22-protocol-defaults`, branch
+    `feat/nominal-protocols`). Task 1 landed: a struct, enum, `native struct` or `native enum` lists
+    its protocols after its name and type parameters (`struct Sq(Shape):`, Rust's `impl P for T`),
+    checked at the declaration (each listed protocol's own methods, exact signature; each parent
+    satisfied; a bundle is listed by its parts). A protocol names its parents in its header
+    (`protocol Comparable(Eq):`, bodyless `protocol Arithmetic(Add, Sub, Mul, Div)`); embed lines
+    in a protocol body are gone (a parse error). Task 2 landed: every decl-backed built-in lists its
+    std protocols in `std/*.chz`, `bool` has a sole-`pass` native declaration, and the build generates
+    its intrinsic rows from those lists (decl-less kinds keep hand rows). `std.collections` declares
+    `Sized` and the pure `Collection[T]` bundle (`Sized + Iterable[T] + Contains[T]`); List, Set, str,
+    bytes and bytearray meet it, while Map does not (its iteration element is `(K, V)`, its membership
+    element `K`). Task 4 then switched satisfaction to nominal (a type lists what it conforms to;
+    free Eq/Stringable; a hook only when listed; a builtin only its std list) and deleted the
+    `CHEZZI_LIST_AUDIT` migration aid with the structural path. Next:
+    migrate every program, then switch to nominal.
 
 Standing owner decision (2026-11-02): `benches/sched/extern_abs` may run slower than base (5-14%
 measured, accepted for that cell only); every other bench cell keeps the 10% gate.
@@ -248,9 +264,9 @@ measured, accepted for that cell only); every other bench cell keeps the 10% gat
 
 ### Owner decisions not yet implemented
 
-- **U16: `Sized` and `Extend` protocols not declared yet** (owner decision 2026-10-16).
-  A protocol only where generic code needs one; a new protocol goes in a std module, not the global
-  namespace.
+- **U16: the `Extend` protocol is not declared yet** (owner decision 2026-10-16). `Sized` and
+  `Collection[T]` now live in `std.collections`; a new protocol still goes in a std module, not the
+  global namespace.
 
 ## JIT entry rule
 
@@ -279,8 +295,9 @@ Rules for counting:
 ## Ledger
 
 [`docs/contributing/gaps.md`](docs/contributing/gaps.md) is a short ledger of open rows. Each row is
-re-verified on the release binary. **7 open rows** today: W8-19, W13-28, W15-4, W15-5, W15-10,
-W17-1, W23-1. All are P2/P3 or tracking rows. `tests/gaps_ledger_count.rs` checks this count.
+re-verified on the release binary. **9 open rows** today: W8-19, W13-28, W15-4, W15-5, W15-10,
+W17-1, W23-1, W24-1, W24-2. All are P2/P3 or tracking rows. `tests/gaps_ledger_count.rs` checks
+this count.
 After each merge, re-derive it with `grep -c '^| \*\*W' docs/contributing/gaps.md`: a merge can
 produce a wrong counter with no conflict marker. Closed rows are in git: `git log -S '<row id>'`.
 

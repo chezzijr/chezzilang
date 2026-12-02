@@ -79,7 +79,8 @@ print(total)";
 #[test]
 fn struct_sort_survives_gc_stress() {
     let src = "\
-struct M:
+import Comparable, Eq from std.cmp
+struct M(Comparable, Eq):
     c: int
     fn compare(self, other: M) -> int:
         junk := [\"{self.c}\", \"{other.c}\"]
@@ -111,7 +112,8 @@ main()";
 #[test]
 fn tuple_ordering_survives_gc_stress() {
     let src = "\
-struct M:
+import Comparable, Eq from std.cmp
+struct M(Comparable, Eq):
     c: int
     fn compare(self, other: M) -> int:
         junk := [\"{self.c}\", \"{other.c}\"]
@@ -147,7 +149,8 @@ main()";
 #[test]
 fn struct_eq_dispatch_survives_gc_stress() {
     let src = "\
-struct M:
+import Eq from std.cmp
+struct M(Eq):
     c: int
     fn eq(self, other: M) -> bool:
         junk := [\"{self.c}\", \"{other.c}\"]
@@ -179,7 +182,8 @@ main()";
 #[test]
 fn map_struct_key_survives_gc_stress() {
     let src = "\
-struct K:
+import Hashable from std.cmp
+struct K(Hashable):
     n: int
     fn hash(self) -> int:
         junk := [\"{self.n}\", \"{self.n + 1}\"]
@@ -211,7 +215,8 @@ main()";
 #[test]
 fn set_struct_hash_survives_gc_stress() {
     let src = "\
-struct K:
+import Hashable from std.cmp
+struct K(Hashable):
     n: int
     fn hash(self) -> int:
         junk := [\"{self.n}\"]
@@ -240,7 +245,8 @@ main()";
 #[test]
 fn set_struct_eq_survives_gc_stress() {
     let src = "\
-struct K:
+import Eq, Hashable from std.cmp
+struct K(Eq, Hashable):
     n: int
     fn hash(self) -> int:
         return self.n % 3
@@ -296,7 +302,8 @@ fn rwshared_struct_eq_survives_gc_stress() {
     let src = "\
 import RwShared from std.concurrency
 import ConcurrentList, ConcurrentMap, ConcurrentSet from std.concurrency.collection
-struct K:
+import Eq, Hashable from std.cmp
+struct K(Eq, Hashable):
     n: int
     fn hash(self) -> int:
         return self.n % 3
@@ -334,11 +341,12 @@ main()";
 #[test]
 fn container_eq_snapshot_survives_an_eq_that_empties_the_sources() {
     let src = "\
+import Eq, Hashable from std.cmp
 xs: List[K] = []
 ys: List[K] = []
 armed: List[int] = []
 
-struct K:
+struct K(Eq, Hashable):
     n: int
     fn hash(self) -> int:
         return 0
@@ -411,13 +419,14 @@ main()";
 #[test]
 fn map_and_set_eq_snapshot_survives_an_eq_that_empties_the_sources() {
     let src = "\
+import Eq, Hashable from std.cmp
 sa: Set[K] = Set.from_iter([])
 sb: Set[K] = Set.from_iter([])
 ma: Map[K, List[str]] = {}
 mb: Map[K, List[str]] = {}
 armed: List[int] = []
 
-struct K:
+struct K(Eq, Hashable):
     n: int
     fn hash(self) -> int:
         return self.n
@@ -463,7 +472,8 @@ main()";
 #[test]
 fn struct_sort_by_inline_temporary_survives_gc_stress() {
     let src = "\
-struct M:
+import Comparable, Eq from std.cmp
+struct M(Comparable, Eq):
     c: int
     fn compare(self, other: M) -> int:
         junk := [\"{self.c}\"]
@@ -712,7 +722,8 @@ main()";
 #[test]
 fn map_struct_key_snapshot_survives_gc_stress() {
     let src = "\
-struct K:
+import Hashable from std.cmp
+struct K(Hashable):
     n: int
     fn hash(self) -> int:
         junk := [\"{self.n}\", \"{self.n + 1}\"]
@@ -782,9 +793,10 @@ main()";
 #[test]
 fn rwshared_probe_struct_key_rooted_across_hash() {
     let src = "\
+import Hashable from std.cmp
 import RwShared from std.concurrency
 import ConcurrentMap, ConcurrentSet from std.concurrency.collection
-struct P:
+struct P(Hashable):
     x: int
     fn hash(self) -> int:
         pad := [self.x, self.x + 1]   # allocate inside hash → GC mid-probe under stress
@@ -890,7 +902,8 @@ fn min_max_some_payload_survives_gc() {
     // `compare` shrinks the module-global receiver, so by the time the scan finishes the winner
     // (`P(str(1), 1)`) is reachable ONLY through the rooted snapshot.
     let min_src = "\
-struct P:
+import Comparable, Eq from std.cmp
+struct P(Comparable, Eq):
     tag: str
     k: int
     fn compare(self, other: P) -> int:
@@ -969,12 +982,14 @@ main()";
 #[test]
 fn rwshared_state_and_reader_copies_survive_collections() {
     let src = "\
+import Hashable from std.cmp
 import RwShared from std.concurrency
+import Eq, Hashable from std.cmp
 # The std-internal primitives are called directly: this harness compiles one module.
-struct Acc:
+struct Acc(Hashable):
     log: List[str]
     n: int
-struct K:
+struct K(Eq, Hashable):
     id: str
     fn hash(self) -> int:
         junk := [\"1\", \"2\"]
@@ -1224,7 +1239,8 @@ main()";
 #[test]
 fn constant_hash_growth_retires_old_index() {
     let src = "\
-struct K:
+import Eq, Hashable from std.cmp
+struct K(Eq, Hashable):
     n: int
     fn hash(self) -> int:
         return 7
@@ -1248,7 +1264,8 @@ fn constant_hash_probe_reads_each_candidate_once() {
     const N: usize = 300;
     let src = format!(
         "\
-struct K:
+import Eq, Hashable from std.cmp
+struct K(Eq, Hashable):
     n: int
     fn hash(self) -> int:
         return 7

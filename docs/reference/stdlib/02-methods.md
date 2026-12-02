@@ -12,7 +12,12 @@
 
 Display is interpolation, `"{n}"`, or the intrinsic method `n.str()` (wave 24 F4): a scalar's
 `str`/`eq`/`hash`/`compare` and operator methods (`(5).add(3)`) are ordinary methods, read from its
-std protocol's requirement (`docs/reference/syntax/07-structs.md`, "A type's method set").
+std protocol's requirement (`docs/reference/syntax/07-structs.md`, "A type's method set"). The prelude's
+`native struct` headers own those protocol lists: `int` lists `Comparable`, `Eq`, `Stringable`,
+`Hashable`, all eleven arithmetic/operator protocols, `From[bool]` and `TryFrom[str]`; `float` lists the
+same comparisons and `Add`/`Sub`/`Mul`/`Div`/`Mod`/`Neg` plus its two conversions; `bool` lists `Eq`,
+`Comparable`, `Hashable`, `Stringable` and `StructuralEq`. The build generates the intrinsic receiver
+rows from these declarations; the static conversions remain declared methods, not receiver rows.
 
 ### `str`
 | Method | Signature | Notes |
@@ -41,6 +46,16 @@ std protocol's requirement (`docs/reference/syntax/07-structs.md`, "A type's met
 | `to_float` | `() -> float!` | Parse (trims first, accepts PEP-515 underscores between digits): `?f` or `!"to_float: cannot parse 'x' as float"`. |
 | `encode` | `() -> bytes` | UTF-8 encode (always succeeds). |
 | `error` | `() -> str` | Returns self, so a bare `str` satisfies the `Error` protocol. |
+
+`str` lists `Comparable`, `Eq`, `Stringable`, `Hashable`, `Error`, `PathLike`, `Contains[str]`,
+`Iterable[str]`, `Index[int, str]`, `Slice[str]`, `Add`, `Sized` and `Collection[str]` in its prelude
+declaration. `List[T]` has the corresponding same-element list (`Contains[T]`, `Iterable[T]`,
+`Index[int, T]`, `IndexSet[int, T]`, `Slice[List[T]]`, `Add`, `Sized`, `Collection[T]`, plus
+`Comparable`/`Eq`/`Stringable`). `Set[T]` lists membership, iteration, `Sub` and the three bitwise set
+protocols with `Sized` and `Collection[T]`. `Map[K, V]` lists `Sized`, `Iterable[(K, V)]`,
+`Contains[K]`, `Index[K, V]` and `IndexSet[K, V]`, not `Collection`: its iteration and membership
+element types differ. `Channel[T]` lists `Sized` and `Iterable[T]`; `bytes` and `bytearray` list the
+integer-element `Collection[int]` and their indexing/slicing/addition protocols.
 
 The `ends_with`/`replace`/`repeat`/`reversed`/`pad_left`/`pad_right`/`index_of`/`count`/`strip_prefix`/
 `strip_suffix`/`split_lines` methods are receiver-method aliases of the same-named `std.string` free
@@ -168,8 +183,10 @@ runs against; `ConcurrentMap` and `ConcurrentSet` use the same signatures as `Ma
 
 The spellings these rows replaced have no alias; a call to one is the error
 `type … has no method '…'`. `Atomic.add`, `Duration.add`, `Counter.add` and the
-operator-protocol `add` keep their name: they add numbers, they do not insert a member. The
-`Sized` and `Extend` protocols are not declared yet.
+operator-protocol `add` keep their name: they add numbers, they do not insert a member. `Sized`
+(`std.collections`) declares `len(self) -> int`; `Collection[T]` is the pure bundle
+`Sized + Iterable[T] + Contains[T]` for a container whose iteration and membership use the same element
+type. The `Extend` protocol is not declared yet.
 
 ### `bytes` (immutable) and `bytearray` (mutable)
 | Type | Method | Signature | Notes |

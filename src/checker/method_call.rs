@@ -103,7 +103,7 @@ impl Checker {
             let Some(args) = self.bind_sig(&sig, method, args, 0, span) else {
                 return Ty::Unknown;
             };
-            self.check_args_range(method, &sig.params, sig.min_params, &args, span);
+            self.check_args_sig(method, &sig, &args, span);
             return sig.ret;
         }
         match &obj_ty {
@@ -152,7 +152,7 @@ impl Checker {
                     if fsig.c_variadic {
                         self.check_c_variadic_args(method, &fsig.params, args, span);
                     } else {
-                        self.check_args_range(method, &fsig.params, fsig.min_params, args, span);
+                        self.check_args_sig(method, &fsig, args, span);
                     }
                     return fsig.ret;
                 }
@@ -271,7 +271,14 @@ impl Checker {
                     let Some(bound) = self.bind_call(Some(&slots), method, args, 0, span) else {
                         return Ty::Unknown;
                     };
-                    self.check_args_subst(method, &expected, expected.len(), &bound, span);
+                    self.check_args_subst(
+                        method,
+                        &expected,
+                        expected.len(),
+                        expected.len(),
+                        &bound,
+                        span,
+                    );
                     return subst(&msig.ret, &pmap);
                 }
                 self.infer_all(args);
@@ -374,8 +381,23 @@ impl Checker {
                     // mirrors the free generic-fn path (`infer_generic_call`).
                     if !mtps.is_empty() {
                         return self.infer_generic_method(
-                            method, &params, &declared, &ret, &mtps, &mwitness, &obj_ty, type_args,
-                            args, mminp, name_span, span, hint,
+                            method,
+                            &params,
+                            &declared,
+                            &ret,
+                            &mtps,
+                            &mwitness,
+                            &obj_ty,
+                            type_args,
+                            args,
+                            mminp,
+                            super::args::first_defaulted(
+                                slots.as_deref(),
+                                params.len().saturating_sub(1),
+                            ),
+                            name_span,
+                            span,
+                            hint,
                         );
                     }
                     // The first param is the receiver (bound implicitly from `obj`), so the call's
@@ -396,6 +418,7 @@ impl Checker {
                                 method,
                                 expected,
                                 mminp.saturating_sub(1),
+                                super::args::first_defaulted(slots.as_deref(), expected.len()),
                                 args,
                                 span,
                             )
@@ -513,8 +536,23 @@ impl Checker {
                     let args: &[Expr] = &bound;
                     if !mtps.is_empty() {
                         return self.infer_generic_method(
-                            method, &params, &declared, &ret, &mtps, &mwitness, &obj_ty, type_args,
-                            args, mminp, name_span, span, hint,
+                            method,
+                            &params,
+                            &declared,
+                            &ret,
+                            &mtps,
+                            &mwitness,
+                            &obj_ty,
+                            type_args,
+                            args,
+                            mminp,
+                            super::args::first_defaulted(
+                                slots.as_deref(),
+                                params.len().saturating_sub(1),
+                            ),
+                            name_span,
+                            span,
+                            hint,
                         );
                     }
                     match params.split_first() {
@@ -522,6 +560,7 @@ impl Checker {
                             method,
                             expected,
                             mminp.saturating_sub(1),
+                            super::args::first_defaulted(slots.as_deref(), expected.len()),
                             args,
                             span,
                         ),
@@ -554,7 +593,7 @@ impl Checker {
                         return Ty::Unknown;
                     };
                     // The count a user method's arm accepts: a trailing default may be left out.
-                    self.check_args_range(method, &sig.params, sig.min_params, &args, span);
+                    self.check_args_sig(method, &sig, &args, span);
                     return sig.ret;
                 }
                 self.infer_all(args);
@@ -631,12 +670,13 @@ impl Checker {
                             // The harvest strips `self` and the receiver is prepended just above, so
                             // the harvested minimum shifts by one to line up with `params`.
                             sig.min_params.saturating_add(1),
+                            sig.first_optional(),
                             name_span,
                             span,
                             hint,
                         );
                     }
-                    self.check_args_range_coll(method, &sig.params, sig.min_params, args, span);
+                    self.check_args_sig_coll(method, &sig, args, span);
                     self.enforce_bounds(
                         &sig.where_bounds,
                         &sig.type_params,
@@ -703,7 +743,7 @@ impl Checker {
                     let Some(args) = self.bind_sig(&sig, method, args, 0, span) else {
                         return Ty::Unknown;
                     };
-                    self.check_args_range(method, &sig.params, sig.min_params, &args, span);
+                    self.check_args_sig(method, &sig, &args, span);
                     return sig.ret;
                 }
                 self.infer_all(args);
@@ -723,7 +763,7 @@ impl Checker {
                     let Some(args) = self.bind_sig(&sig, method, args, 0, span) else {
                         return Ty::Unknown;
                     };
-                    self.check_args_range_coll(method, &sig.params, sig.min_params, &args, span);
+                    self.check_args_sig_coll(method, &sig, &args, span);
                     return sig.ret;
                 }
                 self.infer_all(args);
@@ -1168,7 +1208,14 @@ impl Checker {
                     let Some(bound) = self.bind_call(Some(&slots), method, args, 0, span) else {
                         return Ty::Unknown;
                     };
-                    self.check_args_subst(method, &expected, expected.len(), &bound, span);
+                    self.check_args_subst(
+                        method,
+                        &expected,
+                        expected.len(),
+                        expected.len(),
+                        &bound,
+                        span,
+                    );
                     return self.bound_method_ret(&msig, &map);
                 }
                 self.infer_all(args);

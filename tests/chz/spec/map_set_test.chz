@@ -99,7 +99,9 @@ test fn comprehensions():
 
 # ---- Hashable struct keys + set algebra ----
 
-struct P:
+import Eq, Hashable from std.cmp
+
+struct P(Eq, Hashable):
     x: int
     y: int = 0
     fn hash(self) -> int:
@@ -140,7 +142,7 @@ test fn struct_set_algebra():
 # key-equality runs the user `eq`, so it faults the SAME way `==` does (call-depth cap) instead of
 # silently swallowing the fault into a wrong `false`.
 
-struct Cyc:
+struct Cyc(Eq, Hashable):
     x: int
     next: List[Cyc] = []
     fn hash(self) -> int:

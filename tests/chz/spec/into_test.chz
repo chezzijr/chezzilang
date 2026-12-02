@@ -12,7 +12,7 @@
 
 import Into, TryInto from std.convert
 
-struct Rat:
+struct Rat(Into[float], Into[str], TryInto[int]):
     n: int
     d: int
     fn into(self) -> float:
@@ -22,9 +22,9 @@ struct Rat:
     fn try_into(self) -> int!:
         if self.d != 1:
             return !"{self.n}/{self.d} is not an int"
-        return self.n
+        return ?self.n
 
-enum Sign:
+enum Sign(Into[int]):
     Pos
     Neg
     fn into(self) -> int:
@@ -32,13 +32,13 @@ enum Sign:
             Sign.Pos: return 1
             Sign.Neg: return -1
 
-struct Box[T]:
+struct Box[T](Into[T]):
     v: T
     fn into(self) -> T:
         return self.v
 
 fn as_int(r: Rat) -> int!:
-    return r.try_into[int]()? + 1
+    return ?(r.try_into[int]()? + 1)
 
 test fn into_picks_the_overload_by_its_target():
     assert Rat(1, 2).into[float]() == 0.5

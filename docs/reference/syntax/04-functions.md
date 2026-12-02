@@ -78,14 +78,13 @@ fn produce_as[R, T: Produces[R]](x: T) -> R:
 x := produce_as(IntProducer())   # R = int
 ```
 
-- Conformance is structural, so the witnessing method is unique. Every protocol param is recovered
-  independently (`Pair[A, B]` pins both), on a generic method too.
+- A type conforms by LISTING the protocol, and the witnessing method is unique. Every protocol param
+  is recovered independently (`Pair[A, B]` pins both), on a generic method too.
 - Precedence: turbofish > arguments > this recovery > a result annotation. A recovered type that
   disagrees with an argument is discarded, and the mismatch is reported.
-- The witness may be a **builtin** (`take([1, 2, 3])` against `Popper[R]` infers `R = int?`), a
-  **protocol existential** (a value annotated `Produces[int]` gives `R = int`), or come from an
-  **embedded** protocol (`protocol Q[S]` with the embed line `Produces[S]`, used as `[T: Q[S]]`,
-  recovers `S`).
+- The witness may be a type that lists the protocol, a **protocol existential** (a value annotated
+  `Produces[int]` gives `R = int`), or an **embedded** protocol (`protocol Q[S](Produces[S])`, used
+  as `[T: Q[S]]`, recovers `S`). A builtin never satisfies a user protocol.
 - The one case it cannot reach: no requirement method mentions the param
   (`protocol Tagged[R]: fn tag(self) -> str`). The error is `cannot infer type parameter R for
   'produce_as'; add a result annotation or explicit type arguments`, and both escapes work.
@@ -106,8 +105,8 @@ its own conformance message. A generic witness method recovers nothing.
 `struct Box[T]` names the receiver's `T`: `Box(v="s").pick(i)` needs `Conv[str]`. An abstract argument
 satisfies `P[X]` only through its own bound `P[X]` for the same `X` (as in Rust and Go): inside
 `fn go[X, Y: Conv[str]](y: Y, x: X)`, the call `need(y, x)` to `fn need[S, B: Conv[S]](u: B, s: S)` is
-`type Y does not satisfy Conv[X]`. An embed line resolves in its own protocol, so `protocol Bag[T]:`
-with the embed line `Contains[List[T]]` is accepted.
+`type Y does not satisfy Conv[X]`. A parent resolves in its own protocol, so
+`protocol Bag[T](Contains[List[T]])` is accepted.
 
 **A return-only type parameter must be pinnable** (Rust's `E0282`):
 
@@ -197,12 +196,14 @@ Param types are required. With no `-> T` the body shape decides:
   `g() -> int!str` is `-> int!str`.
 
 **A `!e` value takes its type from an annotation or an expected type**, never from sibling `return`s
-or branches. `fn f(c: bool) -> int!str:` returning `1` and `!"bad"`, `x: int!str = if c: 1 else: !"bad"`
-and `take(!"bad")` are typed by the written type. With neither, the `!e` reports once:
+or branches. `fn f(c: bool) -> int!str:` returns `?1` and `!"bad"`, both typed by the written return
+type; `x: int!str = if c: ?1 else: !"bad"` and `take(!"bad")` are typed the same way. With neither,
+the `!e` reports once:
 ``a `!` value needs its type from an annotation: add `-> T!E` to the function, or annotate the binding, e.g. `w: int!str = !e` ``.
-A later operand of the same statement does not type it: a `T!E` sibling (`[(if c: 1 else: !"bad"), r]`),
-a generic bound (`Bx[int!str].from2([(if c: 1 else: !"bad")])`) and a compare
-(`(if c: 1 else: !"bad") == r`) report the same error, because nothing wraps the `1`.
+A later operand of the same statement does not type it: a `T!E` sibling
+(`[(if c: ?1 else: !"bad"), r]`), a generic bound
+(`Bx[int!str].from2([(if c: ?1 else: !"bad")])`) and a compare
+(`(if c: ?1 else: !"bad") == r`) report the same error, because a later operand does not type the `!e`.
 
 Methods follow the same rules. A method's return type reaches call sites and protocol satisfaction (a
 `compare(self, o)` returning `bool` fails `Comparable`, which requires `-> int`).
@@ -307,6 +308,14 @@ Rules:
   Its decl is `native fn print(...args: Any, sep: str = " ", end: str = "\n") -> None`.
 - A static method (no `self`) takes defaults; `S.mk()` fills them.
 - Closures and enum variant constructors take no defaults (enum methods do).
+- **An optional `T?` parameter is the one implicit wrap.** A parameter with a default whose type is
+  `T?` takes a plain `T` and wraps it one layer: `fn f(n: int, t: int? = None)` then `f(1, 5)` /
+  `f(1, t=5)` pass `?5`, and `x: int? = ?5` still takes `f(1, 7)`. An inferred fn value keeps the
+  default (`h := f` then `h(1, 5)`); a written fn type does not (`g: fn(int, int?) -> int = f` then
+  `g(1, 5)` is rejected; write `g(1, ?5)`). A required `int?` parameter does not wrap
+  (`fn g(x: int?)` then `g(5)` is rejected; write `g(?5)`), and neither does a defaulted `T!E` or
+  `T??`. A generic optional parameter infers `T` from a plain argument (`pick(5)`). This is the only
+  slot that wraps a plain value (§3, "No implicit wrap").
 
 **Where a default is compiled.** A non-literal default is compiled once, as a hidden zero-arg function
 in the declaring module; an omitting call calls it. A self-contained literal (`= 1`, `= -1`, `= 1 + 2`,
@@ -389,10 +398,11 @@ labeled("dash: ", 4, 5, 6, sep="-")    # keyword-only `sep`
 
 ### `Any` (the top type)
 
-`Any` is an empty structural protocol: every type satisfies it, scalars and `None` included. It is the
+`Any` is the top type: every type satisfies it, scalars and `None` included (a USER empty protocol is a
+marker and must be listed). It is the
 element type of a universal slot such as `print(...args: Any)`, and can annotate any binding or
 parameter (`x: Any = 42`, `fn log(v: Any) -> None`). An `Any` value has no methods: you can pass and
 display it, not call methods on it (a downcast `cast[T]` is future work, see
 [`roadmap.md`](../../design/roadmap.md)). The prelude defines it as `protocol Any:` with a lone `pass`
-body, and any user empty protocol behaves the same (see [`pass`](06-control-flow.md#the-pass-keyword)).
+body. A user empty protocol is only a MARKER (see [`pass`](06-control-flow.md#the-pass-keyword)).
 A module that declares its own `Any` shadows it.

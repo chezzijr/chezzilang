@@ -140,7 +140,7 @@ fn pattern_bare_name_grid() {
         ),
         (
             "T?",
-            "fn g() -> int?:\n    return 1\n",
+            "fn g() -> int?:\n    return ?1\n",
             "    match g():\n        ?(@):\n            print(1)\n        None:\n            print(0)\n",
             "1\n",
         ),
@@ -548,7 +548,7 @@ fn ret_grid_program(h: RetHolder, fns: &[RetFn], uses: &str) -> String {
         RetHolder::Method => ("    ", "self.", "S(1)."),
         RetHolder::Static => ("    ", "S.", "S."),
     };
-    let mut out = String::from("fn g() -> int!str:\n    return 1\n");
+    let mut out = String::from("fn g() -> int!str:\n    return ?1\n");
     match h {
         RetHolder::Top => {}
         RetHolder::Nested => out.push_str("fn outer():\n"),
@@ -724,7 +724,7 @@ fn named_fn_return_grid() {
     // (A block-body lambda is a parse error, so it has no cell.)
     runs("g := fn(x: int): x * 2\nprint(g(2))\n", "4\n");
     one(
-        "fn g() -> int!str:\n    return 1\nh := fn(): g()\nx: str = h()\nprint(x)\n",
+        "fn g() -> int!str:\n    return ?1\nh := fn(): g()\nx: str = h()\nprint(x)\n",
         "cannot assign int!str to variable of type str",
     );
     ok("g := fn(): panic(\"x\")\n");
@@ -737,15 +737,15 @@ fn named_fn_return_grid() {
 #[test]
 fn err_value_type_grid() {
     let typed = [
-        "fn f(c: bool) -> int!str:\n    if c:\n        return 1\n    return !\"bad\"\n",
-        "g := fn(c: bool) -> int!str: if c: 1 else: !\"bad\"\n",
-        "fn f(c: bool):\n    x: int!str = if c: 1 else: !\"bad\"\n    print(x)\n",
-        "fn f(c: bool):\n    x: int!str = match c:\n        true: 1\n        false: !\"bad\"\n    print(x)\n",
+        "fn f(c: bool) -> int!str:\n    if c:\n        return ?1\n    return !\"bad\"\n",
+        "g := fn(c: bool) -> int!str: if c: ?1 else: !\"bad\"\n",
+        "fn f(c: bool):\n    x: int!str = if c: ?1 else: !\"bad\"\n    print(x)\n",
+        "fn f(c: bool):\n    x: int!str = match c:\n        true: ?1\n        false: !\"bad\"\n    print(x)\n",
         "x: int!str = !\"e\"\nprint(x)\n",
         // expected type
         "fn take(r: int!str):\n    print(r)\ntake(!\"bad\")\n",
-        "fn take(r: int!str):\n    print(r)\ntake(if true: 1 else: !\"bad\")\n",
-        "fn run(f: fn(bool) -> int!str):\n    print(f(true))\nrun(fn(c: bool): if c: 1 else: !\"bad\")\n",
+        "fn take(r: int!str):\n    print(r)\ntake(if true: ?1 else: !\"bad\")\n",
+        "fn run(f: fn(bool) -> int!str):\n    print(f(true))\nrun(fn(c: bool): if c: ?1 else: !\"bad\")\n",
     ];
     for src in typed {
         ok(src);
@@ -773,8 +773,8 @@ fn err_value_type_grid() {
     }
 }
 
-/// TICKET-228 — a value that wraps into a carrier slot meets the payload's checks, whichever way
-/// the wrap is spelled (`?x`, implicit wrap): constant width, payload pin, the int-into-float note,
+/// TICKET-228 — a value that wraps into a carrier slot meets the payload's checks (the wrap is
+/// written `?x`; a plain value is never wrapped on its own): constant width, payload pin, the int-into-float note,
 /// comparability and the `Error` bound of `!e`. Rust, for the width cell: a literal `300` in an
 /// `i8` payload is `literal out of range for `i8``.
 #[test]
@@ -913,9 +913,17 @@ fn carrier_wrap_check_grid() {
         "z: int? = None\nz = ?5\nz = ?\"ab\"\n".to_string(),
         one(slot),
     ));
-    // A plain value wraps into a typed carrier slot.
-    cells.push((body(&["xs: List[int?] = [None]", "xs.push(5)"]), Clean));
-    cells.push((body(&["xs: List[int?] = [None]", "xs.extend([5])"]), Clean));
+    // A plain value never wraps into a typed carrier slot.
+    cells.push((
+        body(&["xs: List[int?] = [None]", "xs.push(5)"]),
+        one("argument 1 of 'push': expected int?, found int"),
+    ));
+    cells.push((
+        body(&["xs: List[int?] = [None]", "xs.extend([5])"]),
+        one(&format!(
+            "list element: expected int?, found int{CARRIER_FIX_NOTE}"
+        )),
+    ));
     // A `?x` bound to a name is `T?` on its own line; a later `int!str` slot does not re-read it.
     cells.push((
         "fn f() -> int!str:\n    x := ?5\n    return x\n".to_string(),
@@ -933,7 +941,7 @@ fn carrier_wrap_check_grid() {
             &["xs: List[int?] = []", "mv([?5], xs)", "xs.push(?6)"],
             Clean,
         ),
-        (&["r: int!str = 1", "same(?5, r)"], Clean),
+        (&["r: int!str = ?1", "same(?5, r)"], Clean),
         (&["ys: List[int!str] = []", "mv([?5], ys)"], Clean),
     ] {
         cells.push((format!("{G}{}", body(lines)), want));
@@ -967,15 +975,15 @@ fn carrier_wrap_check_grid() {
 
     // Comparability: `T?` never orders (owner decision 4 of TICKET-265); `T!E` does not order.
     cells.push((
-        "a: int? = 1\nb: int? = 2\nprint(a < b)\n".to_string(),
+        "a: int? = ?1\nb: int? = ?2\nprint(a < b)\n".to_string(),
         Has("cannot compare int? and int?".to_string()),
     ));
     cells.push((
-        "a: bool? = true\nb: bool? = false\nprint(a < b)\n".to_string(),
+        "a: bool? = ?true\nb: bool? = ?false\nprint(a < b)\n".to_string(),
         Has("cannot compare bool? and bool?".to_string()),
     ));
     cells.push((
-        "a: int!str = 1\nb: int!str = 2\nprint(a < b)\n".to_string(),
+        "a: int!str = ?1\nb: int!str = ?2\nprint(a < b)\n".to_string(),
         Has("cannot compare int!str and int!str".to_string()),
     ));
     // The `Error` bound of `!e`.
@@ -1115,8 +1123,8 @@ fn carrier_alias_is_not_a_variant_head() {
         ),
         "enum 'R' has no variant 'Ok'",
     );
-    ok(&format!("{o}x: O = 1\nprint(x)\n"));
-    ok(&format!("{r}fn f() -> R:\n    return 1\n"));
+    ok(&format!("{o}x: O = ?1\nprint(x)\n"));
+    ok(&format!("{r}fn f() -> R:\n    return ?1\n"));
     // A user-enum alias is still a head.
     ok(
         "enum E:\n    A(int)\n    B\ntype F = E\nx := F.A(1)\nmatch x:\n    F.A(v): print(v)\n    F.B: print(0)\n",
@@ -1136,53 +1144,77 @@ fn module_fn_docs_name_no_removed_spelling() {
     }
 }
 
+/// The only error `src` reports is `want` (exact text).
+fn only_error(src: &str, want: &str) {
+    let got: Vec<String> = check_src(src).into_iter().map(|e| e.message).collect();
+    assert_eq!(got, [want.to_string()], "{src}");
+}
+
+/// No implicit wrap: a plain value at a typed open `None` carrier slot is rejected with the fix,
+/// and the written `?7` (or `None`) is accepted.
 #[test]
-fn plain_value_meets_open_none_carrier_slot() {
+fn plain_value_never_meets_open_none_carrier_slot() {
+    let assign = format!("cannot assign int to int?{CARRIER_FIX_NOTE}");
     let cells = [
         (
             "assign",
             "fn main():\n    z: int? = None\n    z = 7\n    print(z)\n",
+            assign.clone(),
         ),
         (
             "push",
             "fn main():\n    xs: List[int?] = [None]\n    xs.push(7)\n",
+            format!(
+                "argument 1 of 'push': expected int?, found int (the collection's element type is \
+                 int?, fixed where the binding is declared; annotate the binding, e.g. \
+                 `List[<protocol>] = []`, for a mixed/protocol collection){CARRIER_FIX_NOTE}"
+            ),
         ),
         (
             "map set",
             "fn main():\n    m: Map[str, int?] = {\"a\": None}\n    m[\"b\"] = 7\n",
+            assign.clone(),
         ),
         (
             "list literal",
             "fn main():\n    xs := [None, 7]\n    print(xs)\n",
+            format!("list element: expected int?, found int{CARRIER_FIX_NOTE}"),
         ),
         (
             "if expression",
             "fn main():\n    c := true\n    z := if c: None else: 7\n    print(z)\n",
+            "branches have incompatible types: None and int — write ?x for the plain int (a plain \
+             value is never wrapped on its own)"
+                .to_string(),
         ),
         (
             "after ??",
             "fn main():\n    z: int? = None\n    a := z ?? 5\n    z = 7\n    print(a)\n",
+            assign.clone(),
         ),
         (
             "module global",
             "z: int? = None\nfn f():\n    z = 7\nfn main():\n    f()\n",
+            assign.clone(),
         ),
     ];
     let failed: Vec<String> = cells
         .iter()
-        .filter_map(|(name, src)| {
-            let errs = check_src(src);
-            (!errs.is_empty()).then(|| {
-                format!(
-                    "{name}: {:?}",
-                    errs.iter().map(|e| &e.message).collect::<Vec<_>>()
-                )
-            })
+        .filter_map(|(name, src, want)| {
+            let plain: Vec<String> = check_src(src).into_iter().map(|e| e.message).collect();
+            let fixed = src
+                .replace("= 7", "= ?7")
+                .replace("push(7)", "push(?7)")
+                .replace("None, 7", "None, ?7")
+                .replace("else: 7", "else: ?7");
+            let written: Vec<String> = check_src(&fixed).into_iter().map(|e| e.message).collect();
+            (plain != [want.clone()] || !written.is_empty())
+                .then(|| format!("{name}: plain {plain:?}, written {written:?}"))
         })
         .collect();
     assert!(
         failed.is_empty(),
-        "plain value must meet an open None carrier; rejected cells: {failed:?}"
+        "a plain value must be rejected at an open None carrier and `?7` accepted: {failed:?}"
     );
 }
 
@@ -1354,25 +1386,49 @@ fn an_unbound_parameter_position_type_param_is_the_uninhabited_sentinel() {
 }
 
 #[test]
-fn closure_literal_wraps_into_an_optional_fn_slot() {
-    ok(
-        "fn take(cb: (fn(int) -> int)?) -> int:\n    f := cb else: return 0\n    return f(4)\nprint(take(fn(a: int) -> int: a + 1))\n",
+fn closure_literal_never_wraps_into_an_optional_fn_slot() {
+    let take =
+        "fn take(cb: (fn(int) -> int)?) -> int:\n    f := cb else: return 0\n    return f(4)\n";
+    only_error(
+        &format!("{take}print(take(fn(a: int) -> int: a + 1))\n"),
+        &format!(
+            "argument 1 of 'take': expected (fn(int) -> int)?, found fn(int) -> int{CARRIER_FIX_NOTE}"
+        ),
     );
+    ok(&format!("{take}print(take(?fn(a: int) -> int: a + 1))\n"));
 }
 
 /// TICKET-239: a closure literal reads its expected type in the `Closure` arm of `infer`, through
-/// one carrier layer, so every slot kind gives it the same verdict.
+/// one carrier layer, so every slot kind gives it the same verdict: a bare closure is typed by the
+/// payload and then rejected with the fix alone (never "cannot infer type of parameter"), and the
+/// written `?fn(...)` is accepted.
 #[test]
 fn closure_literal_reads_its_slot_through_one_carrier_layer() {
+    let f = "(fn(int) -> int)?";
+    let found = "fn(int) -> int";
     for c in ["fn(a): a + 1", "fn(a: int) -> int: a + 1"] {
-        ok(&format!("f: (fn(int) -> int)? = {c}\n"));
-        ok(&format!(
-            "fn take(cb: (fn(int) -> int)?) -> int:\n    f := cb else: return 0\n    return f(4)\nprint(take({c}))\n"
-        ));
-        ok(&format!(
-            "struct S:\n    f: (fn(int) -> int)?\ns := S(None)\ns.f = {c}\n"
-        ));
-        ok(&format!("fn mk() -> (fn(int) -> int)?:\n    return {c}\n"));
+        let cells = [
+            (
+                "f: (fn(int) -> int)? = @\n".to_string(),
+                format!("cannot assign {found} to variable of type {f}{CARRIER_FIX_NOTE}"),
+            ),
+            (
+                "fn take(cb: (fn(int) -> int)?) -> int:\n    f := cb else: return 0\n    return f(4)\nprint(take(@))\n".to_string(),
+                format!("argument 1 of 'take': expected {f}, found {found}{CARRIER_FIX_NOTE}"),
+            ),
+            (
+                "struct S:\n    f: (fn(int) -> int)?\ns := S(None)\ns.f = @\n".to_string(),
+                format!("cannot assign {found} to {f}{CARRIER_FIX_NOTE}"),
+            ),
+            (
+                "fn mk() -> (fn(int) -> int)?:\n    return @\n".to_string(),
+                format!("expected return type {f}, found {found}{CARRIER_FIX_NOTE}"),
+            ),
+        ];
+        for (src, want) in cells {
+            only_error(&src.replace('@', c), &want);
+            ok(&src.replace('@', &format!("?{c}")));
+        }
     }
     ok("xs: List[fn(int) -> int] = [fn(a): a + 1]\n");
     rejects(
@@ -1392,19 +1448,26 @@ fn closure_literal_reads_its_slot_through_one_carrier_layer() {
 }
 
 /// TICKET-239: a generic call substitutes its explicit type arguments before it reads an
-/// argument, so the argument owns the substituted slot and wraps like at a non-generic slot.
+/// argument, so the argument owns the substituted slot like at a non-generic slot: a plain value
+/// there is rejected with the fix, and a written `?x` is typed by the slot's payload.
 #[test]
 fn explicit_type_args_give_each_generic_argument_its_owned_slot() {
     let opt = "fn opt[T](x: T) -> T:\n    return x\n";
-    ok("struct Box[T]:\n    v: T\nb := Box[int?](5)\n");
-    ok(&format!("{opt}c := opt[int?](5)\n"));
-    ok(&format!("{opt}c := opt[List[int]?]([])\n"));
-    ok(&format!("{opt}c := opt[(fn(int) -> int)?](fn(a): a + 1)\n"));
+    rejects(
+        "struct Box[T]:\n    v: T\nb := Box[int?](5)\n",
+        &format!("argument to 'Box' has type int, expected int?{CARRIER_FIX_NOTE}"),
+    );
+    ok("struct Box[T]:\n    v: T\nb := Box[int?](?5)\n");
+    ok(&format!("{opt}c := opt[int?](?5)\n"));
+    ok(&format!("{opt}c := opt[List[int]?](?[])\n"));
+    ok(&format!(
+        "{opt}c := opt[(fn(int) -> int)?](?fn(a): a + 1)\n"
+    ));
     ok(
-        "struct B[T]:\n    v: T\n    fn mk(x: T) -> B[T]:\n        return B(x)\nb := B[int?].mk(5)\n",
+        "struct B[T]:\n    v: T\n    fn mk(x: T) -> B[T]:\n        return B(x)\nb := B[int?].mk(?5)\n",
     );
     ok(
-        "struct S:\n    n: int\n    fn gm[U](self, x: U) -> U:\n        return x\ns := S(0)\ny := s.gm[int?](5)\n",
+        "struct S:\n    n: int\n    fn gm[U](self, x: U) -> U:\n        return x\ns := S(0)\ny := s.gm[int?](?5)\n",
     );
     ok(&format!("{opt}x := opt[int!str](!\"e\")\n"));
 }
@@ -1419,11 +1482,11 @@ fn annotation_only_generic_call_meets_the_width_and_wraps() {
         &format!("import int8 from std.ffi\n{id}b: int8? = id(300)\n"),
         "describes the C boundary only",
     );
-    ok("struct Box[T]:\n    v: T\nc: Box[int?] = Box(5)\n");
+    ok("struct Box[T]:\n    v: T\nc: Box[int?] = Box(?5)\n");
     ok(&format!("{id}r: int? = id(?5)\n"));
     ok(&format!("{id}r: int? = id(None)\n"));
     ok(
-        "fn first[T](xs: List[T]) -> T:\n    return xs[0]\nxs: List[int] = [1]\nn: int? = first(xs)\n",
+        "fn first[T](xs: List[T]) -> T:\n    return xs[0]\nxs: List[int] = [1]\nn: int? = ?first(xs)\n",
     );
 }
 
@@ -1445,21 +1508,31 @@ fn an_owned_slot_closure_is_not_return_masked() {
 
 /// TICKET-239: a carrier annotation over a bare-`T` return is a guess at `T`, so it never types
 /// a closure argument's parameters; the closure is prepassed and re-inferred against the `T` its
-/// sibling arguments solve, and the result wraps at the binding.
+/// sibling arguments solve. The plain result is not wrapped at the binding: the one error is the
+/// binding's fix (a seed that typed the closure would add a closure-body error).
 #[test]
 fn a_seed_only_slot_never_types_a_closure_argument() {
     let apply = "fn apply[T](x: T, f: fn(T) -> T) -> T:\n    return f(x)\n";
     let ap = "fn ap[T](f: fn(T) -> T, x: T) -> T:\n    return f(x)\n";
     let reduce = "fn reduce[T](xs: List[T], f: fn(T, T) -> T) -> T:\n    return f(xs[0], xs[1])\n";
-    ok(&format!("{apply}r: int? = apply(5, fn(x): x + 1)\n"));
-    ok(&format!("{apply}r: int!str = apply(5, fn(x): x + 1)\n"));
-    ok(&format!(
-        "{apply}r: int? = apply(5, fn(x: int) -> int: x + 1)\n"
-    ));
-    ok(&format!("{ap}r: int? = ap(fn(x): x + 1, 5)\n"));
-    ok(&format!(
-        "{reduce}fn total(xs: List[int]) -> int?:\n    return reduce(xs, fn(a, b): a + b)\n"
-    ));
+    let opt = format!("cannot assign int to variable of type int?{CARRIER_FIX_NOTE}");
+    only_error(&format!("{apply}r: int? = apply(5, fn(x): x + 1)\n"), &opt);
+    only_error(
+        &format!("{apply}r: int!str = apply(5, fn(x): x + 1)\n"),
+        &format!("cannot assign int to variable of type int!str{CARRIER_FIX_NOTE}"),
+    );
+    only_error(
+        &format!("{apply}r: int? = apply(5, fn(x: int) -> int: x + 1)\n"),
+        &opt,
+    );
+    only_error(&format!("{ap}r: int? = ap(fn(x): x + 1, 5)\n"), &opt);
+    only_error(
+        &format!(
+            "{reduce}fn total(xs: List[int]) -> int?:\n    return reduce(xs, fn(a, b): a + b)\n"
+        ),
+        &format!("expected return type int?, found int{CARRIER_FIX_NOTE}"),
+    );
+    ok(&format!("{apply}r: int? = ?apply(5, fn(x): x + 1)\n"));
     // The seed still reaches a non-closure sibling: `T` is `int?` here, so the closure's `x` is too.
     ok(&format!("{ap}r: int? = ap(fn(x): x, None)\n"));
     ok(&format!("{ap}r: int? = ap(fn(x): x, ?5)\n"));
@@ -1467,9 +1540,16 @@ fn a_seed_only_slot_never_types_a_closure_argument() {
         &format!("{ap}r: int? = ap(fn(x): x + 1, ?5)\n"),
         "cannot apply + to int? and int",
     );
-    // A closure that IS the `T` has no sibling to wait for: the seed is its only source.
+    // A closure that IS the `T` has no sibling to wait for: the seed is its only source. The seed
+    // types the closure (no "cannot infer" error), and its plain result is not wrapped.
     let g = "fn g[T](x: T) -> T:\n    return x\n";
-    ok(&format!("{g}r: (fn(int) -> int)? = g(fn(a): a + 1)\n"));
+    only_error(
+        &format!("{g}r: (fn(int) -> int)? = g(fn(a): a + 1)\n"),
+        &format!(
+            "cannot assign fn(int) -> int to variable of type (fn(int) -> int)?{CARRIER_FIX_NOTE}"
+        ),
+    );
+    ok(&format!("{g}r: (fn(int) -> int)? = ?g(fn(a): a + 1)\n"));
     rejects(
         &format!("{g}r: int? = g(fn(a): a + 1)\n"),
         "cannot infer type of parameter 'a'",
@@ -1484,24 +1564,32 @@ fn a_seed_only_slot_never_types_a_closure_argument() {
 /// TICKET-239: a carrier-annotation seed reaches an argument only at the bare `T` slot it guesses.
 /// It is never substituted into a compound slot (`List[T]`, `Map[str, T]`, `fn(T) -> T`), where it
 /// would be an owned slot for the elements and solve `T` to the carrier. Whatever the argument's
-/// form, `T` is solved from the arguments and the result wraps at the binding.
+/// form, `T` is solved from the arguments, and the plain result is not wrapped at the binding: the
+/// one error is the binding's fix.
 #[test]
 fn a_carrier_seed_reaches_only_the_bare_parameter_slot() {
     let reduce = "fn reduce[T](xs: List[T], f: fn(T, T) -> T) -> T:\n    return f(xs[0], xs[1])\n";
     let find = "fn find[T](xs: List[T], x: T) -> T:\n    return x\n";
     let val = "fn val[T](m: Map[str, T], x: T) -> T:\n    return x\n";
+    let opt = format!("cannot assign int to variable of type int?{CARRIER_FIX_NOTE}");
+    only_error(
+        &format!("{reduce}r: int? = reduce([1, 2], fn(a, b): a + b)\n"),
+        &opt,
+    );
+    only_error(
+        &format!("{reduce}r: int!str = reduce([1, 2], fn(a, b): a + b)\n"),
+        &format!("cannot assign int to variable of type int!str{CARRIER_FIX_NOTE}"),
+    );
+    only_error(
+        &format!("{reduce}r: int? = reduce([i for i in [1, 2]], fn(a, b): a + b)\n"),
+        &opt,
+    );
+    only_error(&format!("{find}r: int? = find([1, 2], 2)\n"), &opt);
+    only_error(&format!("{find}r: int? = find([], 2)\n"), &opt);
+    only_error(&format!("{val}r: int? = val({{\"k\": 1}}, 2)\n"), &opt);
     ok(&format!(
-        "{reduce}r: int? = reduce([1, 2], fn(a, b): a + b)\n"
+        "{reduce}r: int? = ?reduce([1, 2], fn(a, b): a + b)\n"
     ));
-    ok(&format!(
-        "{reduce}r: int!str = reduce([1, 2], fn(a, b): a + b)\n"
-    ));
-    ok(&format!(
-        "{reduce}r: int? = reduce([i for i in [1, 2]], fn(a, b): a + b)\n"
-    ));
-    ok(&format!("{find}r: int? = find([1, 2], 2)\n"));
-    ok(&format!("{find}r: int? = find([], 2)\n"));
-    ok(&format!("{val}r: int? = val({{\"k\": 1}}, 2)\n"));
     // `T` is `int`, not the seed's `int?`: the closure's parameters are plain.
     rejects(
         &format!("{reduce}r: int? = reduce([1, 2], fn(a, b): a ?? b)\n"),
@@ -1522,14 +1610,14 @@ fn a_carrier_seed_reaches_only_the_bare_parameter_slot() {
 #[test]
 fn optional_chain_void_call_reports_an_argument_error_once() {
     let c = "struct C:\n    n: int\n    fn add(self, k: int):\n        self.n += k\n    fn get(self, k: int) -> int:\n        return self.n + k\n";
-    let (errs, warns) = warn_src(&format!("{c}x: C? = C(0)\nx?.add(undefined_name)\n"));
+    let (errs, warns) = warn_src(&format!("{c}x: C? = ?C(0)\nx?.add(undefined_name)\n"));
     assert_eq!(errs.len(), 1, "{errs:?}");
     assert!(errs[0].message.contains("unknown name 'undefined_name'"));
     assert!(warns.is_empty(), "{warns:?}");
     // The value form re-infers after a missed void attempt: still one error.
-    let (errs, _) = warn_src(&format!("{c}x: C? = C(0)\nv := x?.get(undefined_name)\n"));
+    let (errs, _) = warn_src(&format!("{c}x: C? = ?C(0)\nv := x?.get(undefined_name)\n"));
     assert_eq!(errs.len(), 1, "{errs:?}");
-    let (errs, _) = warn_src(&format!("{c}x: C? = C(0)\nv := x?.get(1 + \"s\")\n"));
+    let (errs, _) = warn_src(&format!("{c}x: C? = ?C(0)\nv := x?.get(1 + \"s\")\n"));
     assert_eq!(errs.len(), 1, "{errs:?}");
 }
 
@@ -1537,8 +1625,8 @@ fn optional_chain_void_call_reports_an_argument_error_once() {
 /// default rewrites the error type.
 #[test]
 fn an_unannotated_join_of_two_results_keeps_the_error_type() {
-    let ab = "fn a() -> int!str: !\"bad\"\nfn b() -> int!str: 5\n";
-    let tail = "    v := x?\n    return v + 1\n";
+    let ab = "fn a() -> int!str: !\"bad\"\nfn b() -> int!str: ?5\n";
+    let tail = "    v := x?\n    return ?(v + 1)\n";
     ok(&format!(
         "{ab}fn pick(c: bool) -> int!str:\n    x := if c: a() else: b()\n{tail}"
     ));
@@ -1592,11 +1680,11 @@ fn a_present_value_operand_compares_in_a_fn_body() {
 }
 
 /// TICKET-239 (owner, 2026-10-10): a carrier beside its plain payload does not join by itself;
-/// the error names the annotation that makes it legal.
+/// the error names the `?x` that makes it legal.
 #[test]
-fn optional_beside_plain_join_names_the_annotation_fix() {
-    let note = "only under a written type";
-    let w = "w: int? = 5\nc := true\n";
+fn optional_beside_plain_join_names_the_wrap_fix() {
+    let note = "write ?x for the plain int";
+    let w = "w: int? = ?5\nc := true\n";
     let a = "fn a() -> int!str: !\"bad\"\nc := true\n";
     rejects(&format!("{w}x := [w, 3]\n"), note);
     rejects(&format!("{w}x := if c: w else: 5\n"), note);
@@ -1621,7 +1709,7 @@ fn optional_beside_plain_join_names_the_annotation_fix() {
             "{errs:?}"
         );
         assert!(
-            errs.iter().all(|e| !e.message.contains("written type")),
+            errs.iter().all(|e| !e.message.contains("write ?x")),
             "{errs:?}"
         );
     }
@@ -1648,33 +1736,33 @@ fn optional_chain_void_call_has_no_value() {
     let c = "struct C:\n    n: int\n    fn bump(self):\n        self.n += 1\n    fn get(self) -> int:\n        return self.n\n";
     let each = "fn each[T](xs: List[T], f: fn(T) -> None):\n    for x in xs:\n        f(x)\n";
     for prog in [
-        "c: C? = C(0)\nc?.bump()\n",
-        "fn main():\n    c: C? = C(0)\n    c?.bump()\n",
+        "c: C? = ?C(0)\nc?.bump()\n",
+        "fn main():\n    c: C? = ?C(0)\n    c?.bump()\n",
         "fn poke(c: C?): c?.bump()\n",
-        "c: C? = C(0)\nf := fn(): c?.bump()\nf()\n",
-        "c: C? = C(0)\nif true: c?.bump()\n",
-        "c: C? = C(0)\nmatch 1:\n    1: c?.bump()\n    _: pass\n",
+        "c: C? = ?C(0)\nf := fn(): c?.bump()\nf()\n",
+        "c: C? = ?C(0)\nif true: c?.bump()\n",
+        "c: C? = ?C(0)\nmatch 1:\n    1: c?.bump()\n    _: pass\n",
     ] {
         ok(&format!("{c}{prog}"));
         no_warn(&format!("{c}{prog}"));
     }
-    let gen_closure = format!("{c}{each}xs: List[C?] = [C(0)]\neach(xs, fn(a): a?.bump())\n");
+    let gen_closure = format!("{c}{each}xs: List[C?] = [?C(0)]\neach(xs, fn(a): a?.bump())\n");
     ok(&gen_closure);
     no_warn(&gen_closure);
     for value_use in ["x := c?.bump()", "print(c?.bump())", "xs := [c?.bump()]"] {
         rejects(
-            &format!("{c}c: C? = C(0)\n{value_use}\n"),
+            &format!("{c}c: C? = ?C(0)\n{value_use}\n"),
             "expression returns no value",
         );
     }
     // A call that returns a value keeps the value lowering and its discarded-value warning.
     warns(
-        &format!("{c}c: C? = C(0)\nc?.get()\n"),
+        &format!("{c}c: C? = ?C(0)\nc?.get()\n"),
         "value here is discarded",
     );
-    ok(&format!("{c}c: C? = C(0)\nv := c?.get()\nw: int? = v\n"));
+    ok(&format!("{c}c: C? = ?C(0)\nv := c?.get()\nw: int? = v\n"));
     ok(&format!(
-        "{c}xs: List[C?] = [C(0)]\nys: List[int?] = xs.map(fn(a): a?.get())\n"
+        "{c}xs: List[C?] = [?C(0)]\nys: List[int?] = xs.map(fn(a): a?.get())\n"
     ));
 }
 
@@ -1700,7 +1788,7 @@ fn inline_recover_in_call_argument_is_accepted() {
 /// value keeps the join.
 #[test]
 fn one_line_if_statement_branches_need_not_join() {
-    let fns = "fn pi() -> int:\n    return 1\nfn ps() -> str:\n    return \"s\"\nfn pr() -> int!str:\n    return 1\nfn po() -> int?:\n    return None\n";
+    let fns = "fn pi() -> int:\n    return 1\nfn ps() -> str:\n    return \"s\"\nfn pr() -> int!str:\n    return ?1\nfn po() -> int?:\n    return None\n";
     for src in [
         "c := false\nif c: 1 else: \"a\"\nprint(\"end\")\n",
         "c := false\nxs := [1, 2]\nif c: print(1) else: xs.len()\nprint(\"end\")\n",

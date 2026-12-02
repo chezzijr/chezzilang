@@ -20,10 +20,10 @@ use super::*;
 #[test]
 fn a_map_key_or_set_element_must_be_eq_not_merely_hashable() {
     const COND: &str = "\
-import Comparable from std.cmp
+import Comparable, Eq, Hashable from std.cmp
 struct Tag:
     n: int
-struct Box[T]:
+struct Box[T](Comparable, Eq, Hashable):
     val: T
     fn compare(self, other: Self) -> int where T: Comparable:
         if self.val < other.val:
@@ -89,7 +89,7 @@ b := Box(Tag(2))
 
     // Ordinary key types, at the literal / comprehension / ctor / annotation / index sites.
     entry_ok(
-        "struct H:\n    n: int\n    fn hash(self) -> int:\n        return self.n\n    fn eq(self, other: H) -> bool:\n        return self.n == other.n\nprint(Set.from_iter([1]).len())\nprint(Set.from_iter([\"s\"]).len())\nprint(Set.from_iter([true]).len())\nprint(Set.from_iter([b\"a\"]).len())\nprint(Set.from_iter([H(1)]).len())\nprint({\"k\": 1}.len())\nprint({x for x in [1]}.len())\nprint({x: 1 for x in [1]}.len())\nxs := [1, 2]\nprint(Set.from_iter(xs).len())\nm := {\"k\": 1}\nprint(m[\"k\"])\nm[\"j\"] = 2\n",
+        "import Eq, Hashable from std.cmp\nstruct H(Eq, Hashable):\n    n: int\n    fn hash(self) -> int:\n        return self.n\n    fn eq(self, other: H) -> bool:\n        return self.n == other.n\nprint(Set.from_iter([1]).len())\nprint(Set.from_iter([\"s\"]).len())\nprint(Set.from_iter([true]).len())\nprint(Set.from_iter([b\"a\"]).len())\nprint(Set.from_iter([H(1)]).len())\nprint({\"k\": 1}.len())\nprint({x for x in [1]}.len())\nprint({x: 1 for x in [1]}.len())\nxs := [1, 2]\nprint(Set.from_iter(xs).len())\nm := {\"k\": 1}\nprint(m[\"k\"])\nm[\"j\"] = 2\n",
     );
     // The SATISFIED instantiation of the very same conditional-`eq` struct, everywhere.
     entry_ok(&format!(

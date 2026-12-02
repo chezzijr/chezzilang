@@ -76,7 +76,7 @@ fn self_type_generic_struct_method() {
 fn compound_assign_struct_overload() {
     // `a += V(10)` accepted exactly when `a = a + V(10)` is (V has an `add` overload).
     entry_ok(
-        "struct V:\n    x: int\n    fn add(self, other: V) -> V:\n        return V(self.x + other.x)\n    fn str(self) -> str:\n        return \"V({self.x})\"\nfn main():\n    a := V(1)\n    a = a + V(10)\n    a += V(10)\n    print(a)\nmain()\n",
+        "import Add from std.ops\nimport Stringable from std.string\nstruct V(Add, Stringable):\n    x: int\n    fn add(self, other: V) -> V:\n        return V(self.x + other.x)\n    fn str(self) -> str:\n        return \"V({self.x})\"\nfn main():\n    a := V(1)\n    a = a + V(10)\n    a += V(10)\n    print(a)\nmain()\n",
     );
 }
 
@@ -84,7 +84,7 @@ fn compound_assign_struct_overload() {
 fn compound_assign_enum_sub_overload() {
     // `-=` on an enum with a matching `sub` overload.
     entry_ok(
-        "enum Cnt:\n    N(int)\n    fn amt(self) -> int:\n        match self:\n            Cnt.N(a): return a\n    fn sub(self, other: Cnt) -> Cnt:\n        return Cnt.N(self.amt() - other.amt())\nfn main():\n    c := Cnt.N(10)\n    c -= Cnt.N(3)\n    print(c.amt())\nmain()\n",
+        "import Sub from std.ops\nenum Cnt(Sub):\n    N(int)\n    fn amt(self) -> int:\n        match self:\n            Cnt.N(a): return a\n    fn sub(self, other: Cnt) -> Cnt:\n        return Cnt.N(self.amt() - other.amt())\nfn main():\n    c := Cnt.N(10)\n    c -= Cnt.N(3)\n    print(c.amt())\nmain()\n",
     );
 }
 
@@ -101,7 +101,7 @@ fn compound_assign_rejected_no_overload() {
 fn compound_assign_rejected_heterogeneous() {
     // `V += int` where `V + int` is a type error → still rejected.
     entry_rejects(
-        "struct V:\n    x: int\n    fn add(self, other: V) -> V:\n        return V(self.x + other.x)\nfn main():\n    a := V(1)\n    a += 5\nmain()\n",
+        "import Add from std.ops\nimport Stringable from std.string\nstruct V(Add, Stringable):\n    x: int\n    fn add(self, other: V) -> V:\n        return V(self.x + other.x)\nfn main():\n    a := V(1)\n    a += 5\nmain()\n",
         "cannot apply + to",
     );
 }
@@ -1044,26 +1044,34 @@ s := S([\"a\", \"b\"])
 
 #[test]
 fn index_set_incoherent_rejected() {
-    // TICKET-258 (U15): `s[0] += 1` is `s[0] = s[0] + 1`, so the error is the desugar's. Exactly ONE
-    // error (no bogus "index must be int" from the not-indexable path).
+    // NOMINAL: an unlisted `index`/`set_index` is ordinary, so an index use is rejected. The old
+    // arithmetic-error path is unreachable (the operator never runs).
     let errs = check_entry(&format!("{INCOHERENT_V}s[0] += 1\n"));
-    assert_eq!(errs.len(), 1, "expected exactly one error, got: {errs:?}");
     assert!(
-        errs[0].message.contains("cannot apply + to str and int"),
+        !errs.is_empty(),
+        "an unlisted index-assign must be rejected: {errs:?}"
+    );
+    assert!(
+        errs.iter()
+            .any(|e| e.message.contains("cannot index-assign into S")),
         "unexpected error: {errs:?}"
     );
-    // K mismatch: the write-back keys by str, so the int key meets `set_index`'s key as `=` does.
+    // A coherent listed pair with a mismatched KEY is a declaration error on the listing.
     entry_rejects(
-        "struct S:\n    d: List[str]\n    fn index(self, k: int) -> str:\n        return self.d[k]\n    fn set_index(self, k: str, v: str):\n        print(\"set {v}\")\ns := S([\"a\", \"b\"])\ns[0] += \"x\"\n",
-        "index must be str, found int",
+        "import Index, IndexSet from std.ops\nstruct S(Index[int, str], IndexSet[int, str]):\n    d: List[str]\n    fn index(self, k: int) -> str:\n        return self.d[k]\n    fn set_index(self, k: str, v: str):\n        print(\"set {v}\")\n",
+        "does not satisfy",
     );
-    // A NON-int key routes through the same arm — no spurious "index must be int" companion.
+    // An unlisted non-int key use is rejected the same way.
     let errs = check_entry(
         "struct M:\n    d: Map[str, str]\n    fn index(self, k: str) -> str:\n        return self.d[k]\n    fn set_index(self, k: str, v: int):\n        print(\"set {v}\")\nm := M({\"a\": \"x\"})\nm[\"a\"] += 1\n",
     );
-    assert_eq!(errs.len(), 1, "expected exactly one error, got: {errs:?}");
     assert!(
-        errs[0].message.contains("cannot apply + to str and int"),
+        !errs.is_empty(),
+        "an unlisted index-assign must be rejected: {errs:?}"
+    );
+    assert!(
+        errs.iter()
+            .any(|e| e.message.contains("cannot index-assign into M")),
         "unexpected error: {errs:?}"
     );
 }
@@ -1072,9 +1080,10 @@ fn index_set_incoherent_rejected() {
 // through `set_index`'s `val`, exactly as the desugar does. No compound-only coherence rule exists.
 #[test]
 fn index_set_split_pair_compound_equals_its_desugar() {
-    let pair = "struct S:\n    f: float\n    fn index(self, k: int) -> int:\n        return self.f.to_int() ?? 0\n    fn set_index(self, k: int, v: float):\n        self.f = v\ns := S(1.0)\n";
-    entry_ok(&format!("{pair}s[0] = s[0] + 1.5\n"));
-    entry_ok(&format!("{pair}s[0] += 1.5\n"));
+    // A coherent listed pair: the compound form equals its desugar.
+    let pair = "import Index, IndexSet from std.ops\nstruct S(Index[int, int], IndexSet[int, int]):\n    f: int\n    fn index(self, k: int) -> int:\n        return self.f\n    fn set_index(self, k: int, v: int):\n        self.f = v\n";
+    entry_ok(&format!("{pair}s := S(1)\ns[0] = s[0] + 1\nprint(s.f)\n"));
+    entry_ok(&format!("{pair}s := S(1)\ns[0] += 1\nprint(s.f)\n"));
 }
 
 // TICKET-258 (U15): a compound operand gets the target-type hint the desugar's operand gets, so a
@@ -1116,14 +1125,15 @@ fn constant_int_fault_rejected_at_check_time() {
 
 #[test]
 fn index_set_asymmetric_plain_write_still_ok() {
-    // NO-OVER-REJECTION: a plain `=` NEVER reads through `index`, so an asymmetric pair stays legal
-    // (it type-checks AND runs today). Only the COMPOUND form reads, and only it is gated.
-    // (a) a safe-read container: `index -> V?`, `set_index(_, V)`.
+    // NOMINAL: indexing needs the declared list. A coherent `Index`/`IndexSet` pair works; an
+    // unlisted `index`/`set_index` is an ordinary method, so `x[0]` is rejected.
     entry_ok(
-        "struct T:\n    d: Map[int, int]\n    fn index(self, k: int) -> int?:\n        return self.d.get(k)\n    fn set_index(self, k: int, v: int):\n        self.d[k] = v\nt := T({})\nt[0] = 9\nprint(t[0])\n",
+        "import Index, IndexSet from std.ops\nstruct T(Index[int, int], IndexSet[int, int]):\n    d: Map[int, int]\n    fn index(self, k: int) -> int:\n        return self.d[k]\n    fn set_index(self, k: int, v: int):\n        self.d[k] = v\nt := T({})\nt[0] = 9\nprint(t[0])\n",
     );
-    // (b) a widening writer: `index -> str`, `set_index(_, val: int)` — write-only use is sound.
-    entry_ok(&format!("{INCOHERENT_V}s[0] = 1\n"));
+    entry_rejects(
+        "struct T2:\n    d: Map[int, int]\n    fn index(self, k: int) -> int:\n        return self.d[k]\n    fn set_index(self, k: int, v: int):\n        self.d[k] = v\nt := T2({})\nt[0] = 9\n",
+        "cannot index-assign into T2",
+    );
 }
 
 #[test]
@@ -1131,7 +1141,7 @@ fn index_set_missing_method_messages_unchanged() {
     // The vague wording is PRESERVED for the missing-method cases; only a disagreeing PAIR gets the
     // new coherence message.
     entry_rejects(
-        "struct RO:\n    xs: List[int]\n    fn index(self, k: int) -> int:\n        return self.xs[k]\nb := RO([1, 2, 3])\nb[0] = 9\n",
+        "import Index from std.ops\nstruct RO(Index[int, int]):\n    xs: List[int]\n    fn index(self, k: int) -> int:\n        return self.xs[k]\nb := RO([1, 2, 3])\nb[0] = 9\n",
         "cannot index-assign into RO",
     );
     entry_rejects(
@@ -1144,11 +1154,11 @@ fn index_set_missing_method_messages_unchanged() {
 fn index_set_coherent_still_ok() {
     // NO-OVER-REJECTION: a coherent pair -- read / write / compound / negative index.
     entry_ok(
-        "struct S:\n    d: List[str]\n    fn index(self, k: int) -> str:\n        return self.d[k]\n    fn set_index(self, k: int, v: str):\n        self.d[k] = v\ns := S([\"a\", \"b\"])\nprint(s[0])\ns[0] = \"x\"\ns[1] += \"y\"\nprint(s[-1])\n",
+        "import Index, IndexSet from std.ops\nstruct S(Index[int, str], IndexSet[int, str]):\n    d: List[str]\n    fn index(self, k: int) -> str:\n        return self.d[k]\n    fn set_index(self, k: int, v: str):\n        self.d[k] = v\ns := S([\"a\", \"b\"])\nprint(s[0])\ns[0] = \"x\"\ns[1] += \"y\"\nprint(s[-1])\n",
     );
     // A GENERIC coherent pair must survive EVERY instantiation (the compare happens AFTER the
     // struct param substitution).
-    let g = "struct Buf[T]:\n    xs: List[T]\n    fn index(self, k: int) -> T:\n        return self.xs[k]\n    fn set_index(self, k: int, v: T):\n        self.xs[k] = v\n";
+    let g = "import Index, IndexSet from std.ops\nstruct Buf[T](Index[int, T], IndexSet[int, T]):\n    xs: List[T]\n    fn index(self, k: int) -> T:\n        return self.xs[k]\n    fn set_index(self, k: int, v: T):\n        self.xs[k] = v\n";
     entry_ok(&format!(
         "{g}b := Buf[int]([1, 2])\nb[0] = 9\nb[1] += 1\nprint(b[0])\n"
     ));
@@ -1289,7 +1299,7 @@ fn bytes_native_seam_takes_bytes_only_bytearray_needs_an_explicit_convert() {
 #[test]
 fn contains_protocol_struct_ok() {
     ok(
-        "struct Bag:\n    xs: List[int]\n    fn contains(self, item: int) -> bool:\n        return false\nfn main():\n    b := Bag([1])\n    print(2 in b)\nmain()\n",
+        "import Contains from std.ops\nstruct Bag(Contains[int]):\n    xs: List[int]\n    fn contains(self, item: int) -> bool:\n        return false\nfn main():\n    b := Bag([1])\n    print(2 in b)\nmain()\n",
     );
 }
 
@@ -1297,7 +1307,7 @@ fn contains_protocol_struct_ok() {
 #[test]
 fn contains_item_type_mismatch_rejects() {
     rejects(
-        "struct Bag:\n    xs: List[int]\n    fn contains(self, item: int) -> bool:\n        return false\nfn main():\n    b := Bag([1])\n    print(\"s\" in b)\nmain()\n",
+        "import Contains from std.ops\nstruct Bag(Contains[int]):\n    xs: List[int]\n    fn contains(self, item: int) -> bool:\n        return false\nfn main():\n    b := Bag([1])\n    print(\"s\" in b)\nmain()\n",
         "membership",
     );
 }
@@ -1329,10 +1339,10 @@ fn contains_generic_struct_substitutes_item() {
     // `Box[T]`'s own `contains` body compares `x == self.v`, both `T` — W7-53 requires `T: Eq` at
     // the struct's OWN declaration, same as a generic fn.
     ok(
-        "import Eq from std.cmp\nstruct Box[T: Eq]:\n    v: T\n    fn contains(self, item: T) -> bool:\n        return item == self.v\nfn main():\n    print(2 in Box[int](5))\nmain()\n",
+        "import Eq from std.cmp\nimport Contains from std.ops\nstruct Box[T: Eq](Contains[T]):\n    v: T\n    fn contains(self, item: T) -> bool:\n        return item == self.v\nfn main():\n    print(2 in Box[int](5))\nmain()\n",
     );
     rejects(
-        "import Eq from std.cmp\nstruct Box[T: Eq]:\n    v: T\n    fn contains(self, item: T) -> bool:\n        return item == self.v\nfn main():\n    print(\"s\" in Box[int](5))\nmain()\n",
+        "import Eq from std.cmp\nimport Contains from std.ops\nstruct Box[T: Eq](Contains[T]):\n    v: T\n    fn contains(self, item: T) -> bool:\n        return item == self.v\nfn main():\n    print(\"s\" in Box[int](5))\nmain()\n",
         "membership",
     );
 }
@@ -1343,10 +1353,10 @@ fn contains_generic_struct_substitutes_item() {
 #[test]
 fn contains_through_bound_ok_and_item_mismatch_rejects() {
     ok(
-        "import Contains from std.ops\nstruct Bag:\n    xs: List[int]\n    fn contains(self, item: int) -> bool:\n        return false\nfn has[C: Contains[int]](c: C, n: int) -> bool:\n    return n in c\nfn main():\n    print(has(Bag([1]), 1))\nmain()\n",
+        "import Contains from std.ops\nstruct Bag(Contains[int]):\n    xs: List[int]\n    fn contains(self, item: int) -> bool:\n        return false\nfn has[C: Contains[int]](c: C, n: int) -> bool:\n    return n in c\nfn main():\n    print(has(Bag([1]), 1))\nmain()\n",
     );
     rejects(
-        "import Contains from std.ops\nstruct Bag:\n    xs: List[int]\n    fn contains(self, item: int) -> bool:\n        return false\nfn has[C: Contains[int]](c: C, s: str) -> bool:\n    return s in c\nfn main():\n    print(has(Bag([1]), \"x\"))\nmain()\n",
+        "import Contains from std.ops\nstruct Bag(Contains[int]):\n    xs: List[int]\n    fn contains(self, item: int) -> bool:\n        return false\nfn has[C: Contains[int]](c: C, s: str) -> bool:\n    return s in c\nfn main():\n    print(has(Bag([1]), \"x\"))\nmain()\n",
         "membership",
     );
 }
@@ -1384,7 +1394,7 @@ fn protocol_existential_crosses_tasks() {
     );
     // A protocol-typed spawn arg type-checks.
     entry_ok(
-        "protocol Drawable:\n    fn draw(self) -> str\nstruct Sq:\n    fn draw(self) -> str:\n        return \"sq\"\nfn use_it(d: Drawable):\n    print(d.draw())\nfn main():\n    parallel:\n        spawn use_it(Sq())\nmain()\n",
+        "protocol Drawable:\n    fn draw(self) -> str\nstruct Sq(Drawable):\n    fn draw(self) -> str:\n        return \"sq\"\nfn use_it(d: Drawable):\n    print(d.draw())\nfn main():\n    parallel:\n        spawn use_it(Sq())\nmain()\n",
     );
 }
 
@@ -1397,7 +1407,7 @@ fn protocol_existential_crosses_tasks() {
 #[test]
 fn channel_send_sendable_error_literal_ok() {
     entry_ok(
-        "import std.concurrency\nprotocol Odd:\n    fn tag(self) -> int\nstruct Impl:\n    fn tag(self) -> int:\n        return 1\nstruct GErr:\n    w: Odd\n    fn error(self) -> str:\n        return \"x\"\nc := Channel[int!]()\nc.send(!GErr(Impl()))\n",
+        "import std.concurrency\nprotocol Odd:\n    fn tag(self) -> int\nstruct Impl(Odd):\n    fn tag(self) -> int:\n        return 1\nstruct GErr(Error):\n    w: Odd\n    fn error(self) -> str:\n        return \"x\"\nc := Channel[int!]()\nc.send(!GErr(Impl()))\n",
     );
 }
 
@@ -1409,7 +1419,7 @@ fn channel_send_sendable_error_literal_ok() {
 #[test]
 fn recover_try_sendable_error_ok() {
     entry_ok(
-        "protocol Odd:\n    fn tag(self) -> int\nstruct Impl:\n    fn tag(self) -> int:\n        return 1\nstruct GErr:\n    w: Odd\n    fn error(self) -> str:\n        return \"x\"\nfn bar(x: int) -> int!GErr:\n    if x == 0:\n        return ?1\n    return !GErr(Impl())\nfn main():\n    r := recover: bar(1)?\n    print(\"unreached\")\nmain()\n",
+        "protocol Odd:\n    fn tag(self) -> int\nstruct Impl(Odd):\n    fn tag(self) -> int:\n        return 1\nstruct GErr(Error):\n    w: Odd\n    fn error(self) -> str:\n        return \"x\"\nfn bar(x: int) -> int!GErr:\n    if x == 0:\n        return ?1\n    return !GErr(Impl())\nfn main():\n    r := recover: bar(1)?\n    print(\"unreached\")\nmain()\n",
     );
 }
 
@@ -1420,7 +1430,7 @@ fn recover_try_sendable_error_ok() {
 #[test]
 fn explicit_bang_annotation_over_sendable_error_ok() {
     entry_ok(
-        "protocol Odd:\n    fn tag(self) -> int\nstruct Impl:\n    fn tag(self) -> int:\n        return 1\nstruct GErr:\n    w: Odd\n    fn error(self) -> str:\n        return \"x\"\nfn f(x: int) -> int!:\n    if x == 0:\n        return ?1\n    return !GErr(Impl())\nprint(\"x\")\n",
+        "protocol Odd:\n    fn tag(self) -> int\nstruct Impl(Odd):\n    fn tag(self) -> int:\n        return 1\nstruct GErr(Error):\n    w: Odd\n    fn error(self) -> str:\n        return \"x\"\nfn f(x: int) -> int!:\n    if x == 0:\n        return ?1\n    return !GErr(Impl())\nprint(\"x\")\n",
     );
 }
 
@@ -1432,7 +1442,7 @@ fn explicit_bang_annotation_over_sendable_error_ok() {
 #[test]
 fn generic_fn_sendable_err_instantiation_ok_at_channel_send() {
     entry_ok(
-        "import std.concurrency\nprotocol Odd:\n    fn tag(self) -> int\nstruct Impl:\n    fn tag(self) -> int:\n        return 1\nstruct GErr:\n    w: Odd\n    fn error(self) -> str:\n        return \"x\"\nfn wrap[E: Error](e: E) -> int!E:\n    return !e\nc := Channel[int!]()\nc.send(wrap(GErr(Impl())))\nprint(\"x\")\n",
+        "import std.concurrency\nprotocol Odd:\n    fn tag(self) -> int\nstruct Impl(Odd):\n    fn tag(self) -> int:\n        return 1\nstruct GErr(Error):\n    w: Odd\n    fn error(self) -> str:\n        return \"x\"\nfn wrap[E: Error](e: E) -> int!E:\n    return !e\nc := Channel[int!]()\nc.send(wrap(GErr(Impl())))\nprint(\"x\")\n",
     );
 }
 
@@ -1445,7 +1455,7 @@ fn generic_fn_sendable_err_instantiation_ok_at_channel_send() {
 #[test]
 fn three_branch_mixed_error_inference_ok() {
     entry_ok(
-        "protocol Odd:\n    fn tag(self) -> int\nstruct Impl:\n    fn tag(self) -> int:\n        return 1\nstruct GErr:\n    w: Odd\n    fn error(self) -> str:\n        return \"x\"\nstruct EA:\n    fn error(self) -> str:\n        return \"a\"\nstruct EB:\n    fn error(self) -> str:\n        return \"b\"\nfn f(x: int) -> int!:\n    if x == 0:\n        return ?1\n    elif x == 1:\n        return !EA()\n    elif x == 2:\n        return !GErr(Impl())\n    else:\n        return !EB()\nprint(\"x\")\n",
+        "protocol Odd:\n    fn tag(self) -> int\nstruct Impl(Odd):\n    fn tag(self) -> int:\n        return 1\nstruct GErr(Error):\n    w: Odd\n    fn error(self) -> str:\n        return \"x\"\nstruct EA(Error):\n    fn error(self) -> str:\n        return \"a\"\nstruct EB(Error):\n    fn error(self) -> str:\n        return \"b\"\nfn f(x: int) -> int!:\n    if x == 0:\n        return ?1\n    elif x == 1:\n        return !EA()\n    elif x == 2:\n        return !GErr(Impl())\n    else:\n        return !EB()\nprint(\"x\")\n",
     );
 }
 
@@ -1857,7 +1867,8 @@ fn same_protocol_name_in_two_modules_does_not_conflict() {
 fn two_modules_same_protocol_name_are_distinct_types() {
     let a = ("a.chz", "protocol Drawable:\n    fn draw(self) -> str\n");
     let b = ("b.chz", "protocol Drawable:\n    fn paint(self) -> str\n");
-    let dot = "struct Dot:\n    n: int\n    fn draw(self) -> str:\n        return \"dot\"\n";
+    let dot =
+        "struct Dot(Drawable):\n    n: int\n    fn draw(self) -> str:\n        return \"dot\"\n";
     files_ok(&[
         a,
         (
@@ -1877,7 +1888,7 @@ fn two_modules_same_protocol_name_are_distinct_types() {
                 ),
             ),
         ],
-        "does not satisfy Drawable",
+        "does not satisfy it (missing method 'paint')",
     );
 }
 
@@ -1937,7 +1948,7 @@ fn qualified_embed_static_requirement_stays_bound_only() {
         &[
             (
                 "shapes.chz",
-                "import From from std.convert\nprotocol MakeInt:\n    From[int]\n",
+                "import From from std.convert\nprotocol MakeInt(From[int])\n",
             ),
             (
                 "main.chz",
@@ -1960,7 +1971,7 @@ fn imported_generic_struct_with_a_user_protocol_bound_still_checks() {
         lib,
         (
             "main.chz",
-            "import Box from lib\n\nstruct Dot:\n    n: int\n    fn describe(self) -> str:\n        return \"dot\"\n\nfn main():\n    b := Box[Dot](Dot(1))\n    print(b.v.describe())\nmain()\n",
+            "import Box, Describable from lib\n\nstruct Dot(Describable):\n    n: int\n    fn describe(self) -> str:\n        return \"dot\"\n\nfn main():\n    b := Box[Dot](Dot(1))\n    print(b.v.describe())\nmain()\n",
         ),
     ]);
     files_reject(
@@ -1987,7 +1998,7 @@ fn imported_generic_enum_with_a_user_protocol_bound_still_checks() {
         lib,
         (
             "main.chz",
-            "import Eb from lib\n\nstruct Dot:\n    n: int\n    fn describe(self) -> str:\n        return \"dot\"\n\nfn main():\n    e: Eb[Dot] = Eb.Has(Dot(1))\n    print(1)\nmain()\n",
+            "import Eb, Describable from lib\n\nstruct Dot(Describable):\n    n: int\n    fn describe(self) -> str:\n        return \"dot\"\n\nfn main():\n    e: Eb[Dot] = Eb.Has(Dot(1))\n    print(1)\nmain()\n",
         ),
     ]);
     files_reject(

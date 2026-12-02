@@ -1,5 +1,5 @@
 # Carrier patterns: `?v` (present / success), `!e` (error), `None` (absent), nested.
-struct IoErr:
+struct IoErr(Error):
     code: int
     fn error(self) -> str:
         return "io {self.code}"
@@ -31,8 +31,8 @@ fn first(r: int!str) -> str:
         ?_: return "more"
         !e: return e
 
-print(show(5), show(None))
+print(show(?5), show(None))
 print(deep(?(?1)), deep(?None), deep(None))
 print(pair(?(1, 2)), pair(None))
-print(code(7), code(!IoErr(3)))
-print(first(0), first(4), first(!"bad"))
+print(code(?7), code(!IoErr(3)))
+print(first(?0), first(?4), first(!"bad"))

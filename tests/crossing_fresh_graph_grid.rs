@@ -88,6 +88,7 @@ impl Inner {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Wrapper {
     Plain,
+    /// A plain operand at an optional `T? = None` param: the one slot that still wraps.
     ImplicitOpt,
     ExplicitOpt,
     Result,
@@ -147,7 +148,14 @@ impl Wrapper {
     fn decls(self) -> &'static str {
         match self {
             Plain | Submit | SubmitResult | SubmitTask => "",
-            ImplicitOpt | ExplicitOpt => {
+            ImplicitOpt => {
+                "fn w_@S(r: Channel[str], tag: str, d: int, x: @T? = None):
+    match x:
+        ?v: poke_@S(r, tag, d, v)
+        None: r.send(tag + \" none\")
+"
+            }
+            ExplicitOpt => {
                 "fn w_@S(r: Channel[str], tag: str, d: int, x: @T?):
     match x:
         ?v: poke_@S(r, tag, d, v)
@@ -208,11 +216,11 @@ fn w_@S(r: Channel[str], tag: str, d: int, x: E_@S):
 "
             }
             InlineDefault => {
-                "fn w_lit(r: Channel[str], tag: str, d: int, x: List[List[List[int]]]? = [[[0]]]):
+                "fn w_lit(r: Channel[str], tag: str, d: int, x: List[List[List[int]]]? = ?[[[0]]]):
     match x:
         ?v: poke_l(r, tag, d, v)
         None: r.send(tag + \" none\")
-fn w_call(r: Channel[str], tag: str, d: int, x: List[List[List[int]]]? = mk_l()):
+fn w_call(r: Channel[str], tag: str, d: int, x: List[List[List[int]]]? = ?mk_l()):
     match x:
         ?v: poke_l(r, tag, d, v)
         None: r.send(tag + \" none\")
@@ -244,8 +252,8 @@ fn w_call(r: Channel[str], tag: str, d: int, x: List[List[List[int]]]? = mk_l())
     fn cross(self) -> &'static str {
         match self {
             Plain => "spawn poke_@S(r, \"@G\", @D, @I)",
-            ImplicitOpt | Result => "spawn w_@S(r, \"@G\", @D, @I)",
-            ExplicitOpt => "spawn w_@S(r, \"@G\", @D, ?@I)",
+            ImplicitOpt => "spawn w_@S(r, \"@G\", @D, @I)",
+            ExplicitOpt | Result => "spawn w_@S(r, \"@G\", @D, ?@I)",
             NestedOpt => "spawn w_@S(r, \"@G\", @D, ??@I)",
             StructField => "spawn w_@S(r, \"@G\", @D, Box_@S(@I))",
             NestedStruct => "spawn w_@S(r, \"@G\", @D, Outer_@S(Box_@S(@I)))",
@@ -611,7 +619,8 @@ main()
     }
 }
 
-const KEY: &str = "struct Key:
+const KEY: &str = "import Eq, Hashable from std.cmp
+struct Key(Eq, Hashable):
     id: int
     log: List[int]
 
@@ -690,7 +699,7 @@ main()
         (
             "gen-yields-match-binder",
             "fn gen() -> Iterator[List[int]]:
-    buf: List[int]? = []
+    buf: List[int]? = ?[]
     match buf:
         ?a:
             yield a
@@ -805,7 +814,7 @@ main()
     res := recover:
         x[k].push(7)
     verdict(r, tag, res)
-fn wopt(r: Channel[str], tag: str, x: List[int]?):
+fn wopt(r: Channel[str], tag: str, x: List[int]? = None):
     match x:
         ?v:
             res := recover:
@@ -827,7 +836,7 @@ fn main():
     xa := [0]
     xc := [0]
     xd := [0]
-    opt: List[int]? = [0]
+    opt: List[int]? = ?[0]
     xf := [0]
     xg := [0]
     xh := [0]

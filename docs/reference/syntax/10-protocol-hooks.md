@@ -63,9 +63,10 @@ not an `Iterable[Any]`. A bare `Iterable` with no arg is not iterable. An `Itera
 
 A method is the hook an operator calls (`iter` / `next` for `for`, `str` for `print`, `index` /
 `slice` / `set_index` for `x[k]`, `contains` for `in`, `eq` for `==`, `hash`, `compare`, the arithmetic
-methods) exactly when it satisfies the builtin protocol's requirement: `self` first, the protocol's
-parameter names, its parameter and return types, no type parameters of its own. Structs and enums get
-hooks the same way.
+methods) exactly when the type **lists** the hook's protocol (`struct P(Stringable):`,
+`struct V(Add):`, `enum E(Eq):`) and writes the method with the builtin protocol's requirement:
+`self` first, the protocol's parameter names, its parameter and return types, no type parameters of
+its own. An unlisted method of a hook's name is an ordinary method.
 
 - A method with a hook's name that does not satisfy the requirement is an ordinary method. The
   operator acts as if there were no hook (default display, structural `==`, the usual "cannot iterate
@@ -74,18 +75,14 @@ hooks the same way.
 - `self` is the receiver only as the first parameter of a method in a struct, enum or protocol body.
   Any other parameter named `self` is an error.
 
-**Near-miss warning.** A method with a receiver and a hook's name that is not the hook warns
-(`'eq' on P is not the Eq hook (…); == will not call it`) where the operator would skip it silently:
-`==` (structural), `print` and interpolation (default display), and `for` on a type with the other
-iteration hook. A near-miss `hash` never warns: a `Set` element or `Map` key without the hook is a
-check error. It is silent
-where the operator rejects the type, and on a static method. The generic-operand `eq` forms
-(`fn eq(self, x: T)`, `fn eq[U](self, o: U)`) warn too.
+There is no near-miss warning: an unlisted (or wrongly-shaped) method of a hook's name is simply an
+ordinary method, and the operator behaves as if the type had no such method. A listed protocol whose
+method is missing or has the wrong signature is a declaration error instead.
 
 ### Display: `Stringable`
 
 The prebuilt **`Stringable`** protocol (`str(self) -> str`) sets how a value renders. A struct or enum
-with `str(self) -> str` replaces its default repr (`Name(field=value, …)`, `Variant(payload)`) in
+that lists `Stringable` and writes `str(self) -> str` replaces its default repr (`Name(field=value, …)`, `Variant(payload)`) in
 `print` and `{…}` interpolation, also when nested in a list / tuple / map / set / enum
 payload. It works as a bound (`fn show[T: Stringable](v: T)`).
 
@@ -172,9 +169,10 @@ depth` (`recover:` catches it). An acyclic nest deeper than 10 000 levels faults
 The prebuilt **`Hashable`** protocol (`hash(self) -> int`, and it embeds `Eq`) governs `map` keys and
 `set` elements.
 
-- `int`/`str`/`bool`/`bytes` satisfy it; a struct or enum satisfies it only by defining both
-  `hash(self) -> int` and `eq(self, other: Self) -> bool` (Rust: `Hash + Eq`). No struct or enum is a
-  key on its own, not even an empty struct. `float` is rejected (NaN).
+- `int`/`str`/`bool`/`bytes` satisfy it. A struct or enum satisfies it by listing `Hashable` and
+  writing `hash(self) -> int`; its parent `Eq` is free (write `eq(self, other: Self) -> bool` only to
+  override `==`). No struct or enum is a key on its own, not even an empty struct. `float` is
+  rejected (NaN).
 - A tuple is `Hashable` when every element type is: `{(1, 2): "a"}` and `{("a", true)}` work. A
   rejection names the element (`element List[int] is not Hashable`).
 - `T?` is not a key; declare an enum with `hash` and `eq`. A wrapper type takes none of `T`'s

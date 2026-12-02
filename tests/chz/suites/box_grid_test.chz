@@ -5,6 +5,7 @@
 # (rc=124 under `timeout 10`) and overflowed the stack for RwShared (rc=134).
 
 import Atomic, AtomicInt, RwShared, Shared from std.concurrency
+import Stringable from std.string
 
 struct NS:
     id: int
@@ -21,7 +22,7 @@ struct NA:
 struct NL:
     box: Shared[List[NL]]
 
-struct P:
+struct P(Stringable):
     x: int
     fn str(self) -> str:
         return "P<{self.x}>"

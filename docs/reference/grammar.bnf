@@ -197,7 +197,8 @@
 # does not fire). An inline NON-expr statement (`fn a(): x = 5`, `fn a(): return e`) is not an
 # implicit return. A declaration with no "ARROW" infers its type and is exempt from the fall-off check.
 # A function may carry generic type parameters after its name: `fn max[T: Comparable](…)`. The
-# optional bound names a protocol the instantiating type must structurally satisfy. A generic fn may
+# optional bound names a protocol the instantiating type must satisfy (a user type lists it; a
+# built-in meets only its std list). A generic fn may
 # ALSO carry a `where T: Bound, …` clause after the return type (an alternative spelling of the same
 # bounds, merged into the matching type parameter by the checker) — see <whereClause>.
 <fnDecl> ::= "FN" "IDENT" <fnTail>
@@ -263,8 +264,19 @@
 # of a module imported un-aliased in this file (TICKET-175).
 <bound>         ::= <dottedPath> | <dottedPath> "LBRACKET" <typeList> "RBRACKET"
 
+# The protocols a struct, enum, native struct or native enum satisfies (Rust's `impl P for T`),
+# listed after its name and type parameters: `struct Sq(Shape):`, `struct Box[T](Comparable, m.P[T]):`.
+# A protocol's header uses the same list for its parents (see <protocolDecl>).
+# Each entry is a <bound>; a trailing comma is allowed and an empty `()` is rejected ("a protocol
+# list needs at least one protocol"). The checker requires every method of each listed protocol, and of
+# each protocol it embeds, written with the protocol's signature.
+<protocolList>  ::= "LPAREN" <protocolRefs> "RPAREN"
+<protocolRefs>  ::= <bound> | <bound> "COMMA" | <bound> "COMMA" <protocolRefs>
+
 <structDecl>    ::= "STRUCT" "IDENT" "COLON" "NEWLINE" "INDENT" <structBody> "DEDENT"
                   | "STRUCT" "IDENT" <typeParams> "COLON" "NEWLINE" "INDENT" <structBody> "DEDENT"
+                  | "STRUCT" "IDENT" <protocolList> "COLON" "NEWLINE" "INDENT" <structBody> "DEDENT"
+                  | "STRUCT" "IDENT" <typeParams> <protocolList> "COLON" "NEWLINE" "INDENT" <structBody> "DEDENT"
 # The body is either one-or-more members OR a SOLE `pass` line = an empty struct (zero fields, zero
 # methods; the ctor `S()` takes no args). Encoding `pass` as a whole-body alternative (not folded into
 # <structMember>) is what makes `pass`+member and `pass pass` both parse errors, matching the parser.
@@ -278,24 +290,29 @@
 <field>         ::= "IDENT" "COLON" <type> "NEWLINE"
                   | "IDENT" "COLON" <type> <typeAssign> <value>
 
-# A protocol is a Go-style structural interface: a block of body lines, each EITHER a body-less method
-# signature OR an embed line (M22). An embed line is one-or-more protocol refs joined by `+`
-# (`Add + Sub`, `Iterator[T]`) — it pulls in those (super-)protocols' requirements. Embeds and `fn`
-# sigs interleave in any order; a body of only embed lines is a bundle (`Arithmetic: Add + Sub + Mul +
-# Div`). A type satisfies the protocol by satisfying every embed (transitively) AND every own method.
-# It may carry type parameters (`protocol Container[T]:`); a bound supplies concrete args
-# (`[X: Container[int]]`). An embed ref reuses <boundList>/<bound>.
+# A protocol is a named contract: a block of body-less method signatures. A type satisfies it only
+# when its declaration lists it (`struct Sq(Shape):`), as Rust's `impl P for T`. The
+# protocols it builds on (its parents, Rust's `trait Ord: Eq`) go in its header, in the same
+# <protocolList> a struct uses: `protocol Comparable(Eq):`. With no body it is a bundle:
+# `protocol Arithmetic(Add, Sub, Mul, Div)`, a NEWLINE and no `:`. Listing a protocol requires
+# satisfying every parent (transitively) AND writing every own method; a bundle is satisfied by its
+# parts and is never listed. It may carry type parameters
+# (`protocol Container[T]:`); a bound supplies concrete args (`[X: Container[int]]`). A body line that
+# is not an `fn` signature is a parse error ("a protocol body holds only `fn` signatures").
 <protocolDecl> ::= "PROTOCOL" "IDENT" "COLON" "NEWLINE" "INDENT" <protoBody> "DEDENT"
                  | "PROTOCOL" "IDENT" <typeParams> "COLON" "NEWLINE" "INDENT" <protoBody> "DEDENT"
-# A SOLE `pass` line = an empty protocol (zero methods, zero embeds): an accept-all TOP type
-# (structural ⇒ every type satisfies it, like the reserved `Any`). As with <structBody>, `pass` is a
-# whole-body alternative so `pass`+member and `pass pass` are parse errors, matching the parser.
+                 | "PROTOCOL" "IDENT" <protocolList> "COLON" "NEWLINE" "INDENT" <protoBody> "DEDENT"
+                 | "PROTOCOL" "IDENT" <typeParams> <protocolList> "COLON" "NEWLINE" "INDENT" <protoBody> "DEDENT"
+                 | "PROTOCOL" "IDENT" <protocolList> "NEWLINE"
+                 | "PROTOCOL" "IDENT" <typeParams> <protocolList> "NEWLINE"
+# A SOLE `pass` line = an empty protocol (zero methods): a MARKER that a type satisfies only when it
+# lists the protocol. The reserved `Any` is the one accept-all top type. As with <structBody>, `pass`
+# is a whole-body alternative so `pass`+member and `pass pass` are parse errors, matching the parser.
 <protoBody>    ::= <protoLines> | "PASS" "NEWLINE"
 <protoLines>   ::= <protoLine> | <protoLine> <protoLines>
 # A `native fn` line (std protocols only, a checker rule) is a method the runtime answers for every
 # type that satisfies the protocol: not a requirement, and a type's own method of the name wins.
-<protoLine>    ::= <fnSig> | "NATIVE" <fnSig> | <embedLine>
-<embedLine>    ::= <boundList> "NEWLINE"
+<protoLine>    ::= <fnSig> | "NATIVE" <fnSig>
 <fnSig>        ::= "FN" <memberName> "LPAREN" "RPAREN" "NEWLINE"
                  | "FN" <memberName> "LPAREN" <params> "RPAREN" "NEWLINE"
                  | "FN" <memberName> "LPAREN" "RPAREN" "ARROW" <type> "NEWLINE"
@@ -357,8 +374,11 @@
 # (`std/prelude.chz`'s `List[T]`/`Map[K: Hashable, V]`/`Set[T: Hashable]`, phase 5a) keep
 # resolving to `Ty::List`/`Ty::Map`/`Ty::Set`/etc — literal syntax + turbofish ctor stay compiler-wired.
 # A type param may carry a MULTI-bound (`Pair[A: Eq + Stringable, B]`, `<boundList>`) via `<typeParams>`.
-<nativeStructDecl> ::= "NATIVE" "STRUCT" "IDENT" "COLON" "NEWLINE" "INDENT" <nativeStructMembers> "DEDENT"
-                     | "NATIVE" "STRUCT" "IDENT" <typeParams> "COLON" "NEWLINE" "INDENT" <nativeStructMembers> "DEDENT"
+<nativeStructDecl> ::= "NATIVE" "STRUCT" "IDENT" "COLON" "NEWLINE" "INDENT" <nativeStructBody> "DEDENT"
+                     | "NATIVE" "STRUCT" "IDENT" <typeParams> "COLON" "NEWLINE" "INDENT" <nativeStructBody> "DEDENT"
+                     | "NATIVE" "STRUCT" "IDENT" <protocolList> "COLON" "NEWLINE" "INDENT" <nativeStructBody> "DEDENT"
+                     | "NATIVE" "STRUCT" "IDENT" <typeParams> <protocolList> "COLON" "NEWLINE" "INDENT" <nativeStructBody> "DEDENT"
+<nativeStructBody> ::= "PASS" "NEWLINE" | <nativeStructMembers>
 <nativeStructMembers> ::= <nativeStructMember> | <nativeStructMember> <nativeStructMembers>
 <nativeStructMember> ::= <nativeFieldDecl> | <nativeMethodDecl>
 <nativeFieldDecl>  ::= "IDENT" "COLON" <type> "NEWLINE"
@@ -389,6 +409,8 @@
 # `<typeParams>`.
 <nativeEnumDecl> ::= "NATIVE" "ENUM" "IDENT" "COLON" "NEWLINE" "INDENT" <nativeEnumMembers> "DEDENT"
                    | "NATIVE" "ENUM" "IDENT" <typeParams> "COLON" "NEWLINE" "INDENT" <nativeEnumMembers> "DEDENT"
+                   | "NATIVE" "ENUM" "IDENT" <protocolList> "COLON" "NEWLINE" "INDENT" <nativeEnumMembers> "DEDENT"
+                   | "NATIVE" "ENUM" "IDENT" <typeParams> <protocolList> "COLON" "NEWLINE" "INDENT" <nativeEnumMembers> "DEDENT"
 <nativeEnumMembers> ::= <nativeVariants> | <nativeVariants> <nativeEnumMethods>
 <nativeVariants> ::= <nativeVariant> | <nativeVariant> <nativeVariants>
 <nativeVariant> ::= <variant> | "NONEKW" "NEWLINE"
@@ -407,6 +429,8 @@
 # Methods must come AFTER all variants (the parser rejects a variant after a method).
 <enumDecl> ::= "ENUM" "IDENT" "COLON" "NEWLINE" "INDENT" <enumMembers> "DEDENT"
             | "ENUM" "IDENT" <typeParams> "COLON" "NEWLINE" "INDENT" <enumMembers> "DEDENT"
+            | "ENUM" "IDENT" <protocolList> "COLON" "NEWLINE" "INDENT" <enumMembers> "DEDENT"
+            | "ENUM" "IDENT" <typeParams> <protocolList> "COLON" "NEWLINE" "INDENT" <enumMembers> "DEDENT"
 <enumMembers> ::= <variants> | <variants> <enumMethods>
 <enumMethods> ::= <enumMethod> | <enumMethod> <enumMethods>
 <enumMethod>  ::= <methodDecl>

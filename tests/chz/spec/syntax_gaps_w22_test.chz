@@ -27,16 +27,16 @@ test fn match_arm_holds_a_closure_literal():
     assert pick(4)(1) == 5
 
 struct Fused:
-    a: int!= 5
+    a: int!= ?5
 
-fn fused_default(a: int!=5) -> int!: a
+fn fused_default(a: int!=?5) -> int!: a
 
 test fn fused_bang_eq_after_a_let_type():
-    y: int!= 6
+    y: int!= ?6
     match y:
         ?v: assert v == 6
         !e: assert false, "y is an error: {e.error()}"
-    same: bool!= 1 != 2
+    same: bool!= ?(1 != 2)
     match same:
         ?v: assert v
         !e: assert false, "same is an error: {e.error()}"
@@ -54,12 +54,12 @@ test fn fused_bang_eq_after_a_field_type():
 fn r2(n: int) -> (int, int)!str:
     if n < 0:
         return !"bad"
-    return (n, n + 1)
+    return ?(n, n + 1)
 
 fn o2(n: int) -> (int, int)?:
     if n < 0:
         return None
-    return (n, n + 1)
+    return ?(n, n + 1)
 
 fn sum_r(n: int) -> int:
     a, b := r2(n) else e:

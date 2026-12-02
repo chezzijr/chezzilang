@@ -1,10 +1,10 @@
 # TICKET-146 (docs/contributing/gaps.md W14-23): a tuple and `List[T]` are Comparable when every
 # element is, lexicographically. `T?` orders nothing (TICKET-265, owner decision 4). CPython sorts a
 # list of tuples.
-import Comparable from std.cmp
+import Comparable, Eq from std.cmp
 import std.cmp
 
-struct P:
+struct P(Comparable, Eq):
     n: int
     fn compare(self, other: P) -> int:
         return self.n - other.n
@@ -77,7 +77,7 @@ test fn generic_compare_on_tuple():
 # grows the list being sorted must fault, not vanish.
 mut_xs := [(Mut(1), 0), (Mut(0), 1)]
 
-struct Mut:
+struct Mut(Comparable, Eq):
     n: int
     fn compare(self, other: Mut) -> int:
         mut_xs.push((Mut(9), 9))

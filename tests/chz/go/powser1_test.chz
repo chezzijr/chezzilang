@@ -8,12 +8,14 @@
 # See Squinting at Power Series by Doug McIlroy,
 #   https://swtch.com/~rsc/thread/squint.pdf
 
+# Go: import "os" (for the print mode, which this port drops; see main_).
+import Eq from std.cmp
 
 # Go's power-series constructors return a channel fed by a goroutine that outlives the call, and
 # Go leaks every goroutine still running when main returns. Chezzi's bare `spawn` is that daemon
 # (phase 4 Part A): nothing joins it, `main`'s end kills it, so each Go `go` is a `spawn` here.
 
-struct Rat:  # Go: type rat struct
+struct Rat(Eq):  # Go: type rat struct
     num: int  # numerator  Go: num, den int64
     den: int  # denominator
 
@@ -117,7 +119,7 @@ fn getn(inp: List[Dch]) -> List[Rat]:  # Go: func getn(in []*dch) []rat
     dat: List[Channel[Rat]?] = [None, None]  # Go: dat := new([2]chan rat)
     out := [Rat(0, 0), Rat(0, 0)]  # Go: out := make([]rat, 2)
     for i in 0..n:  # Go: for i = 0; i < n; i++ {
-        req[i] = inp[i].req
+        req[i] = ?inp[i].req
         dat[i] = None  # Go: dat[i] = nil
     n = 2 * n
     while n > 0:  # Go: for n = 2 * n; n > 0; n-- {
@@ -125,10 +127,10 @@ fn getn(inp: List[Dch]) -> List[Rat]:  # Go: func getn(in []*dch) []rat
 
         wait:
             (req[0] ?? nil_req()).send(seqno) if req[0] != None:  # Go: case req[0] <- seqno:
-                dat[0] = inp[0].dat
+                dat[0] = ?inp[0].dat
                 req[0] = None  # Go: req[0] = nil
             (req[1] ?? nil_req()).send(seqno) if req[1] != None:  # Go: case req[1] <- seqno:
-                dat[1] = inp[1].dat
+                dat[1] = ?inp[1].dat
                 req[1] = None  # Go: req[1] = nil
             r := (dat[0] ?? nil_dat()).recv() if dat[0] != None:  # Go: case it = <-dat[0]:
                 it := r else: panic("dat[0] closed")

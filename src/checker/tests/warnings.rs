@@ -638,7 +638,7 @@ fn d4_rule1_silent_set_stays_clean() {
         "fn f():\n    xs := [1]\n    xs.push(2)\n    n := 0\n    n = 9\n    print(xs.len() + n)\nf()\n",
         "fn g(n: int):\n    print(n)\nfn f():\n    xs := [1, 2]\n    parallel:\n        spawn g(xs.pop() ?? 0)\nf()\n",
         "import IndexSet from std.ops\nfn put[C: IndexSet[int, int]](c: C):\n    parallel:\n        spawn:\n            c[0] = 5\nput([1])\n",
-        "struct Grid:\n    data: List[List[int]]\n    fn index(self, k: int) -> List[int]:\n        return self.data[k]\nfn f():\n    g := Grid([[1, 2]])\n    parallel:\n        spawn:\n            g[0][1] = 5\nf()\n",
+        "import Index from std.ops\nstruct Grid(Index[int, List[int]]):\n    data: List[List[int]]\n    fn index(self, k: int) -> List[int]:\n        return self.data[k]\nfn f():\n    g := Grid([[1, 2]])\n    parallel:\n        spawn:\n            g[0][1] = 5\nf()\n",
     ] {
         no_warn(src);
     }
@@ -646,7 +646,7 @@ fn d4_rule1_silent_set_stays_clean() {
         "import Shared from std.concurrency\nfn f():\n    sh := Shared(1)\n    parallel:\n        spawn:\n            sh.update(fn(x: int) -> int: x + 1)\nf()\n",
     );
     entry_no_warn(
-        "import Shared from std.concurrency\nstruct T:\n    value: Shared[int]\n    fn index(self, k: int) -> int:\n        return self.value.get()\n    fn set_index(self, k: int, v: int):\n        self.value.set(v)\nfn f():\n    t := T(Shared(1))\n    parallel:\n        spawn:\n            t[0] = 5\nf()\n",
+        "import Shared from std.concurrency\nimport Index, IndexSet from std.ops\nstruct T(Index[int, int], IndexSet[int, int]):\n    value: Shared[int]\n    fn index(self, k: int) -> int:\n        return self.value.get()\n    fn set_index(self, k: int, v: int):\n        self.value.set(v)\nfn f():\n    t := T(Shared(1))\n    parallel:\n        spawn:\n            t[0] = 5\nf()\n",
     );
 }
 
@@ -660,7 +660,7 @@ fn d4_user_method_writing_self_checks_clean_in_a_task() {
             "c",
         ),
         (
-            "struct B:\n    v: int\n    fn index(self, k: int) -> int:\n        return self.v\n    fn set_index(self, k: int, v: int):\n        self.v = v\nfn f():\n    b := B(1)\n    parallel:\n        spawn:\n            b[0] = 5\nf()\n",
+            "import Index, IndexSet from std.ops\nstruct B(Index[int, int], IndexSet[int, int]):\n    v: int\n    fn index(self, k: int) -> int:\n        return self.v\n    fn set_index(self, k: int, v: int):\n        self.v = v\nfn f():\n    b := B(1)\n    parallel:\n        spawn:\n            b[0] = 5\nf()\n",
             "b",
         ),
         (

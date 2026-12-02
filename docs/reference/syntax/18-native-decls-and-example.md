@@ -62,7 +62,8 @@ native fn find(pat: str, s: str) -> Match?!   # a native MODULE MEMBER
   module's top level may mix bodyless `native fn`s and bodied `fn`s too (`std.math`'s `divmod` beside
   native `gcd`/`lcm`), and may `import` other modules.
 - A `test` method or a field `= default` in the body is a parse error. A `native enum` rejects a bodied
-  method (`native enum methods are not supported`).
+  method (`native enum methods are not supported`). A native struct with no members uses a sole
+  `pass` line, exactly like an empty user struct; `bool` is the prelude's intrinsic-only example.
 - **Generic native structs** (`native struct Shared[T]:`) may use their type params in method sigs
   (`native fn get(self) -> T`); each call site substitutes the element type (`Shared[int].set` expects
   `int`). `std.concurrency` declares `Shared[T]`/`RwShared[T]`/`Atomic[T]` and `Executor` this way. A
@@ -77,6 +78,9 @@ native fn find(pat: str, s: str) -> Match?!   # a native MODULE MEMBER
   `fn apply[U](self, f: fn(T) -> U) -> U` gives `U = int`). `sort` is
   `native fn sort(self) -> None where T: Comparable`; `sum` is `native fn sum(self) -> T where T: Add`
   plus a numeric check.
+- **A protocol list** follows the name and type parameters, as on a user struct (§7):
+  `native struct List[T](Iterable[T]):`. It names the std protocols the built-in satisfies; the
+  harvest keeps it on the type's signature.
 - Std-only: in a user `.chz` it is *native struct declarations are only allowed in standard-library
   modules*; nesting is a parse error.
 - **Any file-backed std module** (`std/regex.chz`, `std/math.chz`, `std/io.chz`, `std/os.chz`,
@@ -101,6 +105,8 @@ native enum Carrier[T]:    # the shape of a declaration; the prelude's two are t
 - The body is its variants (ordinary `enum` variant grammar), then optional bodyless `native fn`
   methods with `self` first (variants come first; a self-less or plain `fn` method is a parse error).
   The carrier enums have no methods. Type params work as in an ordinary enum.
+- A protocol list after the name and type parameters parses as on `native struct`
+  (`native enum Carrier[T](P):`); the carrier enums list none.
 - Only the shape is file-backed. `?`, exhaustive `match`, top-level error propagation and
   `?x`/`!e`/`None` construction are built into the compiler, and the checker verifies the decl matches
   its built-in shape. The error carrier is declared with two slots; `T!` → `E = Error` is applied by

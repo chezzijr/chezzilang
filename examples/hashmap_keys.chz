@@ -4,7 +4,10 @@
 # any Hashable type: int/str/bool intrinsically, or a struct that defines `hash(self) -> int` and
 # `eq`. The hash routes the probe; `eq` confirms it. Insertion order is preserved for iteration.
 
-struct Point:
+import Eq, Hashable from std.cmp
+import Stringable from std.string
+
+struct Point(Eq, Hashable, Stringable):
     x: int
     y: int
     fn hash(self) -> int:

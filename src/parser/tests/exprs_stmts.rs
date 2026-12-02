@@ -675,7 +675,7 @@ fn qualified_bound_parses_as_a_dotted_name() {
 
 #[test]
 fn qualified_protocol_embed_parses_as_a_dotted_name() {
-    match only("protocol Q:\n    m.Tagged + Add\n") {
+    match only("protocol Q(m.Tagged, Add)\n") {
         StmtKind::Protocol { embeds, .. } => {
             let names: Vec<&str> = embeds.iter().map(|b| b.name.as_str()).collect();
             assert_eq!(names, ["m.Tagged", "Add"]);
@@ -808,7 +808,7 @@ fn protocol_with_multiple_method_sigs() {
 /// `fn` sigs, order-free. The embeds collect into `embeds`, the methods into `methods`.
 #[test]
 fn protocol_with_embed_lines_parses() {
-    let src = "protocol Vector:\n    Add + Sub\n    fn dot(self, o: Self) -> float\n    Mul\n    fn norm(self) -> float\n";
+    let src = "protocol Vector(Add, Sub, Mul):\n    fn dot(self, o: Self) -> float\n    fn norm(self) -> float\n";
     match only(src) {
         StmtKind::Protocol {
             name,
@@ -829,7 +829,7 @@ fn protocol_with_embed_lines_parses() {
 /// M22: a bundle is a body of only embed lines (`Arithmetic: Add + Sub + Mul + Div`).
 #[test]
 fn protocol_pure_bundle_parses() {
-    match only("protocol Arithmetic:\n    Add + Sub + Mul + Div\n") {
+    match only("protocol Arithmetic(Add, Sub, Mul, Div)\n") {
         StmtKind::Protocol {
             methods, embeds, ..
         } => {

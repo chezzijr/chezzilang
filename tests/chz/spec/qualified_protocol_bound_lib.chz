@@ -1,7 +1,7 @@
 protocol QpbFactory:
     fn default() -> Self
 
-struct QpbPoint:
+struct QpbPoint(QpbFactory):
     x: int
 
     fn default() -> QpbPoint:
@@ -15,7 +15,7 @@ protocol QpbBox[T]:
 
 type QpbMaker = QpbFactory
 
-struct QpbItem:
+struct QpbItem(QpbFactory, QpbTagged, QpbBox[int]):
     n: int
 
     fn default() -> QpbItem:

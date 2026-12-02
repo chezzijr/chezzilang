@@ -10,10 +10,10 @@ mod ty;
 
 use crate::ast::{
     AssignOp, BinaryOp, Block, Bound, CompClause, CompKind, DeferTarget, Expr, ExprKind, FnDecl,
-    Import, LitPattern, MethodSig, NativeDecl, Param, Pattern, Span, SpawnTarget, Stmt, StmtKind,
-    Type, TypeParam, UnaryOp, WaitArm, WaitArmKind,
+    Import, ListedProtocol, LitPattern, MethodSig, NativeDecl, Param, Pattern, Span, SpawnTarget,
+    Stmt, StmtKind, Type, TypeParam, UnaryOp, WaitArm, WaitArmKind,
 };
-use crate::base::hooks::{HOOKS, Hook, HookRow, HookSet};
+use crate::base::hooks::{HOOKS, Hook, HookSet};
 use crate::base::module_id::{ModuleId, ResolvedImport};
 use crate::native::cffi::CType;
 use crate::resolver::ModuleGraph;
@@ -272,16 +272,64 @@ fn no_value_where_value(expected: &Ty, actual: &Ty) -> bool {
     matches!((expected, actual), (Ty::Result(q, _), Ty::Result(p, _)) if **p == Ty::Nil && **q != Ty::Nil)
 }
 
-/// The note a DIRECTED slot mismatch (an `expected` slot, an `actual` value) appends when the cause is
-/// an int where a `float` is expected, or a `!` where a `T!` is expected. Empty for every other
-/// mismatch. The note is chosen from the two types only.
-pub(crate) fn slot_note(expected: &Ty, actual: &Ty) -> &'static str {
-    if int_where_float(expected, actual) {
-        FLOAT_FIX_NOTE
-    } else if no_value_where_value(expected, actual) {
-        NO_VALUE_NOTE
-    } else {
-        ""
+/// A plain value never wraps into a carrier on its own: the fix a diagnostic names.
+pub(crate) const CARRIER_FIX_NOTE: &str = " — write ?x (a plain value is never wrapped on its own)";
+
+/// [`CARRIER_FIX_NOTE`] for a plain `T` where a `T??` is expected.
+pub(crate) const CARRIER2_FIX_NOTE: &str =
+    " — write ??x (a plain value is never wrapped on its own)";
+
+impl Checker {
+    /// The note a DIRECTED slot mismatch (an `expected` slot, an `actual` value) appends when the
+    /// cause is an int where a `float` is expected, a `!` where a `T!` is expected, or a plain value
+    /// where a carrier one or two layers above it is expected. Empty for every other mismatch. It
+    /// never decides what is accepted.
+    pub(crate) fn slot_note(&self, expected: &Ty, actual: &Ty) -> &'static str {
+        if int_where_float(expected, actual) {
+            FLOAT_FIX_NOTE
+        } else if no_value_where_value(expected, actual) {
+            NO_VALUE_NOTE
+        } else if self.fits_one_wrap(expected, actual) {
+            CARRIER_FIX_NOTE
+        } else if expected
+            .carrier_parts()
+            .is_some_and(|(_, p, _)| self.fits_one_wrap(p, actual))
+        {
+            CARRIER2_FIX_NOTE
+        } else {
+            ""
+        }
+    }
+
+    /// [`Self::slot_note`] for a VALUE at a directed slot. A closure literal with no written
+    /// return puts its body at the slot's return, so the return pair names the fix — but only when
+    /// the parameter lists already match: a wrong parameter is not fixed by a `?` on the value.
+    pub(crate) fn value_note(&self, value: &Expr, expected: &Ty, actual: &Ty) -> &'static str {
+        match (&value.kind, expected, actual) {
+            (
+                ExprKind::Closure { ret: None, .. },
+                Ty::Func {
+                    params: want_p,
+                    ret: want,
+                    ..
+                },
+                Ty::Func {
+                    params: got_p,
+                    ret: got,
+                    ..
+                },
+            ) if want_p == got_p => self.slot_note(want, got),
+            _ => self.slot_note(expected, actual),
+        }
+    }
+
+    /// Would `actual` fit `expected` under one `?x`? [`Self::wrap_mode`] asked, with any type
+    /// variable it binds rolled back.
+    fn fits_one_wrap(&self, expected: &Ty, actual: &Ty) -> bool {
+        let m = self.tyvars.borrow().mark();
+        let fits = self.wrap_mode(expected, actual).is_some();
+        self.tyvars.borrow_mut().rollback(m);
+        fits
     }
 }
 
@@ -296,22 +344,27 @@ pub(crate) fn float_fix_note_join(a: &Ty, b: &Ty) -> &'static str {
 }
 
 /// TICKET-239 (owner, 2026-10-10) — the note for a failed join of a carrier `k` (`T?` or `T!E`,
-/// read through [`Ty::carrier_parts`]) beside exactly its plain payload, in either order: a plain
-/// value wraps only into a type that is written, so the message names the annotation. Empty for
-/// every other pair. It never decides what is accepted.
+/// read through [`Ty::carrier_parts`]) beside exactly its plain payload, or of a bare `None` beside
+/// any plain value, in either order: the plain side never wraps, so the message names `?x`. Empty
+/// for every other pair. It never decides what is accepted.
 pub(crate) fn carrier_join_note(a: &Ty, b: &Ty) -> String {
-    let pair = |k: &Ty, p: &Ty| k.carrier_parts().is_some_and(|c| c.1 == p);
-    let (k, p) = if pair(a, b) {
-        (a, b)
+    let pair = |k: &Ty, p: &Ty| {
+        if let Ty::Option(q) = k
+            && q.is_unknown()
+        {
+            p.carrier_parts().is_none() && !p.is_unknown() && !matches!(p, Ty::Nil | Ty::Var(_))
+        } else {
+            k.carrier_parts().is_some_and(|c| c.1 == p)
+        }
+    };
+    let p = if pair(a, b) {
+        b
     } else if pair(b, a) {
-        (b, a)
+        a
     } else {
         return String::new();
     };
-    format!(
-        " — a plain {p} joins {k} only under a written type: annotate the binding \
-         (x: {k} = ..., xs: List[{k}] = [...])"
-    )
+    format!(" — write ?x for the plain {p} (a plain value is never wrapped on its own)")
 }
 
 /// A short, surface-faithful label for a return-only extern `Type` in a marshallability error
@@ -397,12 +450,20 @@ struct Hint {
     /// `T?`, its carrier not yet known, whose `T` is `ty`. Set only by `with_child_hint`;
     /// `infer_call` copies it into its `CallCtx`.
     payload: bool,
+    /// The slot is an OPTIONAL parameter's: a call argument whose parameter (or struct field) has
+    /// a default, read from the signature. Only there does a plain `T` wrap into a `T?` slot
+    /// (`Checker::meet_slot`). Set only by `Checker::infer_arg_at`.
+    optional: bool,
 }
 
 impl Hint {
     /// A plain expected type: a slot's type or a seed.
     fn plain(ty: Ty) -> Self {
-        Hint { ty, payload: false }
+        Hint {
+            ty,
+            payload: false,
+            optional: false,
+        }
     }
 }
 
@@ -566,6 +627,19 @@ impl FnSig {
         sig
     }
 
+    /// The first call-argument index whose parameter has a default (the optional-parameter
+    /// boundary). Read from the declaration's call-binding slots, which exclude the receiver, so
+    /// it is the same index the argument list uses. `min_params` for a native or synthetic sig (its
+    /// defaults are the trailing run, and nothing inflates it), and `params.len()` when no slot has
+    /// a default. This is NOT the arity minimum: witness params force `min_params` to `params.len()`
+    /// and a variadic pack raises it, but neither removes a slot's own default.
+    fn first_optional(&self) -> usize {
+        match self.slots.as_deref() {
+            Some(slots) => args::first_defaulted(Some(slots), self.params.len()),
+            None => self.min_params,
+        }
+    }
+
     /// A non-generic signature (the common case): every param is required (`min_params == params.len()`).
     fn plain(params: Vec<Ty>, ret: Ty) -> FnSig {
         let min_params = params.len();
@@ -641,6 +715,9 @@ struct StructInfo {
     /// The ctor's call-binding slots, one per field (see [`FnSig::slots`]). `None` for a native or
     /// builtin struct.
     field_slots: Option<Vec<crate::desugar::SlotSpec>>,
+    /// The protocols the declaration lists (`struct Sq(Shape):`), each keyed and its args resolved
+    /// in the declaring scope, in list order. A listed protocol lists every protocol it embeds.
+    listed: Vec<TyBound>,
 }
 
 /// A protocol's required method signatures, in declaration order. `Self` appears as `Ty::Param("Self")`
@@ -659,7 +736,7 @@ struct ProtocolInfo {
     /// type's own method of the name wins ([`Checker::intrinsic_method`]), and the member rule
     /// ([`Checker::check_default_members`]) admits only a method of the default's signature.
     defaults: std::sync::Arc<Vec<(String, FnSig)>>,
-    /// Embedded (super-)protocols (M22): `protocol Vector: Add + Sub` carries `[Add, Sub]`. A type
+    /// Parents (M22), from the header: `protocol Vector(Add, Sub):` carries `[Add, Sub]`. A type
     /// satisfies this protocol iff it satisfies every embed (transitively) AND has every OWN method
     /// in `methods`. Empty for an ordinary protocol. Reuses [`Bound`] — an embed ref is identical to
     /// a type-param bound (name + optional `[args]`). The builtin `Arithmetic` bundle is built with
@@ -851,6 +928,8 @@ struct EnumSigInfo {
     methods: HashMap<String, FnSig>,
     /// The enum's protocol-slot methods, as [`StructInfo`]'s `overloads`. Ferried with `methods`.
     overloads: from_overload::Overloads,
+    /// The protocols the enum lists, as [`StructInfo`]'s `listed`. Ferried with `methods`.
+    listed: Vec<TyBound>,
     /// The enum's own decl docstring, carried across the module boundary for an importer's hover
     /// (see [`StructInfo::doc`]). Editor-only; never read by checking/codegen.
     doc: Option<String>,
@@ -916,6 +995,8 @@ struct Checker {
     enum_methods: HashMap<String, HashMap<String, FnSig>>,
     /// enum name (runtime key) → its overload sets, as [`StructInfo`]'s `overloads`.
     enum_overloads: HashMap<String, from_overload::Overloads>,
+    /// Each enum's listed protocols by key, as [`StructInfo`]'s `listed`.
+    enum_listed: HashMap<String, Vec<TyBound>>,
     /// Keyed by `(enum_name, variant_name)`: variants are scoped under their enum, so two enums may
     /// declare the same variant name. Resolution always carries the enum (a qualified `Enum.Variant`
     /// or, in a pattern slot, the scrutinee's enum) — there is no bare-name lookup.

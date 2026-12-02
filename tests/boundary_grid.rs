@@ -12,9 +12,9 @@ mod grid_cell;
 use grid_cell::{Cell, Expect, run_grid};
 
 const LIB: &str = "fn g() -> int?:
-    return 1
+    return ?1
 fn h() -> int!str:
-    return 1
+    return ?1
 fn z() -> int?:
     return None
 ";
@@ -68,14 +68,14 @@ fn construct_lines(c: Construct, ctx: Ctx) -> Vec<&'static str> {
         Construct::Break => vec!["break"],
         Construct::Continue => vec!["continue"],
         Construct::Return => match ctx {
-            Ctx::Fn => vec!["return 1"],
+            Ctx::Fn => vec!["return ?1"],
             Ctx::Generator => vec!["return"],
         },
         Construct::TryOption => vec!["_ := g()?"],
         Construct::TryResult => vec!["_ := h()?"],
         Construct::ElseGuard => vec!["v := g() else:", "    panic(\"x\")", "print(v)"],
         Construct::GuardReturn => match ctx {
-            Ctx::Fn => vec!["v := z() else:", "    return 1", "print(v)"],
+            Ctx::Fn => vec!["v := z() else:", "    return ?1", "print(v)"],
             Ctx::Generator => vec!["v := z() else:", "    return", "print(v)"],
         },
         Construct::GuardBreak => vec!["v := z() else:", "    break", "print(v)"],
@@ -101,7 +101,7 @@ fn program(b: Block, c: Construct, looped: bool, ctx: Ctx) -> String {
     let body = body.join("\n");
     match ctx {
         Ctx::Fn => {
-            format!("{LIB}fn f() -> int?:\n{body}\n    print(\"end\")\n    return 1\n_ := f()\n")
+            format!("{LIB}fn f() -> int?:\n{body}\n    print(\"end\")\n    return ?1\n_ := f()\n")
         }
         Ctx::Generator => format!(
             "import Iterator from std.iter\n{LIB}fn gen() -> Iterator[int]:\n{body}\n    yield 0\nfor x in gen():\n    print(x)\n"
@@ -296,7 +296,7 @@ fn a_rejected_return_reports_once() {
             "'return' is not allowed inside a recover block",
         ),
         (
-            "fn f() -> int?:\n    spawn:\n        return\n    return 1\nprint(f())\n",
+            "fn f() -> int?:\n    spawn:\n        return\n    return ?1\nprint(f())\n",
             "'return' is not allowed inside a spawn block",
         ),
     ];

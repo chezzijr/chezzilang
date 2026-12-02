@@ -24,7 +24,7 @@ fn cmp_min_int_returns_int() {
 #[test]
 fn cmp_max_over_comparable_struct_ok() {
     entry_ok(
-        "import std.cmp\nstruct P:\n    n: int\n    fn compare(self, other: P) -> int:\n        return self.n - other.n\n    fn eq(self, other: P) -> bool:\n        return self.n == other.n\nfn main():\n    p := cmp.max(P(1), P(2))\n    print(p.n)\n",
+        "import std.cmp\nimport Comparable, Eq from std.cmp\nstruct P(Comparable, Eq):\n    n: int\n    fn compare(self, other: P) -> int:\n        return self.n - other.n\n    fn eq(self, other: P) -> bool:\n        return self.n == other.n\nfn main():\n    p := cmp.max(P(1), P(2))\n    print(p.n)\n",
     );
 }
 
@@ -32,7 +32,7 @@ fn cmp_max_over_comparable_struct_ok() {
 fn cmp_max_over_non_comparable_struct_rejected() {
     entry_rejects(
         "import std.cmp\nstruct P:\n    n: int\nfn main():\n    p := cmp.max(P(1), P(2))\n    print(p.n)\n",
-        "does not satisfy Comparable (missing method 'compare')",
+        "does not satisfy Comparable",
     );
 }
 

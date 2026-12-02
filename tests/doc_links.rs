@@ -13,7 +13,7 @@ const MAX_LINES: usize = 600;
 
 /// The root docs plus every `.md` under `docs/`.
 fn live_docs() -> Vec<PathBuf> {
-    let mut out: Vec<PathBuf> = ["README.md", "PROGRESS.md", "CLAUDE.md"]
+    let mut out: Vec<PathBuf> = ["README.md", "PROGRESS.md", "AGENTS.md"]
         .iter()
         .map(PathBuf::from)
         .collect();

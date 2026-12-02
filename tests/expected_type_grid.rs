@@ -6,7 +6,8 @@
 //! 1. `expected_type_slot_grid` — slot kind x value x scope. Every accepted cell RUNS and is read
 //!    through a `fn show(x: T)` that takes the stored value apart BY PATTERN (`?v`, `!e`, `None`,
 //!    a call of the closure, a `len`), so a missed or doubled wrap faults instead of printing the
-//!    same text.
+//!    same text. A plain value at a carrier slot is rejected at every slot with the `?x` fix-it;
+//!    its written `?x` twin runs.
 //! 2. `join_grid` — construct x pair of sibling values. An accepted cell is two programs: a type
 //!    probe (`zz: bool = x` names the joined type in its rejection) and a run.
 //! 3. `void_chain_grid` — `x?.m()` where `m` returns nothing, receiver x position.
@@ -170,6 +171,10 @@ const SHOW_LIST: &str = "fn show(x: List[int]):\n    print(x.len())\n";
 const SHOW_OPT_LIST: &str = "fn show(x: List[int]?):\n    match x:\n        ?v:\n            print(\"some {v.len()}\")\n        None:\n            print(\"none\")\n";
 
 const WIDTH: Out = Out::Rejects("describes the C boundary only");
+/// The slot note: a plain value where a carrier is expected.
+const FIX: &str = "write ?x (a plain value is never wrapped on its own)";
+/// A plain value at a carrier slot: never wrapped on its own, the message names `?x`.
+const NO_WRAP: Out = Out::Rejects(FIX);
 
 const VALS: &[Val] = &[
     Val {
@@ -178,7 +183,7 @@ const VALS: &[Val] = &[
         v: "5",
         seed: "None",
         show: SHOW_OPT,
-        out: Out::Prints("some 5"),
+        out: NO_WRAP,
     },
     Val {
         name: "present",
@@ -218,12 +223,28 @@ const VALS: &[Val] = &[
         v: "fn(a): a + 1",
         seed: "None",
         show: SHOW_OPT_FN,
+        out: NO_WRAP,
+    },
+    Val {
+        name: "written_untyped_closure_into_optional",
+        ty: "(fn(int) -> int)?",
+        v: "?fn(a): a + 1",
+        seed: "None",
+        show: SHOW_OPT_FN,
         out: Out::Prints("5"),
     },
     Val {
         name: "typed_closure_into_optional",
         ty: "(fn(int) -> int)?",
         v: "fn(a: int) -> int: a + 1",
+        seed: "None",
+        show: SHOW_OPT_FN,
+        out: NO_WRAP,
+    },
+    Val {
+        name: "written_typed_closure_into_optional",
+        ty: "(fn(int) -> int)?",
+        v: "?fn(a: int) -> int: a + 1",
         seed: "None",
         show: SHOW_OPT_FN,
         out: Out::Prints("5"),
@@ -258,9 +279,44 @@ const VALS: &[Val] = &[
         v: "[]",
         seed: "None",
         show: SHOW_OPT_LIST,
+        out: NO_WRAP,
+    },
+    Val {
+        name: "written_empty_list_into_optional",
+        ty: "List[int]?",
+        v: "?[]",
+        seed: "None",
+        show: SHOW_OPT_LIST,
         out: Out::Prints("some 0"),
     },
 ];
+
+/// The verdict of `val` at `slot`. A slot that checks the whole value against its annotation (a
+/// generic ctor or static under `B[T]`, a tuple) rejects a plain value as the whole type, with no
+/// fix-it.
+fn slot_verdict(slot: &Slot, val: &Val) -> Expect {
+    match val.out {
+        Out::Prints(s) => Expect::Prints(s.to_string()),
+        Out::Rejects(f) if f == FIX => {
+            let found = match val.name {
+                "plain" => "int",
+                "empty_list_into_optional" => "List[?]",
+                _ => "fn(int) -> int",
+            };
+            let ty = val.ty;
+            match slot.name {
+                "generic_ctor_annotation" | "static_annotation" => Expect::Rejects(leak(format!(
+                    "cannot assign B[{found}] to variable of type B[{ty}]"
+                ))),
+                "tuple_element" => Expect::Rejects(leak(format!(
+                    "cannot assign ({found}, int) to variable of type ({ty}, int)"
+                ))),
+                _ => Expect::Rejects(f),
+            }
+        }
+        Out::Rejects(f) => Expect::Rejects(f),
+    }
+}
 
 fn slot_program(slot: &Slot, val: &Val, in_fn: bool) -> String {
     let fill = |s: &str| {
@@ -290,7 +346,7 @@ fn slot_program(slot: &Slot, val: &Val, in_fn: bool) -> String {
     src
 }
 
-/// 19 slots x 2 scopes x 11 values. Red before TICKET-239 in 107 cells: an untyped closure into
+/// 19 slots x 2 scopes x 14 values. Red before TICKET-239 in 107 cells: an untyped closure into
 /// `(fn)?` at every slot, a typed one at all but three, a plain value and `[]` into an optional at
 /// the six generic slots, `!e` at five generic slots at module scope, and `300` at an annotation-
 /// only generic slot (accepted, or rejected with the wrong text).
@@ -300,26 +356,23 @@ fn expected_type_slot_grid() {
     for slot in SLOTS {
         for val in VALS {
             for (scope, in_fn) in [("module", false), ("fn_body", true)] {
-                let expect = match val.out {
-                    Out::Prints(s) => Expect::Prints(s.to_string()),
-                    Out::Rejects(f) => Expect::Rejects(f),
-                };
                 cells.push(main_only(
                     format!("{}/{}/{scope}", slot.name, val.name),
                     slot_program(slot, val, in_fn),
-                    expect,
+                    slot_verdict(slot, val),
                 ));
             }
         }
     }
-    assert_eq!(cells.len(), 19 * 11 * 2);
+    assert_eq!(cells.len(), 19 * 14 * 2);
     run_grid("expected-type-slot", &cells, &[]);
 }
 
 // ===== grid II: construct x pair =====
 
-/// The written-type note (owner, 2026-10-10): a carrier beside its plain payload does not join.
-const NOTE: &str = "only under a written type";
+/// The join note (owner, 2026-10-10): a carrier, or a bare `None`, beside a plain int does not
+/// join; the plain side never wraps, so the message names `?x`.
+const NOTE: &str = "write ?x for the plain int";
 const HASHABLE: &str = "set element type must implement Hashable";
 
 /// What a pair of sibling values joins to, before the construct wraps it.
@@ -352,10 +405,22 @@ const PAIRS: &[Pair] = &[
         coalesce_lhs: Some("int??"),
         join: Join::No(Some(NOTE)),
     },
+    Pair {
+        name: "T?+?T",
+        vs: &["w", "?5"],
+        coalesce_lhs: Some("int??"),
+        join: Join::Ty("int?"),
+    },
     // `??` has two operands: no three-operand cell.
     Pair {
         name: "T?+T+None",
         vs: &["w", "5", "None"],
+        coalesce_lhs: None,
+        join: Join::No(Some(NOTE)),
+    },
+    Pair {
+        name: "T?+?T+None",
+        vs: &["w", "?5", "None"],
         coalesce_lhs: None,
         join: Join::Ty("int?"),
     },
@@ -378,6 +443,12 @@ const PAIRS: &[Pair] = &[
         join: Join::No(Some(NOTE)),
     },
     Pair {
+        name: "T!E+?T",
+        vs: &["a()", "?5"],
+        coalesce_lhs: Some("(int!str)?"),
+        join: Join::Ty("int!str"),
+    },
+    Pair {
         name: "int+float",
         vs: &["1", "2.0"],
         coalesce_lhs: Some("int?"),
@@ -387,6 +458,12 @@ const PAIRS: &[Pair] = &[
     Pair {
         name: "None+T",
         vs: &["None", "5"],
+        coalesce_lhs: None,
+        join: Join::No(Some(NOTE)),
+    },
+    Pair {
+        name: "None+?T",
+        vs: &["None", "?5"],
         coalesce_lhs: None,
         join: Join::Ty("int?"),
     },
@@ -460,9 +537,21 @@ fn verdict(k: &str, p: &Pair) -> Result<String, Vec<&'static str>> {
         "??" => "'??' sides have incompatible types",
         _ => "",
     };
+    // A `None` beside the carrier types a list / map / set as `int?` first; the plain `5` then
+    // meets that element slot (a set's element check names no fix-it).
+    let open_none = p.vs.contains(&"None");
     match (k, p.join) {
+        ("list", Join::No(Some(NOTE))) if open_none => {
+            Err(vec!["list element: expected int?, found int", FIX])
+        }
+        ("map", Join::No(Some(NOTE))) if open_none => {
+            Err(vec!["map value: expected int?, found int", FIX])
+        }
         // A set of anything but plain ints is rejected at the element, whatever the pair joins to.
         ("set", _) if p.name != "T+T" => Err(match p.join {
+            Join::No(Some(NOTE)) if open_none => {
+                vec![HASHABLE, "set element: expected int?, found int"]
+            }
             Join::No(Some(NOTE)) => vec![HASHABLE, NOTE],
             _ => vec![HASHABLE],
         }),
@@ -477,18 +566,31 @@ fn verdict(k: &str, p: &Pair) -> Result<String, Vec<&'static str>> {
     }
 }
 
-const JOIN_DECLS: &str = "fn a() -> int!str:\n    return !\"bad\"\nfn b() -> int!str:\n    return 5\nfn f() -> int!int:\n    return 5\n";
+const JOIN_DECLS: &str = "struct JErr(Error):\n    fn error(self) -> str:\n        return \"j\"\nfn a() -> int!str:\n    return !\"bad\"\nfn b() -> int!str:\n    return ?5\nfn f() -> int!JErr:\n    return ?5\n";
 
 fn join_program(body: &[String], last: &str, in_fn: bool) -> String {
     let mut src = JOIN_DECLS.to_string();
+    // `w` is only bound for the pairs that use it (`T? + T`); binding it for the others is an
+    // unused-variable warning, which the run harness treats as a failure.
+    let uses_w = body.iter().any(|l| l.contains('w')) || last.contains('w');
     let (head, indent, tail) = if in_fn {
         (
-            "fn main(c: bool, n: int):\n    w: int? = 5\n",
+            &format!(
+                "fn main(c: bool, n: int):\n{}",
+                if uses_w { "    w: int? = ?5\n" } else { "" }
+            ),
             "    ",
             "main(true, 0)\n",
         )
     } else {
-        ("c := true\nn := 0\nw: int? = 5\n", "", "")
+        (
+            &format!(
+                "c := true\nn := 0\n{}",
+                if uses_w { "w: int? = ?5\n" } else { "" }
+            ),
+            "",
+            "",
+        )
     };
     src.push_str(head);
     for l in body.iter().map(String::as_str).chain([last]) {
@@ -500,7 +602,7 @@ fn join_program(body: &[String], last: &str, in_fn: bool) -> String {
     src
 }
 
-/// 7 constructs x 10 pairs in a fn body, and the two `!e` pairs at module scope too. Red before
+/// 7 constructs x 14 pairs in a fn body, and the two `!e` pairs at module scope too. Red before
 /// TICKET-239: `T!E + T!E` typed `int!` in `if` / `match` / `??`; `T!E + !e` rejected in `if` /
 /// `match` / `??` and in every construct at module scope; no rejection carried the note or named
 /// `??`.
@@ -583,7 +685,7 @@ fn void_chain_grid() {
         ),
     ];
     let mut cells = Vec::new();
-    for (recv, printed) in [("C(0)", "C(n=1)"), ("None", "None")] {
+    for (recv, printed) in [("?C(0)", "C(n=1)"), ("None", "None")] {
         for (pos, prog) in positions {
             cells.push(main_only(
                 format!("{pos}/{recv}"),
@@ -595,7 +697,7 @@ fn void_chain_grid() {
     for value_use in ["x := c?.bump()", "print(c?.bump())", "xs := [c?.bump()]"] {
         cells.push(main_only(
             format!("value_position/{value_use}"),
-            format!("{VOID_C}c: C? = C(0)\n{value_use}\n"),
+            format!("{VOID_C}c: C? = ?C(0)\n{value_use}\n"),
             Expect::Rejects("expression returns no value"),
         ));
     }
@@ -777,13 +879,16 @@ const FORMS: &[Form] = &[
 ];
 
 /// One return shape under one annotation, with its four verdicts. `plain` covers the eight forms
-/// that hand over a plain `int` (`{v}` is `7`, or `9` for the empty list).
+/// that hand over a plain `int` (`{v}` is `7`, or `9` for the empty list). A `seeded` row's
+/// annotation solves `T` as a carrier, so the elements of a list or map literal meet it and are
+/// rejected there with the `?x` fix-it; its other plain forms are rejected at the binding.
 struct SiblingRow {
     shape: &'static str,
     ann_name: &'static str,
     ret: &'static str,
     wrap: &'static str,
     ann: Ty,
+    seeded: bool,
     plain: Out,
     closure: Out,
     none: Out,
@@ -804,20 +909,23 @@ fn sibling_rows() -> Vec<SiblingRow> {
             ret: "T",
             wrap: "e",
             ann: Ty::Int,
+            seeded: false,
             plain: Out::Prints("{v}"),
             closure: Out::Prints("7"),
             none: Out::Rejects("cannot assign int? to variable of type int"),
             some: Out::Rejects("cannot assign int? to variable of type int"),
         },
-        // The seed rows: `T` is solved from the arguments and the result wraps at the binding.
+        // The seed rows: `T` is solved from the arguments and the plain result is never wrapped
+        // at the binding; the written `?7` runs.
         SiblingRow {
             shape: "bare",
             ann_name: "R?",
             ret: "T",
             wrap: "e",
             ann: opt(Ty::Int),
-            plain: Out::Prints("some {v}"),
-            closure: Out::Prints("some 7"),
+            seeded: false,
+            plain: NO_WRAP,
+            closure: NO_WRAP,
             none: Out::Prints("none"),
             some: Out::Prints("some 7"),
         },
@@ -827,8 +935,9 @@ fn sibling_rows() -> Vec<SiblingRow> {
             ret: "T",
             wrap: "e",
             ann: res(Ty::Int),
-            plain: Out::Prints("ok {v}"),
-            closure: Out::Prints("ok 7"),
+            seeded: false,
+            plain: NO_WRAP,
+            closure: NO_WRAP,
             none: Out::Rejects("to variable of type int!str"),
             some: Out::Prints("ok 7"),
         },
@@ -838,6 +947,7 @@ fn sibling_rows() -> Vec<SiblingRow> {
             ret: "T?",
             wrap: "?e",
             ann: opt(Ty::Int),
+            seeded: false,
             plain: Out::Prints("some {v}"),
             closure: Out::Prints("some 7"),
             none: Out::Rejects("cannot assign int?? to variable of type int?"),
@@ -849,7 +959,8 @@ fn sibling_rows() -> Vec<SiblingRow> {
             ret: "T?",
             wrap: "?e",
             ann: opt(opt(Ty::Int)),
-            plain: Out::Prints("some some {v}"),
+            seeded: true,
+            plain: Out::Rejects("cannot assign int? to variable of type int??"),
             closure: PLUS_OPT,
             none: Out::Prints("some none"),
             some: Out::Prints("some some 7"),
@@ -861,6 +972,7 @@ fn sibling_rows() -> Vec<SiblingRow> {
             ret: "T?",
             wrap: "?e",
             ann: res(opt(Ty::Int)),
+            seeded: false,
             plain: Out::Rejects("cannot assign int? to variable of type int?!str"),
             closure: Out::Rejects("cannot assign int? to variable of type int?!str"),
             none: Out::Rejects("to variable of type int?!str"),
@@ -872,7 +984,8 @@ fn sibling_rows() -> Vec<SiblingRow> {
             ret: "T?",
             wrap: "?e",
             ann: opt(res(Ty::Int)),
-            plain: Out::Prints("some ok {v}"),
+            seeded: true,
+            plain: Out::Rejects("cannot assign int? to variable of type (int!str)?"),
             closure: PLUS_RES,
             none: Out::Rejects("to variable of type (int!str)?"),
             some: Out::Prints("some ok 7"),
@@ -893,6 +1006,7 @@ fn sibling_rows() -> Vec<SiblingRow> {
                 ret,
                 wrap,
                 ann,
+                seeded: matches!(ann_name, "R[T?]" | "R[T!str]"),
                 plain,
                 closure,
                 none,
@@ -914,25 +1028,27 @@ fn sibling_rows() -> Vec<SiblingRow> {
         row(
             "R?",
             opt(mk(Ty::Int)),
-            p(format!("some {word} {{v}}")),
-            p(format!("some {word} 7")),
+            NO_WRAP,
+            NO_WRAP,
             r(format!("to variable of type {ty}[int]?")),
             r(format!("to variable of type {ty}[int]?")),
         );
         row(
             "R!str",
             res(mk(Ty::Int)),
-            p(format!("ok {word} {{v}}")),
-            p(format!("ok {word} 7")),
+            NO_WRAP,
+            NO_WRAP,
             r(format!("to variable of type {ty}[int]!str")),
             r(format!("to variable of type {ty}[int]!str")),
         );
-        // The written `T` is the carrier, so every argument owns a carrier slot and wraps; the
-        // closure's parameter is the carrier too.
+        // The written `T` is the carrier, so every argument owns a carrier slot and a plain one is
+        // never wrapped; the closure's parameter is the carrier too.
         row(
             "R[T?]",
             mk(opt(Ty::Int)),
-            p(format!("{word} some {{v}}")),
+            r(format!(
+                "cannot assign {ty}[int] to variable of type {ty}[int?]"
+            )),
             PLUS_OPT,
             p(format!("{word} none")),
             p(format!("{word} some 7")),
@@ -940,7 +1056,9 @@ fn sibling_rows() -> Vec<SiblingRow> {
         row(
             "R[T!str]",
             mk(res(Ty::Int)),
-            p(format!("{word} ok {{v}}")),
+            r(format!(
+                "cannot assign {ty}[int] to variable of type {ty}[int!str]"
+            )),
             PLUS_RES,
             r(format!("to variable of type {ty}[int!str]")),
             p(format!("{word} ok 7")),
@@ -966,8 +1084,9 @@ fn sibling_program(row: &SiblingRow, form: &Form) -> String {
 }
 
 /// A generic call under an annotation: whatever form the argument beside the `T` takes, `T` is
-/// solved from the arguments and the result wraps at the binding. 17 rows x 11 forms. Every cell
-/// main `959cbaf1` accepts prints the same value here; the others are measured on the branch.
+/// solved from the arguments and a plain result is never wrapped at the binding. 17 rows x 11
+/// forms. Every cell main `959cbaf1` accepts prints the same value here, except a plain value at
+/// a carrier slot, now rejected; the others are measured on the branch.
 /// Red before the seed rule in the `bare/R?` and `bare/R!str` rows at `list_literal`,
 /// `map_literal` and `comprehension`: the seed was substituted into `List[T]` and owned the
 /// elements (`argument to 'f' has type int, expected int?`).
@@ -981,6 +1100,7 @@ fn sibling_form_grid() {
                 "closure" => &row.closure,
                 "none" => &row.none,
                 "some" => &row.some,
+                "list_literal" | "map_literal" if row.seeded => &NO_WRAP,
                 _ => &row.plain,
             };
             let v = if form.name == "empty_list" { "9" } else { "7" };

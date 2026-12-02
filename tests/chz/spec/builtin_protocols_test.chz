@@ -39,7 +39,7 @@ fn fill(ch: Channel[int], n: int, m: int):
         i += 1
     ch.close()
 
-struct Flags:
+struct Flags(BitOr):
     n: int
     fn bitor(self, other: Self) -> Self:
         return Flags(self.n + other.n)

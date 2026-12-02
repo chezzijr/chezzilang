@@ -71,7 +71,7 @@ No code writes `Option`, `Result`, `Some`, `Ok` or `Err`. The table is the whole
 | error type | `int!E`, `int!` (= `int!Error`) | Zig `E!i32` |
 | nothing, or an error | `None!E`, `None!` | Zig `E!void` |
 | absent | `None` | Python `None` |
-| present / success | the plain value (`x: int? = 5`); explicit `?x` (one level deeper) | Zig, Swift implicit wrap |
+| present / success | `?x` (the expected type picks the carrier); a plain `T` only at an optional `T?` parameter | Rust `Some`/`Ok`; TypeScript `x?: T` |
 | an error value | `!e` | Zig `error.X` |
 | return an error | `return !e` | Zig `return error.X` |
 | pass it up | `f()?` | Rust `?`, Zig `try` |
@@ -107,12 +107,31 @@ expected.
   block body with no `->` returns `None`. An inline expression body (`fn dbl(x: int): x * 2`) takes
   its expression's type, as a lambda does (Kotlin's rule). A generator writes `-> Iterator[T]`.
 
-### D3. Implicit wrap at every typed slot
+### D3. No implicit wrap; only an optional `T?` parameter takes a plain `T`
 
-A plain `T` value wraps into `T?` / `T!E` wherever the expected type is known: a binding, an
-argument, a field, a collection element, a return, a yield. A carrier is never re-wrapped. No chain
-with int→float (there is no widening). It declines where the expected type mentions an unpinned type
-parameter.
+**Supersedes "implicit wrap at every typed slot" (2026-11-27, plan `2026-11-27-no-implicit-wrap`).**
+The earlier D3 wrapped a plain `T` into `T?` / `T!E` at every typed slot, as Zig and Swift do. That
+produced a family of edge cases (generic slots, joins, `+=`, `int??`, closures), and Rust has none
+because it has no implicit wrap. Reversed: code writes the carrier value.
+
+- `?x` is a present / success value; the expected type picks the carrier (`int?` or `int!E`). `None`
+  is absent; `!e` is an error value. A carrier is never re-wrapped (`x: int?? = ?5` is an error).
+- A plain `T` at any other `T?` / `T!E` slot is an error, and the message names the fix: `return 5`
+  at `-> int?` is *expected return type int?, found int — write ?x (a plain value is never wrapped on
+  its own)*; at `T??` the fix is `??x`.
+- The one exception is an argument to an **optional parameter**: a parameter with a default whose type
+  is `T?`. TypeScript's `x?: T = ...` works the same way. It covers a free function, a method, a
+  static method, a struct field with a default, an inferred fn value (`h := f`) and a generic
+  parameter (`pick[T](x: T? = None)`: `pick(5)` sets `T = int` and wraps; `pick(y)` with `y: int?`
+  and `pick(?5)` match directly). A written fn type does not carry the default (`g: fn(int, int?)
+  -> int = f` rejects `g(1, 5)`; write `?5`). Only `T?` wraps: a defaulted `T!E` / `T??` parameter
+  and a required `int?` take no plain value.
+- Join: siblings (the branches of an `if` / `match` value, the sides of `??`, the elements of a
+  collection literal) must share one type. A carrier beside a plain `T` is an error that names the fix
+  (`[w, 3]` with `w: int?`: *write ?x for the plain int*), and the literal `None` no longer joins a
+  plain value (`[None, 7]` is an error; write `[None, ?7]`).
+- No chain with int→float (there is no widening), and a slot that mentions an unpinned type parameter
+  does not wrap.
 
 `?x` builds a present/success value; the expected type picks the carrier. `x: int?? = None` is the
 **outer** `None`; `x: int?? = ?None` is the inner one.
@@ -123,7 +142,7 @@ parameter.
 |---|---|
 | `y := ?5` | defaults to `int?` |
 | `w := !"disk"` | error on its own line: annotate it, `w: int!str = !"disk"` |
-| `z := None` | error on its own line: write `z: int? = None`; a literal `None` beside a value on the same line still joins (`[None, 7]` → `List[int?]`) |
+| `z := None` | error on its own line: write `z: int? = None`; a literal `None` beside a written carrier value joins (`[None, ?7]` → `List[int?]`) |
 
 An un-hinted `?x` binds only to a carrier. Every `?x` is judged before every `!e`, so `[!"e", ?1]`
 and `[?1, !"e"]` are both `int!str`. An optional or a result never meets a bound through its payload

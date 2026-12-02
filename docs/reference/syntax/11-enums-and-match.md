@@ -16,6 +16,10 @@ fn area(s: Shape) -> float:
 An enum body takes one variant per line: `enum E:` then `A B` is a parse error naming the token after
 the variant (as Rust's `enum E { A B }`).
 
+An enum takes a protocol list after its name and type parameters, as a struct does (§7):
+`enum Col(Stringable):`, `enum Tree[T](Shape):`. The declaration must write every method of each listed
+protocol with the protocol's signature and satisfy each of the protocol's parents.
+
 **Generic enums** take type parameters like generic structs; a payload may use them, and the enum's
 own type for recursive shapes. Type arguments are inferred from the constructor or written in an
 annotation, and are erased (a `Tree[int]` and a `Tree[str]` share one runtime shape). Bounds
@@ -39,8 +43,10 @@ args a payload cannot bind (a nullary variant: `Box[int].Empty`) and drives a ge
 
 **Enum methods** are `fn name(self, …)` blocks after all variants. `self` is the whole enum value
 (a body usually does `match self`). A generic enum's methods may use its type parameters
-(`fn get(self) -> T`). Methods satisfy structural protocols (`str(self)` for `Stringable`, `hash(self)`
-with `eq(self, other: Self)` for `Hashable`, `add`/`sub`/`mul`/`div`/`mod`/`neg`/`compare` for the operator protocols), pass into
+(`fn get(self) -> T`). An enum satisfies a protocol only by listing it (`enum Col(Stringable):`,
+`enum E(Eq):`); its methods then become the hooks. `str`/`eq` are free with nothing listed (default
+display, structural `==`). It can write `str`, `hash` with `eq`, and
+`add`/`sub`/`mul`/`div`/`mod`/`neg`/`compare` for the operator protocols, pass into
 bound generics (`fn twice[T: Add](x: T)`) and overload operators (`a + b`, `a / b`, `-a`, `a < b`), as
 struct methods do. There is no `derive`. A `test fn` is not allowed in an enum body (test suites are
 struct-only).
@@ -340,8 +346,10 @@ x.to_float())` (the same for `match`).
   declared return) take it: `x: Sh = if true: Sq(2) else: Tr(9)` with a protocol `Sh`. Without one,
   `x := if true: Sq(2) else: Tr(9)` is `branches have incompatible types: Sq and Tr`.
 - The expected type never allows int-to-float: `x: float = if c: 1 else: 2` is an error.
-- At a typed `T?`/`T!E` slot, bare and wrapped branches may mix
-  (`x: int? = if n > 0: n else: None`); each bare branch wraps (§3, Success-coercion).
+- At a typed `T?`/`T!E` slot, every branch must already have that type: write `?` on a plain branch
+  (`x: int? = if n > 0: ?n else: None`). A plain branch is an error that names `?x` (§3, "No
+  implicit wrap"). The one exception is an optional parameter, where the hint reaches the branches:
+  `f(1, if n > 0: n else: None)` wraps the `n`.
 - An unannotated if/match expression never rewrites an error type: two `int!str` branches give
   `int!str`, and `x := if c: ?1 else: ?2` is `int?`. An annotation (`x: int!DbErr = …`) types every branch.
 - Statement forms (`match s:` / `if c:` with indented blocks) are unchanged. Loops and multiline

@@ -4,12 +4,12 @@
 
 fn o(n: int) -> int?:
     if n > 0:
-        return n
+        return ?n
     return None
 
 fn r(n: int) -> int!str:
     if n > 0:
-        return n
+        return ?n
     return !"bad"
 
 fn save(n: int) -> None!str:

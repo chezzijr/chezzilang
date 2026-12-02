@@ -2,8 +2,10 @@
 # calling next() lazily each step until it yields None. No new syntax — just a wider
 # iterand type. Both VM engines (serial + M:N) must agree.
 
+import Iterator from std.iter
+
 # A finite iterator: yields 0, 1, 2, 3, 4.
-struct Counter:
+struct Counter(Iterator[int]):
     n: int
     limit: int
     fn next(self) -> int?:
@@ -15,7 +17,7 @@ struct Counter:
 
 # An INFINITE iterator: the Fibonacci sequence. Only a `break` stops it — proof that
 # iteration is lazy (next() is called per step, never materialized up front).
-struct Fib:
+struct Fib(Iterator[int]):
     a: int
     b: int
     fn next(self) -> int?:

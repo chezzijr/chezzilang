@@ -1383,9 +1383,11 @@ fn named_fn_import_satisfies_protocol_struct_all_forms() {
             Ok(()) => Vec::new(),
             Err(e) => e,
         };
+        // NOMINAL: the type is declared in lib and cannot list the importer's protocol.
         assert!(
-            errs.is_empty(),
-            "{label} form: expected no type errors, got: {errs:?}"
+            errs.iter()
+                .any(|e| e.message.contains("does not satisfy Describable")),
+            "{label} form: expected the nominal rejection, got: {errs:?}"
         );
     }
 }
@@ -1408,7 +1410,12 @@ fn named_fn_import_satisfies_protocol_enum() {
         Ok(()) => Vec::new(),
         Err(e) => e,
     };
-    assert!(errs.is_empty(), "expected no type errors, got: {errs:?}");
+    // NOMINAL: the lib enum does not list the importer's `Describable`, so it is not a witness.
+    assert!(
+        errs.iter()
+            .any(|e| e.message.contains("does not satisfy Describable")),
+        "expected the nominal rejection, got: {errs:?}"
+    );
 }
 
 /// NEGATIVE: the fallback resolves the REAL method table, so a named-fn-imported value whose type

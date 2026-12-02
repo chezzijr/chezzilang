@@ -64,86 +64,17 @@ impl std::ops::Deref for Overloads {
 }
 
 impl Checker {
-    /// Every requirement with an [`OverloadSlot`] named in `only` (`None`: any name), of the
-    /// parameterized protocols this module sees by a name it declares or imports (`import From
-    /// from std.convert`, `import p` for `p.Parse`); a std module sees every std protocol
-    /// ([`Self::std_slot_table`]). A protocol with no wanted method is skipped before any key or sig
-    /// is built (this runs per type body). Sorted by protocol key, so a message naming two reads
-    /// the same every run.
-    fn visible_slot_reqs(&self, only: Option<&[&str]>) -> Vec<Arc<OverloadReq>> {
-        if self.current_module_is_stdlib {
-            let table = self.std_slot_table();
-            return table
-                .iter()
-                .filter(|r| only.is_none_or(|w| w.contains(&r.name.as_str())))
-                .cloned()
-                .collect();
-        }
-        let wanted = &|n: &str| only.is_none_or(|w| w.contains(&n));
-        let keep = |p: &ProtocolInfo| {
-            !p.type_params.is_empty() && p.methods.iter().any(|(n, _)| wanted(n))
-        };
-        let mut found: Vec<(String, &ProtocolInfo)> = Vec::new();
-        // A declared or from-imported protocol is in `protocols` under its key (hoist, `bind_import`).
-        for (bind, key) in &self.bare_types {
-            let other_type = self.struct_names.contains(bind)
-                || self.enum_names.contains(bind)
-                || self.aliases.contains_key(bind);
-            if !other_type && let Some(p) = self.protocols.get(key).filter(|p| keep(p)) {
-                found.push((key.clone(), p));
-            }
-        }
-        for mid in self.imported_modules.values() {
-            if let Some(sig) = self.module_sigs.get(mid) {
-                for (member, def) in &sig.protocol_defs {
-                    if keep(&def.info) {
-                        found.push((self.type_key(mid, member), &def.info));
-                    }
-                }
-            }
-        }
-        slot_reqs(found, wanted).into_iter().map(Arc::new).collect()
-    }
-
-    /// The slotted requirements of every parameterized std protocol, sorted by protocol key. The
-    /// std shapes are the same for every checker of a process (`seed_std_protocols`), so the table
-    /// is derived once and shared; a checker missing a std shape derives its own.
-    fn std_slot_table(&self) -> std::borrow::Cow<'static, [Arc<OverloadReq>]> {
-        static TABLE: std::sync::OnceLock<Vec<Arc<OverloadReq>>> = std::sync::OnceLock::new();
-        if let Some(t) = TABLE.get() {
-            return std::borrow::Cow::Borrowed(t);
-        }
-        // Only a parameterized protocol keys a slot: its decl says so before any shape is read.
-        let decls: Vec<&str> = super::graph_pass::std_protocol_decls()
-            .iter()
-            .filter(|d| {
-                matches!(&d.stmt.kind, StmtKind::Protocol { type_params, .. } if !type_params.is_empty())
-            })
-            .map(|d| d.name.as_str())
-            .collect();
-        let found: Vec<(String, &ProtocolInfo)> = decls
-            .iter()
-            .filter_map(|k| Some((k.to_string(), self.protocols.get(*k)?)))
-            .collect();
-        let complete = found.len() == decls.len();
-        let table: Vec<Arc<OverloadReq>> = slot_reqs(found, &|_| true)
-            .into_iter()
-            .map(Arc::new)
-            .collect();
-        if complete {
-            std::borrow::Cow::Borrowed(TABLE.get_or_init(|| table))
-        } else {
-            std::borrow::Cow::Owned(table)
-        }
-    }
-
-    /// THE owner of "is this method a protocol slot", decided once per type body at hoist: for each
-    /// method name, the requirement of a visible protocol ([`Self::visible_slot_reqs`]) that keys
-    /// it, when every declaration of the name has that slot's receiver (a `Param` slot keys a
-    /// static, a `Ret` slot an instance method). Any other method is plain. Two visible protocols
-    /// whose requirements can both key one declared name (same receiver) and key it differently
-    /// are an error naming both.
-    pub(super) fn decl_slots(&mut self, methods: &[FnDecl]) -> HashMap<String, Arc<OverloadReq>> {
+    /// THE owner of "is this method a protocol slot", decided once per type body at hoist: for
+    /// each method name, the requirement of a protocol the type LISTS (`struct Rat(From[int],
+    /// From[str])`) that keys it, when every declaration of the name has that slot's receiver (a
+    /// `Param` slot keys a static, a `Ret` slot an instance method). Any other method is plain. Two
+    /// listed protocols whose requirements can both key one declared name (same receiver) and key
+    /// it differently are an error naming both.
+    pub(super) fn decl_slots(
+        &mut self,
+        methods: &[FnDecl],
+        listed: &[TyBound],
+    ) -> HashMap<String, Arc<OverloadReq>> {
         let mut slots = HashMap::new();
         if methods.is_empty() {
             return slots;
@@ -151,7 +82,21 @@ impl Checker {
         let mut names: Vec<&str> = methods.iter().map(|m| m.name.as_str()).collect();
         names.sort_unstable();
         names.dedup();
-        let reqs = self.visible_slot_reqs(Some(&names));
+        // Only a protocol the type's declaration lists can key its methods (the declared list is
+        // the one owner of conformance; an import that is not listed no longer keys anything).
+        let mut found: Vec<(String, &ProtocolInfo)> = Vec::new();
+        for b in listed {
+            if let Some(p) = self.protocol_shape(&b.name)
+                && !p.type_params.is_empty()
+                && p.methods.iter().any(|(n, _)| names.contains(&n.as_str()))
+            {
+                found.push((b.name.clone(), p));
+            }
+        }
+        let reqs: Vec<Arc<OverloadReq>> = slot_reqs(found, &|n| names.contains(&n))
+            .into_iter()
+            .map(Arc::new)
+            .collect();
         if reqs.is_empty() {
             return slots;
         }
@@ -192,8 +137,9 @@ impl Checker {
     pub(super) fn report_dup_methods(
         &mut self,
         methods: &[FnDecl],
+        listed: &[TyBound],
     ) -> HashMap<String, Arc<OverloadReq>> {
-        let slots = self.decl_slots(methods);
+        let slots = self.decl_slots(methods, listed);
         self.report_dup_names(
             methods
                 .iter()
@@ -204,28 +150,35 @@ impl Checker {
         slots
     }
 
-    /// Does a value of type `arg` fit a parameter of type `param`? Assignable, or a plain value the
-    /// slot implicitly wraps (`3` into `int?`, as `meet_slot` decides). The one relation the
-    /// overlap check and the overload pick share.
+    /// Does a value of type `arg` fit a parameter of type `param`? Assignable: a `from` parameter
+    /// has no default, so no plain value wraps into it. The one relation the overlap check and the
+    /// overload pick share.
     pub(super) fn fits(&self, param: &Ty, arg: &Ty) -> bool {
-        self.assignable(param, arg) || self.wrap_mode(param, arg).is_some()
+        self.assignable(param, arg)
     }
 
     /// Do two overload params overlap (one value fits both)? `Some(what)` names that value. The
-    /// candidates: each param's own type (one fits the other; an alias is the same type), each
-    /// param's carrier payload (a plain value the wrap rule puts into both: `3` into `int!str` and
-    /// `int!int`), and `None`; else both are protocols (a type may satisfy both).
+    /// candidates: each param's own type (one fits the other; an alias is the same type), a written
+    /// `?x` whose payload fits both carriers' payloads (it takes its carrier from the slot: `?3`
+    /// into `int!str` and `int!int`), and `None`; else both are protocols (a type may satisfy both).
     fn overlap(&self, a: &Ty, b: &Ty) -> Option<String> {
         let payload = |t: &Ty| t.carrier_parts().map(|(_, p, _)| p.clone());
-        let none = Ty::Option(Box::new(Ty::Unknown));
-        let candidates = [Some(b.clone()), Some(a.clone()), payload(a), payload(b)];
-        if let Some(v) = candidates
+        if let Some(v) = [b, a]
             .into_iter()
-            .flatten()
-            .chain([none])
             .find(|v| self.fits(a, v) && self.fits(b, v))
         {
             return Some(v.to_string());
+        }
+        if let (Some(pa), Some(pb)) = (payload(a), payload(b))
+            && let Some(p) = [&pa, &pb]
+                .into_iter()
+                .find(|p| self.fits(&pa, p) && self.fits(&pb, p))
+        {
+            return Some(format!("?{p}"));
+        }
+        let none = Ty::Option(Box::new(Ty::Unknown));
+        if self.fits(a, &none) && self.fits(b, &none) {
+            return Some(none.to_string());
         }
         match (a, b) {
             (Ty::Protocol(..), Ty::Protocol(..)) => {
@@ -353,17 +306,22 @@ impl Checker {
         if !is_result && ok_fits(ret) {
             return None;
         }
+        // A user-facing hint, not a conformance decision: scan every protocol for a requirement of
+        // the same name whose return is `req.ret` as a result, sorted for a stable message.
         let twin = (is_result && ok_fits(ret_ok(ret)))
             .then(|| {
-                self.visible_slot_reqs(None).into_iter().find(|t| {
-                    self.req_shape(t).is_some_and(
-                        |(_, s)| matches!(&s.ret, Ty::Result(ok, _) if **ok == req.ret),
-                    )
+                let mut keys: Vec<&String> = self.protocols.keys().collect();
+                keys.sort();
+                keys.into_iter().find_map(|key| {
+                    let p = self.protocols.get(key)?;
+                    p.methods.iter().find_map(|(n, s)| {
+                        matches!(&s.ret, Ty::Result(ok, _) if **ok == req.ret).then(|| n.clone())
+                    })
                 })
             })
             .flatten();
         let hint = twin
-            .map(|t| format!("; a fallible conversion is {}", t.name))
+            .map(|n| format!("; a fallible conversion is {n}"))
             .unwrap_or_default();
         Some(format!(
             "an overloaded {name} returns {shape}, found {ret}{hint}"
@@ -652,26 +610,30 @@ impl Checker {
         name: &str,
         input: PickInput,
     ) -> Result<usize, String> {
+        // An argument no overload takes names the fix one overload's key would take (`?3` at
+        // `from(x: int?)`), as a one-decl call does.
+        let mut note = "";
         let (fitting, shown) = match input {
             PickInput::Target(t, payload) => {
                 (self.fitting_overloads(set, slot, &t, payload), Some(t))
             }
             PickInput::Arg(arg) => {
                 let (fitting, t) = self.arg_fitting(set, slot, arg);
+                if fitting.is_empty() {
+                    note = set
+                        .iter()
+                        .filter_map(|s| slot.key(s))
+                        .map(|k| self.slot_note(k, &t))
+                        .find(|n| !n.is_empty())
+                        .unwrap_or("");
+                }
                 (fitting, Some(t))
             }
             PickInput::FnType(want) => self.fn_type_fitting(set, slot, want),
         };
         match fitting.as_slice() {
             [k] => Ok(*k),
-            _ => Err(overload_misfit(
-                set,
-                slot,
-                &fitting,
-                tname,
-                name,
-                shown.as_ref(),
-            )),
+            _ => Err(overload_misfit(set, slot, &fitting, tname, name, shown.as_ref()) + note),
         }
     }
 
@@ -976,7 +938,7 @@ impl Checker {
     /// operand of `?`, `??` or `else:`) when an overload's carrier payload is it (`k: int =
     /// r.into() ?? 7` picks `into(self) -> int?`); else the hint itself when an overload returns
     /// it, else a carrier hint's payload (`n: int! = k.try_into()` picks `try_into(self) -> int!`;
-    /// a plain `int` wraps into `int!`), else the hint, for the misfit message. `None` with no
+    /// a plain `int` does not wrap into `int!`), else the hint, for the misfit message. `None` with no
     /// hint or one that names no target ([`Self::names_target`]: `print`'s `Any`, an open `T`).
     fn hint_target(&self, set: &[FnSig], hint: Option<&Ty>) -> Option<(Ty, bool)> {
         let h = hint.filter(|h| self.names_target(h))?;

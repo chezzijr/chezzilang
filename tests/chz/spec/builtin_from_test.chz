@@ -9,14 +9,14 @@
 
 import From, TryFrom from std.convert
 
-struct Rat:
+struct Rat(TryFrom[str]):
     n: int
     d: int
     fn try_from(x: str) -> Self!:
         parts := x.split("/")
         if parts.len() != 2:
             return !"not a ratio: {x}"
-        return Rat(parts[0].to_int()?, parts[1].to_int()?)
+        return ?Rat(parts[0].to_int()?, parts[1].to_int()?)
 
 fn parse[T: TryFrom[str]](s: str) -> T!:
     return T.try_from(s)
@@ -26,15 +26,15 @@ fn lift[T: From[bool]](b: bool) -> T:
 
 # `?` inside a fn that returns `!`; a test fn reads the result with `??`.
 fn int_plus_one(s: str) -> int!:
-    return int.try_from(s)? + 1
+    return ?(int.try_from(s)? + 1)
 
 fn float_twice(s: str) -> float!:
-    return float.try_from(s)? * 2.0
+    return ?(float.try_from(s)? * 2.0)
 
 fn parsed_sum() -> int!:
     n := parse[int]("7")?
     r := parse[Rat]("1/3")?
-    return n + r.n + r.d
+    return ?(n + r.n + r.d)
 
 test fn a_bool_converts_to_a_number():
     assert int.from(true) == 1

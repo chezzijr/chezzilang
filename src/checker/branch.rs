@@ -261,12 +261,14 @@ impl Checker {
             h => (h, owned),
         };
         self.expect_bool(cond, "if condition");
-        // Each branch value owns the hint when this if owns it (TICKET-227): it wraps on its own.
+        // Each branch value owns the hint when this if owns it (TICKET-227): it is checked at the
+        // slot on its own.
         // A seed that is not a carrier tells a branch nothing it may use: an `!e` branch takes no
         // success type from `bool` or `Any`, so it stays open for the frame close to judge.
         // A payload hint (`?`, `??`, `else:` over the `if`) forwards whole: it names a carrier.
+        // An optional parameter's slot forwards whole too: each branch is that argument's value.
         let branch_hint = match whole {
-            Some(w) if w.payload && hint.as_ref() == Some(&w.ty) => Some(w),
+            Some(w) if (w.payload || w.optional) && hint.as_ref() == Some(&w.ty) => Some(w),
             _ => hint.clone().map(Hint::plain),
         }
         .filter(|h| owned || h.payload || h.ty.carrier_parts().is_some());
@@ -353,9 +355,9 @@ impl Checker {
         }
     }
 
-    /// Whether one arm fits the other only through a wrap (`int` beside `int?` or `int!str`): the
-    /// one test of "needs a wrap", [`Self::wrap_mode`], asked both ways. An unpinned `?x` arm is
-    /// read as its default, `T?`.
+    /// Whether one arm would fit the other only through a wrap (`int` beside `int?` or `int!str`):
+    /// the one test of "needs a wrap", [`Self::wrap_mode`], asked both ways, so the join can name
+    /// the `?x` fix. An unpinned `?x` arm is read as its default, `T?`.
     fn differ_by_carrier(&self, a: &Ty, b: &Ty) -> bool {
         let view = |t: &Ty| {
             if let Ty::Var(v) = t

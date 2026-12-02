@@ -41,7 +41,7 @@ test fn a_fault_inside_a_helper_names_this_file():
                 None: assert false, "expected a recorded origin"
                 ?o: assert o.file.ends_with("error_location_test.chz"), o.file
 
-struct MyErr:
+struct MyErr(Error):
     code: int
     fn error(self) -> str:
         return "code {self.code}"

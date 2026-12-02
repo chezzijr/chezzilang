@@ -9,7 +9,7 @@ mod grid_cell;
 use grid_cell::{Cell, Expect, run_grid};
 
 /// The functions every cell may call.
-const LIB: &str = "struct IoErr:
+const LIB: &str = "struct IoErr(Error):
     code: int
     fn error(self) -> str:
         return \"io\"
@@ -19,15 +19,15 @@ enum C:
 LIMIT: const int = 3
 fn o(n: int) -> int?:
     if n > 0:
-        return n
+        return ?n
     return None
 fn r(n: int) -> int!str:
     if n > 0:
-        return n
+        return ?n
     return !\"bad\"
 fn oo(n: int) -> int??:
     if n > 1:
-        x: int? = n
+        x: int? = ?n
         return ?x
     if n == 1:
         y: int? = None
@@ -35,11 +35,11 @@ fn oo(n: int) -> int??:
     return None
 fn t(n: int) -> (int, int)?:
     if n > 0:
-        return (n, n + 1)
+        return ?(n, n + 1)
     return None
 fn io(n: int) -> int!IoErr:
     if n > 0:
-        return n
+        return ?n
     return !IoErr(7)
 ";
 

@@ -1,5 +1,5 @@
 # rule: type
-struct DbErr:
+struct DbErr(Error):
     code: int
     fn error(self) -> str:
         return "db {self.code}"

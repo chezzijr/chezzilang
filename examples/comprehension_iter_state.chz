@@ -5,7 +5,9 @@
 # every element see the fully-advanced field instead. This example pins the lazy,
 # interleaved behavior.
 
-struct Counter:
+import Iterator from std.iter
+
+struct Counter(Iterator[int]):
     n: int
     fn next(self) -> int?:
         v := self.n

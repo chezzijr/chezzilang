@@ -155,7 +155,7 @@ no fault, and `try_recv` gives `None`. The full contract is in
 `max[T: Comparable](a, b) -> T` · `min[T: Comparable](a, b) -> T` ·
 `clamp[T: Comparable](x, lo, hi) -> T`.
 
-- `Comparable` embeds `Eq`, but a struct/enum satisfies `Eq` **structurally**, so defining
+- `Comparable` embeds `Eq`, and `Eq` is free for every struct/enum (structural `==`), so defining
   `compare(self, other: Self) -> int` is enough. An `eq` is optional and only needed to *override* `==`.
   int/float/bool/str satisfy `Comparable` intrinsically, with no method to write.
 - Its `compare` is **total on floats**: a `NaN` operand returns an ordering int, never a fault. It uses

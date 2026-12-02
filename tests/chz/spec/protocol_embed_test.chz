@@ -10,16 +10,15 @@
 # separately by the `ok()`/`rejects()` tests in `src/checker/tests.rs` (the M22 embed block).
 # Gated by `chz_suite_passes` (`tests/chz_suite.rs`).
 
-import Comparable from std.cmp
-import Add, Contains from std.ops
+import Comparable, Eq from std.cmp
+import Add, Contains, Neg from std.ops
 protocol Named:
     fn name(self) -> str
 
-protocol Person:
-    Named
+protocol Person(Named):
     fn age(self) -> int
 
-struct Dev:
+struct Dev(Named, Person):
     n: str
     a: int
     fn name(self) -> str:
@@ -47,11 +46,10 @@ fn only_named(n: Named) -> str:
 
 # ---- `<` through an embedded Comparable ----
 
-protocol Ord2:
-    Comparable
+protocol Ord2(Comparable):
     fn tag(self) -> str
 
-struct N:
+struct N(Comparable, Eq, Ord2):
     v: int
     fn compare(self, other: N) -> int:
         return self.v - other.v
@@ -69,11 +67,10 @@ test fn ordering_through_an_embedded_comparable():
 
 # ---- `in` through an embedded Contains, including the parameterized form ----
 
-protocol Bag:
-    Contains[int]
+protocol Bag(Contains[int]):
     fn tag(self) -> str
 
-struct B:
+struct B(Contains[int], Bag):
     xs: List[int]
     fn contains(self, item: int) -> bool:
         return item in self.xs
@@ -83,8 +80,7 @@ struct B:
 fn has[T: Bag](b: T, x: int) -> bool:
     return x in b
 
-protocol PBag[T]:
-    Contains[T]
+protocol PBag[T](Contains[T])
 
 test fn membership_through_an_embedded_contains():
     assert has(B([1, 2]), 2)
@@ -103,11 +99,10 @@ test fn membership_through_a_parameterized_embed():
 # both operands to ONE witness with a generic parameter, which is what runs here. `Self` in the
 # RETURN is fine and stays callable through the value.
 
-protocol Vecish:
-    Add
+protocol Vecish(Add):
     fn tag(self) -> str
 
-struct V:
+struct V(Add, Neg, Vecish, Negish):
     x: int
     fn add(self, other: V) -> V:
         return V(self.x + other.x)

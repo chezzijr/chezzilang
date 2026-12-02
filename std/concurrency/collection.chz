@@ -47,7 +47,7 @@ import std.concurrency
 # collection under the read guard (`inner.read(fn(m): m.copy())`) and loops over the copy with no
 # guard held. So it visits exactly the entries present when it starts, each once, whatever `f` or
 # another task removes or adds meanwhile; the elements are the live ones, by handle.
-struct ConcurrentMap[K: Hashable, V]:
+struct ConcurrentMap[K: Hashable, V](Sized, Contains[K]):
     inner: concurrency.RwShared[Map[K, V]]
 
     # An empty map: `ConcurrentMap[str, int].new()`, or `m: ConcurrentMap[str, int] = ConcurrentMap.new()`.
@@ -105,7 +105,7 @@ struct ConcurrentMap[K: Hashable, V]:
 # CONCURRENCY: len/at/slice are CONCURRENT READS that return elements by handle; for_each/fold
 # walk a shallow copy (see WALKS above), so no guard is held across `f`. `push` takes the write
 # guard and appends in place.
-struct ConcurrentList[E]:
+struct ConcurrentList[E](Sized, Slice[List[E]]):
     inner: concurrency.RwShared[List[E]]
 
     # An empty list: `ConcurrentList[int].new()`.
@@ -153,7 +153,7 @@ struct ConcurrentList[E]:
 # CONCURRENCY: contains/len are CONCURRENT READS (an O(1) expected probe of the set's hash
 # index); for_each/fold copy the set once and walk the copy, as `ConcurrentList` does. insert/remove
 # take the box's ONE update guard and change the set in place; neither copies it.
-struct ConcurrentSet[E: Hashable]:
+struct ConcurrentSet[E: Hashable](Sized, Contains[E]):
     inner: concurrency.RwShared[Set[E]]
 
     # An empty set: `ConcurrentSet[int].new()`.

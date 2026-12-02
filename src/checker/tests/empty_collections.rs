@@ -408,7 +408,7 @@ fn annotated_heterogeneous_list_ok() {
     // The intended escape hatch: an explicit List[Shape] annotation accepts mixed structs
     // sharing the protocol (refinement never engages on an already-concrete element type).
     ok(
-        "protocol Shape:\n fn area(self) -> int\nstruct Sq:\n s: int\n fn area(self) -> int:\n  return self.s * self.s\nstruct Rect:\n w: int\n h: int\n fn area(self) -> int:\n  return self.w * self.h\nfn main():\n shapes: List[Shape] = []\n shapes.push(Sq(3))\n shapes.push(Rect(2, 4))\nmain()",
+        "protocol Shape:\n fn area(self) -> int\nstruct Sq(Shape):\n s: int\n fn area(self) -> int:\n  return self.s * self.s\nstruct Rect(Shape):\n w: int\n h: int\n fn area(self) -> int:\n  return self.w * self.h\nfn main():\n shapes: List[Shape] = []\n shapes.push(Sq(3))\n shapes.push(Rect(2, 4))\nmain()",
     );
 }
 
@@ -636,10 +636,10 @@ fn extern_fn_reachable_via_from_import() {
 #[test]
 fn eq_walk_sees_fields_through_every_import_form() {
     const LIB: &str = "\
-import Comparable from std.cmp
+import Comparable, Eq from std.cmp
 struct Tag:
     n: int
-struct Box[T]:
+struct Box[T](Comparable, Eq):
     val: T
     fn compare(self, other: Self) -> int where T: Comparable:
         return 0
@@ -706,10 +706,10 @@ fn carry(n: int) -> Carrier:
 #[test]
 fn the_eq_cycle_guard_keys_on_identity_not_display_name() {
     const A: &str = "\
-import Comparable from std.cmp
+import Comparable, Eq from std.cmp
 struct Tag:
     n: int
-struct Bad[T]:
+struct Bad[T](Comparable, Eq):
     val: T
     fn compare(self, other: Self) -> int where T: Comparable:
         return 0
@@ -722,7 +722,7 @@ fn mk_a(n: int) -> H:
 ";
     let b = |name: &str| {
         format!(
-            "import Eq from std.cmp\nimport a\nstruct C[T]:\n    v: T\n    fn eq(self, other: Self) -> bool where T: Eq:\n        return self.v == other.v\nstruct {name}:\n    v: C[a.H]\nfn mk_b(n: int) -> {name}:\n    return {name}(C(a.mk_a(n)))\n"
+            "import Eq from std.cmp\nimport a\nstruct C[T](Eq):\n    v: T\n    fn eq(self, other: Self) -> bool where T: Eq:\n        return self.v == other.v\nstruct {name}:\n    v: C[a.H]\nfn mk_b(n: int) -> {name}:\n    return {name}(C(a.mk_a(n)))\n"
         )
     };
     const MAIN: &str = "import Eq from std.cmp\nimport b\nfn needs[U: Eq](x: U, y: U) -> bool:\n    return x == y\nprint(needs(b.mk_b(1), b.mk_b(2)))\n";
@@ -739,7 +739,7 @@ fn mk_a(n: int) -> H:
     // CONTROL 2 — the same shape in ONE module with distinct names. Also always rejected.
     entry_rejects(
         &format!(
-            "import Eq from std.cmp\n{A}struct C[T]:\n    v: T\n    fn eq(self, other: Self) -> bool where T: Eq:\n        return self.v == other.v\nstruct H2:\n    v: C[H]\nfn needs[U: Eq](x: U, y: U) -> bool:\n    return x == y\nfn use_it(p: H2, q: H2) -> bool:\n    return needs(p, q)\n"
+            "import Eq from std.cmp\n{A}struct C[T](Eq):\n    v: T\n    fn eq(self, other: Self) -> bool where T: Eq:\n        return self.v == other.v\nstruct H2:\n    v: C[H]\nfn needs[U: Eq](x: U, y: U) -> bool:\n    return x == y\nfn use_it(p: H2, q: H2) -> bool:\n    return needs(p, q)\n"
         ),
         "type H2 does not satisfy Eq (C[H]'s `eq` requires H: Eq)",
     );

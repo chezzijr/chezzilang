@@ -5,8 +5,10 @@
 # Map() from a list of 2-tuples (with a last-wins duplicate key). No new syntax — all are
 # existing call/method productions. UTF-8 only (no encoding-name argument).
 
+import Iterator from std.iter
+
 # A finite user iterator (NOT a generator).
-struct Counter:
+struct Counter(Iterator[int]):
     n: int
     limit: int
     fn next(self) -> int?:

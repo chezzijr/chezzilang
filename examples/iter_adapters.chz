@@ -10,7 +10,7 @@
 import Iterator from std.iter
 
 # An INFINITE source: 0, 1, 2, 3, ...
-struct Count:
+struct Count(Iterator[int]):
     n: int
     fn next(self) -> int?:
         v := self.n
@@ -18,7 +18,7 @@ struct Count:
         return ?v
 
 # `take` adapter: yield at most `left` elements from the inner iterator, then stop.
-struct Take[I: Iterator[T], T]:
+struct Take[I: Iterator[T], T](Iterator[T]):
     inner: I
     left: int
     fn next(self) -> T?:
@@ -28,7 +28,7 @@ struct Take[I: Iterator[T], T]:
         return self.inner.next()
 
 # `map` adapter: apply `f` to every element the inner iterator yields.
-struct Mapped[I: Iterator[T], T, U]:
+struct Mapped[I: Iterator[T], T, U](Iterator[U]):
     inner: I
     f: fn(T) -> U
     fn next(self) -> U?:

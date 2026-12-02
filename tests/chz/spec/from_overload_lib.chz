@@ -6,14 +6,14 @@
 
 import From from std.convert
 
-struct Temp:
+struct Temp(From[int], From[float]):
     c: int
     fn from(x: int) -> Temp:
         return Temp(x)
     fn from(x: float) -> Temp:
         return Temp(-1)
 
-enum Level:
+enum Level(From[int], From[str]):
     Low
     High
     fn from(x: int) -> Level:

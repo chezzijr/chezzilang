@@ -27,15 +27,17 @@ fn cell_body(pos: &str, e: &str, slot: &str) -> String {
         "int?" => "takes_int_o",
         _ => "takes_int",
     };
+    // The other branch's value: a written `?0` at a carrier slot (a plain value is never wrapped).
+    let zero = if slot == "int" { "0" } else { "?0" };
     match pos {
         "let" => format!("    n: {slot} = {e}\n    print(n)\n"),
         "return" => format!("    return {e}\n"),
         "arg" => format!("    print({takes}({e}))\n"),
         "list" => format!("    xs: List[{slot}] = [{e}]\n    print(xs.len())\n"),
         "map" => format!("    m: Map[str, {slot}] = {{\"a\": {e}}}\n    print(m.len())\n"),
-        "if" => format!("    n: {slot} = if c: {e} else: 0\n    print(n)\n"),
+        "if" => format!("    n: {slot} = if c: {e} else: {zero}\n    print(n)\n"),
         "match" => {
-            format!("    n: {slot} = match k:\n        0: {e}\n        _: 0\n    print(n)\n")
+            format!("    n: {slot} = match k:\n        0: {e}\n        _: {zero}\n    print(n)\n")
         }
         "tuple" => format!("    p: ({slot}, int) = ({e}, 1)\n    print(p.1)\n"),
         other => unreachable!("no position {other}"),
@@ -71,20 +73,27 @@ fn a_return_only_generic_call_is_pinned_under_every_wrapper_in_every_position() 
                 continue;
             }
             // A `return` position's slot is the fn's return type, except under `?`, whose
-            // value is the payload of the carrier the fn returns.
+            // value is the payload of the carrier the fn returns: it is returned as `?(...)`.
             let fn_ret = if pos == "return" && w != "?" {
                 slot
             } else {
                 ret
             };
+            let e = if pos == "return" && w == "?" {
+                format!("?({e})")
+            } else {
+                e.to_string()
+            };
             let tail = if pos == "return" {
                 ""
-            } else {
+            } else if fn_ret == "int" {
                 "    return 0\n"
+            } else {
+                "    return ?0\n"
             };
             let src = format!(
                 "{PRELUDE}fn cell(c: bool, k: int) -> {fn_ret}:\n{}{tail}print(cell(true, 0))\n",
-                cell_body(pos, e, slot)
+                cell_body(pos, &e, slot)
             );
             cells += 1;
             let errs = check_src(&src);
@@ -121,7 +130,7 @@ fn a_branch_arm_keeps_the_payload_hint() {
         let elif = format!("(if c: {a} elif k == 1: {b} else: {a})");
         for v in [&iff, &elif] {
             for src in [
-                cell(ret, &format!("    n: int = {v}?\n    return n\n")),
+                cell(ret, &format!("    n: int = {v}?\n    return ?n\n")),
                 cell("int", &format!("    n: int = {v} ?? 0\n    return n\n")),
                 cell(
                     "int",
@@ -198,7 +207,7 @@ fn a_child_the_table_gives_no_hint_sees_none() {
 }
 
 const SLOT_PRELUDE: &str = "import Into, TryInto from std.convert
-struct Rat:
+struct Rat(Into[float], Into[str], TryInto[int], TryInto[str]):
     n: int
     d: int
     fn into(self) -> float:
@@ -206,20 +215,20 @@ struct Rat:
     fn into(self) -> str:
         return \"s\"
     fn try_into(self) -> int!:
-        return self.n
+        return ?self.n
     fn try_into(self) -> str!:
-        return \"{self.n}/{self.d}\"
+        return ?\"{self.n}/{self.d}\"
 ";
 
 #[test]
 fn a_payload_hint_picks_a_target_keyed_overload() {
     // The `Ret` key of `try_into(self) -> int!` is its payload `int`, so the payload hint under
     // `?` / `else:` names it (rustc: `let n: i64 = r.try_into()?`).
-    let cell = |body: &str| format!("{SLOT_PRELUDE}fn f(r: Rat) -> int!:\n{body}    return 0\n");
+    let cell = |body: &str| format!("{SLOT_PRELUDE}fn f(r: Rat) -> int!:\n{body}    return ?0\n");
     ok(&cell("    n: int = r.try_into()?\n    print(n)\n"));
     ok(&cell("    t: str = r.try_into()?\n    print(t)\n"));
     ok(&cell(
-        "    n: int = r.try_into() else:\n        return 0\n    print(n)\n",
+        "    n: int = r.try_into() else:\n        return ?0\n    print(n)\n",
     ));
     ok(&cell(
         "    xs: List[str] = [r.try_into()?]\n    print(xs)\n",

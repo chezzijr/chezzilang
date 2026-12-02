@@ -2,7 +2,7 @@
 # Built-in list/map/str and user structs all share one indexing vocabulary.
 
 # Built-in list & string slicing — `xs[a..b]` takes a `Range` value; bounds clamp, a negative bound counts from the end.
-import Index from std.ops
+import Index, IndexSet, Slice from std.ops
 xs := [1, 2, 3, 4, 5]
 print(xs[1..3])         # [2, 3]
 print(xs[1..99])        # [2, 3, 4, 5]  (end clamped to len)
@@ -31,7 +31,7 @@ print(xs[4])           # 50
 # (write), and `slice`. A `Ring` wraps its index around the backing list. The `slice` protocol
 # takes the `Range` value: `slice(self, r: Range) -> R`, so the body hands it straight to the
 # backing list, which resolves the bounds, the step and a negative bound.
-struct Ring:
+struct Ring(Index[int, int], IndexSet[int, int], Slice[List[int]]):
     data: List[int]
     fn index(self, k: int) -> int:
         return self.data[k % self.data.len()]

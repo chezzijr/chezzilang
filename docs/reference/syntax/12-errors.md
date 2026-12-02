@@ -5,7 +5,7 @@ Errors are **values**, not exceptions. No hidden control flow.
 ```chezzi
 fn safe_div(a: int, b: int) -> int!:        # int! == int!Error
     if b == 0:
-        return !"divide by zero"             # a str IS an Error (see below)
+        return !"divide by zero"             # str lists Error (see below)
     return ?(a / b)
 
 fn calc() -> int!:
@@ -14,45 +14,60 @@ fn calc() -> int!:
     return ?(x + y)
 ```
 
-**Types and values.** A plain value wraps into the carrier its slot expects:
+**Types and values.** A plain `T` is not turned into a carrier on its own: write `?x`, `!e` or
+`None`.
 
 | type | means | values |
 |---|---|---|
-| `T?` | `T` or absent (`T?`) | a plain `T`, `None`, `?x` |
-| `T!E` / `T!` | `T` or an error `E` (`T!E`; `T!` = `T!Error`) | a plain `T`, `!e`, `?x` |
+| `T?` | `T` or absent (`T?`) | `?x`, `None`; a plain `T` only at an optional `T?` parameter |
+| `T!E` / `T!` | `T` or an error `E` (`T!E`; `T!` = `T!Error`) | `?x`, `!e` |
 | `None` | returns nothing (an annotation only: `fn log(m: str) -> None`) | — |
 | `None!E` | nothing, or an error (also written `!E`) | `!e`; a bare `return` or falling off the end is success |
-| `T??` | nested optional (`T??`) | `None` is the OUTER absent, `?None` the inner one |
+| `T??` | nested optional (`T??`) | `??x` / `?None` / `None` (value / inner absent / outer absent) |
 
 ```chezzi
+fn safe_div(a: int, b: int) -> int!:        # int! == int!Error
+    if b == 0:
+        return !"divide by zero"             # a str IS an Error (see below)
+    return ?(a / b)                          # write the success value
+
 fn save(path: str) -> None!str:
     if path == "":
         return !"empty path"     # prefix `!` builds an error value; there is no `fail` keyword
-    write(path)                  # falling off the end returns None
+    write(path)                  # falling off the end returns success
 
 fn find(xs: List[int], k: int) -> int?:
     for x in xs:
         if x == k:
-            return x             # wraps: x
+            return ?x            # a plain x is rejected here
     return None
 
-x: int? = 5                      # 5
-rs: List[int!str] = [1, !"disk", 3]   # [1, !disk, 3]
+x: int? = ?5                      # ?5
+rs: List[int!str] = [?1, !"disk", ?3]   # [1, !disk, 3]
 ```
 
 - **`!e` builds an error value.** Its operand must satisfy `Error` (`!5` is `int does not satisfy
   Error`); the prefix applies to the whole postfix operand (`!wrap(e)`). `!e` is an ordinary expression
   and works at any typed slot.
-- **Implicit wrap at every typed slot** (the full list is "Success-coercion" in §3): a plain `T`
-  becomes `?v` at `T?` and at `T!E`. Assignment targets include `x = 5`, `s.f = 5`, `xs[i] = 5`,
-  `x, y = 5, 0`; elements include `List[T].from_iter(...)` / `Map[K, V].from_iter(...)` / `Shared[T](...)`. Each branch of
-  an `if`/`match` value wraps on its own (`x: int? = if c: 5 else: None`).
-  - A carrier is never re-wrapped (`x: int?? = ?5` is an error).
+- **No implicit wrap** (the full rule is §3, "No implicit wrap"). A plain `T` is rejected at every
+  typed slot: a binding, an assignment target (`x = 5`, `s.f = 5`, `xs[i] = 5`, `x, y = 5, 0`), an
+  argument, a field, a collection / set / map / tuple element, a conversion or box ctor element, a
+  comprehension element, `return`, `yield`, an inline or closure body, and a parameter or field
+  default. The message names the fix `?x` (`??x` at a `T??` slot).
+  - The one exception is an argument to an **optional parameter**: a parameter with a default whose
+    type is `T?` takes a plain `T` and wraps one layer (TypeScript's `x?: T`). A required `int?`, a
+    defaulted `T!E` and a defaulted `T??` do not.
+  - A branch of an `if`/`match` value is a typed slot too: a plain branch beside a carrier branch is
+    an error (`x: int? = if c: 5 else: None` needs `?5`). At an optional parameter the hint reaches
+    the branches, so `f(1, if c: 5 else: None)` wraps the `5`.
+  - A value already at the slot's carrier is not re-wrapped (`x: int?? = ?5` is an error; write
+    `??5`, `?None` or `None`).
   - No int→float step (`fn f() -> float?: return 1` is an error).
   - A slot that mentions an unpinned type parameter (`-> T?`) does not wrap.
-  - An operator operand is not a slot (`x: int? = 1 + 2` wraps the sum, `?3`); nor is the return of a
-    fn with no `->`.
-  - With no written type, a value wraps only beside a written `None` (the join rule, §3).
+  - An operator operand is not a slot (`x: int? = 1 + 2` is an error; write `?(1 + 2)`), nor is the
+    return of a fn with no `->`.
+  - With no written type, a plain value does not join a carrier: `[None, 7]` is an error, write
+    `[None, ?7]` (the join rule, §3).
 - **`?x` builds a present/success value**, its carrier from the expected type: `?5` at `int?` and at
   `int!E`; `x: int?? = ?None` is `?None`.
 - **No expected type.** `y := ?5` is `int?`; a later use does not re-read it (`take(y)` with
@@ -60,8 +75,8 @@ rs: List[int!str] = [1, !"disk", 3]   # [1, !disk, 3]
   sibling: `r == ?2` beside an `int!` compares as `int!`. `w := !"disk"` is the error
   ``a `!` value needs its type from an annotation: add `-> T!E` to the function, or annotate the binding, e.g. `w: int!str = !e` ``.
 - **A `None` needs its type on its own statement.** `z := None` is an error; write `z: int? = None`. A
-  literal `None` beside a value joins to that value's optional (`[None, 7]` is `List[int?]`). No
-  message prints an open type: `a: int = None` is `cannot assign None to variable of type int`.
+  literal `None` beside a carrier value joins to that value's optional (`[None, ?7]` is `List[int?]`).
+  No message prints an open type: `a: int = None` is `cannot assign None to variable of type int`.
 - **Set elements and map keys** never wrap: no carrier is `Hashable`.
 
 **`None!E`'s success value** prints `None`, as Python prints its void value:
@@ -75,8 +90,9 @@ fn main():
 ```
 
 **The `Error` type (Go-style).** `E` defaults to the built-in `Error` protocol, with one method
-`error(self) -> str` (Go's `Error() string`). `str` conforms (its `error()` is itself), so `!"…"`
-works everywhere. For a structured error, define a struct with `error()` and name it in `T!E`:
+`error(self) -> str` (Go's `Error() string`). `str` lists `Error` in its native declaration, so `!"…"`
+works everywhere. For a structured error, define a struct that LISTS `Error` and writes `error()`, then
+name it in `T!E`:
 
 ```chezzi
 protocol Error:                 # built-in; shown for reference
@@ -266,8 +282,8 @@ match r:
 `panic::Location`, Python's `__traceback__`). For a fault caught by `recover:` it is the coordinate an
 uncaught fault prints (`runtime error (file:line:col): message`). For a value it is where `!x` first
 made it an error (Python's rule: the traceback starts at the `raise`). It is a `native fn` line of
-`protocol Error` (`std/prelude.chz`): not a requirement, so a type with only `error()` still
-satisfies `Error`.
+`protocol Error` (`std/prelude.chz`): not a requirement, so a type that lists `Error` and writes only
+`error()` satisfies it.
 
 ```chezzi
 match e.origin():
@@ -275,10 +291,10 @@ match e.origin():
     None: print("no origin")
 ```
 
-- **The member rule** (Rust's trait default methods): a type that satisfies `Error` may declare
+- **The member rule** (Rust's trait default methods): a type that lists `Error` may declare
   `fn origin(self) -> Location?`, and then it answers with it. Any other member named `origin` is a
   type error at the declaration: a field (`origin: str`), or a method of another signature
-  (`fn origin(self) -> str`). A type that does not satisfy `Error` has no rule. Fields named `line`,
+  (`fn origin(self) -> str`). A type that does not list `Error` has no rule. Fields named `line`,
   `col` or `file` are the type's own.
 
 - The first stamp wins: a `?`, a later `!e` of the same value and a `recover:` keep it. A value

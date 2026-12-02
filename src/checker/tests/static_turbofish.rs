@@ -484,7 +484,7 @@ fn pascal_ctor_calls() {
 #[test]
 fn div_mod_neg_struct_overload_typechecks() {
     ok(
-        "struct V:\n    n: int\n    fn div(self, other: V) -> V:\n        return V(self.n / other.n)\n    fn mod(self, other: V) -> V:\n        return V(self.n % other.n)\n    fn neg(self) -> V:\n        return V(-self.n)\nfn main():\n    a := V(7)\n    b := V(2)\n    print((a / b).n)\n    print((a % b).n)\n    print((-a).n)\nmain()\n",
+        "import Div, Mod, Neg from std.ops\nstruct V(Div, Mod, Neg):\n    n: int\n    fn div(self, other: V) -> V:\n        return V(self.n / other.n)\n    fn mod(self, other: V) -> V:\n        return V(self.n % other.n)\n    fn neg(self) -> V:\n        return V(-self.n)\nfn main():\n    a := V(7)\n    b := V(2)\n    print((a / b).n)\n    print((a % b).n)\n    print((-a).n)\nmain()\n",
     );
 }
 
@@ -493,20 +493,16 @@ fn div_mod_neg_struct_overload_typechecks() {
 /// heterogeneous list. The accept-all behaviour is NOT special-cased on the literal name "Any".
 #[test]
 fn empty_protocol_accepts_all_like_any() {
-    ok("protocol Foo:\n    pass\n\
-        struct P:\n    x: int\n\
-        fn takes_foo(v: Foo) -> int:\n    return 1\n\
-        fn takes_any(v: Any) -> int:\n    return 1\n\
-        fn main():\n\
-        \x20   takes_foo(1)\n\
-        \x20   takes_foo(\"a\")\n\
-        \x20   takes_foo(true)\n\
-        \x20   takes_foo(P(1))\n\
-        \x20   takes_any(1)\n\
-        \x20   xs: List[Foo] = [1, \"a\", true]\n\
-        \x20   ys: List[Any] = [1, \"a\", true]\n\
-        \x20   print(xs.len() + ys.len())\n\
-        main()\n");
+    // NOMINAL: a USER empty protocol is a marker and must be listed; `Any` is the only top type.
+    ok(
+        "protocol Foo:\n    pass\nstruct P(Foo):\n    x: int\nfn takes_foo(v: Foo) -> int:\n    return 1\nfn takes_any(v: Any) -> int:\n    return 1\nfn main():\n    takes_foo(P(1))\n    takes_any(1)\n    takes_any(\"a\")\n    takes_any(true)\n    ys: List[Any] = [1, \"a\", true]\n    print(ys.len())\nmain()\n",
+    );
+    for src in [
+        "protocol Foo:\n    pass\nfn takes_foo(v: Foo) -> int:\n    return 1\ntakes_foo(1)\n",
+        "protocol Foo:\n    pass\nfn takes_foo(v: Foo) -> int:\n    return 1\ntakes_foo(P(1))\nstruct P:\n    x: int\n",
+    ] {
+        rejects(src, "does not satisfy Foo");
+    }
 }
 
 /// TICKET-280 (owner decision U15): a zero-field struct (`struct S:\n    pass`) is no `Hashable` on
@@ -549,12 +545,14 @@ fn empty_struct_with_mistyped_hash_is_not_the_hook() {
 /// A zero-field struct WITH a correctly-typed `hash(self) -> int` and an `eq` is Hashable.
 #[test]
 fn empty_struct_with_valid_hash_ok() {
-    ok("struct S:\n    fn hash(self) -> int:\n        return 42\n\
+    ok(
+        "import Hashable, Eq from std.cmp\nstruct S(Eq, Hashable):\n    fn hash(self) -> int:\n        return 42\n\
         \x20   fn eq(self, other: S) -> bool:\n        return true\n\
         fn main():\n\
         \x20   seen: Set[S] = {S()}\n\
         \x20   print(seen.len())\n\
-        main()\n");
+        main()\n",
+    );
 }
 
 /// `[T: Div]` / `[T: Mod]` / `[T: Neg]` generic bounds flow, with int instantiation.
@@ -575,13 +573,13 @@ fn div_mod_neg_bound_flows() {
 /// missing div (error mentions div).
 #[test]
 fn arithmetic_bundle_accepts_and_rejects() {
-    let prelude = "struct V:\n    n: int\n    fn add(self, other: V) -> V:\n        return V(self.n + other.n)\n    fn sub(self, other: V) -> V:\n        return V(self.n - other.n)\n    fn mul(self, other: V) -> V:\n        return V(self.n * other.n)\n    fn div(self, other: V) -> V:\n        return V(self.n / other.n)\n";
+    let prelude = "import Arithmetic, Add, Sub, Mul, Div from std.ops\nstruct V(Add, Sub, Mul, Div):\n    n: int\n    fn add(self, other: V) -> V:\n        return V(self.n + other.n)\n    fn sub(self, other: V) -> V:\n        return V(self.n - other.n)\n    fn mul(self, other: V) -> V:\n        return V(self.n * other.n)\n    fn div(self, other: V) -> V:\n        return V(self.n / other.n)\n";
     ok(&format!(
-        "import Arithmetic from std.ops\n{prelude}fn calc[T: Arithmetic](a: T, b: T) -> T:\n    return a + b - a * b\nfn main():\n    print(calc(V(6), V(2)).n)\nmain()\n"
+        "{prelude}fn calc[T: Arithmetic](a: T, b: T) -> T:\n    return a + b - a * b\nfn main():\n    print(calc(V(6), V(2)).n)\nmain()\n"
     ));
     // A struct lacking div fails an Arithmetic bound, mentioning div.
-    let no_div = "import Arithmetic from std.ops\nstruct W:\n    n: int\n    fn add(self, other: W) -> W:\n        return W(self.n + other.n)\n    fn sub(self, other: W) -> W:\n        return W(self.n - other.n)\n    fn mul(self, other: W) -> W:\n        return W(self.n * other.n)\nfn calc[T: Arithmetic](a: T, b: T) -> T:\n    return a + b\nfn main():\n    print(calc(W(1), W(2)).n)\nmain()\n";
-    rejects(no_div, "div");
+    let no_div = "import Arithmetic, Add, Sub, Mul from std.ops\nstruct W(Add, Sub, Mul):\n    n: int\n    fn add(self, other: W) -> W:\n        return W(self.n + other.n)\n    fn sub(self, other: W) -> W:\n        return W(self.n - other.n)\n    fn mul(self, other: W) -> W:\n        return W(self.n * other.n)\nfn calc[T: Arithmetic](a: T, b: T) -> T:\n    return a + b\nfn main():\n    print(calc(W(1), W(2)).n)\nmain()\n";
+    rejects(no_div, "Div");
 }
 
 /// Inside a `[T: Arithmetic]` body, `+ - * /` all type-check (transitive bound flattening).
@@ -596,21 +594,21 @@ fn arithmetic_body_uses_ops() {
 #[test]
 fn user_protocol_embeds_arithmetic_and_own_methods() {
     ok(
-        "import Arithmetic from std.ops\nprotocol Field:\n    Arithmetic\n    fn zero(self) -> Self\nstruct V:\n    n: int\n    fn add(self, other: V) -> V:\n        return V(self.n + other.n)\n    fn sub(self, other: V) -> V:\n        return V(self.n - other.n)\n    fn mul(self, other: V) -> V:\n        return V(self.n * other.n)\n    fn div(self, other: V) -> V:\n        return V(self.n / other.n)\n    fn zero(self) -> V:\n        return V(0)\nfn g[T: Field](a: T, b: T) -> T:\n    return a / b\nfn main():\n    print(g(V(9), V(3)).n)\nmain()\n",
+        "import Arithmetic, Add, Sub, Mul, Div from std.ops\nprotocol Field(Arithmetic):\n    fn zero(self) -> Self\nstruct V(Add, Sub, Mul, Div, Field):\n    n: int\n    fn add(self, other: V) -> V:\n        return V(self.n + other.n)\n    fn sub(self, other: V) -> V:\n        return V(self.n - other.n)\n    fn mul(self, other: V) -> V:\n        return V(self.n * other.n)\n    fn div(self, other: V) -> V:\n        return V(self.n / other.n)\n    fn zero(self) -> V:\n        return V(0)\nfn g[T: Field](a: T, b: T) -> T:\n    return a / b\nfn main():\n    print(g(V(9), V(3)).n)\nmain()\n",
     );
 }
 
 /// Diamond dedup: embedding Arithmetic AND Add (both supply the same `add` sig) is legal.
 #[test]
 fn embed_diamond_dedup_ok() {
-    ok("import Add, Arithmetic from std.ops\nprotocol P:\n    Arithmetic + Add\n");
+    ok("import Add, Arithmetic from std.ops\nprotocol P(Arithmetic, Add)\n");
 }
 
 /// An own `fn` colliding with an embedded-required method name is a declare-time error.
 #[test]
 fn own_fn_vs_embed_collision_errors() {
     rejects(
-        "import Add from std.ops\nprotocol P:\n    Add\n    fn add(self, other: Self) -> Self\n",
+        "import Add from std.ops\nprotocol P(Add):\n    fn add(self, other: Self) -> Self\n",
         "conflicts with embedded",
     );
 }
@@ -619,7 +617,7 @@ fn own_fn_vs_embed_collision_errors() {
 #[test]
 fn embed_sig_conflict_errors() {
     rejects(
-        "protocol P1:\n    fn m(self) -> int\nprotocol P2:\n    fn m(self, o: Self) -> int\nprotocol Q:\n    P1 + P2\n",
+        "protocol P1:\n    fn m(self) -> int\nprotocol P2:\n    fn m(self, o: Self) -> int\nprotocol Q(P1, P2)\n",
         "conflicting signature",
     );
 }
@@ -627,7 +625,7 @@ fn embed_sig_conflict_errors() {
 /// Cyclic embedding (A embeds B, B embeds A) is rejected at declare time.
 #[test]
 fn embed_cycle_errors() {
-    rejects("protocol A:\n    B\nprotocol B:\n    A\n", "cyclic");
+    rejects("protocol A(B)\nprotocol B(A)\n", "cyclic");
 }
 
 // ===== M22 — the embed set is flattened at EVERY use site, not just at a bound (gaps.md's
@@ -643,7 +641,7 @@ fn embed_cycle_errors() {
 #[test]
 fn embedded_method_callable_through_interface_value() {
     ok(
-        "protocol Named:\n    fn name(self) -> str\nprotocol Person:\n    Named\n    fn age(self) -> int\nstruct Dev:\n    n: str\n    a: int\n    fn name(self) -> str:\n        return self.n\n    fn age(self) -> int:\n        return self.a\nfn show(p: Person) -> str:\n    return p.name()\nfn main():\n    print(show(Dev(\"ada\", 36)))\nmain()\n",
+        "protocol Named:\n    fn name(self) -> str\nprotocol Person(Named):\n    fn age(self) -> int\nstruct Dev(Named, Person):\n    n: str\n    a: int\n    fn name(self) -> str:\n        return self.n\n    fn age(self) -> int:\n        return self.a\nfn show(p: Person) -> str:\n    return p.name()\nfn main():\n    print(show(Dev(\"ada\", 36)))\nmain()\n",
     );
 }
 
@@ -651,7 +649,7 @@ fn embedded_method_callable_through_interface_value() {
 #[test]
 fn embedded_method_callable_through_bound() {
     ok(
-        "protocol Named:\n    fn name(self) -> str\nprotocol Person:\n    Named\n    fn age(self) -> int\nstruct Dev:\n    n: str\n    a: int\n    fn name(self) -> str:\n        return self.n\n    fn age(self) -> int:\n        return self.a\nfn show[T: Person](p: T) -> str:\n    return p.name()\nfn main():\n    print(show(Dev(\"ada\", 36)))\nmain()\n",
+        "protocol Named:\n    fn name(self) -> str\nprotocol Person(Named):\n    fn age(self) -> int\nstruct Dev(Named, Person):\n    n: str\n    a: int\n    fn name(self) -> str:\n        return self.n\n    fn age(self) -> int:\n        return self.a\nfn show[T: Person](p: T) -> str:\n    return p.name()\nfn main():\n    print(show(Dev(\"ada\", 36)))\nmain()\n",
     );
 }
 
@@ -659,7 +657,7 @@ fn embedded_method_callable_through_bound() {
 #[test]
 fn unembedded_method_still_rejected_on_interface_value() {
     rejects(
-        "protocol Named:\n    fn name(self) -> str\nprotocol Person:\n    Named\nfn f(p: Person) -> str:\n    return p.nope()\n",
+        "protocol Named:\n    fn name(self) -> str\nprotocol Person(Named)\nfn f(p: Person) -> str:\n    return p.nope()\n",
         "has no method 'nope'",
     );
 }
@@ -669,7 +667,7 @@ fn unembedded_method_still_rejected_on_interface_value() {
 #[test]
 fn protocol_value_satisfies_its_embedded_protocol() {
     ok(
-        "protocol Named:\n    fn name(self) -> str\nprotocol Person:\n    Named\n    fn age(self) -> int\nstruct Dev:\n    n: str\n    a: int\n    fn name(self) -> str:\n        return self.n\n    fn age(self) -> int:\n        return self.a\nfn only_named(n: Named) -> str:\n    return n.name()\nfn take(p: Person) -> str:\n    return only_named(p)\nfn main():\n    print(take(Dev(\"ada\", 36)))\nmain()\n",
+        "protocol Named:\n    fn name(self) -> str\nprotocol Person(Named):\n    fn age(self) -> int\nstruct Dev(Named, Person):\n    n: str\n    a: int\n    fn name(self) -> str:\n        return self.n\n    fn age(self) -> int:\n        return self.a\nfn only_named(n: Named) -> str:\n    return n.name()\nfn take(p: Person) -> str:\n    return only_named(p)\nfn main():\n    print(take(Dev(\"ada\", 36)))\nmain()\n",
     );
 }
 
@@ -677,7 +675,7 @@ fn protocol_value_satisfies_its_embedded_protocol() {
 #[test]
 fn protocol_value_does_not_satisfy_an_unrelated_protocol() {
     rejects(
-        "protocol Named:\n    fn name(self) -> str\nprotocol Other:\n    fn zzz(self) -> int\nprotocol Person:\n    Named\nfn g(o: Other) -> int:\n    return o.zzz()\nfn f(p: Person) -> int:\n    return g(p)\n",
+        "protocol Named:\n    fn name(self) -> str\nprotocol Other:\n    fn zzz(self) -> int\nprotocol Person(Named)\nfn g(o: Other) -> int:\n    return o.zzz()\nfn f(p: Person) -> int:\n    return g(p)\n",
         "expected Other, found Person",
     );
 }
@@ -695,7 +693,7 @@ fn protocol_value_arg_invariance_survives_embed_widening() {
 #[test]
 fn ordering_through_embedded_comparable_bound() {
     ok(
-        "import Comparable from std.cmp\nprotocol Ord2:\n    Comparable\n    fn tag(self) -> str\nstruct N:\n    v: int\n    fn compare(self, other: N) -> int:\n        return self.v - other.v\n    fn eq(self, other: N) -> bool:\n        return self.v == other.v\n    fn tag(self) -> str:\n        return \"n\"\nfn lt[T: Ord2](a: T, b: T) -> bool:\n    return a < b\nfn main():\n    print(lt(N(1), N(2)))\nmain()\n",
+        "import Comparable, Eq from std.cmp\nprotocol Ord2(Comparable):\n    fn tag(self) -> str\nstruct N(Comparable, Eq, Ord2):\n    v: int\n    fn compare(self, other: N) -> int:\n        return self.v - other.v\n    fn eq(self, other: N) -> bool:\n        return self.v == other.v\n    fn tag(self) -> str:\n        return \"n\"\nfn lt[T: Ord2](a: T, b: T) -> bool:\n    return a < b\nfn main():\n    print(lt(N(1), N(2)))\nmain()\n",
     );
 }
 
@@ -703,7 +701,7 @@ fn ordering_through_embedded_comparable_bound() {
 #[test]
 fn membership_through_embedded_contains_bound() {
     ok(
-        "import Contains from std.ops\nprotocol Bag:\n    Contains[int]\n    fn tag(self) -> str\nstruct B:\n    xs: List[int]\n    fn contains(self, item: int) -> bool:\n        return item in self.xs\n    fn tag(self) -> str:\n        return \"b\"\nfn has[T: Bag](b: T, x: int) -> bool:\n    return x in b\nfn main():\n    print(has(B([1, 2]), 2))\nmain()\n",
+        "import Contains from std.ops\nprotocol Bag(Contains[int]):\n    fn tag(self) -> str\nstruct B(Contains[int], Bag):\n    xs: List[int]\n    fn contains(self, item: int) -> bool:\n        return item in self.xs\n    fn tag(self) -> str:\n        return \"b\"\nfn has[T: Bag](b: T, x: int) -> bool:\n    return x in b\nfn main():\n    print(has(B([1, 2]), 2))\nmain()\n",
     );
 }
 
@@ -713,16 +711,16 @@ fn membership_through_embedded_contains_bound() {
 #[test]
 fn parameterized_embed_substitutes_its_arg_into_the_item_type() {
     ok(
-        "import Contains from std.ops\nprotocol Bag[T]:\n    Contains[T]\nfn has(b: Bag[int]) -> bool:\n    return 3 in b\n",
+        "import Contains from std.ops\nprotocol Bag[T](Contains[T])\nfn has(b: Bag[int]) -> bool:\n    return 3 in b\n",
     );
     rejects(
-        "import Contains from std.ops\nprotocol Bag[T]:\n    Contains[T]\nfn has(b: Bag[int]) -> bool:\n    return \"x\" in b\n",
+        "import Contains from std.ops\nprotocol Bag[T](Contains[T])\nfn has(b: Bag[int]) -> bool:\n    return \"x\" in b\n",
         "cannot test membership of str in Bag[int]",
     );
     // …and the same through a bound, where the ambient scope is the caller's params, not the
     // protocol's — the seam that made the arg resolve to the wrong `T` entirely.
     rejects(
-        "import Contains from std.ops\nprotocol Bag[T]:\n    Contains[T]\nfn has[C: Bag[int]](b: C) -> bool:\n    return \"x\" in b\n",
+        "import Contains from std.ops\nprotocol Bag[T](Contains[T])\nfn has[C: Bag[int]](b: C) -> bool:\n    return \"x\" in b\n",
         "cannot test membership of str in C",
     );
 }
@@ -742,22 +740,22 @@ fn parameterized_embed_substitutes_its_arg_into_the_item_type() {
 #[test]
 fn operator_rejected_on_a_protocol_existential_pair() {
     rejects(
-        "protocol Vecish:\n    fn add(self, other: Self) -> Self\nstruct V:\n    x: int\n    fn add(self, other: V) -> V:\n        return V(self.x + other.x)\nfn plus(a: Vecish, b: Vecish) -> Vecish:\n    return a + b\n",
+        "protocol Vecish:\n    fn add(self, other: Self) -> Self\nstruct V(Vecish):\n    x: int\n    fn add(self, other: V) -> V:\n        return V(self.x + other.x)\nfn plus(a: Vecish, b: Vecish) -> Vecish:\n    return a + b\n",
         "cannot apply + to Vecish and Vecish",
     );
     // The builtin operator protocol used directly as the annotation is the same case…
     rejects(
-        "import Add from std.ops\nstruct V:\n    x: int\n    fn add(self, other: V) -> V:\n        return V(self.x + other.x)\nfn plus(a: Add, b: Add) -> Add:\n    return a + b\n",
+        "import Add from std.ops\nstruct V(Add):\n    x: int\n    fn add(self, other: V) -> V:\n        return V(self.x + other.x)\nfn plus(a: Add, b: Add) -> Add:\n    return a + b\n",
         "cannot apply + to Add and Add",
     );
     // …and so is reaching it through an EMBED.
     rejects(
-        "import Add from std.ops\nprotocol Vecish:\n    Add\n    fn tag(self) -> str\nstruct V:\n    x: int\n    fn add(self, other: V) -> V:\n        return V(self.x + other.x)\n    fn tag(self) -> str:\n        return \"v\"\nfn plus(a: Vecish, b: Vecish) -> Vecish:\n    return a + b\n",
+        "import Add from std.ops\nprotocol Vecish(Add):\n    fn tag(self) -> str\nstruct V(Add, Vecish):\n    x: int\n    fn add(self, other: V) -> V:\n        return V(self.x + other.x)\n    fn tag(self) -> str:\n        return \"v\"\nfn plus(a: Vecish, b: Vecish) -> Vecish:\n    return a + b\n",
         "cannot apply + to Vecish and Vecish",
     );
     // `<` through an embedded `Comparable` is the same shape (`compare(self, o: Self)`).
     rejects(
-        "import Comparable from std.cmp\nprotocol Ord2:\n    Comparable\n    fn tag(self) -> str\nfn lt(a: Ord2, b: Ord2) -> bool:\n    return a < b\n",
+        "import Comparable from std.cmp\nprotocol Ord2(Comparable):\n    fn tag(self) -> str\nfn lt(a: Ord2, b: Ord2) -> bool:\n    return a < b\n",
         "cannot compare Ord2 and Ord2",
     );
 }
@@ -767,7 +765,7 @@ fn operator_rejected_on_a_protocol_existential_pair() {
 #[test]
 fn the_generic_bound_spelling_of_an_operator_over_a_protocol_is_accepted() {
     ok(
-        "import Add from std.ops\nprotocol Vecish:\n    Add\n    fn tag(self) -> str\nstruct V:\n    x: int\n    fn add(self, other: V) -> V:\n        return V(self.x + other.x)\n    fn tag(self) -> str:\n        return \"v\"\nfn plus[T: Vecish](a: T, b: T) -> T:\n    return a + b\nfn main():\n    print(plus(V(1), V(2)).tag())\nmain()\n",
+        "import Add from std.ops\nprotocol Vecish(Add):\n    fn tag(self) -> str\nstruct V(Add, Vecish):\n    x: int\n    fn add(self, other: V) -> V:\n        return V(self.x + other.x)\n    fn tag(self) -> str:\n        return \"v\"\nfn plus[T: Vecish](a: T, b: T) -> T:\n    return a + b\nfn main():\n    print(plus(V(1), V(2)).tag())\nmain()\n",
     );
 }
 
@@ -776,7 +774,7 @@ fn the_generic_bound_spelling_of_an_operator_over_a_protocol_is_accepted() {
 #[test]
 fn self_typed_method_rejected_on_a_protocol_existential() {
     rejects(
-        "protocol Vecish:\n    fn add(self, other: Self) -> Self\nstruct V:\n    x: int\n    fn add(self, other: V) -> V:\n        return V(self.x + other.x)\nfn plus(a: Vecish, b: Vecish) -> Vecish:\n    return a.add(b)\n",
+        "protocol Vecish:\n    fn add(self, other: Self) -> Self\nstruct V(Vecish):\n    x: int\n    fn add(self, other: V) -> V:\n        return V(self.x + other.x)\nfn plus(a: Vecish, b: Vecish) -> Vecish:\n    return a.add(b)\n",
         "not callable through the protocol value Vecish",
     );
 }
@@ -828,7 +826,7 @@ fn messages_name_no_type_key() {
 /// protocol's OWN or arrives through an EMBED, and whichever protocol the bound names.
 #[test]
 fn a_self_parameterized_protocol_value_cannot_witness_a_type_param() {
-    let v = "import Add from std.ops\nprotocol Vecish:\n    Add\n    fn tag(self) -> str\nstruct V:\n    x: int\n    fn add(self, other: V) -> V:\n        return V(self.x + other.x)\n    fn tag(self) -> str:\n        return \"v\"\n";
+    let v = "import Add from std.ops\nprotocol Vecish(Add):\n    fn tag(self) -> str\nstruct V(Add, Vecish):\n    x: int\n    fn add(self, other: V) -> V:\n        return V(self.x + other.x)\n    fn tag(self) -> str:\n        return \"v\"\n";
     // `Self` via an EMBED — the spelling an own-methods-only guard misses.
     rejects(
         &format!(
@@ -857,12 +855,12 @@ fn a_self_parameterized_protocol_value_cannot_witness_a_type_param() {
 #[test]
 fn a_self_parameterized_protocol_value_still_passes_to_its_own_annotation() {
     ok(
-        "protocol Vecish:\n    fn add(self, other: Self) -> Self\n    fn tag(self) -> str\nstruct V:\n    x: int\n    fn add(self, other: V) -> V:\n        return V(self.x + other.x)\n    fn tag(self) -> str:\n        return \"v\"\nfn takes(p: Vecish) -> str:\n    return p.tag()\nfn forward(p: Vecish) -> str:\n    return takes(p)\nfn main():\n    a: Vecish = V(1)\n    print(takes(a))\n    print(forward(a))\nmain()\n",
+        "protocol Vecish:\n    fn add(self, other: Self) -> Self\n    fn tag(self) -> str\nstruct V(Vecish):\n    x: int\n    fn add(self, other: V) -> V:\n        return V(self.x + other.x)\n    fn tag(self) -> str:\n        return \"v\"\nfn takes(p: Vecish) -> str:\n    return p.tag()\nfn forward(p: Vecish) -> str:\n    return takes(p)\nfn main():\n    a: Vecish = V(1)\n    print(takes(a))\n    print(forward(a))\nmain()\n",
     );
     // …and it still satisfies a protocol it EMBEDS (the interface-to-interface case), which also
     // routes through `satisfies_args_d` and so would have been collateral of the same misplacement.
     ok(
-        "protocol Named:\n    fn name(self) -> str\nprotocol Person:\n    Named\n    fn add(self, other: Self) -> Self\nstruct Dev:\n    n: str\n    fn name(self) -> str:\n        return self.n\n    fn add(self, other: Dev) -> Dev:\n        return self\nfn only_named(n: Named) -> str:\n    return n.name()\nfn take(p: Person) -> str:\n    return only_named(p)\nfn main():\n    print(take(Dev(\"ada\")))\nmain()\n",
+        "import Add from std.ops\nprotocol Named:\n    fn name(self) -> str\nprotocol Person(Named):\n    fn add(self, other: Self) -> Self\nstruct Dev(Named, Person, Add):\n    n: str\n    fn name(self) -> str:\n        return self.n\n    fn add(self, other: Dev) -> Dev:\n        return self\nfn only_named(n: Named) -> str:\n    return n.name()\nfn take(p: Person) -> str:\n    return only_named(p)\nfn main():\n    print(take(Dev(\"ada\")))\nmain()\n",
     );
 }
 
@@ -881,7 +879,7 @@ fn operator_rejects_mismatched_protocol_operands() {
 #[test]
 fn self_in_return_position_stays_callable_on_an_existential() {
     ok(
-        "protocol Negish:\n    fn neg(self) -> Self\n    fn tag(self) -> str\nstruct V:\n    x: int\n    fn neg(self) -> V:\n        return V(-self.x)\n    fn tag(self) -> str:\n        return \"v\"\nfn flip(a: Negish) -> Negish:\n    return a.neg()\nfn main():\n    print(flip(V(1)).tag())\nmain()\n",
+        "protocol Negish:\n    fn neg(self) -> Self\n    fn tag(self) -> str\nstruct V(Negish):\n    x: int\n    fn neg(self) -> V:\n        return V(-self.x)\n    fn tag(self) -> str:\n        return \"v\"\nfn flip(a: Negish) -> Negish:\n    return a.neg()\nfn main():\n    print(flip(V(1)).tag())\nmain()\n",
     );
 }
 
@@ -894,7 +892,7 @@ fn self_in_return_position_stays_callable_on_an_existential() {
 fn a_branching_embed_graph_terminates() {
     // On a method MISS through a cyclic graph.
     rejects(
-        "protocol A:\n    B\n    C\nprotocol B:\n    A\n    C\nprotocol C:\n    A\n    B\nfn f(x: A) -> int:\n    return x.nope()\n",
+        "protocol A(B, C)\nprotocol B(A, C)\nprotocol C(A, B)\nfn f(x: A) -> int:\n    return x.nope()\n",
         "cyclic",
     );
     // On a legal, ACYCLIC, shared DAG — `Pi: P(i+1), P(i+2)`. Declaration alone hung `check` (and
@@ -902,16 +900,15 @@ fn a_branching_embed_graph_terminates() {
     let n = 42;
     let mut src = String::new();
     for i in 0..n {
-        src.push_str(&format!("protocol P{i}:\n"));
-        let (a, b) = (i + 1, i + 2);
-        if a < n {
-            src.push_str(&format!("    P{a}\n"));
-        }
-        if b < n {
-            src.push_str(&format!("    P{b}\n"));
-        }
-        if a >= n && b >= n {
-            src.push_str(&format!("    fn m{i}(self) -> int\n"));
+        let parents: Vec<String> = [i + 1, i + 2]
+            .into_iter()
+            .filter(|&p| p < n)
+            .map(|p| format!("P{p}"))
+            .collect();
+        if parents.is_empty() {
+            src.push_str(&format!("protocol P{i}:\n    fn m{i}(self) -> int\n"));
+        } else {
+            src.push_str(&format!("protocol P{i}({})\n", parents.join(", ")));
         }
     }
     src.push_str("fn g[T: P0](t: T) -> int:\n    return 1\n");
@@ -925,10 +922,10 @@ fn a_branching_embed_graph_terminates() {
 #[test]
 fn an_unknown_type_in_an_embed_arg_is_rejected() {
     rejects(
-        "import Contains from std.ops\nprotocol Bag:\n    Contains[T]\nstruct B:\n    n: int\n    fn contains(self, item: int) -> bool:\n        return item + self.n > 0\nfn has(b: Bag) -> bool:\n    return \"oops\" in b\n",
+        "import Contains from std.ops\nprotocol Bag(Contains[T])\nstruct B:\n    n: int\n    fn contains(self, item: int) -> bool:\n        return item + self.n > 0\nfn has(b: Bag) -> bool:\n    return \"oops\" in b\n",
         "unknown type 'T' in the type argument",
     );
-    ok("import Contains from std.ops\nprotocol Bag:\n    Contains[int]\n");
+    ok("import Contains from std.ops\nprotocol Bag(Contains[int])\n");
 }
 
 /// An operator and its method spelling must agree. `Self` in an operator method's RETURN widens to
@@ -951,10 +948,10 @@ fn self_returning_operator_method_widens_through_the_operator_spelling() {
 #[test]
 fn a_type_param_nested_in_an_embed_arg_is_substituted() {
     ok(
-        "import Contains from std.ops\nprotocol Bag[T]:\n    Contains[List[T]]\nfn has(b: Bag[int]) -> bool:\n    return [1] in b\n",
+        "import Contains from std.ops\nprotocol Bag[T](Contains[List[T]])\nfn has(b: Bag[int]) -> bool:\n    return [1] in b\n",
     );
     rejects(
-        "import Contains from std.ops\nprotocol Bag[T]:\n    Contains[List[T]]\nfn has(b: Bag[int]) -> bool:\n    return [\"x\"] in b\n",
+        "import Contains from std.ops\nprotocol Bag[T](Contains[List[T]])\nfn has(b: Bag[int]) -> bool:\n    return [\"x\"] in b\n",
         "cannot test membership of List[str]",
     );
 }
@@ -964,7 +961,7 @@ fn a_type_param_nested_in_an_embed_arg_is_substituted() {
 #[test]
 fn unary_neg_on_a_protocol_existential() {
     ok(
-        "protocol Negish:\n    fn neg(self) -> Self\nstruct V:\n    x: int\n    fn neg(self) -> V:\n        return V(-self.x)\nfn flip(a: Negish) -> Negish:\n    return -a\nfn main():\n    print(flip(V(1)))\nmain()\n",
+        "import Neg from std.ops\nprotocol Negish(Neg):\n    fn tag(self) -> int\nstruct V(Neg, Negish):\n    x: int\n    fn neg(self) -> V:\n        return V(-self.x)\n    fn tag(self) -> int:\n        return 0\nfn flip(a: Negish) -> Negish:\n    return -a\nfn main():\n    print(flip(V(1)))\nmain()\n",
     );
 }
 
@@ -972,14 +969,14 @@ fn unary_neg_on_a_protocol_existential() {
 #[test]
 fn index_and_slice_on_a_protocol_existential() {
     ok(
-        "import Index from std.ops\nstruct S:\n    xs: List[int]\n    fn index(self, k: int) -> int:\n        return self.xs[k]\nfn read(o: Index[int, int]) -> int:\n    return o[0]\nfn main():\n    print(read(S([7])))\nmain()\n",
+        "import Index from std.ops\nstruct S(Index[int, int]):\n    xs: List[int]\n    fn index(self, k: int) -> int:\n        return self.xs[k]\nfn read(o: Index[int, int]) -> int:\n    return o[0]\nfn main():\n    print(read(S([7])))\nmain()\n",
     );
     ok(
-        "import Slice from std.ops\nstruct S:\n    xs: List[int]\n    fn slice(self, r: Range) -> List[int]:\n        return self.xs\nfn cut(o: Slice[List[int]]) -> List[int]:\n    return o[0..1]\nfn main():\n    print(cut(S([7])))\nmain()\n",
+        "import Slice from std.ops\nstruct S(Slice[List[int]]):\n    xs: List[int]\n    fn slice(self, r: Range) -> List[int]:\n        return self.xs\nfn cut(o: Slice[List[int]]) -> List[int]:\n    return o[0..1]\nfn main():\n    print(cut(S([7])))\nmain()\n",
     );
     // The key type still has to match.
     rejects(
-        "import Index from std.ops\nstruct S:\n    xs: List[int]\n    fn index(self, k: int) -> int:\n        return self.xs[k]\nfn read(o: Index[int, int]) -> int:\n    return o[\"a\"]\n",
+        "import Index from std.ops\nstruct S(Index[int, int]):\n    xs: List[int]\n    fn index(self, k: int) -> int:\n        return self.xs[k]\nfn read(o: Index[int, int]) -> int:\n    return o[\"a\"]\n",
         "index must be int, found str",
     );
 }
@@ -1252,7 +1249,7 @@ fn width_ty_is_a_tag_on_its_scalar() {
         "struct Box[T]:\n    v: T\nbx: Box[int8] = Box(1)\nw := bx.v + 1\n",
         "x: int8 = \"a\"\n",
         "x: int8 = 5\ny := x\ny = \"s\"\n",
-        "protocol A:\n    fn m(self, x: int8) -> None\nprotocol B:\n    fn m(self, x: int) -> None\nprotocol C:\n    A + B\n",
+        "protocol A:\n    fn m(self, x: int8) -> None\nprotocol B:\n    fn m(self, x: int) -> None\nprotocol C(A, B)\n",
     ] {
         rejects_entry(&format!("{prefix}{body}"), "describes the C boundary only");
     }
@@ -2032,8 +2029,8 @@ fn module_fn_docs_all_resolve() {
     }
 }
 
-/// The builtin × operator-protocol grid, written out (the table `builtin_arith_kind` held before it
-/// was derived from `HOOKS` + `INTRINSIC_PROTO_METHODS`). One row per receiver kind.
+/// The builtin × operator-protocol grid, written out and read through `has_intrinsic_row` (the
+/// generated std `native struct` lists + hand rows). One row per receiver kind.
 #[test]
 fn builtin_operator_protocol_grid() {
     const ARITH: [&str; 11] = [
@@ -2059,14 +2056,10 @@ fn builtin_operator_protocol_grid() {
     for (ty, yes) in &grid {
         for p in ARITH {
             assert_eq!(
-                Checker::builtin_arith_kind(p, ty),
+                Checker::has_intrinsic_row(p, ty),
                 yes.contains(&p),
                 "{ty} {p}"
             );
-        }
-        // A non-arithmetic protocol never passes through this table, even with a grant row.
-        for p in ["Contains", "Index", "Eq", "Comparable", "Iterable"] {
-            assert!(!Checker::builtin_arith_kind(p, ty), "{ty} {p}");
         }
     }
 }

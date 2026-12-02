@@ -31,14 +31,14 @@ protocol Default:
 protocol Tagged:
     fn tag() -> int
 
-struct Counter:
+struct Counter(Default, Tagged):
     n: int
     fn default() -> Counter:
         return Counter(0)
     fn tag() -> int:
         return 1
 
-struct Tag:
+struct Tag(Default, Tagged):
     s: str
     fn default() -> Tag:
         return Tag("none")
@@ -48,7 +48,7 @@ struct Tag:
 fn greet(a: int, b: int) -> str:
     return "{a}-{b}"
 
-enum Col:
+enum Col(Default):
     Red
     Blue
     fn default() -> Col:
@@ -57,12 +57,12 @@ enum Col:
 protocol Conv:
     fn conv(x: int) -> Self
 
-struct Wrap:
+struct Wrap(Conv):
     v: int
     fn conv(x: int) -> Wrap:
         return Wrap(x * 2)
 
-struct Port:
+struct Port(From[int]):
     v: int
     fn from(x: int) -> Port:
         return Port(x + 1)
@@ -189,7 +189,7 @@ protocol Spawnable:
     fn make() -> Self
     fn tag(self) -> str
 
-struct Node:
+struct Node(Spawnable):
     v: int
     fn make() -> Node:
         return Node(0)
@@ -1119,7 +1119,7 @@ test fn an_uncharged_forward_is_a_defer_target():
 # `g := <the fn>` with "cannot be used as a function value: its bound on T requires a static
 # protocol method…".
 
-struct Seed:
+struct Seed(wlib.Fresh):
     v: int
     fn fresh() -> Seed:
         return Seed(42)

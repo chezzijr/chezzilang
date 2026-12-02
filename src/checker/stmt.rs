@@ -53,7 +53,7 @@ impl Checker {
                                 format!(
                                     "cannot assign {val_s} to variable of type {expected_s}{}{note}{}",
                                     crate::checker::ty::fn_arity_note(&expected, &val_ty),
-                                    slot_note(&expected, &val_ty)
+                                    self.value_note(value, &expected, &val_ty)
                                 ),
                             );
                         }
@@ -126,8 +126,9 @@ impl Checker {
                     // type too. Probe it speculatively (mark/rollback) so an lvalue read never
                     // double-diagnoses.
                     // TICKET-227: the target type is the value's slot, for every value kind, so a
-                    // plain value wraps into a carrier target; a tuple literal splits per element
-                    // (`x, y = 5, 0`). A compound operand is seeded with the slot, never wrapped (DEC-107).
+                    // plain value's mismatch names `?x` (no optional parameter here); a tuple
+                    // literal splits per element (`x, y = 5, 0`). A compound operand is seeded with
+                    // the slot, never wrapped (DEC-107).
                     let mark = self.diag_mark();
                     let target_ty = self.assign_slot_ty(target);
                     self.diag_rollback(mark);
@@ -237,6 +238,7 @@ impl Checker {
                 name,
                 name_span,
                 type_params,
+                protocols,
                 fields,
                 methods,
                 doc,
@@ -245,9 +247,11 @@ impl Checker {
                 // The struct's type parameters are in scope across its method bodies.
                 let saved = self.enter_type_params(type_params);
                 // Editor hover (decl-site): record the struct type at its declared-name token, with
-                // the struct's doc-comment. Probe-gated no-op off the probe.
+                // the struct's doc-comment, and each listed protocol at its entry. Probe-gated
+                // no-op off the probe.
                 if self.hover_probe.is_some() {
                     self.hover_record_at(*name_span, &self_ty, HoverKind::Struct, doc.clone());
+                    self.hover_record_listed(protocols);
                 }
                 // Editor hover: record each field's declared type at its DECL-site name span. Reads
                 // the already-resolved field types out of `self.structs` (no re-`resolve_type`, so no
@@ -294,7 +298,7 @@ impl Checker {
                                 format!(
                                     "default value for field '{}': expected {expected_s}, found {actual_s}{note}{}",
                                     field.name,
-                                    slot_note(&expected, &actual)
+                                    self.slot_note(&expected, &actual)
                                 ),
                             );
                         }
@@ -354,6 +358,7 @@ impl Checker {
                 name,
                 name_span,
                 type_params,
+                protocols,
                 variants,
                 methods,
                 doc,
@@ -368,6 +373,7 @@ impl Checker {
                 // "fn(T) -> Box[T]". Probe-gated no-op (behavior-neutral), emits no error.
                 if self.hover_probe.is_some() {
                     self.hover_record_at(*name_span, &self_ty, HoverKind::Struct, doc.clone());
+                    self.hover_record_listed(protocols);
                     let key = self.bare_key(name);
                     let targs_disp: Vec<Ty> = self
                         .enum_type_params

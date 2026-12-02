@@ -76,10 +76,10 @@ Full sink list: `syntax.md` §3.
 - **Carrier joins.** An `if` / `match` / `??` join of two `T!E` values keeps `T!E`: with
   `a() -> int!str` and `b() -> int!str`, `x := if c: a() else: b()` is an `int!str`, so `x?` propagates
   a `str`. No join rewrites an error type to `Error`, and two different error types (`int!str` beside
-  `int!int`) do not join. A bare `!e` beside a `T!E` sibling takes that sibling's type, as a plain value
-  beside a written `None` takes the optional. A carrier beside its plain payload (`T?` or `T!E` beside
-  `T`) does **not** join by itself: the error names the annotation that makes it legal
-  (`x: int? = ...`, `xs: List[int?] = [...]`). See `syntax.md` "Return types".
+  `int!int`) do not join. A bare `!e` beside a `T!E` sibling takes that sibling's type, as a literal
+  `None` beside a carrier value takes its optional (`[None, ?7]` is `List[int?]`). A carrier beside
+  its plain payload (`T?` or `T!E` beside `T`) does **not** join: the error names the fix (`?x`, or
+  `??x` at `T??`). See `syntax.md` "No implicit wrap" and "Join".
 - **Protocol existentials cross tasks** (like Go's `chan interface`): `Channel[Error]`,
   `Channel[int!]` and `Channel[Drawable]` over any user protocol type-check. The receiver gets the
   sender's witness by handle (M3.2).
@@ -88,7 +88,7 @@ Full sink list: `syntax.md` §3.
 - **Enum methods.** `fn name(self, …)` blocks after an enum's variants work like struct methods:
   generic-enum type params are in scope, an enum can define `str`/`add`/`compare` to satisfy
   `Stringable`/`Add`/`Comparable`, and `hash` with `eq` to satisfy `Hashable` (`compare` alone is
-  enough for `Comparable`, because an enum satisfies `Eq` structurally; `Hashable` needs the `eq`
+  enough for `Comparable`, because `Eq` is free (structural `==`); `Hashable` needs a listed `hash`
   hook too), it can pass into protocol-bound generics, and it can overload
   `+`/`-`/`*`/`<`.
 - **No `newtype`.** `newtype` is an ordinary identifier; a one-field `struct` with methods is the

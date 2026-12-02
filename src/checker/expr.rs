@@ -36,6 +36,9 @@ pub(super) enum ArgPass {
     /// argument or the receiver (`.map`'s `fn(T) -> U`): not inferred in the first pass, its slot
     /// picks the overload at the re-inference, and that type is the one checked.
     Deferred,
+    /// A plain argument met its generic optional slot `T?` (`pick(5)`) and wrapped: its checked
+    /// type is the slot's, and its own type is the slot's payload.
+    Wrapped,
 }
 
 impl ArgPass {

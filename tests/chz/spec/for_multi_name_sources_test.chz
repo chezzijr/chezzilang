@@ -15,7 +15,7 @@ fn kv() -> Iterator[(str, int)]:
     yield ("a", 1)
     yield ("b", 2)
 
-struct Pairs:
+struct Pairs(Iterator[(int, str)]):
     n: int
     fn next(self) -> (int, str)?:
         if self.n <= 0:
@@ -24,14 +24,14 @@ struct Pairs:
         return ?(self.n, "p{self.n}")
 
 # Infinite: only `break` ends it.
-struct Squares:
+struct Squares(Iterator[(int, int)]):
     n: int
     fn next(self) -> (int, int)?:
         self.n += 1
         return ?(self.n, self.n * self.n)
 
 # Pure `Iterable`: `iter`, no `next`.
-struct Wrap:
+struct Wrap(Iterable[(int, str)]):
     xs: List[(int, str)]
     fn iter(self) -> Iterator[(int, str)]:
         return self.xs.iter()

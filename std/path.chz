@@ -19,9 +19,9 @@
 
 # `PathLike` (W7-8) -- the INPUT position of every path-taking std fn (Python `os.PathLike`, Rust
 # `AsRef<Path>`): `as_path(self) -> bytes` hands back the RAW OS bytes, so a non-UTF-8 filename never
-# round-trips through the validated-UTF-8 `str`. `str`/`bytes`/`bytearray` conform INTRINSICALLY (grant
-# rows in `INTRINSIC_PROTO_METHODS`); `path.Path` -- what `fs`/`os` hand BACK -- conforms structurally
-# through its own `as_path`. Deliberately distinct from a byte-DATA `as_bytes` so a type satisfying
+# round-trips through the validated-UTF-8 `str`. `str`/`bytes`/`bytearray` list it in their native
+# declarations; `path.Path` -- what `fs`/`os` hand BACK -- lists it and writes its own `as_path`.
+# Deliberately distinct from a byte-DATA `as_bytes` so a type satisfying
 # both has no method ambiguity. A bound needs `import PathLike from std.path`.
 protocol PathLike:
     fn as_path(self) -> bytes
@@ -36,10 +36,10 @@ protocol PathLike:
 #   p.str()    lossy display, U+FFFD substituted, NEVER faults  (satisfies `Stringable`)
 #   p.decode() EXACT, `str!`: an error on non-UTF-8             (inherits `bytes.decode()` verbatim)
 #   p.bytes()  the raw OS bytes                                 (never faults)
-# `as_path` makes it satisfy `PathLike` STRUCTURALLY, so `fs.exists(p)` takes it directly — which is
-# what keeps the natural spelling off the lossy `fs.exists(p.str())` route.
+# Listing `PathLike` and writing `as_path` lets `fs.exists(p)` take it directly — which is what keeps
+# the natural spelling off the lossy `fs.exists(p.str())` route.
 # There is no `bytearray` conversion method: `bytearray.from_iter(p.bytes())` already works.
-struct Path:
+struct Path(PathLike, Stringable, Hashable, Comparable, Eq):
     raw: bytes
 
     # `Path.new` normalizes every `PathLike` (str, bytes, bytearray, another `Path`) to raw OS bytes

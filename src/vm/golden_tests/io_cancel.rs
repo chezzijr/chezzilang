@@ -859,7 +859,7 @@ fn nested_spawn_module_global_writes_land() {
 #[test]
 fn channel_park_keeps_the_tasks_global_write_parity() {
     let src = "\
-import Atomic, AtomicInt, Executor, RwShared, Shared from std.concurrency
+import Atomic, AtomicInt, RwShared, Shared from std.concurrency
 g := 0
 fn main():
     ch := Channel[int]()
@@ -1144,7 +1144,7 @@ fn generic_fn_over_native_handles_run_parity() {
 /// sent-to and recv'd-from after `Channel[T]→Channel[int]` substitution.
 #[test]
 fn generic_wrapper_struct_channel_run_parity() {
-    let src = "import std.concurrency\nimport Atomic, AtomicInt, Executor, RwShared, Shared from std.concurrency\n\
+    let src = "import std.concurrency\nimport Atomic, AtomicInt, RwShared, Shared from std.concurrency\n\
                struct Box[T]:\n\
                \x20   ch: Channel[T]\n\
                b := Box(Channel[int]())\n\

@@ -624,7 +624,27 @@ pub(super) fn name_mismatch_text(
     )
 }
 
+/// The `?x` at a `None!E` slot's success has no value to carry, so its diagnostic names the bare
+/// `return`. Keyed on the carrier, not on a `Nil` payload alone: a `None?` slot is not a type
+/// (`'None?' is not a type`), so no source shape reaches `Option(Nil)` — the predicate is the grid.
+pub(super) fn none_bang_bare_return(carrier: Wrap, payload: &Ty) -> bool {
+    carrier == Wrap::Ok && *payload == Ty::Nil
+}
+
 impl Checker {
+    /// The one text for a `?x` whose operand does not fit the payload of its carrier. A `None!E`
+    /// success has no value, so the text names the bare `return`.
+    pub(super) fn wrap_payload_mismatch(&self, carrier: Wrap, payload: &Ty, t: &Ty) -> String {
+        if none_bang_bare_return(carrier, payload) {
+            return "'?' has no value to wrap here: a None!E function succeeds with a bare `return`"
+                .to_string();
+        }
+        format!(
+            "'?' value: expected {payload}, found {t}{}",
+            self.slot_note(payload, t)
+        )
+    }
+
     /// Does a struct method `actual` match a protocol method `proto` (with `Self` bound to `self_ty`)?
     pub(super) fn method_matches(&self, proto: &FnSig, actual: &FnSig, self_ty: &Ty) -> bool {
         if proto.params.len() != actual.params.len() {
@@ -665,7 +685,7 @@ impl Checker {
         //
         // Rust is the owning ancestor and refuses the same shape outright: `trait Show { fn show(&self)
         // -> String; }` with `impl Show for G { fn show<U>(&self) -> String }` is `E0049: method 'show'
-        // has 1 type parameter but its trait declaration has 0`. `satisfies_native` has always applied
+        // has 1 type parameter but its trait declaration has 0`. the built-in path has always applied
         // this to builtins ("native method '…' is generic and cannot witness a protocol requirement");
         // this is the same policy for user types, and `recover_bound_args_from` already skips such a
         // method on the recovery side for the same reason.
@@ -783,14 +803,6 @@ pub(super) fn mask_closure_ret(actual: &Ty) -> Ty {
         | other @ Ty::Unknown
         | other @ Ty::Var(_) => other.clone(),
     }
-}
-
-/// The one text for a `?x` whose operand does not fit the payload of its carrier.
-pub(super) fn wrap_payload_mismatch(payload: &Ty, t: &Ty) -> String {
-    format!(
-        "'?' value: expected {payload}, found {t}{}",
-        slot_note(payload, t)
-    )
 }
 
 pub(super) fn unify(decl: &Ty, actual: &Ty, map: &mut HashMap<String, Ty>) {
@@ -958,5 +970,19 @@ pub(super) fn op_sym(op: BinaryOp) -> &'static str {
         Shr => ">>",
         In => "in",
         Lt | LtEq | Gt | GtEq | Eq | NotEq | And | Or => "?",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Only a `None!E` slot (`Wrap::Ok` over a `Nil` payload) gets the bare-return text. A `None?`
+    /// slot is not a type, so no source shape reaches it; the predicate is the proof.
+    #[test]
+    fn none_bang_bare_return_is_keyed_on_the_carrier() {
+        assert!(none_bang_bare_return(Wrap::Ok, &Ty::Nil));
+        assert!(!none_bang_bare_return(Wrap::Some, &Ty::Nil));
+        assert!(!none_bang_bare_return(Wrap::Ok, &Ty::Int));
     }
 }

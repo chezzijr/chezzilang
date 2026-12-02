@@ -6,6 +6,7 @@
 import Iterator from std.iter
 import AtomicInt, RwShared, Shared from std.concurrency
 import Executor from std.concurrency.executor
+import Eq, Hashable from std.cmp
 import std.net
 import std.time
 
@@ -155,7 +156,7 @@ test fn a_cell_a_module_global_also_holds_reads_fresh_and_a_write_lands():
 
 # ---- rule 2 for RwShared collections: a fault in a writer leaves the box serving ----
 
-struct BadKey:
+struct BadKey(Eq, Hashable):
     k: int
     fn hash(self) -> int:
         return 1

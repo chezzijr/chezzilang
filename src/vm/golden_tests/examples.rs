@@ -1085,7 +1085,7 @@ fn a_recover_in_an_unwinding_defer_keeps_the_outer_trace_for_every_call_kind() {
     ];
     for (tag, body) in kinds {
         let src = format!(
-            "struct P:\n    x: int\n    fn hash(self) -> int:\n        panic(\"inner\")\n    fn eq(self, other: P) -> bool:\n        panic(\"inner\")\n    fn str(self) -> str:\n        panic(\"inner\")\nfn k(x: int) -> int:\n    panic(\"inner\")\nfn g():\n    panic(\"inner\")\nfn h():\n    defer:\n        r := recover:\n            {body}\n        print(r)\n    panic(\"X\")\nfn main():\n    h()\nmain()\n"
+            "import Eq, Hashable from std.cmp\nimport Stringable from std.string\nstruct P(Eq, Hashable, Stringable):\n    x: int\n    fn hash(self) -> int:\n        panic(\"inner\")\n    fn eq(self, other: P) -> bool:\n        panic(\"inner\")\n    fn str(self) -> str:\n        panic(\"inner\")\nfn k(x: int) -> int:\n    panic(\"inner\")\nfn g():\n    panic(\"inner\")\nfn h():\n    defer:\n        r := recover:\n            {body}\n        print(r)\n    panic(\"X\")\nfn main():\n    h()\nmain()\n"
         );
         let dir = std::env::temp_dir().join("chezzi_gen_trace_test");
         std::fs::create_dir_all(&dir).unwrap();

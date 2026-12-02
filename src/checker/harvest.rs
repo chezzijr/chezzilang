@@ -78,12 +78,14 @@ impl Checker {
             if let StmtKind::NativeStruct {
                 name,
                 type_params,
+                protocols,
                 fields,
                 span,
                 ..
             } = &s.kind
             {
                 let saved = self.enter_type_params(type_params);
+                let listed = self.resolve_listed_silent(protocols);
                 let harvested_fields: Vec<(String, Ty)> = fields
                     .iter()
                     .map(|f| {
@@ -107,6 +109,7 @@ impl Checker {
                     doc: None,
                     defaulted_fields: Vec::new(),
                     field_slots: None,
+                    listed,
                 };
                 sig.struct_defs.insert(name.clone(), info.clone());
                 sig.types.insert(name.clone());
@@ -433,12 +436,14 @@ impl Checker {
             if let StmtKind::NativeStruct {
                 name,
                 type_params,
+                protocols,
                 methods,
                 bodied_methods,
                 ..
             } = &s.kind
             {
                 let saved = self.enter_type_params(type_params);
+                let listed = self.resolve_listed_silent(protocols);
                 let mut table: HashMap<String, FnSig> = methods
                     .iter()
                     .map(|m| (m.name.clone(), self.harvest_native_method_sig(m)))
@@ -461,7 +466,7 @@ impl Checker {
                 self.exit_type_params(saved);
                 // A bodied conversion (`int.from(x: bool)`) is a protocol slot, as a struct's: the
                 // prelude is a std module, so it sees every std protocol.
-                let slots = self.decl_slots(bodied_methods);
+                let slots = self.decl_slots(bodied_methods, &listed);
                 out.push((
                     name.clone(),
                     StructInfo {
@@ -473,6 +478,7 @@ impl Checker {
                         doc: None,
                         defaulted_fields: Vec::new(),
                         field_slots: None,
+                        listed,
                     },
                 ));
             }

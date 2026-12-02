@@ -87,7 +87,7 @@ impl Checker {
                         span,
                         format!(
                             "{name}[{t_s}]() expected element type {t_s}, found {inferred_s}{note}{}",
-                            slot_note(&t, &inferred)
+                            self.slot_note(&t, &inferred)
                         ),
                     );
                 }
@@ -195,9 +195,10 @@ impl Checker {
     /// what is written before any argument is read: the explicit type arguments (`targs`, from
     /// [`Self::seed_targs`]) and what the expected type `hint` fixes in the declared result `ret`
     /// (`c: Box[int?] = Box(5)`), one carrier layer looked through; an argument whose slot is
-    /// concrete under it owns that slot and may wrap. `seed` holds the one case that guides but
-    /// never wraps: a bare-parameter result under a carrier annotation (`r: int? = g(?5)`), where
-    /// the value wraps at the binding. Declines unless the hint is concrete up to in-scope type
+    /// concrete under it owns that slot (a plain value there is rejected with `?x`; only an
+    /// optional parameter wraps). `seed` holds the one case that guides but never wraps: a
+    /// bare-parameter result under a carrier annotation (`r: int? = g(?5)`), where the binding still
+    /// rejects a plain result. Declines unless the hint is concrete up to in-scope type
     /// params (`ty_concrete_but` + `rigid_param`), so it never reads a partially-known annotation
     /// (DEC-054). It changes argument SLOTS only: the caller still solves its substitution from
     /// the arguments first.
@@ -424,10 +425,10 @@ impl Checker {
     }
 
     /// The structural method table a NOMINAL user type witnesses a protocol with — the same three
-    /// tables `satisfies_args_d`'s struct/enum arms feed to `satisfies_methods`, including
+    /// tables `satisfies_args_d`'s struct/enum arms feed to the requirement match, including
     /// their miss-only identity-key fallbacks (gap #4). A builtin/native or existential witness
-    /// returns `None`: those satisfy through `satisfies_native` / `protocol_method_sig`, whose
-    /// signatures are not the user method table this recovery unifies against. It is also the
+    /// returns `None`: a built-in satisfies through its std declared list and an existential through
+    /// `protocol_method_sig`, neither being the user method table this recovery unifies against. It is also the
     /// methods a struct/enum DECLARES (`None` for anything else), for diagnostics that ask "did the
     /// user write this method at all?", which conformance alone can't answer.
     pub(super) fn nominal_method_table(&self, ty: &Ty) -> Option<&HashMap<String, FnSig>> {
@@ -475,14 +476,14 @@ impl Checker {
     /// the user wrote can be rewritten, and a genuinely non-conforming method recovers nothing (an
     /// arity or static-ness mismatch skips the method entirely, exactly as `method_matches` would
     /// reject it). `Self` is bound to the candidate and the receiving type's own params are
-    /// substituted into the actual, mirroring `satisfies_methods` so the two agree on what "matches".
+    /// substituted into the actual, mirroring the requirement match so the two agree on what "matches".
     fn recover_bound_args_from(&self, ty: &Ty, protocol: &str) -> Option<Vec<Option<Ty>>> {
         let pinfo = self.protocol_shape(protocol)?;
         if pinfo.type_params.is_empty() {
             return None;
         }
         // A BUILTIN witness (`List`/`Map`/`Set`/`str`/…) has no nominal method table — it conforms
-        // through `satisfies_native`, whose table is built inline from `self.structs` with the
+        // through the built-in path, whose table is built inline from `self.structs` with the
         // RECEIVER PREPENDED (`harvest_native_fn_sig` strips the leading bare `self`, while a
         // protocol requirement keeps it as `params[0]`). Rebuild exactly that table here, or the
         // arity test below rejects every native method by one and the recovery silently returns
@@ -493,7 +494,7 @@ impl Checker {
         let methods = match self.nominal_method_table(ty) {
             Some(m) => m,
             // A protocol EXISTENTIAL witnesses out of the protocol's own requirement signatures —
-            // the recipe `satisfies_methods`'s `Ty::Protocol` arm already uses. Without this a value
+            // the recipe the requirement match's `Ty::Protocol` arm already uses. Without this a value
             // annotated with the bound's own protocol recovered nothing: measured,
             // `p: Produces[int] = IntProducer()` then `produce_as(p)` gave *cannot infer type
             // parameter R for 'produce_as'* while the annotated `v: int = produce_as(p)` ran.
@@ -516,7 +517,7 @@ impl Checker {
                 native_table = native
                     .iter()
                     .filter(|(mname, sig)| {
-                        // Same two refusals `satisfies_native` makes: a generic native method cannot
+                        // Same two refusals the built-in path makes: a generic native method cannot
                         // witness at all, and one whose dispatch cannot reach this receiver is not a
                         // witness either. Both SKIP here rather than erroring — this is a recovery,
                         // and the conformance check reports for real a few lines later.
@@ -542,7 +543,7 @@ impl Checker {
         };
         // An existential's own params bind to its carried args, and its sigs spell `Self` exactly as
         // the requirement's do — so `Self` goes in the ACTUAL side's map too, mirroring
-        // `satisfies_methods`. `nominal_param_map` returns an empty map for `Ty::Protocol`.
+        // the requirement match. `nominal_param_map` returns an empty map for `Ty::Protocol`.
         let mut tymap = self.nominal_param_map(ty);
         if let Ty::Protocol(pname, targs) = ty {
             if let Some(pi) = self.protocol_shape(pname) {
@@ -586,7 +587,7 @@ impl Checker {
             // fails to match) whatever the CALLER happens to have named `U`. Measured pre-fix:
             // renaming the struct's own `U` to `W` flipped the program from compiling to
             // `expected List[U], found List[W]` — alpha-renaming must never change meaning.
-            // `satisfies_native` already refuses a generic method as a witness outright
+            // the built-in path already refuses a generic method as a witness outright
             // (proto.rs, "native method '…' is generic and cannot witness a protocol requirement");
             // this is the same policy on the recovery side.
             if !actual.type_params.is_empty() {

@@ -33,7 +33,7 @@ impl Checker {
         match b {
             Builtin::Print => {
                 let sig = self.builtin_sig("print")?;
-                self.check_args_range("print", &sig.params, sig.min_params, args, span);
+                self.check_args_sig("print", &sig, args, span);
                 Some(Ty::Nil)
             }
             // `panic(msg)` raises the same recoverable `RuntimeError` the runtime uses for overflow/

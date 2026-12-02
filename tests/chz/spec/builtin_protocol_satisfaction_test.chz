@@ -1,7 +1,7 @@
-# W8-32 / TICKET-024: a built-in (List/Map/Set/str/bytes/bytearray) now satisfies a USER protocol
-# out of its own harvested native method table, both through a protocol-typed param and a generic
-# bound, and a where-bounded native method (List.sort's `where T: Comparable`) still runs correctly
-# when dispatched through a protocol.
+# NOMINAL: a USER protocol is satisfied by a user type that LISTS it, not by a built-in. A built-in
+# satisfies only the std protocols its `native struct` declaration lists; the Rust grid
+# `receiverless_widening` covers the rejection (`a built-in type satisfies only the std protocols
+# it lists`). This file pins the positive side: a listed user type witnesses each protocol.
 
 protocol Sized:
     fn len(self) -> int
@@ -11,6 +11,21 @@ protocol Sortable:
 
 protocol Has:
     fn contains(self, item: int) -> bool
+
+struct Bag(Sized, Sortable, Has):
+    xs: List[int]
+
+    fn len(self) -> int:
+        return self.xs.len()
+
+    fn sort(self):
+        self.xs.sort()
+
+    fn contains(self, item: int) -> bool:
+        for x in self.xs:
+            if x == item:
+                return true
+        return false
 
 fn total(x: Sized) -> int:
     return x.len()
@@ -24,21 +39,16 @@ fn has_it(x: Has, v: int) -> bool:
 fn total_b[T: Sized](x: T) -> int:
     return x.len()
 
-test fn list_satisfies_sized():
-    assert total([1, 2, 3]) == 3
+test fn a_user_type_lists_sized():
+    assert total(Bag([1, 2, 3])) == 3
 
-test fn map_set_str_satisfy_sized():
-    assert total({"a": 1, "b": 2}) == 2
-    assert total({1, 2, 3}) == 3
-    assert total("abc") == 3
+test fn a_generic_bound_accepts_a_listed_type():
+    assert total_b(Bag([1, 2, 3, 4])) == 4
 
-test fn generic_bound_accepts_a_builtin():
-    assert total_b([1, 2, 3, 4]) == 4
+test fn a_listed_sort_hook_sorts():
+    b := Bag([3, 1, 2])
+    srt(b)
+    assert b.xs == [1, 2, 3]
 
-test fn where_bounded_native_method_runs_through_a_protocol():
-    xs := [3, 1, 2]
-    srt(xs)
-    assert xs == [1, 2, 3]
-
-test fn native_method_with_an_argument_runs_through_a_protocol():
-    assert has_it([1, 2, 3], 2)
+test fn a_listed_contains_hook_runs():
+    assert has_it(Bag([1, 2, 3]), 2)

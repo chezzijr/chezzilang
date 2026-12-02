@@ -458,7 +458,7 @@ fn infer_distinct_err_payloads_no_conflict() {
     // Two branches with DIFFERENT Err payload types no longer conflict on the E-slot (both finalize
     // to `Error`); the Ok branch pins T=int. `e` binds as `Error` → `e.error()` is available.
     entry_ok(
-        "struct EA:\n    a: int\n    fn error(self) -> str:\n        return \"EA\"\nstruct EB:\n    b: int\n    fn error(self) -> str:\n        return \"EB\"\nfn f(k: int) -> int!:\n    if k == 0:\n        return !EA(1)\n    if k == 1:\n        return !EB(2)\n    return ?5\nfn main():\n    match f(2):\n        ?v: print(v)\n        !e: print(e.error())\n",
+        "struct EA(Error):\n    a: int\n    fn error(self) -> str:\n        return \"EA\"\nstruct EB(Error):\n    b: int\n    fn error(self) -> str:\n        return \"EB\"\nfn f(k: int) -> int!:\n    if k == 0:\n        return !EA(1)\n    if k == 1:\n        return !EB(2)\n    return ?5\nfn main():\n    match f(2):\n        ?v: print(v)\n        !e: print(e.error())\n",
     );
 }
 
@@ -508,16 +508,16 @@ fn caught_error_has_no_location_accessor() {
 // (P4); a method of the name must have exactly the default's signature, and then it wins (P5).
 #[test]
 fn an_error_type_cannot_redeclare_origin() {
-    let field = "struct E:\n    origin: str\n    fn error(self) -> str:\n        return \"e\"\nfn main():\n    x: Error = E(\"a\")\n    print(x.error())\n";
+    let field = "struct E(Error):\n    origin: str\n    fn error(self) -> str:\n        return \"e\"\nfn main():\n    x: Error = E(\"a\")\n    print(x.error())\n";
     entry_rejects(field, "Error.origin");
-    let method = "struct E:\n    fn error(self) -> str:\n        return \"e\"\n    fn origin(self) -> str:\n        return \"here\"\nfn main():\n    x: Error = E()\n    print(x.error())\n";
+    let method = "struct E(Error):\n    fn error(self) -> str:\n        return \"e\"\n    fn origin(self) -> str:\n        return \"here\"\nfn main():\n    x: Error = E()\n    print(x.error())\n";
     entry_rejects(method, "Error.origin");
     // An enum is held to the same rule.
-    let en = "enum K:\n    A\n    fn error(self) -> str:\n        return \"k\"\n    fn origin(self) -> int:\n        return 1\nfn main():\n    print(K.A.error())\n";
+    let en = "enum K(Error):\n    A\n    fn error(self) -> str:\n        return \"k\"\n    fn origin(self) -> int:\n        return 1\nfn main():\n    print(K.A.error())\n";
     entry_rejects(en, "Error.origin");
     // The exact signature is allowed and wins.
     entry_ok(
-        "struct E:\n    fn error(self) -> str:\n        return \"e\"\n    fn origin(self) -> Location?:\n        return ?Location(1, 2, \"f\")\nfn main():\n    x: Error = E()\n    print(x.origin())\n",
+        "struct E(Error):\n    fn error(self) -> str:\n        return \"e\"\n    fn origin(self) -> Location?:\n        return ?Location(1, 2, \"f\")\nfn main():\n    x: Error = E()\n    print(x.origin())\n",
     );
     // A type that is not an `Error` has no rule: its `origin` is its own.
     entry_ok("struct P:\n    origin: str\nfn main():\n    print(P(\"a\").origin)\n");
@@ -633,7 +633,7 @@ fn inferred_divergent_returns_accepted_when_annotated_protocol() {
     // existential accepts struct returns that each satisfy the protocol (no union types). Annotated
     // fns bypass inference, so the fixpoint must not break this.
     ok(
-        "protocol Shape:\n    fn area(self) -> int\nstruct Sq:\n    s: int\n    fn area(self) -> int:\n        return self.s * self.s\nstruct Ci:\n    r: int\n    fn area(self) -> int:\n        return 3 * self.r * self.r\nfn pick(c: bool) -> Shape:\n    if c:\n        return Sq(2)\n    return Ci(1)\n",
+        "protocol Shape:\n    fn area(self) -> int\nstruct Sq(Shape):\n    s: int\n    fn area(self) -> int:\n        return self.s * self.s\nstruct Ci(Shape):\n    r: int\n    fn area(self) -> int:\n        return 3 * self.r * self.r\nfn pick(c: bool) -> Shape:\n    if c:\n        return Sq(2)\n    return Ci(1)\n",
     );
 }
 
@@ -944,8 +944,11 @@ fn optional_shorthand_accepts_some_and_none() {
 }
 
 #[test]
-fn optional_shorthand_wraps_a_bare_value() {
-    ok("x: int? = 5\n");
+fn optional_shorthand_never_wraps_a_bare_value() {
+    rejects(
+        "x: int? = 5\n",
+        &format!("cannot assign int to variable of type int?{CARRIER_FIX_NOTE}"),
+    );
 }
 
 // ===== 9d. expression-valued match / if (Part 3) =====

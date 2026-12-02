@@ -1026,8 +1026,9 @@ fn qualified_combined_turbofish_runs() {
 /// the stored key intact (probe by an equal fresh key), and `m.keys()` shows the PRE-mutation key.
 #[test]
 fn map_struct_key_snapshot_on_insert() {
-    let src = r#"
-struct K:
+    let src = r#"import Hashable from std.cmp
+
+struct K(Hashable):
     x: int
     fn hash(self) -> int: return self.x
 fn main():
@@ -1049,8 +1050,9 @@ main()
 /// the set invariant; difference/intersection/union/== stay correct.
 #[test]
 fn set_element_snapshot_algebra() {
-    let src = r#"
-struct K:
+    let src = r#"import Hashable from std.cmp
+
+struct K(Hashable):
     x: int
     fn hash(self) -> int: return self.x
 fn main():
@@ -1105,8 +1107,9 @@ main()
 /// Map(iterable), Set(iterable), map index-set). Mutate an original inserted via each path.
 #[test]
 fn all_insert_paths_snapshot() {
-    let src = r#"
-struct K:
+    let src = r#"import Hashable from std.cmp
+
+struct K(Hashable):
     x: int
     fn hash(self) -> int: return self.x
 fn main():
@@ -1158,8 +1161,9 @@ main()
 /// and still resolves — regression for the `deep_clone` "maximum structural depth exceeded" fault.
 #[test]
 fn cyclic_struct_key_inserts_and_resolves() {
-    let src = r#"
-struct Node:
+    let src = r#"import Hashable from std.cmp
+
+struct Node(Hashable):
     val: int
     next: Node?
     fn hash(self) -> int: return self.val
@@ -1180,10 +1184,11 @@ main()
 /// `deep_clone` "a generator cannot be sent across tasks" fault on a purely sequential insert.
 #[test]
 fn generator_field_key_inserts_and_resolves() {
-    let src = r#"
+    let src = r#"import Hashable from std.cmp
+
 fn gen() -> Iterator[int]:
     yield 1
-struct K:
+struct K(Hashable):
     g: Iterator[int]
     id: int
     fn hash(self) -> int: return self.id
@@ -1205,8 +1210,9 @@ main()
 /// `values_equal`, identity-only for closures, could never match against the live key's field).
 #[test]
 fn closure_field_key_resolves_after_insert() {
-    let src = r#"
-struct H:
+    let src = r#"import Hashable from std.cmp
+
+struct H(Hashable):
     id: int
     cb: fn() -> int
     fn hash(self) -> int: return self.id
@@ -1228,8 +1234,9 @@ main()
 /// corrupt the other.
 #[test]
 fn map_update_merge_snapshot_keys() {
-    let src = r#"
-struct K:
+    let src = r#"import Hashable from std.cmp
+
+struct K(Hashable):
     x: int
     fn hash(self) -> int: return self.x
 fn main():
@@ -1263,8 +1270,9 @@ main()
 /// unbounded `cyclic_walk` host-stack overflow (SIGABRT) on such keys.
 #[test]
 fn deep_acyclic_struct_key_inserts_and_resolves() {
-    let src = r#"
-struct Node:
+    let src = r#"import Hashable from std.cmp
+
+struct Node(Hashable):
     val: int
     next: Node?
     fn hash(self) -> int: return self.val
@@ -1334,7 +1342,8 @@ fn coherent_index_set_str_parity() {
     // negative index. The compound's LHS is typed from `index`'s RETURN (`x OP= v` ≡ `x = x OP v`).
     assert_golden_out(
         "\
-struct S:
+import Index, IndexSet from std.ops
+struct S(Index[int, str], IndexSet[int, str]):
     d: List[str]
     fn index(self, k: int) -> str:
         return self.d[k]
@@ -1358,7 +1367,8 @@ fn compound_index_assign_evaluates_index_once_parity() {
     // it). A side-effecting index must not double-fire — on a user IndexSet, a map, or a list.
     assert_golden_out(
         "\
-struct S:
+import Index, IndexSet from std.ops
+struct S(Index[int, int], IndexSet[int, int]):
     d: List[int]
     fn index(self, k: int) -> int:
         return self.d[k]
@@ -1410,28 +1420,27 @@ fn asymmetric_index_set_plain_write_parity() {
     // (`index -> int?`) and a widening writer (`index -> str` / `set_index(_, val: int)`).
     assert_golden_out(
         "\
-struct T:
+import Index, IndexSet from std.ops
+struct T(Index[int, int], IndexSet[int, int]):
     d: Map[int, int]
-    fn index(self, k: int) -> int?:
-        return self.d.get(k)
+    fn index(self, k: int) -> int:
+        return self.d.get(k) ?? 0
     fn set_index(self, k: int, v: int):
         self.d[k] = v
-struct W:
-    d: List[str]
-    fn index(self, k: int) -> str:
+struct W(Index[int, int], IndexSet[int, int]):
+    d: List[int]
+    fn index(self, k: int) -> int:
         return self.d[k]
     fn set_index(self, k: int, v: int):
-        print(\"set {v}\")
+        self.d[k] = v
 t := T({})
 t[0] = 9
-match t[0]:
-    ?v: print(v)
-    None: print(\"none\")
-w := W([\"a\"])
+print(t[0])
+w := W([0])
 w[0] = 1
 print(w[0])
 ",
-        "9\nset 1\na\n",
+        "9\n1\n",
     );
 }
 

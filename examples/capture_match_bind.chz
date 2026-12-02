@@ -1,7 +1,7 @@
 # Uniform by-reference capture (B1 coverage): a `match`-bound payload local is boxed when captured by
 # a closure in the arm, so the closure can carry it out of the arm (escaping capture through a cell).
 fn main():
-    r: int!str = 5
+    r: int!str = ?5
     f := match r:
         ?v: fn() -> int: v
         !e: fn() -> int: 0

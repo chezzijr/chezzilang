@@ -1,0 +1,4 @@
+# rule: nativeStructDecl, nativeStructBody
+# A native struct with no fields or methods uses the same sole-pass empty body as a user struct.
+native struct BoolLike(Eq):
+    pass

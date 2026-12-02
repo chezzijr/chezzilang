@@ -2,7 +2,9 @@
 # through a conforming `hash` (plus `eq` on a collision). The hook table decides which method is
 # the hook; this measures what calling it costs.
 
-struct P:
+import Eq, Hashable from std.cmp
+
+struct P(Eq, Hashable):
     v: int
     fn eq(self, other: P) -> bool:
         return self.v == other.v

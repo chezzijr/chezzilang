@@ -455,12 +455,15 @@ impl Checker {
         if !self.assignable(target_ty, &val_ty) {
             let note = self.protocol_note(target_ty, &val_ty);
             let [val_s, target_s] = Ty::render_distinct([&val_ty, target_ty]);
+            let fix = match value {
+                Some(v) => self.value_note(v, target_ty, &val_ty),
+                None => self.slot_note(target_ty, &val_ty),
+            };
             self.error(
                 span,
                 format!(
-                    "cannot assign {val_s} to {target_s}{}{note}{}",
+                    "cannot assign {val_s} to {target_s}{}{note}{fix}",
                     crate::checker::ty::fn_arity_note(target_ty, &val_ty),
-                    slot_note(target_ty, &val_ty)
                 ),
             );
         }

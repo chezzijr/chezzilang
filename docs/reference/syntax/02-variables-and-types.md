@@ -395,52 +395,90 @@ then a coalesce. The code of an interpolation hole starts with no value before i
 wraps `b` twice. `a ??b` is the lex error `'??' after a value takes the same spacing on both sides`.
 `?..` is `?` then `..` (`o(x)?..5`), and `??.` is `?` then `?.` (`oo(x)??.y`).
 
-**Success-coercion (implicit wrap).** At every typed slot a plain success value wraps: `T -> T?`
-gives a present value, `T -> T!E` a success value. A bare `return` (or falling off the end) in a
-`None!E` fn gives its success value.
+**No implicit wrap.** A plain `T` is never turned into `T?` or `T!E` on its own. Code writes the
+carrier value: `?x` for present/success, `!e` for an error, `None` for absent. `return 5` at
+`-> int?` is an error that names the fix:
 
-- Typed slots: a typed binding, an assignment target, an argument, a field, a collection or tuple
-  element, a conversion or box ctor element, a comprehension element, `return`, `yield`, an inline or
-  closure body, a parameter or field default.
-- `None` and error values (`!e`) stay explicit. A value that is already `T?`/`T!E` is never re-wrapped
-  (`int??: return ?1` needs `?(?1)`).
-- The wrap never chains onto the int→float rule (`float?: return 1` is an error).
-- It declines at a slot that mentions a type parameter. An operator operand is not a slot, nor is the
+```
+fn f() -> int?:
+    return 5      # expected return type int?, found int — write ?x (a plain value is never wrapped on its own)
+```
+
+A bare `return` (or falling off the end) in a `None!E` fn still succeeds: that is control flow, not
+a wrap.
+
+**The one exception: an optional parameter.** An argument to a parameter that has a default and whose
+type is `T?` takes a plain `T`, which wraps one layer. This is TypeScript's `x?: T`; it is the only
+slot that wraps.
+
+- It works for a free function, a method, a static method, a struct field with a default, an
+  inferred fn value and a generic parameter: `fn f(n: int, t: int? = None)` then `f(1, 5)` and
+  `f(1, t=5)` pass `?5`; `h := f` then `h(1, 5)` keeps the default. A written fn TYPE
+  (`g: fn(int, int?) -> int = f`) does not carry the default fact, so `g(1, 5)` is rejected;
+  write `g(1, ?5)`.
+- The default makes the parameter optional; the argument need not be omitted, and the default need
+  not be `None` (`x: int? = ?5` still takes `f(7)`). A required `int?` parameter does not wrap:
+  `fn g(x: int?)` then `g(5)` is an error, write `g(?5)`.
+- Only `T?` wraps. A defaulted `T!E` (`fn f(x: int!str = !"e")` then `f(5)`) and a defaulted `T??`
+  take no plain value.
+- A generic optional parameter infers: a plain argument of a known type sets `T` and wraps
+  (`fn pick[T](x: T? = None)` then `pick(5)`: `T = int`, present); a carrier argument matches `T?`
+  itself (`pick(y)` with `y: int?`, `pick(?5)`); `None` or leaving it out is absent. An argument
+  whose type is not known yet is rejected (`pick([])`) with ``cannot infer type parameter `T` of
+  argument 1 of 'pick': name it explicitly, e.g. `List[int]` ``; name the type at the turbofish
+  (`pick[List[int]]([])`) or annotate the argument.
+- An `if` / `match` value at an optional slot takes the hint: `f(1, if c: 5 else: None)` wraps the
+  `5` branch.
+
+**Every other typed slot rejects a plain value.** That is a typed binding, an assignment target
+(variable, field, index, tuple unpack), a required argument, a field, a collection / set / map /
+tuple element, a conversion or box ctor element, a comprehension element, `return`, `yield`, an
+inline or closure body, and a parameter or field default that is not an optional `T?`.
+
+- The message names the fix `?x`; at a `T??` slot it names `??x`.
+- `None` and `!e` stay explicit, and a value already at the slot's carrier is never re-wrapped:
+  `x: int?? = ?5` is an error; the three values are `??5`, `?None` and `None`.
+- A slot that mentions an unpinned type parameter does not wrap: `fn f[T](x: T) -> T?: return x` is
+  an error.
+- No chain with the int→float rule: `fn f() -> float?: return 1` is an error.
+- An operator operand is not a slot: `x: int? = 1 + 2` is an error, write `?(1 + 2)`. Nor is the
   return of a fn with no `->`.
-- Each branch of an if/match expression at a slot wraps on its own (§8): `x: int? = if c: n else: None`
-  wraps only `n`. Full table: §9.
 
-**Closure literals and generic slots are typed slots too.** A closure literal reads its expected type
-through one carrier layer: `cb: (fn(int) -> int)? = fn(a): a + 1` types `a` as `int` and stores a
-present value (at a binding, an argument, a field, an element and a `return`). A generic call's slot is
-known when its type is written, by type arguments (`Box[int?](5)`, `opt[int?](5)`, `B[int?].mk(5)`,
-`s.gm[int?](5)`) or by the annotation (`c: Box[int?] = Box(5)`); the argument then wraps and types its
-closure parameters. With neither written, the type parameter is solved from the arguments and nothing wraps.
+**Closures and generic slots follow the same rule.** A closure literal does not wrap into a
+carrier-typed slot: `cb: (fn(int) -> int)? = fn(a): a + 1` is an error, write `?fn(a): a + 1`. A
+generic call's slot is an ordinary typed slot once its type is written, by type arguments
+(`Box[int?](5)`, `opt[int?](5)`, `B[int?].mk(5)`, `s.gm[int?](5)`) or by the annotation
+(`c: Box[int?] = Box(5)`); write `?x` there too (`Box[int?](?5)`). With neither written, the type
+parameter is solved from the arguments, so `c: Box[int?] = Box(5)` solves `T = int` and the binding
+rejects it; write `c: Box[int?] = Box(?5)`.
 
-**The join rule.** Sibling values (the branches of an `if` / `match` value, the sides of `??`, the
-elements of a list / set / map literal) must have one type. A value wraps into a carrier only under a
-**written type** at the slot or a **written `None`** beside it.
+**Join: siblings must have one type.** The branches of an `if` / `match` value, the sides of `??`
+and the elements of a list / set / map literal must agree. Nothing wraps to make them agree; a
+carrier beside a plain `T` is an error that names the fix:
 
+```
+[w, 3]      # w: int? — list elements differ: int? vs int — write ?x for the plain int (a plain value is never wrapped on its own)
+```
+
+- The literal `None` joins a written carrier value, not a plain one. `[None, 7]` and
+  `x := if c: 5 else: None` are errors; write `[None, ?7]` and `x := if c: ?5 else: None`.
+  `[None, ?7]` is `List[int?]`.
 - A `T!E` sibling types a bare `!e`: `if c: a() else: !"e"` is `a()`'s `int!str`.
-- A `T?` or `T!E` beside a plain `T` with neither trigger is an error that names the fix: `[w, 3]`
-  with `w: int?` is `list elements differ: int? vs int — a plain int joins int? only under a written
-  type: annotate the binding (x: int? = ..., xs: List[int?] = [...])`.
 - Two `T!E` values join to `T!E`; no join rewrites the error type.
 - A `??` mismatch names the operator: `'??' sides have incompatible types: int and str`.
 
-**A literal `None` joins the value beside it.** A `None` takes its payload type from its own
-statement: `z := None` then `z = 7` is an error at `z := None`.
+**A literal `None` needs its type on its own statement.** `z := None` is an error; write
+`z: int? = None`. Beside a carrier value it joins that value's optional: `[None, ?7]` is
+`List[int?]`, and a `match` arm or an `if` branch works the same way.
 
-- With the type written, a plain value wraps: `z: int? = None` then `z = 7` stores `?7`;
-  `xs: List[int?] = [None]` then `xs.push(7)` / `xs[0] = 3` gives `[3, 7]`.
-- A literal `None` beside a value joins to that value's optional: `[None, 7]` is `List[int?]`,
-  `{"a": None, "b": 7}` is `Map[str, int?]`, `if c: None else: 7`, a `match` with a `None` arm, and
-  the inline body `fn pick(c: bool): if c: None else: 7` are `int?`. `[None, w]` joins to `w`'s type.
-- Only the LITERAL `None` joins: with `n: int? = None`, `[n, 7]` is rejected, and so are `[w, 7]` and
-  `[[None], [7]]`.
+- With the type written, a later plain assignment still wraps nowhere: `z: int? = None` then
+  `z = 7` is an error, write `z = ?7`; `xs: List[int?] = [None]` then `xs.push(7)` and
+  `xs[0] = 3` are errors, write `?7` / `?3`.
+- Only the literal `None` joins: with `n: int? = None`, `[n, 7]` is rejected, and so are `[w, 7]`
+  and `[[None], [7]]`.
 - `xs += [7]` on a `List[int?]` never wraps (write `xs += [?7]`).
-- A generic call argument never wraps: `put(b, 7)` with `fn put[T](b: Box[T], x: T)` and
-  `b: Box[int?]` is rejected.
+- A required generic argument never wraps: `put(b, 7)` with `fn put[T](b: Box[T], x: T)` and
+  `b: Box[int?]` is rejected. (An optional `T?` parameter is the exception above.)
 - A set element is never a carrier, and an open `!e` is not inferred this way.
 - `z := None` with no value beside it and no annotation is an error (see "Inference" in §10).
 

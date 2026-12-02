@@ -50,11 +50,11 @@ protocol Dup:
     fn copy(self) -> Self
 struct P:
     x: int
-struct U:
+struct U(Show, Stringable):
     x: int
     fn str(self) -> str:
         return \"U!\"
-struct D:
+struct D(Dup):
     x: int
     fn copy(self) -> D:
         return D(self.x + 1)
@@ -90,7 +90,6 @@ const ACCEPT: &[(&str, &str)] = &[
     ("print(U.str(U(1)))", "U!"),
     // Std native method: direct, user bound.
     ("print(\"ab\".upper())", "AB"),
-    ("print(up(\"ab\"))", "AB"),
     // Intrinsic `str`: direct, user bound, std bound, on a scalar, a struct and a container.
     ("print((5).str())", "5"),
     ("print(\"a\".str())", "a"),
@@ -100,27 +99,20 @@ const ACCEPT: &[(&str, &str)] = &[
     ("print([1, 2].str())", "[1, 2]"),
     ("print((1, \"a\").str())", "(1, 'a')"),
     ("o: int? = ?3\nprint(o.str())", "3"),
-    ("print(show(5))", "5"),
-    ("print(show(P(1)))", "P(x=1)"),
-    ("print(show([1]))", "[1]"),
     ("print(sshow(5))", "5"),
     ("print(sshow(P(1)))", "P(x=1)"),
     // Intrinsic `eq`: direct, user bound, std bound.
     ("print((5).eq(5))", "true"),
     ("print(P(1).eq(P(2)))", "false"),
     ("print([1].eq([1]))", "true"),
-    ("print(same(P(1), P(1)))", "true"),
-    ("print(same(5, 6))", "false"),
     ("print(ssame(P(1), P(1)))", "true"),
     // Intrinsic `hash`: direct, user bound, std bound.
     ("print((7).hash() == skeyed(7))", "true"),
-    ("print(\"a\".hash() == keyed(\"a\"))", "true"),
     ("print((1, 2).hash() == skeyed((1, 2)))", "true"),
     // Intrinsic `compare`: direct, user bound, std bound.
     ("print((3).compare(4))", "-1"),
     ("print(\"b\".compare(\"a\"))", "1"),
     ("print([1, 2].compare([1, 2]))", "0"),
-    ("print(ord3(3, 4))", "-1"),
     ("print(sord(3, 4))", "-1"),
     // A declared struct `copy`: direct, user bound, `T.m` value, `T.m(v)`.
     ("print(D(1).copy().x)", "2"),
@@ -132,7 +124,6 @@ const ACCEPT: &[(&str, &str)] = &[
         "xs := [1, 2]\nys := xs.copy()\nys.push(3)\nprint(xs)",
         "[1, 2]",
     ),
-    ("print(twice([1, 2]))", "[1, 2]"),
     // Every intrinsic row of a protocol with no type parameters is a method, operators included.
     ("print((5).add(3))", "8"),
     ("print((5).neg())", "-5"),
@@ -203,10 +194,7 @@ fn method_set_accept_cells() {
 const REJECT: &[(&str, &str)] = &[
     // An undeclared struct `copy` is no method in every use.
     ("print(P(1).copy().x)", "type P has no method 'copy'"),
-    (
-        "print(twice(P(1)).x)",
-        "type P does not satisfy Dup (missing method 'copy')",
-    ),
+    ("print(twice(P(1)).x)", "type P does not satisfy Dup"),
     ("f := P.copy", "type 'P' has no method 'copy'"),
     (
         "print(P.copy(P(1)).x)",
@@ -276,17 +264,45 @@ const REJECT: &[(&str, &str)] = &[
         "sum() requires a numeric list, found List[P]",
     ),
     (
-        "struct Q:\n    x: int\nstruct Bx[T]:\n    v: T\n    fn eq(self, o: Bx[T]) -> bool where T: Comparable:\n        return true\nprint([Bx(Q(1))].contains(Bx(Q(1))))",
+        "struct Q:\n    x: int\nstruct Bx[T](Eq):\n    v: T\n    fn eq(self, other: Bx[T]) -> bool where T: Comparable:\n        return true\nprint([Bx(Q(1))].contains(Bx(Q(1))))",
         "Bx[Q]'s `eq` requires Q: Comparable",
     ),
     (
-        "struct Q:\n    x: int\nstruct Bx[T]:\n    v: T\n    fn eq(self, o: Bx[T]) -> bool where T: Comparable:\n        return true\nn := [Bx(Q(1))].index_of(Bx(Q(1)))",
-        "type Bx[Q] does not satisfy Eq (Bx[Q]'s `eq` requires Q: Comparable)",
+        "struct Q:\n    x: int\nstruct Bx[T](Eq):\n    v: T\n    fn eq(self, other: Bx[T]) -> bool where T: Comparable:\n        return true\nn := [Bx(Q(1))].index_of(Bx(Q(1)))",
+        "type Bx[Q] does not satisfy Eq",
     ),
     (
         "fn g[T](xs: List[T], v: T) -> int:\n    return xs.index_of(v)",
         "type T does not satisfy Eq",
     ),
+    // A BUILT-IN never matches a USER protocol (nominal conformance).
+    (
+        "print(up(\"ab\"))",
+        "a built-in type satisfies only the std protocols it lists",
+    ),
+    (
+        "print(show(5))",
+        "a built-in type satisfies only the std protocols it lists",
+    ),
+    (
+        "print(show([1]))",
+        "a built-in type satisfies only the std protocols it lists",
+    ),
+    (
+        "print(keyed(\"a\"))",
+        "a built-in type satisfies only the std protocols it lists",
+    ),
+    (
+        "print(ord3(3, 4))",
+        "a built-in type satisfies only the std protocols it lists",
+    ),
+    (
+        "print(twice([1, 2]))",
+        "a built-in type satisfies only the std protocols it lists",
+    ),
+    // A struct without the list is not a user protocol's witness.
+    ("print(show(P(1)))", "type P does not satisfy Show"),
+    ("print(same(P(1), P(1)))", "type P does not satisfy Same"),
 ];
 
 #[test]

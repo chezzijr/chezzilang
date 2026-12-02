@@ -1002,7 +1002,7 @@ fn fibers_recv_inside_map_callback_demotes_on_mn() {
 /// M:N's demotion path — same mechanism as `fibers_recv_inside_map_callback_demotes_on_mn`.
 #[test]
 fn fibers_recv_inside_index_overload_demotes_on_mn() {
-    let src = "struct Src:\n    ch: Channel[int]\n    fn index(self, k: int) -> int:\n        return self.ch.recv()\nfn use_index(s: Src):\n    print(s[0])\nfn fill(ch: Channel[int]):\n    ch.send(7)\nfn main():\n    ch := Channel[int]()\n    s := Src(ch)\n    parallel:\n        spawn use_index(s)\n        spawn fill(ch)\nmain()\n";
+    let src = "import Index from std.ops\nstruct Src(Index[int, int]):\n    ch: Channel[int]\n    fn index(self, k: int) -> int:\n        return self.ch.recv()\nfn use_index(s: Src):\n    print(s[0])\nfn fill(ch: Channel[int]):\n    ch.send(7)\nfn main():\n    ch := Channel[int]()\n    s := Src(ch)\n    parallel:\n        spawn use_index(s)\n        spawn fill(ch)\nmain()\n";
     assert_eq!(run(src), "7\n");
 }
 

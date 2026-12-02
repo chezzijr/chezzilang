@@ -112,13 +112,13 @@ fn a_dotted_static_method_is_a_spawn_or_defer_target_ok() {
 /// **TICKET-008 / docs/contributing/gaps.md W8-16 — a struct failing a protocol reports differently through a
 /// value slot than through a generic bound.** Same program, same unmet requirement (`Dog` has no
 /// `name` method against `Named`): the generic-bound call names the missing method
-/// (`does not satisfy Named (missing method 'name')`), the value-slot argument call names only the
+/// (`does not satisfy Named`), the value-slot argument call names only the
 /// two type names. Expected: the value-slot message carries the same `(missing method '...')`
 /// clause as the generic-bound one.
 #[test]
 fn protocol_mismatch_via_value_slot_names_missing_method() {
     let src = "protocol Named:\n    fn name(self) -> str\nstruct Dog:\n    x: int\nfn viaSlot(n: Named) -> str: return n.name()\nd := Dog(1)\nviaSlot(d)\n";
-    rejects(src, "does not satisfy Named (missing method 'name')");
+    rejects(src, "does not satisfy Named");
 }
 
 #[test]
@@ -128,7 +128,7 @@ fn value_slot_protocol_note_matches_the_generic_bound_wording() {
     assert_eq!(errs.len(), 1, "expected exactly one error, got: {errs:?}");
     assert_eq!(
         errs[0].message,
-        "argument 1 of 'viaSlot': expected Named, found Dog \u{2014} type Dog does not satisfy Named (missing method 'name')"
+        "argument 1 of 'viaSlot': expected Named, found Dog \u{2014} type Dog does not satisfy Named (Dog does not list Named; add it: `struct Dog(Named):`)"
     );
 }
 
@@ -153,30 +153,21 @@ fn protocol_note_reaches_every_value_slot() {
     ];
     for tail in tails {
         let src = format!("{prelude}{tail}");
-        rejects(
-            &src,
-            "type Dog does not satisfy Named (missing method 'name')",
-        );
+        rejects(&src, "type Dog does not satisfy Named");
     }
     let src = format!("import Shared from std.concurrency\n{prelude}sh := Shared[Named](d)\n");
-    entry_rejects(
-        &src,
-        "type Dog does not satisfy Named (missing method 'name')",
-    );
+    entry_rejects(&src, "type Dog does not satisfy Named");
 }
 
 #[test]
 fn value_slot_protocol_note_names_a_wrong_signature() {
     let src = "protocol Named:\n    fn name(self) -> str\nstruct Dog:\n    x: int\n    fn name(self) -> int: return 0\nfn viaSlot(n: Named) -> str: return n.name()\nd := Dog(1)\nviaSlot(d)\n";
-    rejects(
-        src,
-        "type Dog does not satisfy Named (method 'name' has the wrong signature)",
-    );
+    rejects(src, "type Dog does not satisfy Named");
 }
 
 #[test]
 fn value_slot_protocol_note_absent_when_the_type_satisfies() {
-    let prelude = "protocol Named:\n    fn name(self) -> str\nstruct Dog:\n    x: int\n    fn name(self) -> str: return \"dog\"\nstruct Holder:\n    n: Named\nd := Dog(1)\n";
+    let prelude = "protocol Named:\n    fn name(self) -> str\nstruct Dog(Named):\n    x: int\n    fn name(self) -> str: return \"dog\"\nstruct Holder:\n    n: Named\nd := Dog(1)\n";
     let tails = [
         "a: Named = d\n",
         "h := Holder(Dog(2))\nh.n = d\n",
@@ -320,8 +311,12 @@ fn enum_variant_miss_carets_the_variant_name_ticket_021() {
 // already answers `len()` for it on a direct call. Reproduces docs/contributing/gaps.md W8-32 verbatim.
 #[test]
 fn builtin_list_satisfies_user_protocol_with_matching_method_ticket_024() {
+    // NOMINAL: a built-in never satisfies a USER protocol, however many methods it has.
     let src = "protocol Sized:\n    fn len(self) -> int\n\nfn total(x: Sized) -> int:\n    return x.len()\n\nfn main():\n    print(total([1,2,3]))\n";
-    ok(src);
+    rejects(
+        src,
+        "a built-in type satisfies only the std protocols it lists",
+    );
 }
 
 // TICKET-024 negative neighbour: a built-in that genuinely lacks the method must still be
@@ -331,7 +326,7 @@ fn builtin_int_missing_protocol_method_still_rejected_ticket_024() {
     let src = "protocol Sized:\n    fn len(self) -> int\n\nfn total(x: Sized) -> int:\n    return x.len()\n\nfn main():\n    print(total(1))\n";
     rejects(
         src,
-        "type int does not satisfy Sized (missing method 'len')",
+        "a built-in type satisfies only the std protocols it lists",
     );
 }
 
@@ -339,33 +334,37 @@ fn builtin_int_missing_protocol_method_still_rejected_ticket_024() {
 // harvested `native struct` method table -- not just List.
 #[test]
 fn builtin_map_set_str_bytes_satisfy_user_protocol_ticket_024() {
-    ok(
-        "protocol Sized:\n    fn len(self) -> int\n\nfn total(x: Sized) -> int:\n    return x.len()\n\nfn main():\n    print(total({\"a\": 1}))\n",
-    );
-    ok(
-        "protocol Sized:\n    fn len(self) -> int\n\nfn total(x: Sized) -> int:\n    return x.len()\n\nfn main():\n    print(total({1, 2}))\n",
-    );
-    ok(
-        "protocol Sized:\n    fn len(self) -> int\n\nfn total(x: Sized) -> int:\n    return x.len()\n\nfn main():\n    print(total(\"abc\"))\n",
-    );
-    ok(
-        "protocol Sized:\n    fn len(self) -> int\n\nfn total(x: Sized) -> int:\n    return x.len()\n\nfn main():\n    print(total(b\"ab\"))\n",
-    );
-    ok(
-        "protocol Sized:\n    fn len(self) -> int\n\nfn total(x: Sized) -> int:\n    return x.len()\n\nfn main():\n    print(total(bytearray.from_iter(b\"ab\")))\n",
-    );
+    // NOMINAL: a built-in never satisfies a USER protocol.
+    for value in [
+        "{\"a\": 1}",
+        "{1, 2}",
+        "\"abc\"",
+        "b\"ab\"",
+        "bytearray.from_iter(b\"ab\")",
+    ] {
+        rejects(
+            &format!(
+                "protocol Sized:\n    fn len(self) -> int\n\nfn total(x: Sized) -> int:\n    return x.len()\n\nfn main():\n    print(total({value}))\n"
+            ),
+            "a built-in type satisfies only the std protocols it lists",
+        );
+    }
 }
 
 // TICKET-024: the same widening works through a generic bound, both the `[T: Sized]` and
 // `where T: Sized` spellings.
 #[test]
 fn builtin_satisfies_user_protocol_through_generic_bound_ticket_024() {
-    ok(
+    // NOMINAL: a built-in never satisfies a USER protocol, bound or value slot.
+    for src in [
         "protocol Sized:\n    fn len(self) -> int\n\nfn total[T: Sized](x: T) -> int:\n    return x.len()\n\nfn main():\n    print(total([1,2,3]))\n",
-    );
-    ok(
         "protocol Sized:\n    fn len(self) -> int\n\nfn total[T](x: T) -> int where T: Sized:\n    return x.len()\n\nfn main():\n    print(total([1,2,3]))\n",
-    );
+    ] {
+        rejects(
+            src,
+            "a built-in type satisfies only the std protocols it lists",
+        );
+    }
 }
 
 // TICKET-024: a native method whose SIGNATURE doesn't match the requirement is refused, not
@@ -375,15 +374,15 @@ fn builtin_satisfies_user_protocol_through_generic_bound_ticket_024() {
 fn builtin_user_protocol_shape_mismatch_rejected_ticket_024() {
     rejects(
         "protocol Sized:\n    fn len(self) -> str\n\nfn total(x: Sized) -> str:\n    return x.len()\n\nfn main():\n    print(total([1,2,3]))\n",
-        "type List[int] does not satisfy Sized (method 'len' has the wrong signature)",
+        "a built-in type satisfies only the std protocols it lists",
     );
     rejects(
         "protocol Pushy:\n    fn push(self, v: int) -> None\n\nfn total(x: Pushy):\n    x.push(1)\n\nfn main():\n    xs: List[str] = []\n    total(xs)\n",
-        "type List[str] does not satisfy Pushy (method 'push' has the wrong signature)",
+        "a built-in type satisfies only the std protocols it lists",
     );
     rejects(
         "protocol Mapper:\n    fn map(self, f: fn(int) -> int) -> List[int]\n\nfn total(x: Mapper):\n    x.map(fn(v: int) -> int: v)\n\nfn main():\n    total([1,2,3])\n",
-        "type List[int] does not satisfy Mapper (native method 'map' is generic and cannot witness a protocol requirement)",
+        "a built-in type satisfies only the std protocols it lists",
     );
     rejects(
         "import std.concurrency\n\nprotocol Sized:\n    fn len(self) -> int\n\nfn total(x: Sized) -> int:\n    return x.len()\n\nfn main():\n    c := Channel[int](1)\n    print(total(c))\n",
@@ -396,19 +395,21 @@ fn builtin_user_protocol_shape_mismatch_rejected_ticket_024() {
 // on a direct call.
 #[test]
 fn builtin_native_method_gates_bound_protocol_satisfaction_ticket_024() {
-    ok(
+    rejects(
         "protocol Sortable:\n    fn sort(self) -> None\n\nfn srt(x: Sortable):\n    x.sort()\n\nfn main():\n    xs := [3,1,2]\n    srt(xs)\n",
+        "a built-in type satisfies only the std protocols it lists",
     );
     rejects(
         "struct Foo:\n    v: int\n\nprotocol Sortable:\n    fn sort(self) -> None\n\nfn srt(x: Sortable):\n    x.sort()\n\nfn main():\n    xs: List[Foo] = [Foo(v=1)]\n    srt(xs)\n",
-        "type List[Foo] does not satisfy Sortable (method 'sort' requires Foo: Comparable)",
+        "type List[Foo] does not satisfy Sortable",
     );
-    ok(
+    rejects(
         "protocol Summable:\n    fn sum(self) -> int\n\nfn total(x: Summable) -> int:\n    return x.sum()\n\nfn main():\n    print(total([1,2,3]))\n",
+        "a built-in type satisfies only the std protocols it lists",
     );
     rejects(
         "struct Cents:\n    v: int\n\nprotocol SumC:\n    fn sum(self) -> Cents\n\nfn total(x: SumC) -> Cents:\n    return x.sum()\n\nfn main():\n    xs: List[Cents] = [Cents(1), Cents(2)]\n    print(total(xs))\n",
-        "type List[Cents] does not satisfy SumC (native method 'sum' needs a numeric element type)",
+        "type List[Cents] does not satisfy SumC",
     );
 }
 
@@ -437,7 +438,7 @@ fn struct_copy_is_not_on_an_enum() {
 fn struct_copy_does_not_witness_a_user_protocol() {
     rejects(
         "protocol Dup:\n    fn copy(self) -> int\n\nstruct P:\n    x: int\n\nfn take(d: Dup) -> int:\n    return d.copy()\n\nfn main():\n    print(take(P(1)))\n",
-        "type P does not satisfy Dup (missing method 'copy')",
+        "type P does not satisfy Dup",
     );
 }
 
@@ -525,7 +526,7 @@ fn binary_op_hint_reaches_both_operands_in_every_hinted_position() {
     ));
 
     // operator column: arithmetic overloads on Box[T]
-    const BOX_PRELUDE: &str = "struct Box[T]:\n    v: T\n    fn add(self, other: Box[T]) -> Box[T]:\n        return self\n    fn sub(self, other: Box[T]) -> Box[T]:\n        return self\n    fn mul(self, other: Box[T]) -> Box[T]:\n        return self\n    fn div(self, other: Box[T]) -> Box[T]:\n        return self\n    fn mod(self, other: Box[T]) -> Box[T]:\n        return self\nfn mkb[T]() -> Box[T]:\n    return mkb[T]()\n";
+    const BOX_PRELUDE: &str = "import Add, Sub, Mul, Div, Mod from std.ops\nstruct Box[T](Add, Sub, Mul, Div, Mod):\n    v: T\n    fn add(self, other: Box[T]) -> Box[T]:\n        return self\n    fn sub(self, other: Box[T]) -> Box[T]:\n        return self\n    fn mul(self, other: Box[T]) -> Box[T]:\n        return self\n    fn div(self, other: Box[T]) -> Box[T]:\n        return self\n    fn mod(self, other: Box[T]) -> Box[T]:\n        return self\nfn mkb[T]() -> Box[T]:\n    return mkb[T]()\n";
     for op in ["+", "-", "*", "/", "%"] {
         ok(&format!(
             "{BOX_PRELUDE}fn use[Z]():\n    a: Box[Z] = mkb() {op} mkb()\n    print(1)\nuse[int]()\n"
@@ -533,10 +534,10 @@ fn binary_op_hint_reaches_both_operands_in_every_hinted_position() {
     }
 
     // operator column: set operators on Set[H[T]]
-    const SET_PRELUDE: &str = "import Eq from std.cmp\nstruct H[T: Eq]:\n    v: T\n    fn hash(self) -> int:\n        return 1\n    fn eq(self, other: Self) -> bool:\n        return self.v == other.v\nfn mks[T: Eq]() -> Set[H[T]]:\n    return mks[T]()\n";
+    const SET_PRELUDE: &str = "import Eq, Hashable from std.cmp\nstruct H[T: Eq + Hashable](Eq, Hashable):\n    v: T\n    fn hash(self) -> int:\n        return 1\n    fn eq(self, other: Self) -> bool:\n        return self.v == other.v\nfn mks[T: Eq + Hashable]() -> Set[H[T]]:\n    return mks[T]()\n";
     for op in ["|", "&", "^", "-"] {
         ok(&format!(
-            "{SET_PRELUDE}fn use[Z: Eq]():\n    a: Set[H[Z]] = mks() {op} mks()\n    print(1)\nuse[int]()\n"
+            "{SET_PRELUDE}fn use[Z: Eq + Hashable]():\n    a: Set[H[Z]] = mks() {op} mks()\n    print(1)\nuse[int]()\n"
         ));
     }
 }
@@ -592,7 +593,7 @@ fn binary_op_hint_widens_an_any_slot_concat() {
 #[test]
 fn ticket_054_if_expr_uses_annotation_on_own_binding() {
     entry_ok(
-        "protocol Sh:\n    fn area(self) -> int\nstruct Sq:\n    s: int\n    fn area(self) -> int: self.s * self.s\nstruct Tr:\n    b: int\n    fn area(self) -> int: self.b\nx: Sh = if true: Sq(2) else: Tr(9)\nprint(x.area())\n",
+        "protocol Sh:\n    fn area(self) -> int\nstruct Sq(Sh):\n    s: int\n    fn area(self) -> int: self.s * self.s\nstruct Tr(Sh):\n    b: int\n    fn area(self) -> int: self.b\nx: Sh = if true: Sq(2) else: Tr(9)\nprint(x.area())\n",
     );
 }
 
@@ -609,11 +610,11 @@ fn d3_ticket_054_closure_own_return_type_rejects_int() {
 #[test]
 fn d3_ticket_054_protocol_receiver_rejects_float_param() {
     entry_rejects(
-        "protocol P:\n    fn m(self, x: float) -> float\nstruct S:\n    fn m(self, x: float) -> float:\n        return x\np: P = S()\nprint(p.m(1))\n",
+        "protocol P:\n    fn m(self, x: float) -> float\nstruct S(P):\n    fn m(self, x: float) -> float:\n        return x\np: P = S()\nprint(p.m(1))\n",
         "write 1.0",
     );
     entry_ok(
-        "protocol P:\n    fn m(self, x: float) -> float\nstruct S:\n    fn m(self, x: float) -> float:\n        return x\np: P = S()\nprint(p.m(1.0))\n",
+        "protocol P:\n    fn m(self, x: float) -> float\nstruct S(P):\n    fn m(self, x: float) -> float:\n        return x\np: P = S()\nprint(p.m(1.0))\n",
     );
 }
 
@@ -635,15 +636,15 @@ fn ticket_054_if_expr_hint_never_widens_or_launders() {
         "cannot assign str to variable of type int",
     );
     entry_rejects(
-        "protocol Sh:\n    fn area(self) -> int\nstruct Sq:\n    s: int\n    fn area(self) -> int: self.s * self.s\nx: Sh = if true: Sq(2) else: 5\n",
+        "protocol Sh:\n    fn area(self) -> int\nstruct Sq(Sh):\n    s: int\n    fn area(self) -> int: self.s * self.s\nx: Sh = if true: Sq(2) else: 5\n",
         "branches have incompatible types: Sq and int",
     );
     entry_rejects(
-        "protocol Sh:\n    fn area(self) -> int\nstruct Sq:\n    s: int\n    fn area(self) -> int: self.s * self.s\nstruct Tr:\n    b: int\n    fn area(self) -> int: self.b\nx := if true: Sq(2) else: Tr(9)\n",
+        "protocol Sh:\n    fn area(self) -> int\nstruct Sq(Sh):\n    s: int\n    fn area(self) -> int: self.s * self.s\nstruct Tr(Sh):\n    b: int\n    fn area(self) -> int: self.b\nx := if true: Sq(2) else: Tr(9)\n",
         "branches have incompatible types: Sq and Tr",
     );
     entry_rejects(
-        "protocol Sh:\n    fn area(self) -> int\nstruct Sq:\n    s: int\n    fn area(self) -> int: self.s * self.s\nstruct Tr:\n    b: int\n    fn area(self) -> int: self.b\nx := match 1:\n    1: Sq(2)\n    _: Tr(9)\n",
+        "protocol Sh:\n    fn area(self) -> int\nstruct Sq(Sh):\n    s: int\n    fn area(self) -> int: self.s * self.s\nstruct Tr(Sh):\n    b: int\n    fn area(self) -> int: self.b\nx := match 1:\n    1: Sq(2)\n    _: Tr(9)\n",
         "branches have incompatible types: Sq and Tr",
     );
 }
@@ -668,7 +669,12 @@ fn ticket_054_closure_float_return_neighbours() {
         "g := fn() -> float?: 3\nprint(g())\n",
         "closure body has type int, but its return type is float?",
     );
-    entry_ok("g := fn() -> int?: 3\nprint(g())\n");
+    // No implicit wrap: the sibling `int?` sink takes the written `?3` only.
+    entry_rejects(
+        "g := fn() -> int?: 3\nprint(g())\n",
+        &format!("closure body has type int, but its return type is int?{CARRIER_FIX_NOTE}"),
+    );
+    entry_ok("g := fn() -> int?: ?3\nprint(g())\n");
 }
 
 // TICKET-054 step 1: sink-3 neighbours the fix must NOT move. A typed int, a str, and a
@@ -676,15 +682,15 @@ fn ticket_054_closure_float_return_neighbours() {
 #[test]
 fn ticket_054_protocol_float_param_neighbours() {
     entry_rejects(
-        "protocol P:\n    fn m(self, x: float) -> float\nstruct S:\n    fn m(self, x: float) -> float:\n        return x\np: P = S()\nn := 3\nprint(p.m(n))\n",
+        "protocol P:\n    fn m(self, x: float) -> float\nstruct S(P):\n    fn m(self, x: float) -> float:\n        return x\np: P = S()\nn := 3\nprint(p.m(n))\n",
         "expected float, found int",
     );
     entry_rejects(
-        "protocol P:\n    fn m(self, x: float) -> float\nstruct S:\n    fn m(self, x: float) -> float:\n        return x\np: P = S()\nprint(p.m(\"a\"))\n",
+        "protocol P:\n    fn m(self, x: float) -> float\nstruct S(P):\n    fn m(self, x: float) -> float:\n        return x\np: P = S()\nprint(p.m(\"a\"))\n",
         "expected float, found str",
     );
     entry_rejects(
-        "protocol G[T]:\n    fn m(self, x: T) -> T\nstruct SG:\n    fn m(self, x: float) -> float:\n        return x\ng: G[float] = SG()\nprint(g.m(1))\n",
+        "protocol G[T]:\n    fn m(self, x: T) -> T\nstruct SG(G[float]):\n    fn m(self, x: float) -> float:\n        return x\ng: G[float] = SG()\nprint(g.m(1))\n",
         "expected float, found int",
     );
 }
@@ -695,18 +701,18 @@ fn ticket_054_protocol_float_param_neighbours() {
 #[test]
 fn ticket_054_if_expr_hint_accepts_every_expected_type_spelling() {
     entry_ok(
-        "protocol Sh:\n    fn area(self) -> int\nstruct Sq:\n    s: int\n    fn area(self) -> int: self.s * self.s\nstruct Tr:\n    b: int\n    fn area(self) -> int: self.b\nz: Sh = match 1:\n    1: Sq(3)\n    _: Tr(4)\nprint(z.area())\n",
+        "protocol Sh:\n    fn area(self) -> int\nstruct Sq(Sh):\n    s: int\n    fn area(self) -> int: self.s * self.s\nstruct Tr(Sh):\n    b: int\n    fn area(self) -> int: self.b\nz: Sh = match 1:\n    1: Sq(3)\n    _: Tr(4)\nprint(z.area())\n",
     );
     entry_ok(
-        "protocol Sh:\n    fn area(self) -> int\nstruct Sq:\n    s: int\n    fn area(self) -> int: self.s * self.s\nstruct Tr:\n    b: int\n    fn area(self) -> int: self.b\nfn pick(n: int) -> Sh:\n    return match n:\n        0: Sq(3)\n        _: Tr(4)\nprint(pick(0).area())\n",
+        "protocol Sh:\n    fn area(self) -> int\nstruct Sq(Sh):\n    s: int\n    fn area(self) -> int: self.s * self.s\nstruct Tr(Sh):\n    b: int\n    fn area(self) -> int: self.b\nfn pick(n: int) -> Sh:\n    return match n:\n        0: Sq(3)\n        _: Tr(4)\nprint(pick(0).area())\n",
     );
     entry_ok(
-        "protocol Sh:\n    fn area(self) -> int\nstruct Sq:\n    s: int\n    fn area(self) -> int: self.s * self.s\nstruct Tr:\n    b: int\n    fn area(self) -> int: self.b\nfn f(s: Sh):\n    print(s.area())\nf(if true: Sq(2) else: Tr(9))\n",
+        "protocol Sh:\n    fn area(self) -> int\nstruct Sq(Sh):\n    s: int\n    fn area(self) -> int: self.s * self.s\nstruct Tr(Sh):\n    b: int\n    fn area(self) -> int: self.b\nfn f(s: Sh):\n    print(s.area())\nf(if true: Sq(2) else: Tr(9))\n",
     );
     // DEC-034 gotcha 7: Any is the empty top protocol; x: Any = 1 and y: Any = \"a\" both run today.
     entry_ok("x: Any = if true: 1 else: \"a\"\nprint(x)\n");
     entry_ok(
-        "protocol Sh:\n    fn area(self) -> int\nstruct Sq:\n    s: int\n    fn area(self) -> int: self.s * self.s\nstruct Tr:\n    b: int\n    fn area(self) -> int: self.b\nxs: List[Sh] = [Sq(2), Tr(9)]\nprint(xs[1].area())\n",
+        "protocol Sh:\n    fn area(self) -> int\nstruct Sq(Sh):\n    s: int\n    fn area(self) -> int: self.s * self.s\nstruct Tr(Sh):\n    b: int\n    fn area(self) -> int: self.b\nxs: List[Sh] = [Sq(2), Tr(9)]\nprint(xs[1].area())\n",
     );
 }
 
@@ -730,11 +736,11 @@ fn d3_ticket_054_closure_float_return_alias_and_hof() {
 #[test]
 fn d3_ticket_054_protocol_and_bound_receiver_reject_more_spellings() {
     entry_rejects(
-        "protocol P:\n    fn m(self, x: float) -> float\nstruct S:\n    fn m(self, x: float) -> float:\n        return x\nfn viabound[T: P](t: T) -> float:\n    return t.m(1)\nprint(viabound(S()))\n",
+        "protocol P:\n    fn m(self, x: float) -> float\nstruct S(P):\n    fn m(self, x: float) -> float:\n        return x\nfn viabound[T: P](t: T) -> float:\n    return t.m(1)\nprint(viabound(S()))\n",
         "write 1.0",
     );
     entry_rejects(
-        "protocol Q:\n    fn n(self, xs: List[float]) -> float\nstruct S:\n    fn n(self, xs: List[float]) -> float:\n        return xs[0]\nq: Q = S()\nprint(q.n([1, 2]))\n",
+        "protocol Q:\n    fn n(self, xs: List[float]) -> float\nstruct S(Q):\n    fn n(self, xs: List[float]) -> float:\n        return xs[0]\nq: Q = S()\nprint(q.n([1, 2]))\n",
         "write 1.0",
     );
 }
@@ -1015,7 +1021,7 @@ fn fn_type_param_invariance_rejects_a_narrow_fn_at_every_sink() {
 fn fn_type_param_invariance_pins_the_compatible_site() {
     rejects(
         "protocol Wants:\n    fn go(self, f: fn(Error) -> int) -> int\nstruct S:\n    id: int\n    fn go(self, f: fn(str) -> int) -> int:\n        return f(\"x\")\nw: Wants = S(1)\n",
-        "type S does not satisfy Wants (method 'go' has the wrong signature)",
+        "type S does not satisfy Wants",
     );
     rejects(
         "fn g(s: str) -> int:\n    return s.len()\nxs := [g]\nys: List[fn(Error) -> int] = xs\n",
@@ -1064,7 +1070,7 @@ fn fn_type_param_invariance_leaves_the_neighbours_alone() {
     );
     rejects(
         "struct Dog:\n    name: str\nprotocol Feeder:\n    fn feed(self, a: Any) -> int\nstruct Keeper:\n    id: int\n    fn feed(self, a: Dog) -> int:\n        return 1\nk: Feeder = Keeper(1)\n",
-        "type Keeper does not satisfy Feeder (method 'feed' has the wrong signature)",
+        "type Keeper does not satisfy Feeder",
     );
     ok("fn a(x: int = 1) -> int:\n    return x\nh: fn(int) -> int = a\nprint(h(2))\n");
     ok(
@@ -1145,7 +1151,7 @@ fn tuple_match_witness_stays_parenthesised() {
 #[test]
 fn w12_7_protocol_typed_map_set_key_accepts_literal_satisfying_value() {
     ok(
-        "protocol Keyed:\n    fn hash(self) -> int\nstruct A:\n    n: int\n    fn hash(self) -> int:\n        return self.n\n    fn eq(self, other: A) -> bool:\n        return self.n == other.n\nm: Map[Keyed, str] = {}\nm[A(1)] =\"lit\"\ns: Set[Keyed] = {A(1), A(2)}\nprint(m)\nprint(s)\n",
+        "import Eq, Hashable from std.cmp\nprotocol Keyed(Hashable):\n    fn key_tag(self) -> int\nstruct A(Eq, Hashable, Keyed):\n    n: int\n    fn hash(self) -> int:\n        return self.n\n    fn eq(self, other: A) -> bool:\n        return self.n == other.n\n    fn key_tag(self) -> int:\n        return self.n\nm: Map[Keyed, str] = {}\nm[A(1)] =\"lit\"\ns: Set[Keyed] = {A(1), A(2)}\nprint(m)\nprint(s)\n",
     );
 }
 
@@ -1154,7 +1160,7 @@ fn w12_7_protocol_typed_map_set_key_accepts_literal_satisfying_value() {
 /// existing `List[Keyed]` and `Map[Hashable, int]` spellings unchanged.
 #[test]
 fn w12_7_protocol_key_neighbours_accept_and_reject() {
-    let prelude = "protocol Keyed:\n    fn hash(self) -> int\nstruct A:\n    n: int\n    fn hash(self) -> int:\n        return self.n\n    fn eq(self, other: A) -> bool:\n        return self.n == other.n\nstruct B:\n    n: int\nm: Map[Keyed, str] = {}\n";
+    let prelude = "import Eq, Hashable from std.cmp\nprotocol Keyed(Hashable):\n    fn key_tag(self) -> int\nstruct A(Eq, Hashable, Keyed):\n    n: int\n    fn hash(self) -> int:\n        return self.n\n    fn eq(self, other: A) -> bool:\n        return self.n == other.n\n    fn key_tag(self) -> int:\n        return self.n\nstruct B:\n    n: int\nm: Map[Keyed, str] = {}\n";
     ok(&format!("{prelude}print(m[A(1)])\n"));
     ok(&format!("{prelude}print(A(1) in m)\n"));
     ok(&format!(
@@ -1224,7 +1230,7 @@ fn w12_8_structured_bound_arg_recovery_neighbours() {
 #[test]
 fn w12_9_generic_struct_ctor_uses_expected_type_hint() {
     ok(
-        "protocol Named:\n    fn name(self) -> str\nstruct A:\n    fn name(self) -> str:\n        return \"a\"\nstruct Box[T]:\n    v: T\nb: Box[Named] = Box(A())\nprint(b)\n",
+        "protocol Named:\n    fn name(self) -> str\nstruct A(Named):\n    fn name(self) -> str:\n        return \"a\"\nstruct Box[T]:\n    v: T\nb: Box[Named] = Box(A())\nprint(b)\n",
     );
 }
 
@@ -1233,7 +1239,7 @@ fn w12_9_generic_struct_ctor_uses_expected_type_hint() {
 /// -method generic constructor, and an instance generic method.
 #[test]
 fn w12_9_expected_type_widens_generic_targs_at_every_sink() {
-    let prelude = "protocol Named:\n    fn name(self) -> str\nstruct A:\n    fn name(self) -> str:\n        return \"a\"\nstruct Box[T]:\n    v: T\nenum E[T]:\n    V(T)\n";
+    let prelude = "protocol Named:\n    fn name(self) -> str\nstruct A(Named):\n    fn name(self) -> str:\n        return \"a\"\nstruct Box[T]:\n    v: T\nenum E[T]:\n    V(T)\n";
     ok(&format!("{prelude}e: E[Named] = E.V(A())\nprint(e)\n"));
     ok(&format!(
         "{prelude}fn f(x: Box[Any]) -> int:\n    return 1\nprint(f(Box(1)))\n"
@@ -1269,7 +1275,7 @@ fn w12_9_expected_type_widen_declines_unsound_neighbours() {
         "cannot assign Box[str] to variable of type Box[int]",
     );
     rejects(
-        "protocol Named:\n    fn name(self) -> str\nstruct A:\n    fn name(self) -> str:\n        return \"a\"\nstruct Bag[T]:\n    items: List[T]\nzs := [A()]\nd: Bag[Named] = Bag(zs)\n",
+        "protocol Named:\n    fn name(self) -> str\nstruct A(Named):\n    fn name(self) -> str:\n        return \"a\"\nstruct Bag[T]:\n    items: List[T]\nzs := [A()]\nd: Bag[Named] = Bag(zs)\n",
         "cannot assign Bag[A] to variable of type Bag[Named]",
     );
 }
@@ -1342,8 +1348,12 @@ fn bare_name_catch_all_ok_on_option_scrutinee() {
 }
 
 #[test]
-fn if_expr_success_coerces_at_option_return_sink() {
-    ok("fn opt(n: int) -> int?: (if n > 0: n else: None)\n\nfn main():\n    print(opt(2))\n");
+fn if_expr_success_never_coerces_at_option_return_sink() {
+    rejects(
+        "fn opt(n: int) -> int?: (if n > 0: n else: None)\n\nfn main():\n    print(opt(2))\n",
+        "branches have incompatible types: int and None — write ?x for the plain int",
+    );
+    ok("fn opt(n: int) -> int?: (if n > 0: ?n else: None)\n\nfn main():\n    print(opt(2))\n");
 }
 
 // TICKET-258 (U15): `List += List` rebinds like every compound form, so both guards reject it.
@@ -1417,36 +1427,65 @@ fn ticket_107_bare_variant_names_stay_rejected_on_enum_scrutinees() {
     );
 }
 
+// No implicit wrap: each plain branch beside a carrier one is rejected with the fix, and the
+// written `?n` joins.
 #[test]
-fn ticket_107_inline_if_expr_success_coerces_at_result_sink() {
-    ok("fn res(n: int) -> int!: (if n > 0: n else: !\"neg\")\n\nfn main():\n    print(res(2))\n");
-}
-
-#[test]
-fn ticket_107_match_expr_success_coerces_at_option_sink() {
-    ok(
-        "enum S:\n    C(int)\n    P\n\nfn g(s: S) -> int?:\n    return match s:\n        S.C(r): r\n        S.P: None\n\nfn main():\n    print(g(S.P))\n",
+fn ticket_107_inline_if_expr_success_never_coerces_at_result_sink() {
+    rejects(
+        "fn res(n: int) -> int!: (if n > 0: n else: !\"neg\")\n\nfn main():\n    print(res(2))\n",
+        "branches have incompatible types: int and int! — write ?x for the plain int",
     );
+    ok("fn res(n: int) -> int!: (if n > 0: ?n else: !\"neg\")\n\nfn main():\n    print(res(2))\n");
 }
 
 #[test]
-fn ticket_107_closure_if_expr_success_coerces_at_option_sink() {
-    ok("fn main():\n    g := fn(n: int) -> int?: if n > 0: n else: None\n    print(g(3))\n");
+fn ticket_107_match_expr_success_never_coerces_at_option_sink() {
+    let src = "enum S:\n    C(int)\n    P\n\nfn g(s: S) -> int?:\n    return match s:\n        S.C(r): r\n        S.P: None\n\nfn main():\n    print(g(S.P))\n";
+    rejects(
+        src,
+        "branches have incompatible types: int and None — write ?x for the plain int",
+    );
+    ok(&src.replace("S.C(r): r", "S.C(r): ?r"));
 }
 
 #[test]
-fn ticket_107_elif_chain_success_coerces_at_option_sink() {
-    ok(
+fn ticket_107_closure_if_expr_success_never_coerces_at_option_sink() {
+    rejects(
+        "fn main():\n    g := fn(n: int) -> int?: if n > 0: n else: None\n    print(g(3))\n",
+        "branches have incompatible types: int and None — write ?x for the plain int",
+    );
+    ok("fn main():\n    g := fn(n: int) -> int?: if n > 0: ?n else: None\n    print(g(3))\n");
+}
+
+#[test]
+fn ticket_107_elif_chain_success_never_coerces_at_option_sink() {
+    rejects(
         "fn f(n: int) -> int?:\n    return if n > 0: n elif n == 0: None else: 0 - n\n\nfn main():\n    print(f(0))\n",
+        "branches have incompatible types: None and int — write ?x for the plain int",
+    );
+    ok(
+        "fn f(n: int) -> int?:\n    return if n > 0: ?n elif n == 0: None else: ?(0 - n)\n\nfn main():\n    print(f(0))\n",
     );
 }
 
 #[test]
-fn ticket_107_mixed_branch_coercion_wraps_at_every_typed_slot() {
-    ok("fn main():\n    x: int? = if true: 1 else: None\n");
-    ok("fn t(x: int?) -> int:\n    return 0\n\nfn main():\n    print(t(if true: 1 else: None))\n");
-    // A literal `None` beside a value gives the inline body an `int?` (TICKET-234).
-    ok("fn f(c: bool): if c: 1 else: None\n");
+fn ticket_107_mixed_branch_coercion_wraps_at_no_typed_slot() {
+    rejects(
+        "fn main():\n    x: int? = if true: 1 else: None\n",
+        "branches have incompatible types: int and None — write ?x for the plain int",
+    );
+    ok("fn main():\n    x: int? = if true: ?1 else: None\n");
+    rejects(
+        "fn t(x: int?) -> int:\n    return 0\n\nfn main():\n    print(t(if true: 1 else: None))\n",
+        "branches have incompatible types: int and None — write ?x for the plain int",
+    );
+    ok("fn t(x: int?) -> int:\n    return 0\n\nfn main():\n    print(t(if true: ?1 else: None))\n");
+    // A literal `None` beside a plain value does not join (TICKET-234 superseded); `?1` does.
+    rejects(
+        "fn f(c: bool): if c: 1 else: None\n",
+        "branches have incompatible types: int and None — write ?x for the plain int",
+    );
+    ok("fn f(c: bool): if c: ?1 else: None\n");
     rejects(
         "fn f(c: bool) -> float?:\n    return if c: 1 else: None\n",
         "branches have incompatible types: int and None",
@@ -1460,7 +1499,7 @@ fn ticket_107_mixed_branch_coercion_wraps_at_every_typed_slot() {
         "branches have incompatible types: T and None",
     );
     rejects(
-        "fn have(n: int) -> int?:\n    return n\nfn f(c: bool) -> int??:\n    return if c: have(1) else: None\n",
+        "fn have(n: int) -> int?:\n    return ?n\nfn f(c: bool) -> int??:\n    return if c: have(1) else: None\n",
         "expected return type int??, found int?",
     );
 }
@@ -1913,11 +1952,11 @@ fn d3_generic_ctor_rejects_untyped_int_to_float_slot() {
 #[test]
 fn nested_generic_ctor_widens_at_declared_protocol_type() {
     ok(
-        "protocol Named:\n    fn name(self) -> str\n\nstruct A:\n    fn name(self) -> str:\n        return \"a\"\n\nstruct Box[T]:\n    v: T\n\nfn main():\n    bb: Box[Box[Named]] = Box(Box(A()))\n    print(bb)\n",
+        "protocol Named:\n    fn name(self) -> str\n\nstruct A(Named):\n    fn name(self) -> str:\n        return \"a\"\n\nstruct Box[T]:\n    v: T\n\nfn main():\n    bb: Box[Box[Named]] = Box(Box(A()))\n    print(bb)\n",
     );
 }
 
-const NESTED_CTOR_HINT_PRELUDE: &str = "protocol Named:\n    fn name(self) -> str\n\nstruct A:\n    fn name(self) -> str:\n        return \"a\"\n\nstruct Box[T]:\n    v: T\n\nstruct Bag[T]:\n    items: List[T]\n\n";
+const NESTED_CTOR_HINT_PRELUDE: &str = "protocol Named:\n    fn name(self) -> str\n\nstruct A(Named):\n    fn name(self) -> str:\n        return \"a\"\n\nstruct Box[T]:\n    v: T\n\nstruct Bag[T]:\n    items: List[T]\n\n";
 
 #[test]
 fn nested_ctor_hint_neighbours_accept() {
@@ -1970,30 +2009,30 @@ fn nested_ctor_hint_keeps_invariance() {
 #[test]
 fn reassignment_widens_at_declared_protocol_type() {
     ok(
-        "protocol Named:\n    fn name(self) -> str\n\nstruct A:\n    fn name(self) -> str:\n        return \"a\"\n\nfn main():\n    l: List[Named] = [A()]\n    l = [A()]\n    print(l)\n",
+        "protocol Named:\n    fn name(self) -> str\n\nstruct A(Named):\n    fn name(self) -> str:\n        return \"a\"\n\nfn main():\n    l: List[Named] = [A()]\n    l = [A()]\n    print(l)\n",
     );
 }
 
 #[test]
 fn reassignment_hint_neighbours_accept() {
     ok(
-        "protocol Named:\n    fn name(self) -> str\nstruct A:\n    fn name(self) -> str:\n        return \"a\"\nll: List[List[Named]] = [[A()]]\nll[0] = [A()]\nstruct Box[T]:\n    v: T\nb: Box[Named] = Box(A())\nbb: Box[Box[Named]] = Box[Box[Named]](b)\nbb.v = Box(A())\n",
+        "protocol Named:\n    fn name(self) -> str\nstruct A(Named):\n    fn name(self) -> str:\n        return \"a\"\nll: List[List[Named]] = [[A()]]\nll[0] = [A()]\nstruct Box[T]:\n    v: T\nb: Box[Named] = Box(A())\nbb: Box[Box[Named]] = Box[Box[Named]](b)\nbb.v = Box(A())\n",
     );
     ok(
-        "protocol Keyed:\n    fn hash(self) -> int\nstruct A:\n    n: int\n    fn hash(self) -> int:\n        return self.n\n    fn eq(self, other: A) -> bool:\n        return self.n == other.n\nstruct B:\n    n: int\n    fn hash(self) -> int:\n        return self.n\n    fn eq(self, other: B) -> bool:\n        return self.n == other.n\nm2: Map[Keyed, int] = {B(2): 5}\nm2 = {B(3): 6}\nfn f(m: Map[Keyed, int]) -> int:\n    return m.len()\nnested: Map[Keyed, Map[Keyed, int]] = {A(1): {B(2): 5}}\nnested[A(1)] = {B(2): 5}\n",
+        "import Eq, Hashable from std.cmp\nprotocol Keyed(Hashable):\n    fn key_tag(self) -> int\nstruct A(Eq, Hashable, Keyed):\n    n: int\n    fn hash(self) -> int:\n        return self.n\n    fn eq(self, other: A) -> bool:\n        return self.n == other.n\n    fn key_tag(self) -> int:\n        return self.n\nstruct B(Eq, Hashable, Keyed):\n    n: int\n    fn hash(self) -> int:\n        return self.n\n    fn eq(self, other: B) -> bool:\n        return self.n == other.n\n    fn key_tag(self) -> int:\n        return self.n\nm2: Map[Keyed, int] = {B(2): 5}\nm2 = {B(3): 6}\nfn f(m: Map[Keyed, int]) -> int:\n    return m.len()\nnested: Map[Keyed, Map[Keyed, int]] = {A(1): {B(2): 5}}\nnested[A(1)] = {B(2): 5}\n",
     );
     ok(
-        "protocol Named:\n    fn name(self) -> str\nstruct A:\n    fn name(self) -> str:\n        return \"a\"\nl: List[Named] = []\nl = [A()]\n",
+        "protocol Named:\n    fn name(self) -> str\nstruct A(Named):\n    fn name(self) -> str:\n        return \"a\"\nl: List[Named] = []\nl = [A()]\n",
     );
     ok(
-        "protocol Named:\n    fn name(self) -> str\nstruct A:\n    fn name(self) -> str:\n        return \"a\"\nstruct Box[T]:\n    v: T\nt: (Box[Named], int) = (Box(A()), 1)\nt = (Box(A()), 2)\n",
+        "protocol Named:\n    fn name(self) -> str\nstruct A(Named):\n    fn name(self) -> str:\n        return \"a\"\nstruct Box[T]:\n    v: T\nt: (Box[Named], int) = (Box(A()), 1)\nt = (Box(A()), 2)\n",
     );
 }
 
 #[test]
 fn reassignment_hint_keeps_invariance() {
     rejects(
-        "protocol Named:\n    fn name(self) -> str\nstruct A:\n    fn name(self) -> str:\n        return \"a\"\nzs := [A()]\nl: List[Named] = []\nl = zs\n",
+        "protocol Named:\n    fn name(self) -> str\nstruct A(Named):\n    fn name(self) -> str:\n        return \"a\"\nzs := [A()]\nl: List[Named] = []\nl = zs\n",
         "cannot assign List[A] to List[Named]",
     );
     rejects(
@@ -2696,7 +2735,7 @@ fn comparable_tuple_list_option_non_comparable_element_rejected() {
 #[test]
 fn comparable_tuple_list_option_protocol_value_element_rejected() {
     let ord2 =
-        "import Comparable from std.cmp\nprotocol Ord2:\n    Comparable\n    fn tag(self) -> str\n";
+        "import Comparable from std.cmp\nprotocol Ord2(Comparable):\n    fn tag(self) -> str\n";
     rejects(
         &format!("{ord2}fn lt(a: Ord2, b: Ord2) -> bool:\n    return (a, 0) < (b, 0)\n"),
         "cannot compare",

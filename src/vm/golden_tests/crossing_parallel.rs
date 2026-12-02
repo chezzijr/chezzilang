@@ -191,7 +191,7 @@ fn crossing_arriving_closure_does_not_clobber_the_receivers_in_place_push() {
     // mutated in place (`xs.push(9)`). M3.1: the push lands in the run's one `xs`. Go (go1.27.0,
     // `m31go/rust`): `[1, 9] len 2`.
     let src = r#"
-import Atomic, AtomicInt, Executor, RwShared, Shared from std.concurrency
+import Atomic, AtomicInt, RwShared, Shared from std.concurrency
 
 xs := [1]
 ch := Channel[fn() -> int](1)
@@ -532,7 +532,7 @@ fn crossing_closure_over_a_global_main_mutated_through_a_local_alias_reads_the_l
     // TICKET-105 (W12-6) G1: `main` pushes through a local alias of `g` before the send; one `g`
     // for the run (M3.1). Go (go1.27.0, `m31go/rust`) and CPython: `[1, 2]`.
     let src = r#"
-import Atomic, AtomicInt, Executor, RwShared, Shared from std.concurrency
+import Atomic, AtomicInt, RwShared, Shared from std.concurrency
 
 g := [1]
 
@@ -599,7 +599,7 @@ fn crossing_alias_write_reaches_a_grandchild_senders_closure() {
     // sender `child`. M3.1: one `g` for the run, so `main` reads the write. Go (go1.27.0,
     // `m31go/rust`) and CPython: `[1, 2]`.
     let src = r#"
-import Atomic, AtomicInt, Executor, RwShared, Shared from std.concurrency
+import Atomic, AtomicInt, RwShared, Shared from std.concurrency
 
 g := [1]
 c := Channel[fn() -> str](1)
@@ -634,7 +634,7 @@ fn crossing_closure_over_an_aliased_element_reads_the_live_global() {
     // is the run's one global (M3.1), which the push changed too. Go (go1.27.0, `m31go/rust`) and
     // CPython: `[1, 2] [1, 2]`.
     let src = r#"
-import Atomic, AtomicInt, Executor, RwShared, Shared from std.concurrency
+import Atomic, AtomicInt, RwShared, Shared from std.concurrency
 
 gl := [[1]]
 
@@ -666,7 +666,7 @@ fn crossing_unchanged_aliased_global_does_not_clobber_the_receivers_push() {
     // so nothing clobbers the receiver's in-place push, which lands in the run's one `xs` (M3.1).
     // Go (go1.27.0, `m31go/rust`): `[[1, 9], [1, 9]] len 4`.
     let src = r#"
-import Atomic, AtomicInt, Executor, RwShared, Shared from std.concurrency
+import Atomic, AtomicInt, RwShared, Shared from std.concurrency
 
 inner := [1]
 xs := [inner, inner]
@@ -701,7 +701,7 @@ fn crossing_closure_over_a_captured_alias_pushed_by_the_receiver_is_seen() {
     // sender's `gl[0]`, and both reads see the push. Go (`rewrites.go`, M3.2 report): a closure
     // sent over a channel writes its captured map, and both reads print `2 2`.
     let src = r#"
-import Atomic, AtomicInt, Executor, RwShared, Shared from std.concurrency
+import Atomic, AtomicInt, RwShared, Shared from std.concurrency
 
 gl := [[1]]
 
@@ -738,7 +738,7 @@ fn crossing_task_local_alias_of_a_global_is_one_object() {
     // visible through the global. CPython 3.14.7 prints `[1, 2] [1, 2]` and `[[1, 2]] [[1, 2]]`
     // (measured 2026-09-10).
     let src = r#"
-import Atomic, AtomicInt, Executor, RwShared, Shared from std.concurrency
+import Atomic, AtomicInt, RwShared, Shared from std.concurrency
 
 gl := [[1]]
 
@@ -763,7 +763,7 @@ main()
     );
 
     let src2 = r#"
-import Atomic, AtomicInt, Executor, RwShared, Shared from std.concurrency
+import Atomic, AtomicInt, RwShared, Shared from std.concurrency
 
 gl := [[1]]
 
@@ -795,7 +795,7 @@ fn crossing_adopted_alias_keeps_a_later_globals_backref_into_its_old_subtree() {
     // `[] [[]] [1]` (measured 2026-09-11). The two sibling sends race, so the program prints
     // whichever message is not "first" rather than the second one received.
     let src = r#"
-import Atomic, AtomicInt, Executor, RwShared, Shared from std.concurrency
+import Atomic, AtomicInt, RwShared, Shared from std.concurrency
 
 gl := [[[1]]]
 y := gl[0][0]
@@ -829,7 +829,7 @@ fn crossing_channel_message_ids_stay_in_their_own_crossing() {
     // handle, so it is `gl[0]` itself (M3.1: the run's one list) and its push lands. CPython 3.14.7
     // prints `[[7, 5]] [1, 2] [1, 2]`.
     let src = r#"
-import Atomic, AtomicInt, Executor, RwShared, Shared from std.concurrency
+import Atomic, AtomicInt, RwShared, Shared from std.concurrency
 
 gl := [[1]]
 
@@ -1328,7 +1328,7 @@ const PLACES: [Place; 6] = [
     Place::HashHook,
     Place::JsonDefault,
 ];
-const LEAVE_HEAD: &str = "import std.time\nimport std.json as json\nup: Channel[int] = Channel[int](2)\ng1: Channel[int] = Channel[int](1)\ng2: Channel[int] = Channel[int](1)\nready: Channel[int] = Channel[int](1)\nfn kid(tag: str, gate: Channel[int]):\n    defer:\n        _ := gate.recv()\n        print(tag)\n    up.send(1)\n    while true:\n        time.sleep_ms(1)\nfn bad() -> int!str:\n    return !\"q\"\nfn boom():\n    panic(\"child boom\")\nfn faulty():\n    _ := ready.recv()\n    panic(\"sib\")\n";
+const LEAVE_HEAD: &str = "import std.time\nimport std.json as json\nimport Eq, Hashable from std.cmp\nup: Channel[int] = Channel[int](2)\ng1: Channel[int] = Channel[int](1)\ng2: Channel[int] = Channel[int](1)\nready: Channel[int] = Channel[int](1)\nfn kid(tag: str, gate: Channel[int]):\n    defer:\n        _ := gate.recv()\n        print(tag)\n    up.send(1)\n    while true:\n        time.sleep_ms(1)\nfn bad() -> int!str:\n    return !\"q\"\nfn boom():\n    panic(\"child boom\")\nfn faulty():\n    _ := ready.recv()\n    panic(\"sib\")\n";
 const LEAVE_SPIN: &str = "while true:\n    time.sleep_ms(1)";
 /// TICKET-299: a same-frame `recover:` catches a child fault (the owner's cut is
 /// `Cut::Delivered`) while a level is open. The level leaves first (`B C`), then the recover block's
@@ -1387,7 +1387,7 @@ fn leave_program(exit: Exit, place: Place) -> String {
             leave_indent(&levels, 12)
         ),
         Place::HashHook => format!(
-            "{body}struct Key:\n    n: int\n    fn hash(self) -> int:\n        {call}\n        return self.n\n    fn eq(self, other: Key) -> bool:\n        return self.n == other.n\nfn run():\n{k}        m: Map[Key, int] = {{}}\n        m[Key(1)] = 1\n"
+            "{body}struct Key(Eq, Hashable):\n    n: int\n    fn hash(self) -> int:\n        {call}\n        return self.n\n    fn eq(self, other: Key) -> bool:\n        return self.n == other.n\nfn run():\n{k}        m: Map[Key, int] = {{}}\n        m[Key(1)] = 1\n"
         ),
         Place::JsonDefault => format!(
             "{body}fn mk() -> int:\n    {call}\n    return 0\nstruct Cfg:\n    name: str\n    v: int = mk()\nfn run():\n{k}        _ := json.decode[Cfg](r'{{\"name\":\"x\"}}')\n"

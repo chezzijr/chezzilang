@@ -39,7 +39,7 @@
 # (Python's `settimeout(None)`, Rust's `set_read_timeout(None)`): `None` waits, `0` polls once, `n > 0`
 # waits at most n ms and then gives `!"timeout"`; a negative value polls once, as `0`.
 
-native struct Socket:
+native struct Socket(Eq, Stringable):
     native fn read(self, n: int, timeout_ms: int? = None) -> str!
     native fn write(self, data: str, timeout_ms: int? = None) -> int!
     native fn read_bytes(self, n: int, timeout_ms: int? = None) -> bytes!
@@ -49,7 +49,7 @@ native struct Socket:
     # None!`, which gets this right.
     native fn close(self) -> None
 
-native struct Listener:
+native struct Listener(Eq, Stringable):
     native fn accept(self, timeout_ms: int? = None) -> Socket!
     native fn addr(self) -> str!
     # Same swallow as `Socket.close` above.

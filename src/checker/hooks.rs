@@ -94,6 +94,58 @@ impl Checker {
         (decl != *ty).then_some(decl)
     }
 
+    /// Does `ty`'s own declaration list `protocol`? The hook gate: a method is the hook of an
+    /// operator, `print` or `for` only when the type wrote the hook's protocol in its list. An
+    /// unlisted method of the hook's name is an ordinary method (never a warning, never called by
+    /// the VM). A `Ty::Param` forwards through its declared bounds. The protocol's type arguments
+    /// are not part of a hook's identity (`Iterable[int]` lists `Iterable` for the `iter` hook).
+    pub(super) fn lists_protocol(&self, ty: &Ty, protocol: &str) -> bool {
+        let want = self.protocol_key(protocol);
+        let has = |listed: &[TyBound]| listed.iter().any(|b| self.protocol_key(&b.name) == want);
+        match ty {
+            Ty::Param(name) => self.type_params.get(name).is_some_and(|bs| {
+                bs.iter()
+                    .any(|b| self.protocol_provides(&b.name, &b.args, protocol, &[]))
+            }),
+            Ty::Struct(k, _) => {
+                let Some(info) = self.struct_shape(k) else {
+                    return false;
+                };
+                info.field_slots.is_some() && has(&info.listed)
+            }
+            Ty::Enum(k, _) => self.enum_listed_of(k).is_some_and(|listed| has(listed)),
+            Ty::Int
+            | Ty::Float
+            | Ty::Bool
+            | Ty::Str
+            | Ty::Bytes
+            | Ty::ByteArray
+            | Ty::Nil
+            | Ty::List(_)
+            | Ty::Map(..)
+            | Ty::Set(_)
+            | Ty::Func { .. }
+            | Ty::Tuple(_)
+            | Ty::Result(..)
+            | Ty::Option(_)
+            | Ty::Channel(_)
+            | Ty::Shared(_)
+            | Ty::Atomic(_)
+            | Ty::AtomicInt
+            | Ty::RwShared(_)
+            | Ty::Socket
+            | Ty::Listener
+            | Ty::Writer
+            | Ty::Reader
+            | Ty::Ptr
+            | Ty::Width(_)
+            | Ty::Protocol(..)
+            | Ty::Module(_)
+            | Ty::Unknown
+            | Ty::Var(_) => false,
+        }
+    }
+
     /// The one decider: the protocol's own requirement run through
     /// [`Self::requirement_matches_at`]. An `Err` says why the method is not the hook.
     ///
@@ -108,6 +160,11 @@ impl Checker {
         hook: Hook,
     ) -> Result<(FnSig, HashMap<String, Ty>), HookMiss> {
         let (protocol, method) = (hook.protocol(), hook.method());
+        // A method is the hook only when the type lists the hook's protocol. An unlisted method
+        // of a hook's name is an ordinary method: no error, no warning, never called by the VM.
+        if !self.lists_protocol(ty, protocol) {
+            return Err(HookMiss::Absent);
+        }
         if let Some(decl) = self.declaration_of(ty) {
             match self.hook_verdict(&decl, hook) {
                 Ok(_) | Err(HookMiss::Bound(_)) => {}
@@ -210,15 +267,12 @@ impl Checker {
                 // makes an operator on an instantiation that fails the bound a check error.
                 match self.hook_verdict(&ty, row.hook) {
                     // The same two verdicts `declares_hook` answers `true` for.
-                    Ok(_) | Err(HookMiss::Bound(_)) => set.insert(row.hook),
-                    Err(HookMiss::Shape(why)) => {
-                        let span = methods
-                            .iter()
-                            .find(|m| m.name == row.hook.method())
-                            .map_or(s.span, |m| m.name_span);
-                        self.warn_near_miss_hook(&ty, name, row, &why, span);
+                    Ok(_) | Err(HookMiss::Bound(_)) => {
+                        set.insert(row.hook);
                     }
-                    Err(HookMiss::Absent | HookMiss::Static) => {}
+                    // An unlisted method of the hook's name is ordinary; a listed one with the
+                    // wrong shape is a declaration error. Neither is a hook.
+                    Err(HookMiss::Absent | HookMiss::Static | HookMiss::Shape(_)) => {}
                 }
             }
             if self.range_key_conflict(&ty) {
@@ -272,6 +326,11 @@ impl Checker {
                 self.check_type_arity_and_bounds(&name, tps, &args, span);
             }
             Obligation::AtomicPayload { elem, span } => self.reject_eq_atomic_payload(&elem, span),
+            Obligation::ErrorType { ty, span } => {
+                if !matches!(ty, Ty::Unknown) && self.satisfies(&ty, "Error").is_err() {
+                    self.error(span, format!("{ty} does not satisfy Error"));
+                }
+            }
             Obligation::ExternMarshal {
                 ty,
                 name,
@@ -286,43 +345,6 @@ impl Checker {
     /// verdict.
     pub(super) fn hook_candidate(&self, ty: &Ty, hook: Hook) -> Option<FnSig> {
         self.nominal_method_table(ty)?.get(hook.method()).cloned()
-    }
-
-    /// TICKET-250 — the near-miss warning. A receiver-first method that [`Self::hook_verdict`]
-    /// rejects for its shape warns only where the operator still accepts the type and silently
-    /// skips the method: the operator is total (`print`), or the type satisfies the protocol
-    /// without the hook (structural `==`, `for` through the other
-    /// iteration hook). Where the operator rejects the type, that use is already a check error
-    /// with the same reason, so nothing is silent and no warning fires. For a generic owner the
-    /// question is asked with each of its type parameters carrying the protocol, the most an
-    /// instantiation can supply. The text is the decider's own reject reason.
-    fn warn_near_miss_hook(&mut self, ty: &Ty, owner: &str, row: &HookRow, why: &str, span: Span) {
-        if self.current_module_is_stdlib {
-            return;
-        }
-        let skipped = row.total || {
-            let saved = self.type_params.clone();
-            for bounds in self.type_params.values_mut() {
-                bounds.push(TyBound {
-                    name: row.protocol.to_string(),
-                    args: Vec::new(),
-                });
-            }
-            let ok = self.satisfies(ty, row.protocol).is_ok();
-            self.type_params = saved;
-            ok
-        };
-        if skipped {
-            self.warn(
-                span,
-                format!(
-                    "'{}' on {owner} is not the {} hook ({why}); {} will not call it",
-                    row.hook.method(),
-                    row.protocol,
-                    row.operator
-                ),
-            );
-        }
     }
 
     /// The hook a call to `method` through `protocol` is: `Some` when the nearest protocol that
@@ -383,7 +405,7 @@ impl Checker {
         );
     }
 
-    /// One requirement of [`Self::satisfies_methods`]: does `methods` carry `mname` with the
+    /// One requirement of [`Self::requirement_matches`]: does `methods` carry `mname` with the
     /// signature `protocol` declares for it? A requirement that is a `HOOKS` row is the hook of
     /// the declaration or of no instantiation ([`Self::hook_verdict`]), so an instantiation of a
     /// declared type takes the declaration's shape verdict before its own arguments are compared.
@@ -577,7 +599,7 @@ impl Checker {
                     }
                 }
                 // Name the REAL reason when the witness is generic, rather than blaming a signature
-                // that is otherwise correct — the same message `satisfies_native` gives for a generic
+                // that is otherwise correct — the same message the built-in path gives for a generic
                 // native method. See `method_matches` for why a generic method cannot witness.
                 Some(actual) if !actual.type_params.is_empty() => {
                     return Err(ReqMiss::Shape(format!(
@@ -598,65 +620,5 @@ impl Checker {
             }
         }
         Ok(())
-    }
-
-    /// Does a built-in (`List`/`Map`/`Set`/`str`/`bytes`/`bytearray`, or a scalar with no method
-    /// table) satisfy a USER protocol out of its own harvested `native struct` method table
-    /// (TICKET-024, W8-32)? `key` is [`Checker::native_witness_key`]'s answer for `ty`.
-    ///
-    /// The receiver param is PREPENDED to each harvested sig before it reaches
-    /// [`Checker::satisfies_methods`] — load-bearing, not cosmetic: `harvest_native_fn_sig` strips
-    /// the leading bare `self` (`src/checker/setup.rs:673-717`) while a protocol requirement keeps
-    /// it as a `Ty::Unknown` `params[0]` (`src/checker/setup.rs:887-894`), and `method_matches`
-    /// (`src/checker/mod.rs`) compares `params.len()` first. Without the prepend every requirement
-    /// is refused as `(method '<name>' has the wrong signature)`.
-    pub(super) fn satisfies_native(
-        &self,
-        ty: &Ty,
-        protocol: &str,
-        args: &[Ty],
-        pinfo: &ProtocolInfo,
-        key: &str,
-    ) -> Result<(), String> {
-        // TICKET-027: `protocol` may carry a module-qualified KEY — render the BARE name in messages.
-        let protocol_display = crate::base::words::bare_display(protocol);
-        let native_methods = self.structs.get(key).map(|i| &i.methods);
-        let mut table: HashMap<String, FnSig> = HashMap::new();
-        for (mname, _) in pinfo.methods.iter() {
-            if self.std_internal_hidden(mname) {
-                continue;
-            }
-            let Some(sig) = native_methods.and_then(|m| m.get(mname)) else {
-                continue; // left out of the table -- satisfies_methods reports "(missing method ...)"
-            };
-            if !sig.type_params.is_empty() {
-                return Err(format!(
-                    "type {ty} does not satisfy {protocol_display} (native method '{mname}' is generic \
-                     and cannot witness a protocol requirement)"
-                ));
-            }
-            if let Some(why) = self.native_dispatch_residual(ty, mname) {
-                return Err(format!(
-                    "type {ty} does not satisfy {protocol_display} ({why})"
-                ));
-            }
-            let mut params = Vec::with_capacity(sig.params.len() + 1);
-            params.push(ty.clone());
-            params.extend(sig.params.iter().cloned());
-            let mut labels = Vec::with_capacity(sig.labels.len() + 1);
-            labels.push(None);
-            labels.extend(sig.labels.iter().cloned());
-            table.insert(
-                mname.clone(),
-                FnSig {
-                    params,
-                    labels,
-                    min_params: sig.min_params + 1,
-                    ..sig.clone()
-                },
-            );
-        }
-        let table = self.with_intrinsic_methods(ty, protocol, pinfo, &table);
-        self.satisfies_methods(ty, protocol, args, pinfo, &table)
     }
 }

@@ -24,7 +24,7 @@ protocol Item:  # Go: type item interface
     fn pr(self) -> str  # Go: pr()
     fn eq(self, other: Item) -> bool  # Go: eq(c item) bool
 
-struct Rat:  # Go: type rat struct
+struct Rat(Item):  # Go: type rat struct
     num: int  # numerator  Go: num, den int64
     den: int  # denominator
 
@@ -131,7 +131,7 @@ fn getn(inp: List[Dch]) -> List[Rat]:  # Go: func getn(in []*dch) []item
     dat: List[Channel[Rat]?] = [None, None]  # Go: dat := make([]chan item, 2)
     out := [Rat(0, 0), Rat(0, 0)]  # Go: out := make([]item, 2)
     for i in 0..n:  # Go: for i = 0; i < n; i++ {
-        req[i] = inp[i].req
+        req[i] = ?inp[i].req
         dat[i] = None  # Go: dat[i] = nil
     n = 2 * n
     while n > 0:  # Go: for n = 2 * n; n > 0; n-- {
@@ -139,10 +139,10 @@ fn getn(inp: List[Dch]) -> List[Rat]:  # Go: func getn(in []*dch) []item
 
         wait:
             (req[0] ?? nil_req()).send(seqno) if req[0] != None:  # Go: case req[0] <- seqno:
-                dat[0] = inp[0].dat
+                dat[0] = ?inp[0].dat
                 req[0] = None  # Go: req[0] = nil
             (req[1] ?? nil_req()).send(seqno) if req[1] != None:  # Go: case req[1] <- seqno:
-                dat[1] = inp[1].dat
+                dat[1] = ?inp[1].dat
                 req[1] = None  # Go: req[1] = nil
             r := (dat[0] ?? nil_dat()).recv() if dat[0] != None:  # Go: case it = <-dat[0]:
                 it := r else: panic("dat[0] closed")

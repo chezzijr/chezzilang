@@ -2,7 +2,10 @@
 # `x OP= v` is exactly `x = x OP v`, so a struct/enum whose operator overload makes
 # `a = a OP b` type-check also accepts `a OP= b` (same runtime opcode path).
 
-struct V:
+import Add from std.ops
+import Stringable from std.string
+
+struct V(Add, Stringable):
     x: int
     fn add(self, other: V) -> V:
         return V(self.x + other.x)
@@ -10,7 +13,7 @@ struct V:
         return "V({self.x})"
 
 # A one-field struct: `+=` via its own `add`.
-struct Meters:
+struct Meters(Add, Stringable):
     v: float
     fn add(self, other: Meters) -> Meters:
         return Meters(self.v + other.v)

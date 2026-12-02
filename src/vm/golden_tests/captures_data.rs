@@ -1254,7 +1254,8 @@ fn list_of_cursor_roundtrip() {
 fn cursor_composes_into_adapter() {
     // The headline win: a list cursor flows into a `[I: Iterator[T]]` adapter.
     let src = concat!(
-        "struct Take[I: Iterator[T], T]:\n",
+        "import Iterator from std.iter\n",
+        "struct Take[I: Iterator[T], T](Iterator[T]):\n",
         "    inner: I\n",
         "    left: int\n",
         "    fn next(self) -> T?:\n",
@@ -1274,7 +1275,8 @@ fn cursor_composes_into_adapter() {
 fn for_over_pure_iterable_struct() {
     // A struct with ONLY iter() drives `for`; one with BOTH is driven by iter() too (sentinel).
     let only_iter = concat!(
-        "struct Wrap:\n",
+        "import Iterable from std.iter\n",
+        "struct Wrap(Iterable[int]):\n",
         "    xs: List[int]\n",
         "    fn iter(self) -> Iterator[int]:\n",
         "        return self.xs.iter()\n",
@@ -1286,7 +1288,8 @@ fn for_over_pure_iterable_struct() {
     assert_golden_out(only_iter, "1\n2\n3\n");
     // Both iter() and next(): iter() wins (next() would print 100 and 101).
     let both = concat!(
-        "struct Two:\n",
+        "import Iterable, Iterator from std.iter\n",
+        "struct Two(Iterable[int], Iterator[int]):\n",
         "    n: int\n",
         "    fn next(self) -> int?:\n",
         "        if self.n >= 2:\n",
