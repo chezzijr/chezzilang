@@ -3,8 +3,9 @@
 A fast, statically-typed, Python-feel scripting language. Hand-built in Rust.
 
 > **Status:** the core language, generics and structural protocols, modules, iterators and
-> generators, `defer` + `recover:`, and concurrency (`spawn` / `parallel:`, `Channel`/`Shared`/
-> `Executor`, an OS-thread M:N scheduler + netpoller + `std.net`) are implemented. This spec owns the
+> generators, `defer` + `recover:`, and concurrency (`spawn` / `parallel:`, `Channel`/`Shared`,
+> the `std.concurrency.executor` pool, an OS-thread M:N scheduler + netpoller + `std.net`) are
+> implemented. This spec owns the
 > *language design*. Build status and what comes next live in [`PROGRESS.md`](../../../PROGRESS.md).
 
 ## Goals (ranked)

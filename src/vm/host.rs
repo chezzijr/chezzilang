@@ -381,7 +381,6 @@ impl Vm {
                 | Obj::RwShared(_)
                 | Obj::Atomic(_)
                 | Obj::AtomicInt(_)
-                | Obj::Executor(_)
                 | Obj::Socket(_)
                 | Obj::Listener(_)
                 | Obj::Writer(_)
@@ -605,21 +604,6 @@ pub(super) struct VmHost<'a> {
 }
 
 impl VmHost<'_> {
-    /// `args[i]` as a channel handle (TICKET-219, `std.concurrency._settle` / `is_settled`).
-    fn arg_channel(&self, i: usize) -> Result<GcRef, crate::native::HostError> {
-        let Some(v) = self.args.get(i).copied() else {
-            return Err(crate::native::HostError::missing_arg(i));
-        };
-        match v.as_obj() {
-            Some(h) if matches!(self.vm.heap.get(h), Obj::Channel(_)) => Ok(h),
-            _ => Err(crate::native::HostError::arg_type(
-                i,
-                "Channel",
-                self.vm.type_name(v),
-            )),
-        }
-    }
-
     /// `args[i]` copied out of the heap.
     fn arg(&self, i: usize) -> Result<ArgCopy, crate::native::HostError> {
         match self.args.get(i) {
@@ -665,43 +649,6 @@ impl crate::native::Host for VmHost<'_> {
     }
     fn arg_str_map(&mut self, i: usize) -> Result<Vec<(String, String)>, crate::native::HostError> {
         self.arg(i)?.str_map(i)
-    }
-    fn arg_settle_channel(&mut self, ch: usize, v: usize) -> Result<(), crate::native::HostError> {
-        let h = self.arg_channel(ch)?;
-        let Some(val) = self.args.get(v).copied() else {
-            return Err(crate::native::HostError::missing_arg(v));
-        };
-        let core = self.vm.channel_core(h);
-        // M3.2 — the outcome is sealed by handle: every `get()` reader shares the job's value.
-        let sealed = core.q.lock().unwrap_or_else(|e| e.into_inner()).seal(val);
-        if sealed {
-            self.vm.wake_receivers_all(h, &core);
-        }
-        Ok(())
-    }
-    fn arg_cancel_job(&mut self, ex: usize, ch: usize) -> Result<(), crate::native::HostError> {
-        let Some(ev) = self.args.get(ex).copied() else {
-            return Err(crate::native::HostError::missing_arg(ex));
-        };
-        let h = match ev.as_obj() {
-            Some(h) if matches!(self.vm.heap.get(h), Obj::Executor(_)) => h,
-            _ => {
-                return Err(crate::native::HostError::arg_type(
-                    ex,
-                    "Executor",
-                    self.vm.type_name(ev),
-                ));
-            }
-        };
-        let core = self.vm.channel_core(self.arg_channel(ch)?);
-        self.vm.cancel_task_job(h, &core);
-        Ok(())
-    }
-    fn arg_channel_settled(&self, i: usize) -> Result<bool, crate::native::HostError> {
-        let h = self.arg_channel(i)?;
-        let core = self.vm.channel_core(h);
-        let sealed = core.q.lock().unwrap_or_else(|e| e.into_inner()).is_sealed();
-        Ok(sealed)
     }
     fn arg_str_list(&mut self, i: usize) -> Result<Vec<String>, crate::native::HostError> {
         self.arg(i)?.str_list(i)

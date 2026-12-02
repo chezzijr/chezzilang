@@ -660,24 +660,16 @@ main()";
 /// completion, and across each task's re-entrant call. Under eager `submit` the job already holds the
 /// closure by handle when `submit` returns, so this covers the job's root as well as the heap root. Each task allocates a string into a Channel — a missing root would corrupt
 /// the output or dangle a `GcRef`.
-/// Eager `Executor` + GC stress on the M:N engine, where the dispatch actually happens.
-///
-/// The specific hazard: `submit` rebuilds the closure into a fresh worker heap, and a closure that
-/// CAPTURED the executor puts an `Obj::Executor` over the SAME core into that heap — whose GC mark arm
-/// (`Heap`, the `Obj::Executor` case) takes `core.inner.lock()`. `std::sync::Mutex` is not reentrant,
-/// so doing that rebuild while the submitting thread holds `core.inner` self-deadlocks. `submit`
-/// therefore prepares the worker with NO executor lock held and takes the lock only for the
-/// allocation-free reserve-and-dispatch. Under `gc_stress` every allocation collects, so this is the
-/// shape that would hang if that ordering is ever reintroduced.
-///
-/// Watchdogged: the regression is a HANG, which would otherwise stall the whole test binary.
+/// The std pool under GC stress: a job captures the pool handle itself (a struct of channels and
+/// boxes, sent by handle), so the closure and the pool must survive every collection and the job
+/// must run. Watchdogged: a root bug here could hang the whole test binary.
 #[test]
 fn eager_executor_self_capturing_closure_survives_gc_stress_parallel() {
-    let src = "import Executor from std.concurrency\n\
+    let src = "import Executor from std.concurrency.executor\n\
 fn main():
     ch := Channel[str]()
-    ex := Executor()
-    ex.submit(fn(): ch.send(\"saw {ex}\"))
+    ex := Executor.new(1)
+    ex.submit(fn(_): ch.send(\"saw {ex}\"))
     ex.shutdown()
     print(ch.recv())
 main()";
@@ -688,22 +680,20 @@ main()";
     let got = rx
         .recv_timeout(std::time::Duration::from_secs(60))
         .expect("submit must not hold the executor lock across the worker rebuild (deadlock)");
-    // `pending=1` is the job counting ITSELF: it is outstanding while it runs, and `Display` now sums
-    // the serial queue with the eager in-flight count instead of reading the (always-empty on M:N)
-    // queue alone. Reading `0` here would mean the display is lying about running work.
-    assert_eq!(got, "saw Executor(pending=1)\n");
+    // The handle renders as its struct repr; the point is that it crossed and the job ran.
+    assert!(got.starts_with("saw Executor("), "got: {got:?}");
 }
 
 #[test]
 fn executor_tasks_survive_gc_stress() {
-    let src = "import Executor from std.concurrency\n\
+    let src = "import Executor from std.concurrency.executor\n\
 fn work(tag: str, out: Channel[str]):
     out.send(\"{tag}!\")
 fn main():
     ch := Channel[str]()
-    ex := Executor()
-    ex.submit(fn(): work(\"1\", ch))
-    ex.submit(fn(): work(\"2\", ch))
+    ex := Executor.new(1)
+    ex.submit(fn(_): work(\"1\", ch))
+    ex.submit(fn(_): work(\"2\", ch))
     ex.shutdown()
     for _ in 0..2:
         print(ch.recv())
@@ -828,7 +818,8 @@ main()";
 #[test]
 fn gc_stress_values_parked_in_cores() {
     let src = "\
-import Atomic, Executor, RwShared, Shared from std.concurrency
+import Atomic, RwShared, Shared from std.concurrency
+import Executor from std.concurrency.executor
 
 struct Bag:
     xs: List[str]
@@ -873,9 +864,9 @@ fn main():
     print(got)
 
     # An Executor queue holding submitted closures across a stressed run.
-    ex := Executor(1)
+    ex := Executor.new(1)
     note := \"5\"
-    ex.submit(fn(): print(note))
+    ex.submit(fn(_): print(note))
     for i in 0..20:
         junk := [\"{i}\"]
     ex.shutdown()

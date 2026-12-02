@@ -6,9 +6,8 @@
 
 use crate::base::builtin_method::{
     AtomicIntMethod, AtomicMethod, BytearrayMethod, BytesMethod, ChannelMethod, DECLARED_METHODS,
-    ErrorMethod, ExecutorMethod, FloatMethod, IntMethod, ListMethod, ListenerMethod, MapMethod,
-    ReaderMethod, RwSharedMethod, RwSharedPrim, SetMethod, SharedMethod, SocketMethod, StrMethod,
-    WriterMethod,
+    ErrorMethod, FloatMethod, IntMethod, ListMethod, ListenerMethod, MapMethod, ReaderMethod,
+    RwSharedMethod, RwSharedPrim, SetMethod, SharedMethod, SocketMethod, StrMethod, WriterMethod,
 };
 use crate::base::hooks::{HOOKS, Hook, Unhooked, protocol_method};
 use crate::base::intrinsic::{INTRINSIC_PROTO_METHODS, RecvKind};
@@ -109,7 +108,6 @@ pub enum MethodRow {
     RwShared,
     Atomic,
     AtomicInt,
-    Executor,
     Socket,
     Listener,
     Writer,
@@ -117,7 +115,7 @@ pub enum MethodRow {
 }
 
 impl MethodRow {
-    pub const ALL: [MethodRow; 27] = [
+    pub const ALL: [MethodRow; 26] = [
         MethodRow::Int,
         MethodRow::Float,
         MethodRow::Bool,
@@ -140,7 +138,6 @@ impl MethodRow {
         MethodRow::RwShared,
         MethodRow::Atomic,
         MethodRow::AtomicInt,
-        MethodRow::Executor,
         MethodRow::Socket,
         MethodRow::Listener,
         MethodRow::Writer,
@@ -165,7 +162,6 @@ impl MethodRow {
             MethodRow::RwShared => Some("RwShared"),
             MethodRow::Atomic => Some("Atomic"),
             MethodRow::AtomicInt => Some("AtomicInt"),
-            MethodRow::Executor => Some("Executor"),
             MethodRow::Socket => Some("Socket"),
             MethodRow::Listener => Some("Listener"),
             MethodRow::Writer => Some("Writer"),
@@ -209,7 +205,6 @@ impl MethodRow {
             }
             MethodRow::Atomic => all(AtomicMethod::ALL, NativeArm::Atomic),
             MethodRow::AtomicInt => all(AtomicIntMethod::ALL, NativeArm::AtomicInt),
-            MethodRow::Executor => all(ExecutorMethod::ALL, NativeArm::Executor),
             MethodRow::Socket => all(SocketMethod::ALL, NativeArm::Socket),
             MethodRow::Listener => all(ListenerMethod::ALL, NativeArm::Listener),
             MethodRow::Writer => all(WriterMethod::ALL, NativeArm::Writer),
@@ -259,7 +254,6 @@ impl MethodRow {
             | MethodRow::RwShared
             | MethodRow::Atomic
             | MethodRow::AtomicInt
-            | MethodRow::Executor
             | MethodRow::Socket
             | MethodRow::Listener
             | MethodRow::Writer
@@ -294,7 +288,6 @@ impl MethodRow {
             | MethodRow::RwShared
             | MethodRow::Atomic
             | MethodRow::AtomicInt
-            | MethodRow::Executor
             | MethodRow::Socket
             | MethodRow::Listener
             | MethodRow::Writer
@@ -334,7 +327,6 @@ impl RecvKind {
             RecvKind::RwShared => KindRows::Fixed(&[MethodRow::RwShared]),
             RecvKind::Atomic => KindRows::Fixed(&[MethodRow::Atomic, MethodRow::AtomicInt]),
             RecvKind::Handle => KindRows::Fixed(&[
-                MethodRow::Executor,
                 MethodRow::Socket,
                 MethodRow::Listener,
                 MethodRow::Writer,
@@ -365,7 +357,6 @@ pub enum NativeArm {
     RwSharedPrim(RwSharedPrim),
     Atomic(AtomicMethod),
     AtomicInt(AtomicIntMethod),
-    Executor(ExecutorMethod),
     Socket(SocketMethod),
     Listener(ListenerMethod),
     Writer(WriterMethod),
@@ -389,7 +380,6 @@ impl NativeArm {
             NativeArm::RwSharedPrim(m) => m.name(),
             NativeArm::Atomic(m) => m.name(),
             NativeArm::AtomicInt(m) => m.name(),
-            NativeArm::Executor(m) => m.name(),
             NativeArm::Socket(m) => m.name(),
             NativeArm::Listener(m) => m.name(),
             NativeArm::Writer(m) => m.name(),

@@ -72,14 +72,14 @@ impl Vm {
 
     /// TICKET-223 — THE post-drain read of "a hard halt cut this cleanup": this party is exiting
     /// (`has_next_deferred` delivered the exit), the deadlock verdict is latched (DEC-135), or
-    /// `rte` itself is a hard halt (`--timeout`, `--max-heap`: [`executor_hard_halt`]), which a
+    /// `rte` itself is a hard halt (`--timeout`, `--max-heap`: [`hard_halt`]), which a
     /// cleanup met while a fault unwound or a recover block drained (TICKET-289). `Err` carries
     /// `rte`, so no `recover:` catches it; `has_next_deferred` already stops the
     /// remaining `defer`s (DEC-152). `rte` keeps its message, so a delivered cause still outranks
     /// its stuck cleanup in the report (DEC-147). Every route that binds a `recover:`'s `Err`
     /// reads it: `finish_catch` and the recover-scoped `?` catch in `stmt.rs`.
     pub(super) fn cleanup_halt(&self, rte: RuntimeError) -> Result<RuntimeError, RuntimeError> {
-        if self.pending_exit.is_some() || executor_hard_halt(&rte) || self.deadlocked() {
+        if self.pending_exit.is_some() || hard_halt(&rte) || self.deadlocked() {
             return Err(rte);
         }
         Ok(rte)

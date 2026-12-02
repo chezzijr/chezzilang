@@ -170,8 +170,7 @@ impl Vm {
             | Builtin::Shared
             | Builtin::RwShared
             | Builtin::Atomic
-            | Builtin::AtomicInt
-            | Builtin::Executor => unreachable!("{} has its own opcode", b.name()),
+            | Builtin::AtomicInt => unreachable!("{} has its own opcode", b.name()),
         };
         self.push(result);
         Ok(())
@@ -275,7 +274,6 @@ impl Vm {
             | Obj::RwShared(_)
             | Obj::Atomic(_)
             | Obj::AtomicInt(_)
-            | Obj::Executor(_)
             | Obj::Socket(_)
             | Obj::Listener(_)
             | Obj::Writer(_)

@@ -375,9 +375,6 @@ pub enum Ty {
     /// `set` acquire the EXCLUSIVE write guard. Reach for it over `Shared` when reads dominate.
     /// Constructed value-first as `RwShared(v)` (`T` = `typeof v`).
     RwShared(Box<Ty>),
-    /// `Executor` — the C5 escape hatch: an explicitly-owned work queue for detached tasks that
-    /// outlive a `parallel:` scope. Non-generic; any task can hold the handle (like `Channel`/`Shared`).
-    Executor,
     /// `Socket` — a connected non-blocking TCP stream (D6), produced by `std.net.connect` /
     /// `Listener.accept`. Non-generic; a `spawn`ed fiber can service it.
     Socket,
@@ -492,7 +489,6 @@ impl Ty {
             | Ty::Atomic(_)
             | Ty::AtomicInt
             | Ty::RwShared(_)
-            | Ty::Executor
             | Ty::Socket
             | Ty::Listener
             | Ty::Writer
@@ -548,7 +544,6 @@ impl Ty {
             | Ty::Atomic(_)
             | Ty::AtomicInt
             | Ty::RwShared(_)
-            | Ty::Executor
             | Ty::Socket
             | Ty::Listener
             | Ty::Writer
@@ -599,7 +594,6 @@ impl Ty {
             | Ty::Atomic(_)
             | Ty::AtomicInt
             | Ty::RwShared(_)
-            | Ty::Executor
             | Ty::Socket
             | Ty::Listener
             | Ty::Writer
@@ -642,7 +636,6 @@ impl Ty {
             | other @ Ty::Atomic(_)
             | other @ Ty::AtomicInt
             | other @ Ty::RwShared(_)
-            | other @ Ty::Executor
             | other @ Ty::Socket
             | other @ Ty::Listener
             | other @ Ty::Writer
@@ -695,7 +688,6 @@ impl Ty {
                 | Ty::Nil
                 | Ty::Param(_)
                 | Ty::AtomicInt
-                | Ty::Executor
                 | Ty::Socket
                 | Ty::Listener
                 | Ty::Writer
@@ -740,7 +732,6 @@ impl Ty {
             | Ty::Atomic(_)
             | Ty::AtomicInt
             | Ty::RwShared(_)
-            | Ty::Executor
             | Ty::Socket
             | Ty::Listener
             | Ty::Writer
@@ -837,7 +828,6 @@ pub fn compatible(expected: &Ty, actual: &Ty) -> bool {
             a == b && aa.len() == ba.len() && aa.iter().zip(ba).all(|(x, y)| compatible(x, y))
         }
         (AtomicInt, AtomicInt)
-        | (Executor, Executor)
         | (Socket, Socket)
         | (Listener, Listener)
         | (Writer, Writer)
@@ -934,7 +924,6 @@ impl fmt::Display for Operand<'_> {
             | Ty::Atomic(_)
             | Ty::AtomicInt
             | Ty::RwShared(_)
-            | Ty::Executor
             | Ty::Socket
             | Ty::Listener
             | Ty::Writer
@@ -1080,7 +1069,6 @@ impl Ty {
             | Ty::Nil
             | Ty::Param(_)
             | Ty::AtomicInt
-            | Ty::Executor
             | Ty::Socket
             | Ty::Listener
             | Ty::Writer
@@ -1153,7 +1141,6 @@ impl Ty {
             Ty::RwShared(t) => write!(f, "RwShared[{}]", Named(t, names)),
             Ty::Atomic(t) => write!(f, "Atomic[{}]", Named(t, names)),
             Ty::AtomicInt => write!(f, "AtomicInt"),
-            Ty::Executor => write!(f, "Executor"),
             Ty::Socket => write!(f, "Socket"),
             Ty::Listener => write!(f, "Listener"),
             Ty::Writer => write!(f, "Writer"),

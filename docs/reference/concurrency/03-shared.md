@@ -1,7 +1,7 @@
 ## 6. `Shared[T]` — the cross-task mutable box
 
-> **Members of `std.concurrency`.** `Shared`, `RwShared`, `Atomic`, `AtomicInt` and `Executor` are
-> ordinary members of `std.concurrency`: `import Shared from std.concurrency` (an alias works) binds the
+> **Members of `std.concurrency`.** `Shared`, `RwShared`, `Atomic` and `AtomicInt` are ordinary
+> members of `std.concurrency` (`Executor` and `Task` live in `std.concurrency.executor`): `import Shared from std.concurrency` (an alias works) binds the
 > bare name, and `import std.concurrency` gives `concurrency.Shared(0)`. A whole-module import binds no
 > bare name. `Channel` is global; `timer(ms)` is an ordinary `std.time` function
 > ([04-timer-wait.md](04-timer-wait.md)). The constructors lower to dedicated opcodes, so the import
@@ -282,7 +282,7 @@ a writer waiting for the outer read it blocks behind that writer, as Go's recurs
 > tasks that merely contend for different boxes are not a cycle and complete normally.
 
 > **A guard wait in a task parks, as a goroutine's `sync.Mutex` wait does.** A contended
-> `set`/`update`/`write` in a spawned task or an Executor job retries for a few microseconds, then
+> `set`/`update`/`write` in a spawned task or a pool job retries for a few microseconds, then
 > parks the task: no OS thread per waiter, and a task that holds the guard can be preempted. `main`
 > waits in place on its own thread. Details:
 > [`concurrency-runtime.md`](../../design/concurrency-runtime.md#guard-waits).

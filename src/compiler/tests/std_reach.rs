@@ -132,12 +132,12 @@ const ROWS: &[Row] = &[
         kept: &["millis", "_fmt_pos"],
         skipped: &["parse", "since"],
     },
-    // a file-backed native module is not gated: `_run_outcome`, called only from the method
-    // `Executor.submit`, is kept
+    // a file-backed native module is not gated: `_wrap_many`, a bodied helper only the wrappers
+    // reach, is kept
     Row {
-        src: "import std.concurrency\nex := concurrency.Executor()\nprint(ex.submit(fn() -> int: 1).get())\nex.shutdown()\n",
-        module: &["std", "concurrency"],
-        kept: &["_run_outcome"],
+        src: "import std.fs\nprint(fs.exists(\"x\"))\n",
+        module: &["std", "fs"],
+        kept: &["_wrap_many"],
         skipped: &[],
     },
     // reached only from a closure: the fn `memoize1` returns calls `_memo_get`

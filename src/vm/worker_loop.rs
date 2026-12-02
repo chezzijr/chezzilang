@@ -501,7 +501,7 @@ impl Vm {
                 | Disp::SendPark(_)
                 | Disp::WaitPark(_)
                 | Disp::GuardPark(_)
-                | Disp::ExecJoinPark(..),
+                | Disp::DaemonJoinPark(..),
             ) = (fiber.park_deadline, &disp)
             {
                 sched.arm_deadline_wake(dl);
@@ -540,8 +540,8 @@ impl Vm {
                 // A guard wait: file the fiber in the box lock's bucket until a release.
                 Disp::GuardPark(key) => sched.park_guard(key, fiber),
                 // An Executor join: file the fiber until the joined sched's join is over.
-                Disp::ExecJoinPark(joined, slack, settle) => {
-                    sched.park_exec_join(joined, slack, settle, fiber)
+                Disp::DaemonJoinPark(joined, slack, settle) => {
+                    sched.park_daemon_join(joined, slack, settle, fiber)
                 }
                 Disp::Finish(outcome) => {
                     // `finish` reports whether the STORED outcome aborts: it may itself turn a `Done`
@@ -567,8 +567,7 @@ impl Vm {
                     // A task whose end can drain its family (below), or halt the run (a job's or
                     // the root's `--max-heap` end), holds a token task of the run's count across
                     // that wake, so its own end never reads as every task asleep before it.
-                    let hold =
-                        sched.mem_cap != 0 || (fiber.job_cancel.is_none() && outcome.aborts());
+                    let hold = sched.mem_cap != 0 || outcome.aborts();
                     if hold {
                         sched.quiesce.awake.task_started(1);
                     }
@@ -595,7 +594,7 @@ impl Vm {
                     // task asleep before they are woken.
                     // TICKET-289 — a job's end has no sibling to wake: it tripped its own flag, and
                     // only its own nursery's fibers read that.
-                    if aborts && fiber.job_cancel.is_none() {
+                    if aborts {
                         #[cfg(test)]
                         self.window_hook(FINISH_DRAIN_WINDOW_ENV);
                         super::mnsched_verdict::cancel(
@@ -681,20 +680,8 @@ impl Vm {
             };
             // …and the ENCLOSING scopes' flags with it: an outer cancel must reach a nested scope's
             // fibers (structured concurrency), or a nested nursery inside a cancelled task never dies.
-            // TICKET-289 — an Executor job reads its OWN flag as `cancel`, so a fault, an exit or a
-            // `Task.cancel()` trips only that job; the shared scope flag (`Executor.cancel()`) moves
-            // to the outer chain, last, where it still reaches the job.
-            match &fiber.job_cancel {
-                Some(job) => {
-                    self.cancel = Some(Arc::clone(job));
-                    self.cancel_outer = ancestors;
-                    self.cancel_outer.push(scope_cancel);
-                }
-                None => {
-                    self.cancel = Some(scope_cancel);
-                    self.cancel_outer = ancestors;
-                }
-            }
+            self.cancel = Some(scope_cancel);
+            self.cancel_outer = ancestors;
             // TICKET-103 — the scope of the running fiber (a nested nursery's `parent_scope`).
             self.fiber_scope = Some(fiber.scope_id);
         }
@@ -704,7 +691,7 @@ impl Vm {
         drop(fiber.timer_wait.take());
         self.send_suspend = None; // set by a full bounded `send` (→ `Disp::SendPark`)
         self.guard_suspend = None; // set by a guard wait's park (→ `Disp::GuardPark`)
-        self.exec_join_suspend = None; // set by an Executor join's park (→ `Disp::ExecJoinPark`)
+        self.daemon_join_suspend = None; // set by an Executor join's park (→ `Disp::DaemonJoinPark`)
         self.offload = None;
         self.poll_park = None;
         // TICKET-096 review fix — a delivered cut's floor indexes THIS fiber's `eager_scheds` (swapped
@@ -744,7 +731,7 @@ impl Vm {
             // fault (DEC-096). A value that completed together with the halt is dropped. A hard halt
             // (`--timeout` / over-memory) keeps its own funnel below.
             let resume_native = match resume_native {
-                Some(r) if !matches!(&r, Err(e) if executor_hard_halt(e)) => {
+                Some(r) if !matches!(&r, Err(e) if hard_halt(e)) => {
                     let span = self.frames.last().map(|f| f.call_span).unwrap_or_default();
                     match self.resume_halts(span) {
                         Err(e) => {
@@ -782,7 +769,7 @@ impl Vm {
                         // A hard halt and a cancelled task's fault both run their `defer`s on
                         // frames, so a wait in one parks: the hard halt through its own unwind, the
                         // fault through `run_until`'s fault arm and its cancel funnel.
-                        if executor_hard_halt(&rte) {
+                        if hard_halt(&rte) {
                             // TICKET-135 (W14-39): as in `run_until`'s cancel bypass, abort
                             // the escaped nurseries of a task whose offloaded sleep a cancel
                             // ended.
@@ -885,10 +872,10 @@ impl Vm {
             } else if res.is_ok() && self.guard_suspend.is_some() {
                 // A guard wait: its ticket travels in the context `swap_task` saves below.
                 Disp::GuardPark(self.guard_suspend.take().unwrap())
-            } else if res.is_ok() && self.exec_join_suspend.is_some() {
+            } else if res.is_ok() && self.daemon_join_suspend.is_some() {
                 // An Executor join: the rewound `shutdown` re-runs on resume.
-                let (joined, slack, settle) = self.exec_join_suspend.take().unwrap();
-                Disp::ExecJoinPark(joined, slack, settle)
+                let (joined, slack, settle) = self.daemon_join_suspend.take().unwrap();
+                Disp::DaemonJoinPark(joined, slack, settle)
             } else if res.is_ok() && self.suspend.is_some() {
                 let h = self.suspend.take().unwrap();
                 // Capture the park key + the channel `Arc` WHILE the fiber heap is live (`h` is a
@@ -1039,7 +1026,7 @@ impl Vm {
     /// the lowest-index one propagates. Precedence: an `os.exit` is an UNCONDITIONAL hard halt, so the
     /// lowest-index `Exit` wins over any `Fault` regardless of index — otherwise a lower-index
     /// recoverable fault could demote a child's `os.exit` to a catchable error. W7-5 review Fix 1: a
-    /// lowest-index [`executor_hard_halt`]-marked `Fault` (over-memory/timeout) likewise
+    /// lowest-index [`hard_halt`]-marked `Fault` (over-memory/timeout) likewise
     /// wins over any ordinary `Fault` regardless of index, for the same reason — an Executor drain's
     /// hard halt must never be demoted to a catchable error by an earlier sibling's plain fault. Full
     /// precedence: `Exit` > hard-halt `Fault` > ordinary `Fault` > `CancelledFault` > `Deadlocked`,
@@ -1078,7 +1065,7 @@ impl Vm {
     ) -> (Result<(), RuntimeError>, Option<Vec<TraceFrame>>) {
         let mut first_exit: Option<i32> = None;
         let mut first_fault: Option<(RuntimeError, Vec<TraceFrame>)> = None;
-        // W7-5 review Fix 1: the lowest-index HARD-HALT fault (`executor_hard_halt` —
+        // W7-5 review Fix 1: the lowest-index HARD-HALT fault (`hard_halt` —
         // over-memory/timeout), tracked separately from `first_fault` above. It must win
         // final propagation over an earlier ordinary fault, or a later `--max-heap`/`--timeout` abort
         // gets demoted to a catchable error by an earlier sibling's plain fault (letting `recover:`
@@ -1096,7 +1083,7 @@ impl Vm {
         let latched = self.quiesce.verdict();
         for slot in slots {
             // W7-60 — a `None` here means the slot was already drained by `MnSched::take_finished_streams`
-            // on a `join_executor` bail-out (its output is flushed, its outcome consumed), which is
+            // on a `join_daemons` bail-out (its output is flushed, its outcome consumed), which is
             // the one way a reduce can legitimately see an empty slot. The invariant the old
             // `.expect("every task slot was filled before join returned")` guarded — a job that never
             // filled its slot — is still asserted, at the place that actually knows: the join only
@@ -1143,7 +1130,7 @@ impl Vm {
                     // fault output ordering is a separate, pre-existing nondeterminism (see the
                     // single-producer case covered by the test
                     // `parallel_faulting_task_flushes_partial_output_3engine`).
-                    if first_hard_fault.is_none() && executor_hard_halt(&err) {
+                    if first_hard_fault.is_none() && hard_halt(&err) {
                         first_hard_fault = Some((err.clone(), trace.clone()));
                     }
                     self.out.extend_from_slice(&out);
@@ -1298,7 +1285,6 @@ impl Vm {
             | Obj::RwShared(_)
             | Obj::Atomic(_)
             | Obj::AtomicInt(_)
-            | Obj::Executor(_)
             | Obj::Socket(_)
             | Obj::Listener(_)
             | Obj::Writer(_)
@@ -1379,38 +1365,25 @@ impl Vm {
     }
 
     /// The teardown of a job fault `MnSched::publish_job_fault` published, as far as it reaches.
-    /// A run halt's publisher then lets the report be taken ([`QuiesceState::end_job_halt`]).
+    /// A run halt's publisher then lets the report be taken ([`QuiesceState::end_run_halt`]).
     pub(super) fn halt_fault(&self, reach: super::quiesce::FaultReach) {
         match reach {
             super::quiesce::FaultReach::Run => {
                 self.halt_run();
-                self.quiesce.end_job_halt();
+                self.quiesce.end_run_halt();
             }
             super::quiesce::FaultReach::Test => self.halt_test(),
         }
     }
 
-    /// A test daemon's fault: cut the test's running invoke and its Executors' jobs. The faulting
-    /// daemon's end already cancelled its own group, and the file's group is not touched.
+    /// A test daemon's fault: cut the test's running invoke. The faulting daemon's end already
+    /// cancelled its own group, and the file's group is not touched.
     fn halt_test(&self) {
         use super::mnsched_verdict::{CancelTarget, cancel};
-        let Some((body, exec_mark)) = self.quiesce.test_parties() else {
+        let Some(root) = self.quiesce.test_host() else {
             return;
         };
-        if let Some(root) = body {
-            cancel(&self.sched_registry, CancelTarget::Scope(&root, 0));
-        }
-        let jobs: Vec<_> = self
-            .exec_registry
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .iter()
-            .skip(exec_mark)
-            .filter_map(|core| core.sched())
-            .collect();
-        for sched in jobs {
-            cancel(&self.sched_registry, CancelTarget::Scope(&sched, 0));
-        }
+        cancel(&self.sched_registry, CancelTarget::Scope(&root, 0));
     }
 
     /// W7-56 — publish a freshly built `MnSched` on the run's registry (see [`Vm::sched_registry`]).

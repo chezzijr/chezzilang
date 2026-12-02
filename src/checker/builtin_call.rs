@@ -67,7 +67,6 @@ impl Checker {
                         | other @ Ty::Atomic(_)
                         | other @ Ty::AtomicInt
                         | other @ Ty::RwShared(_)
-                        | other @ Ty::Executor
                         | other @ Ty::Socket
                         | other @ Ty::Listener
                         | other @ Ty::Writer
@@ -127,7 +126,6 @@ impl Checker {
                         | other @ Ty::Atomic(_)
                         | other @ Ty::AtomicInt
                         | other @ Ty::RwShared(_)
-                        | other @ Ty::Executor
                         | other @ Ty::Socket
                         | other @ Ty::Listener
                         | other @ Ty::Writer
@@ -169,7 +167,6 @@ impl Checker {
                         | other @ Ty::Atomic(_)
                         | other @ Ty::AtomicInt
                         | other @ Ty::RwShared(_)
-                        | other @ Ty::Executor
                         | other @ Ty::Socket
                         | other @ Ty::Listener
                         | other @ Ty::Writer
@@ -302,13 +299,6 @@ impl Checker {
                 });
                 Some(Ty::atomic(elem))
             }
-            Builtin::Executor => {
-                // `Executor()` — a fresh, empty, explicitly-owned work queue (C5 escape hatch).
-                // Non-generic; zero arguments, or one `int` cap on the jobs running at once; a `[T]`
-                // type arg is rejected upstream.
-                self.check_args_range("Executor", &[Ty::Int], 0, args, span);
-                Some(Ty::Executor)
-            }
             Builtin::AtomicInt => {
                 // `AtomicInt(v)` — a fresh lock-free int atomic. Monomorphic (no `[T]`); the single arg
                 // must be an int.
@@ -408,8 +398,7 @@ impl Checker {
             | Builtin::Shared
             | Builtin::RwShared
             | Builtin::Atomic
-            | Builtin::AtomicInt
-            | Builtin::Executor => None,
+            | Builtin::AtomicInt => None,
         };
         help.or_else(|| Some(format!("{aty} does not convert to {name}")))
     }

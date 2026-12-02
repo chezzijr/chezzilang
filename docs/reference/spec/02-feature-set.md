@@ -115,7 +115,7 @@ parameter labels, so `g := greet; g(name="Bob")` works):
 **Concurrency.** Go's shared-heap model: `spawn` cheap tasks that share one heap + a `parallel:`
 structured-concurrency nursery, `Channel[T]` (a send hands over the value by handle; unbounded `Channel[T]()`, rendezvous
 `Channel[T](0)`, or bounded `Channel[T](cap)` with backpressure; `close`/`for v in ch`/`try_send`/
-`cap`), `Shared[T]`, and `Executor`. `chezzi run` uses the OS-thread engine, the only engine (size its
+`cap`), `Shared[T]`, and a pool (`std.concurrency.executor`). `chezzi run` uses the OS-thread engine, the only engine (size its
 worker pool with `--threads=N` / `CHEZZI_THREADS`, `0` = all cores). It is an **M:N work-stealing
 scheduler** with reduction-counting preemption, a dirty/blocking pool for opaque blocking natives, and
 an epoll/kqueue netpoller for non-blocking `std.net` TCP. A `spawn` directly in a `parallel:` block
@@ -157,7 +157,7 @@ generator usable anywhere an `Iterator[T]` is (`for` loops, `Iterator[T]` bounds
 - A **numeric mix** under a written `Iterator[float]` (`yield 1`) is rejected: there is no
   `int`→`float` coercion at a `yield`.
 - A **live** generator is one object in every task that holds it: passed or captured into a
-  `spawn`, submitted to an `Executor` (M3.4), stored in a `Channel`/`Shared`/`RwShared`/`Atomic`
+  `spawn`, submitted to a pool job (M3.4), stored in a `Channel`/`Shared`/`RwShared`/`Atomic`
   (M3.2, M3.3), or reached through a module global (M3.1). A task drives the parent's generator, so
   the parent's `next()` continues where the task left it (CPython: a thread drives the caller's
   generator). Two tasks that drive it at once race (below).
@@ -191,7 +191,7 @@ composable cursor); `Iterator[T]` also promises `.next()`, so every `Iterator` I
 capturing frame shares the closest binding of a captured name, and reads and writes are live. A
 captured **loop variable** gets a fresh cell per iteration (Go ≥1.22). A spawned task shares the
 binding too (M3.4, Go): `spawn:` captures, `spawn f(xs)` arguments, a `spawn obj.m()` receiver and
-an `Executor` job's captures are the parent's values, by handle. A module global is the run's one
+a pool job's captures are the parent's values, by handle. A module global is the run's one
 copy (M3.1). Two tasks that write one value without a join, a `Channel` or a box (`Shared[T]`)
 between them race, and a race is the program's bug. See `syntax.md` "Closure capture".
 

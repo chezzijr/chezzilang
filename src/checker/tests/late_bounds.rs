@@ -120,8 +120,8 @@ fn std_internal_names_are_hidden_from_user_modules() {
         }
     }
     for want in [
-        ("std.concurrency", "_settle"),
-        ("std.concurrency", "_run_outcome"),
+        ("std.concurrency.executor", "_run_job"),
+        ("std.concurrency.executor", "_Job"),
         ("std.fs", "_exists"),
         ("std.concurrency.pmap", "_PmapCell"),
     ] {
@@ -147,31 +147,19 @@ fn std_internal_names_are_hidden_from_user_modules() {
             "import {name} from {module}: the hint names a sealed type: {errs:?}"
         );
     }
+    // TICKET-295: the job body that seals a Task's channel is std-internal. `_run_job` encodes
+    // its value with an empty kept set, so a call from a live heap would lose a capture's write.
     entry_rejects(
-        "import std.concurrency\nconcurrency._settle(5, 1)\n",
-        "module 'concurrency' has no member '_settle'",
+        "import std.concurrency.executor\nexecutor._run_job(fn(_) -> int: 1, 5, 5)\n",
+        "module 'executor' has no member '_run_job'",
     );
     entry_rejects(
-        "import std.concurrency\nconcurrency._cancel_job(5, 1)\n",
-        "module 'concurrency' has no member '_cancel_job'",
-    );
-    // TICKET-295: the job body that seals a Task's channel is std-internal. `_settle` encodes its
-    // value with an empty kept set, so a call from a live heap would lose a capture's write.
-    entry_rejects(
-        "import std.concurrency\nconcurrency._run_outcome(fn() -> int: 1, 5)\n",
-        "module 'concurrency' has no member '_run_outcome'",
-    );
-    entry_rejects(
-        "import std.concurrency\nconcurrency.run_outcome(fn() -> int: 1, 5)\n",
-        "module 'concurrency' has no member 'run_outcome'",
-    );
-    entry_rejects(
-        "import run_outcome from std.concurrency\n",
-        "has no member 'run_outcome'",
+        "import _run_job from std.concurrency.executor\n",
+        "has no member '_run_job'",
     );
     let want_methods: std::collections::BTreeSet<(String, String, String)> = [
         ("std.cancel", "Token", "_mark"),
-        ("std.concurrency", "Executor", "_submit_settled"),
+        ("std.concurrency.executor", "Executor", "_worker"),
         ("std.concurrency.broadcast", "Receiver", "_accept"),
         ("std.concurrency.broadcast", "Receiver", "_step"),
     ]
@@ -186,8 +174,19 @@ fn std_internal_names_are_hidden_from_user_modules() {
     // one the walk found needs a read cell below, a write cell for `Task`, and no help line that
     // names it.
     let want_fields: std::collections::BTreeSet<(String, String, String)> = [
-        ("std.concurrency", "Task", "_ch"),
-        ("std.concurrency", "Task", "_ex"),
+        ("std.concurrency.executor", "Task", "_ch"),
+        ("std.concurrency.executor", "Task", "_out"),
+        ("std.concurrency.executor", "Task", "_state"),
+        ("std.concurrency.executor", "Task", "_tok"),
+        ("std.concurrency.executor", "Task", "_lock"),
+        ("std.concurrency.executor", "Executor", "_q"),
+        ("std.concurrency.executor", "Executor", "_done"),
+        ("std.concurrency.executor", "Executor", "_joined"),
+        ("std.concurrency.executor", "Executor", "_shut"),
+        ("std.concurrency.executor", "Executor", "_cancel"),
+        ("std.concurrency.executor", "Executor", "_join"),
+        ("std.concurrency.executor", "Executor", "_cur"),
+        ("std.concurrency.executor", "Executor", "_n"),
         ("std.concurrency.broadcast", "Receiver", "_ch"),
         ("std.concurrency.broadcast", "Receiver", "_next"),
         ("std.concurrency.broadcast", "Receiver", "_held"),
@@ -202,11 +201,22 @@ fn std_internal_names_are_hidden_from_user_modules() {
         fields, want_fields,
         "a std `_` field needs a read cell below before it joins this set"
     );
-    let task = "import Executor from std.concurrency\nfn f() -> int: return 1\nex := Executor()\nt := ex.submit(f)\n";
+    let task = "import Executor from std.concurrency.executor\nimport std.cancel\nfn f(_: cancel.Token) -> int: return 1\nex := Executor.new(1)\nt := ex.submit(f)\n";
     let bcast = "import Broadcast from std.concurrency.broadcast\nb := Broadcast[int].new(2)\nrx := b.subscribe()\n";
     for (setup, recv, ty, name) in [
         (task, "t", "Task[int]", "_ch"),
-        (task, "t", "Task[int]", "_ex"),
+        (task, "t", "Task[int]", "_out"),
+        (task, "t", "Task[int]", "_state"),
+        (task, "t", "Task[int]", "_tok"),
+        (task, "t", "Task[int]", "_lock"),
+        (task, "ex", "Executor", "_q"),
+        (task, "ex", "Executor", "_done"),
+        (task, "ex", "Executor", "_joined"),
+        (task, "ex", "Executor", "_shut"),
+        (task, "ex", "Executor", "_cancel"),
+        (task, "ex", "Executor", "_join"),
+        (task, "ex", "Executor", "_cur"),
+        (task, "ex", "Executor", "_n"),
         (bcast, "rx", "Receiver[int]", "_ch"),
         (bcast, "rx", "Receiver[int]", "_next"),
         (bcast, "rx", "Receiver[int]", "_held"),
@@ -280,22 +290,21 @@ fn std_internal_names_are_hidden_from_user_modules() {
 
     // (c) the native `_` method, and the public surface beside every sealed name.
     let errs = check_entry(
-        "import Executor from std.concurrency\nex := Executor()\nch: Channel[int] = Channel(1)\nex._submit_settled(fn(): pass, ch)\n",
+        "import Executor from std.concurrency.executor\nex := Executor.new(1)\nex._worker(0)\n",
     );
     assert!(
         errs.iter()
-            .any(|e| e.message.contains("has no method '_submit_settled'")),
+            .any(|e| e.message.contains("has no method '_worker'")),
         "{errs:?}"
     );
     assert!(
-        !errs.iter().any(|e| e
-            .help
-            .as_deref()
-            .is_some_and(|h| h.contains("_submit_settled"))),
+        !errs
+            .iter()
+            .any(|e| e.help.as_deref().is_some_and(|h| h.contains("_worker"))),
         "the help names the hidden method: {errs:?}"
     );
     entry_ok(
-        "import std.fs\nimport std.concurrency\nimport ConcurrentList from std.concurrency.collection\nprint(fs.exists(\"x\"))\nh := concurrency.Executor().submit(fn(): 4)\nprint(h)\nConcurrentList[int].new().push(1)\n",
+        "import std.fs\nimport std.concurrency\nimport ConcurrentList from std.concurrency.collection\nimport Executor from std.concurrency.executor\nprint(fs.exists(\"x\"))\nh := Executor.new(1).submit(fn(_): 4)\nprint(h)\nConcurrentList[int].new().push(1)\n",
     );
 }
 
@@ -317,13 +326,6 @@ fn shared_has_a_read_method() {
 fn every_closure_method_accepts_a_captured_write() {
     // (owner, method, receiver setup, a call with `{F}` for the closure, the closure's parameter).
     let user_rows = [
-        (
-            "Executor",
-            "submit",
-            "r := Executor(1)",
-            "r.submit({F})",
-            "",
-        ),
         (
             "Shared",
             "update",
@@ -354,14 +356,19 @@ fn every_closure_method_accepts_a_captured_write() {
         ),
     ];
     entry_ok(
-        "import Executor from std.concurrency\nfn main():\n    ex := Executor(1)\n    t := ex.submit(fn() -> int: 1)\n    print(t.get())\n    ex.shutdown()\nmain()\n",
+        "import Executor from std.concurrency.executor\nfn main():\n    ex := Executor.new(1)\n    t := ex.submit(fn(_) -> int: 1)\n    print(t.get())\n    ex.shutdown()\nmain()\n",
+    );
+    // A pool job still holds its captures by handle: submitting a closure that writes a captured
+    // list is legal, as a box closure's write is (no method has a capture floor).
+    entry_ok(
+        "import Executor from std.concurrency.executor\nfn main():\n    seen: List[int] = []\n    ex := Executor.new(1)\n    ex.submit(fn(_): seen.push(1))\n    ex.shutdown()\nmain()\n",
     );
     for (owner, method, setup, call, param) in user_rows {
         let ret = if param.is_empty() { "None" } else { "int" };
         let tail = if param.is_empty() { "" } else { "x + " };
         let program = |pre: &str, f: &str| {
             format!(
-                "import Atomic, AtomicInt, Executor, RwShared, Shared from std.concurrency\nfn keep(xs: List[int]) -> int:\n    xs.push(1)\n    return 1\nfn main():\n    seen: List[int] = []\n    {setup}\n{pre}    {}\n    print(seen)\nmain()\n",
+                "import Atomic, AtomicInt, RwShared, Shared from std.concurrency\nfn keep(xs: List[int]) -> int:\n    xs.push(1)\n    return 1\nfn main():\n    seen: List[int] = []\n    {setup}\n{pre}    {}\n    print(seen)\nmain()\n",
                 call.replace("{F}", f)
             )
         };

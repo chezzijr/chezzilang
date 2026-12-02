@@ -108,7 +108,6 @@ impl Vm {
                     | Obj::RwShared(_)
                     | Obj::Atomic(_)
                     | Obj::AtomicInt(_)
-                    | Obj::Executor(_)
                     | Obj::Socket(_)
                     | Obj::Listener(_)
                     | Obj::Writer(_)
@@ -523,7 +522,6 @@ impl Vm {
                                 | Obj::RwShared(_)
                                 | Obj::Atomic(_)
                                 | Obj::AtomicInt(_)
-                                | Obj::Executor(_)
                                 | Obj::Socket(_)
                                 | Obj::Listener(_)
                                 | Obj::Writer(_)
@@ -768,19 +766,6 @@ impl Vm {
             }
             Op::NewAtomicInt => {
                 let v = self.new_atomic_int(span)?;
-                self.push(v);
-            }
-            Op::NewExecutor => {
-                let v = self.new_executor(0, span);
-                self.push(v);
-            }
-            Op::NewExecutorN => {
-                let v = self.pop();
-                let n = self.int_val(v).unwrap_or(0);
-                if n < 1 {
-                    return Err(self.err("Executor(n) needs n >= 1".to_string(), span));
-                }
-                let v = self.new_executor(n as usize, span);
                 self.push(v);
             }
         }

@@ -894,7 +894,6 @@ impl Checker {
             | Ty::Nil
             | Ty::Param(_)
             | Ty::AtomicInt
-            | Ty::Executor
             | Ty::Socket
             | Ty::Listener
             | Ty::Writer

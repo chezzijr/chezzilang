@@ -754,7 +754,7 @@ fn str_method_dispatch_does_not_clone_the_receiver() {
 /// `--parallel` drain reconstructs and runs the closure on the pool.
 #[test]
 fn executor_submitted_closure_captures_by_value() {
-    let src = "import Executor from std.concurrency\nfn main():\n    n := 7\n    ex := Executor()\n    ex.submit(fn(): print(n))\nmain()\n";
+    let src = "import Executor from std.concurrency.executor\nfn main():\n    n := 7\n    ex := Executor.new(1)\n    ex.submit(fn(_): print(n))\n    ex.shutdown()\nmain()\n";
     assert_eq!(run_capture(src).expect("vm run"), "7\n");
 }
 
@@ -762,7 +762,7 @@ fn executor_submitted_closure_captures_by_value() {
 /// submitter makes before the gate opens (Go `m34go/captures/main.go`: `job_reads_submitter_push 2`).
 #[test]
 fn executor_submit_shares_captures_by_handle() {
-    let src = "import Executor from std.concurrency\nfn main():\n    xs := [1]\n    gate := Channel[int](1)\n    ex := Executor()\n    fn job():\n        g := gate.recv() else: panic(\"gate closed\")\n        print(g + xs.len())\n    ex.submit(job)\n    xs.push(2)\n    gate.send(0)\n    ex.shutdown()\nmain()\n";
+    let src = "import Executor from std.concurrency.executor\nfn main():\n    xs := [1]\n    gate := Channel[int](1)\n    ex := Executor.new(1)\n    fn job():\n        g := gate.recv() else: panic(\"gate closed\")\n        print(g + xs.len())\n    ex.submit(fn(_): job())\n    xs.push(2)\n    gate.send(0)\n    ex.shutdown()\nmain()\n";
     assert_eq!(
         run_capture(src).expect("vm run"),
         "2\n",
@@ -792,9 +792,9 @@ fn parallel_nested_nursery_on_pool() {
 /// (the failure mode of the whole eager milestone), so assert on a bounded `recv_timeout`.
 #[test]
 fn executor_faulting_job_does_not_hang_shutdown() {
-    let src = "import Executor from std.concurrency\n\
-               ex := Executor()\n\
-               t := ex.submit(fn(): panic(\"boom\"))\n\
+    let src = "import Executor from std.concurrency.executor\n\
+               ex := Executor.new(1)\n\
+               t := ex.submit(fn(_): panic(\"boom\"))\n\
                r: None!Error = recover: ex.shutdown()\n\
                match r:\n    \
                    ?_: print(\"no fault\")\n    \

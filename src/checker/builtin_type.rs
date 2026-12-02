@@ -27,11 +27,10 @@ pub(crate) enum BuiltinType {
     RwShared,
     Atomic,
     AtomicInt,
-    Executor,
 }
 
 impl BuiltinType {
-    pub(crate) const ALL: [BuiltinType; 23] = [
+    pub(crate) const ALL: [BuiltinType; 22] = [
         BuiltinType::Int,
         BuiltinType::Float,
         BuiltinType::Bool,
@@ -54,7 +53,6 @@ impl BuiltinType {
         BuiltinType::RwShared,
         BuiltinType::Atomic,
         BuiltinType::AtomicInt,
-        BuiltinType::Executor,
     ];
 
     pub(crate) const fn name(self) -> &'static str {
@@ -81,7 +79,6 @@ impl BuiltinType {
             BuiltinType::RwShared => "RwShared",
             BuiltinType::Atomic => "Atomic",
             BuiltinType::AtomicInt => "AtomicInt",
-            BuiltinType::Executor => "Executor",
         }
     }
 
@@ -108,7 +105,6 @@ impl BuiltinType {
             Ty::RwShared(_) => BuiltinType::RwShared,
             Ty::Atomic(_) => BuiltinType::Atomic,
             Ty::AtomicInt => BuiltinType::AtomicInt,
-            Ty::Executor => BuiltinType::Executor,
             Ty::Socket => BuiltinType::Socket,
             Ty::Listener => BuiltinType::Listener,
             Ty::Writer => BuiltinType::Writer,
@@ -161,8 +157,7 @@ impl BuiltinType {
             | BuiltinType::Shared
             | BuiltinType::RwShared
             | BuiltinType::Atomic
-            | BuiltinType::AtomicInt
-            | BuiltinType::Executor => None,
+            | BuiltinType::AtomicInt => None,
         }
     }
 
@@ -175,7 +170,6 @@ impl BuiltinType {
             BuiltinType::Reader => Some(Ty::Reader),
             BuiltinType::Ptr => Some(Ty::Ptr),
             BuiltinType::AtomicInt => Some(Ty::AtomicInt),
-            BuiltinType::Executor => Some(Ty::Executor),
             BuiltinType::OwnedStr => Some(Ty::Str),
             BuiltinType::Int
             | BuiltinType::Float
@@ -224,8 +218,7 @@ impl BuiltinType {
             | BuiltinType::Reader
             | BuiltinType::Ptr
             | BuiltinType::OwnedStr
-            | BuiltinType::AtomicInt
-            | BuiltinType::Executor => None,
+            | BuiltinType::AtomicInt => None,
         }
     }
 
@@ -262,13 +255,12 @@ impl BuiltinType {
             BuiltinType::Shared
             | BuiltinType::RwShared
             | BuiltinType::Atomic
-            | BuiltinType::AtomicInt
-            | BuiltinType::Executor => Some("std.concurrency"),
+            | BuiltinType::AtomicInt => Some("std.concurrency"),
         }
     }
 
     /// Whether a call of the type's name constructs one through a dedicated opcode (`Channel[T]()`,
-    /// `Shared(v)`, `Executor()`). The other builtin types have no constructor, or a prelude one.
+    /// `Shared(v)`). The other builtin types have no constructor, or a prelude one.
     pub(crate) fn has_opcode_ctor(self) -> bool {
         Builtin::from_name(self.name()).is_some_and(|b| b.lowering() == Lowering::Opcode)
     }

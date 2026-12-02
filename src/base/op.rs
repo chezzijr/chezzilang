@@ -598,10 +598,6 @@ pub enum Op {
     NewAtomic,
     /// `AtomicInt(v)` — stack `[init]`; pop the int, push a fresh lock-free `Obj::AtomicInt(AtomicI64)`.
     NewAtomicInt,
-    /// `Executor()` — push a fresh, empty, explicitly-owned work queue (`Obj::Executor`). C5.
-    NewExecutor,
-    /// `Executor(n)`: pops an int, faults below one.
-    NewExecutorN,
 }
 
 /// Static layout for an [`Op::WaitPoll`]: the arm count `n`, each arm's body target ip (the
@@ -806,8 +802,8 @@ pub struct Program {
     /// table `Vm::do_method_call` reads (`base::method_table`).
     pub methods: crate::base::method_table::MethodTable,
     /// TICKET-235 — the program-wide entry thunk (`<task entry>`, one parameter, body `Call(0)`)
-    /// behind `Executor.submit(f)` when `f` pushes no frame by itself (a native fn value). `submit`
-    /// is a runtime call, so no per-site thunk exists for it. See `Vm::task_entry`.
+    /// behind a task whose callable head pushes no frame by itself (a native fn value). See
+    /// `Vm::task_entry`.
     pub task_entry: ProtoId,
     /// C-ABI FFI — one entry per `extern "lib":` function, referenced by `Op::MakeCffi(id)`. The
     /// resolved symbol address is *not* stored here (it is per-process, resolved at `MakeCffi` via

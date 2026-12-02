@@ -207,7 +207,7 @@ task's line is visible before its nursery joins).
   next `print` raise the ordinary runtime fault `stdout closed (broken pipe)`, so an endless printer
   stops, and the run exits **non-zero** with a trace on stderr (`| head` closes only stdout). Python
   raises `BrokenPipeError` here. The halt fires **only where the program wrote stdout**: the printing
-  job faults, and an `Executor` sibling that never printed runs to completion (as CPython's
+  job faults, and a pool sibling that never printed runs to completion (as CPython's
   `ThreadPoolExecutor` runs every submitted job). A `parallel:`/`spawn` nursery aborts its siblings on
   any fault, broken pipe included (`concurrency.md` §8). A dead stdout does **not** halt via the
   `os.exit` channel, so a *crashing* program under `| head -1` still reports its fault and a non-zero

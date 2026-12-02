@@ -106,8 +106,7 @@ points**, never at every instruction:
 
 - **loop back-edges**;
 - **blocking / park ops** (`recv`, `wait:`, a socket op, a blocking native like `sleep_ms`);
-- **a nursery join** (a `parallel:` dedent,
-  `Executor.shutdown()` / `cancel()`). A cancelled owner never runs the code after its join —
+- **a nursery join** (a `parallel:` dedent, a `chezzi test` daemon reap). A cancelled owner never runs the code after its join —
   the join itself raises the cancel (asyncio never runs code after a cancelled `async with`). The
   join checks the cancel the owner holds from an ENCLOSING scope, never its own nursery's fault, and
   never inside a `defer`.
@@ -115,7 +114,7 @@ points**, never at every instruction:
 Precisions:
 
 - **A blocking op is a cancellation point only when it is about to WAIT.** A send with room, a recv
-  with a value ready, a ready `wait:` arm, an `else`, a `try_*` op, a socket op an `Executor` job
+  with a value ready, a ready `wait:` arm, an `else`, a `try_*` op, a socket op a pool job
   refuses (`would block`), and a `Shared.update`/`RwShared.read`/`write` whose guard is free are never
   cut: the op completes and the task is cut at its next wait or back-edge. At a `recv`/`wait:`, a
   queued value, a tripped `done()` latch and a fired timer win over a cancel.
@@ -141,15 +140,15 @@ Consequences (Trio-style structured concurrency; Go never preemptively kills a g
 - **A long-running CPU loop is still cancelled promptly** — the loop back-edge is the checkpoint.
 - **A child's fault reaches its owner at every wait.** A nursery owner is cut when its child faults
   while it is blocked in `peer.read(10)`, `ln.accept()`, `recv`, `sleep_ms` or `wait:` — in `main`,
-  in a fn body, in a spawned task and in an Executor job. An owner parked at an inner join is freed
+  in a fn body, in a spawned task and in a pool job. An owner parked at an inner join is freed
   too. A blocking host call (offload, stdin) is cut at its return: a value that completes together
   with the fault is dropped. At the two CPU checkpoints (loop back-edge, native-HOF re-entry) the
   owner checks on a 1-in-1024 sample, so a CPU-bound owner may run up to that many further
   iterations. A `defer` body is never truncated by it, and a `recover:` outside the `parallel:` still
   catches the child's fault.
-- An `Executor` created outside the nursery is not cancelled: its owner is cut at `shutdown()` (by a
-  child's fault or a cancel), and the job runs on until a later `shutdown()` or the exit drain reduces
-  it, as CPython lets it finish; a `--timeout` still stops it.
+- A pool created outside the nursery is not cancelled: its owner is cut at `shutdown()` (by a child's
+  fault or a cancel), and its workers are daemons of the scope that created it, so they end at
+  `main`'s end or at a test's end, not with the cut owner; a `--timeout`/`--max-heap` still stops them.
 
 **Two kinds of blocking checkpoint.** A wait whose deadline we own is CONTINUOUS; a syscall-blocking
 native is ENTRY-only:
@@ -162,7 +161,7 @@ native is ENTRY-only:
 | a `stdin` read, a C call | none while it runs | observed after it returns |
 
 A timer deadline is ours to cut short; a `read(2)` already in the kernel is not. The split holds in a
-`parallel:` nursery, in an `Executor` job and on the top-level `main` thread, so `cancel()` and
+`parallel:` nursery, in a pool job and on the top-level `main` thread, so `cancel()` and
 a sibling's fault reach a sleeping task the same way, and the task still unwinds through its
 `defer`s. Killing a subprocess on cancel is an open proposal:
 [`killable-subprocess.md`](../../design/killable-subprocess.md).
@@ -170,7 +169,7 @@ a sibling's fault reach a sleeping task the same way, and the task still unwinds
 Resource caps, measured:
 
 - **`chezzi test --timeout` reaches every blocking wait** — `sleep_ms` and `timer(ms).recv()`,
-  top-level, in a nursery and in an `Executor`, blocked in place or parked, and inside a callback
+  top-level, in a nursery and in a pool job, blocked in place or parked, and inside a callback
   (`[0].map(f)` whose `f` waits on a `recv`, a `send`, a `wait:`, a `time.sleep_ms` or a
   `time.timer(ms).recv()`). A parked `send` reads it when it wakes, as a parked `recv` does.
   A `recv`, `send` or `wait:` parked in a `parallel:` task wakes at the deadline even when no other task wakes it.
@@ -187,7 +186,7 @@ Resource caps, measured:
   cell gives the wall time of the whole process. Every run ended OVER-MEMORY. A job whose output
   passes the cap ends the run the same way: every other job is cut at its wait, a sleeping one and
   one waiting under a host frame too.
-- **`--max-heap` counts an `Executor` job's captured payload while the job is queued or runs.** The
+- **`--max-heap` counts a pool job's captured payload while the job is queued or runs.** The
   payload is objects of the run's one heap. A test whose unfinished jobs together exceed the cap
   trips, sleeping jobs included (`three_hundred_jobs_capture_a_megabyte_each`: peak RSS 20.6-21.0 MB
   at each thread count).
@@ -206,7 +205,7 @@ No cell waits for a sleep: the test fn's own over-memory abort halts the run too
 job's 5000 ms (or 2000 ms) sleep at once.
 
 ```chezzi
-import Executor from std.concurrency
+import Executor from std.concurrency.executor
 import std.time
 
 xs: List[str] = []
@@ -232,8 +231,8 @@ fn hold(s: str) -> int:
     return s.len()
 
 test fn a_job_grows_the_test_fn_sleeps():
-    ex := Executor()
-    _ := ex.submit(grow)
+    ex := Executor.new(1)
+    _ := ex.submit(fn(_): grow())
     time.sleep_ms(3000)
     ex.shutdown()
 
@@ -243,9 +242,9 @@ test fn a_child_grows_a_sibling_sleeps():
         spawn time.sleep_ms(3000)
 
 test fn a_job_grows_another_job_sleeps():
-    ex := Executor()
-    _ := ex.submit(nap)
-    _ := ex.submit(grow)
+    ex := Executor.new(2)
+    _ := ex.submit(fn(_): nap())
+    _ := ex.submit(fn(_): grow())
     ex.shutdown()
 
 test fn the_body_grows_a_child_sleeps():
@@ -254,23 +253,23 @@ test fn the_body_grows_a_child_sleeps():
         grow()
 
 test fn the_test_fn_grows_forever_a_job_sleeps():
-    ex := Executor()
-    _ := ex.submit(nap)
+    ex := Executor.new(1)
+    _ := ex.submit(fn(_): nap())
     grow()
     ex.shutdown()
 
 test fn the_test_fn_appends_400_lists_a_job_sleeps():
-    ex := Executor()
-    _ := ex.submit(nap)
+    ex := Executor.new(1)
+    _ := ex.submit(fn(_): nap())
     for _ in 0..400:
         ys.push(block(5000))
     ex.shutdown()
 
 test fn three_hundred_jobs_capture_a_megabyte_each():
-    ex := Executor()
+    ex := Executor.new(4)
     for i in 0..300:
         big := "x".repeat(1000000) + "{i}"
-        _ := ex.submit(fn() -> int: hold(big))
+        _ := ex.submit(fn(_) -> int: hold(big))
     ex.shutdown()
 ```
 
@@ -309,7 +308,7 @@ finish before its `defer`s run. `defer` is the language's only cleanup mechanism
 
 **`std.os.exit` skips `defer`s.** `os.exit` runs no `defer` in any task, and cuts a `defer` body that
 is running; buffered stdout is flushed (Go `os.Exit`, Python `os._exit`). The task that calls it, its
-siblings and every Executor job stop where they are: a `defer` not yet started never starts, in a
+siblings and every pool job stop where they are: a `defer` not yet started never starts, in a
 frame's remaining `defer`s and in a fault unwind alike, and no `recover:` catches the unwind. (An
 `os.exit` executed *by* a `defer` is honored — it beats the sibling's fault and sets the process exit
 code.)
@@ -328,8 +327,8 @@ gets a **clean slate** — it does not inherit the already-tripped enclosing can
 to completion (they are still cancellable by their *own* nursery's faults).
 
 **A cancelled task's own `defer` fault is a real fault.** A `defer` of a cancelled task (or of a nested
-nursery it aborted) that panics does not vanish: the nursery join, or `Executor.cancel()`, raises
-it (Go and asyncio surface it too). It ranks BELOW every ordinary fault and above a `deadlock` abort —
+nursery it aborted) that panics does not vanish: the nursery join raises it (Go and asyncio surface it too);
+a pool job's `defer` fault is its `Task.get()` outcome. It ranks BELOW every ordinary fault and above a `deadlock` abort —
 the cancel's root cause is the more useful report (asyncio `TaskGroup` lists
 `['boom', 'cleanup failed']`, root cause first). A cleanup that blocks forever is not a `defer` fault: once every task is
 asleep it is the run's deadlock (below), and the fault it was cleaning up after is not printed. The
@@ -364,7 +363,7 @@ any other wait. Once every task of the run is asleep, the run ends with `deadloc
 blocked` and lists every task, the stuck cleanup at its wait. This holds after a fault and after a
 cancel alike: the fault or cancel the cleanup ran under is not printed, as Go's `all goroutines are
 asleep` replaces a panic whose goroutine blocks in a deferred call. It holds in every context (a
-`defer` in `main`, at module top level, in a `parallel:` body, a `spawn`, a callback, an `Executor`
+`defer` in `main`, at module top level, in a `parallel:` body, a `spawn`, a callback, a pool
 job). An owner that faults beside a child whose cleanup can never complete ends the same way: the
 owner waits at its `parallel:` join, the child at its wait, and the report lists both. A stuck
 cleanup that holds a `Shared` or `RwShared` guard is listed at its wait the same way. A pending
@@ -377,8 +376,8 @@ deadlock). If some task still runs while the cleanup is stuck, the run hangs, as
 the task's frames, as any other drain (plan `2026-11-18-every-wait-parks`), so a wait in them parks,
 and under `--max-heap` a stuck one is the deadlock above. The `--timeout` deadline also cuts every
 wait inside a `defer` (TICKET-286): a `defer` that waits past the deadline does not finish, and no
-deadlock is reported; the test ends with the timeout text. A `--timeout` cancels the test's
-`Executor` jobs and daemons and joins them, so their `defer`s run before the next test starts, at
+deadlock is reported; the test ends with the timeout text. A `--timeout` cancels the test's daemons (a pool's workers are daemons) and joins them, so their
+jobs' `defer`s run before the next test starts, at
 every worker count; a job inside a blocking host call delays it. Go's `go test -timeout` runs no
 `defer` at all.
 
@@ -386,18 +385,13 @@ every worker count; a job inside a blocking host call delays it. Go's `go test -
 picks the report:
 
 1. `os.exit`;
-2. an `Executor` job's fault that no join has reduced and that was recorded before the run's own
-   cause reached the top;
-3. the run's own cause (`--timeout`, `--max-heap`, an own fault, a deadlock).
+2. the run's own cause (`--timeout`, `--max-heap`, an own fault, a deadlock).
 
-Go's first panic ends the process, so the earlier job fault is reported with the job's frames; an own
-fault that happened first stays the report. One `--max-heap` abort is one report: a job that ends
-with a copy of the run's abort reports nothing more, so `chezzi test` prints one OVER-MEMORY row. A job fault replacing a deadlock stays fatal, so
-`recover:` cannot catch it. This applies only to an executor no `shutdown()` has started on: a
-deadlock inside that executor's own join stays the deadlock. A job cut by the run's own
-`--timeout` is that cause, not an earlier fault. A child's or a job's fault prints the faulting
-party's frames, never the frames of the owner that received it. A run that ends in a deadlock still
-drains its executors, so a finished job's buffered output is not lost.
+A pool job's ordinary fault never enters this ranking: the worker catches it into the job's `Task`, so
+`t.get()` is its only report and the run continues. A job's `--max-heap` abort is a hard halt: it is
+reported as the fault of the daemon that ran the job, once, so `chezzi test` prints one OVER-MEMORY
+row. A child's fault prints the faulting party's frames, never the frames of the owner that received
+it.
 
 **The deadlock report lists every blocked task (Go's `all goroutines are asleep`).** The run keeps
 one count of the tasks that are not asleep; it changes only when a task starts, parks, is woken or
@@ -405,11 +399,10 @@ ends. When it reaches 0 with tasks alive, every task is asleep and none can wake
 check that took it there ends the run: every task, at once, each at its own wait and its own site
 with its frames. None of them runs a `defer` or cancels a sibling, so the report does not depend on
 which task parked last. A task waiting at a join is listed too: `waiting for a nursery join` at the
-`parallel` keyword, `waiting for an Executor join` at `shutdown()` or `t.get()`. The order is the
+`parallel` keyword, `waiting for a daemon join` at a test's daemon reap (a pool's `shutdown()` and `t.get()` wait on a channel, so a pool lists those as `recv()` on an empty channel). The order is the
 spawn tree, pre-order: main is task 1, a task comes before the tasks it spawned, in the order its
-parent spawned them. The started jobs of every executor follow the run's own tasks, by the
-executor's place (where its creator made it), then in submission order; a job held behind the cap
-never started and is not listed. A task blocked inside a generator body lists the body's frames and
+parent spawned them. A pool job is the current frame of the worker task that runs it, so it
+lists under that worker with its frames; a job still queued is not a task and is not listed. A task blocked inside a generator body lists the body's frames and
 the frames below it (the `for` or `next()` that resumed it), since 2026-11-07 (plan
 `2026-11-07-frame-reentry`). The report is one header, then one entry per task with its frames:
 
@@ -426,7 +419,7 @@ deadlock: every task is blocked
 
 The waits are `recv() on an empty channel`, `send() on a full channel`, `send() on a rendezvous
 channel`, `wait: on channels that are all empty`, `wait: on channels none of which can proceed`,
-`waiting for the Shared guard`, `waiting for the RwShared guard`, `waiting for an Executor join`,
+`waiting for the Shared guard`, `waiting for the RwShared guard`, `waiting for a daemon join`,
 `waiting on a socket` and `waiting for a nursery join` (owner `vm/deadlock.rs`, `Wait::phrase`; the
 listing is `deadlock::Listing`). The error's position is task 1's site. Under `chezzi test`, the
 test's own tasks come first and the file's parked daemons follow, so that site is the test's wait.
@@ -468,6 +461,6 @@ Linux, cores = user/real): `--threads=1` **1.00**, `=2` 1.91, `=4` 3.02 — matc
 flaky concurrency repro. Reduction-budget preemption fires per dispatched op regardless of worker
 count, so one runner is enough to cancel a spinning task: a spinner plus a faulting sibling at
 `--threads=1` faulted in 4–6 ms in 15 of 15 runs, with no hang. The budget also preempts a CPU loop
-inside a callback (`List.map`/`sort`/`Shared.update` closures, a hook) and an `Executor` job, so a
+inside a callback (`List.map`/`sort`/`Shared.update` closures, a hook) and a pool job, so a
 callback spin or a CPU-bound job no longer starves a sibling, a sleeper or a cancelling fault. How the
 runner budget works: [`concurrency-runtime.md`](../../design/concurrency-runtime.md#one-runner-budget).

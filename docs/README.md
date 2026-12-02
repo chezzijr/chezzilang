@@ -46,4 +46,4 @@ Start with the [syntax reference](reference/syntax/01-lexical-and-literals.md). 
 
 ## History
 
-[progress/2026-11.md](history/progress/2026-11.md) is this month's dated log of finished work, newest first. Older records are in git: `git log -- docs/history`.
+[progress/2026-12.md](history/progress/2026-12.md) is this month's dated log of finished work, newest first; [progress/2026-11.md](history/progress/2026-11.md) is last month's. Older records are in git: `git log -- docs/history`.

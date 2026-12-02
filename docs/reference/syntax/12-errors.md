@@ -289,7 +289,7 @@ match e.origin():
 - `panic(e.error())` re-raises at `e`'s origin, not at the `panic` line, when `e` is a `str`
   error or a fault caught by `recover:`. A struct error's `error()` builds a new `str`, so that
   `panic` names its own line (`e.origin()` still gives the struct's origin).
-- A fault raised inside a stdlib function (for example `submit` on a shut-down `Executor`) is located
+- A fault raised inside a stdlib function (for example an `AtomicInt.add` that overflows) is located
   at your call into the stdlib (Rust's `#[track_caller]`), caught or uncaught; the trace keeps its
   frames. A stdlib `panic(...)` stays unstamped (`None`).
 - A fault that `recover:` catches leaves no trace behind, a fault in a recover-block `defer`'s
@@ -334,7 +334,7 @@ same with its own name).
 - Constructors are not values, so not targets: type / container / runtime constructors (`int`, `str`,
   `List`, `Map`, `Channel`, `Range`, …), user struct/enum constructors, and every dotted spelling of
   one: `defer E.A(3)`, `defer E[int].A(3)`, `defer lib.Col.Val(3)`, `defer lib.Pt(3)`,
-  `defer concurrency.Shared(0)` (also `RwShared`/`Atomic`/`AtomicInt`/`Executor`, aliased imports
+  `defer concurrency.Shared(0)` (also `RwShared`/`Atomic`/`AtomicInt`, aliased imports
   too). `chezzi check` rejects them, one message for `defer` and `spawn`: `defer requires a function
   or method call (built-ins and constructors must be wrapped in a function)`. Wrap one:
   `fn log(m: str): print(m)` then `defer log("done")`.

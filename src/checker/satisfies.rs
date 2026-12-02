@@ -167,8 +167,7 @@ impl Checker {
             | BuiltinType::Shared
             | BuiltinType::RwShared
             | BuiltinType::Atomic
-            | BuiltinType::AtomicInt
-            | BuiltinType::Executor => None,
+            | BuiltinType::AtomicInt => None,
         }
     }
 
@@ -219,7 +218,6 @@ impl Checker {
                     | Ty::Atomic(_)
                     | Ty::AtomicInt
                     | Ty::RwShared(_)
-                    | Ty::Executor
                     | Ty::Socket
                     | Ty::Listener
                     | Ty::Writer
@@ -258,7 +256,6 @@ impl Checker {
                     | Ty::Atomic(_)
                     | Ty::AtomicInt
                     | Ty::RwShared(_)
-                    | Ty::Executor
                     | Ty::Socket
                     | Ty::Listener
                     | Ty::Writer
@@ -311,7 +308,6 @@ impl Checker {
                 | Ty::Atomic(_)
                 | Ty::AtomicInt
                 | Ty::RwShared(_)
-                | Ty::Executor
                 | Ty::Socket
                 | Ty::Listener
                 | Ty::Writer
@@ -433,7 +429,6 @@ impl Checker {
                 | Ty::Atomic(_)
                 | Ty::AtomicInt
                 | Ty::RwShared(_)
-                | Ty::Executor
                 | Ty::Socket
                 | Ty::Listener
                 | Ty::Writer
@@ -473,7 +468,6 @@ impl Checker {
                     | Ty::Atomic(_)
                     | Ty::AtomicInt
                     | Ty::RwShared(_)
-                    | Ty::Executor
                     | Ty::Socket
                     | Ty::Listener
                     | Ty::Writer
@@ -514,7 +508,7 @@ impl Checker {
         // Four gates:
         // * kind ≠ `"?"`. That covers `Module` and `Ty::Param` (`Func` graduated into the `"func"`
         //   kind in W7-54, `Ty::Protocol` into the `"protocol"` kind in W7-52, the handles into
-        //   their kinds in TICKET-257 and wave 24 F4 (`"handle"`: `Executor`/`Socket`/…/`ptr`, by
+        //   their kinds in TICKET-257 and wave 24 F4 (`"handle"`: `Socket`/…/`ptr`, by
         //   core identity as `==` compares them), so none lands here any more). `Ty::Param` MUST
         //   fall through — `may_be_equal` treats a
         //   `Param` as ERASED, so admitting it would make every UNBOUNDED `T` satisfy `Eq` (a
@@ -819,7 +813,6 @@ impl Checker {
             | Ty::Atomic(_)
             | Ty::AtomicInt
             | Ty::RwShared(_)
-            | Ty::Executor
             | Ty::Socket
             | Ty::Listener
             | Ty::Writer

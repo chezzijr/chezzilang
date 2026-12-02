@@ -25,7 +25,7 @@ Chapters:
 | [05-cancel.md](05-cancel.md) | `std.cancel`, cancellation points, `defer` under cancel |
 | [06-blocking.md](06-blocking.md) | blocking-context table, sockets, schedule-dependence checks |
 | [07-sendability.md](07-sendability.md) | what crosses a task boundary, and how |
-| [08-executor.md](08-executor.md) | daemon tasks and `Executor` |
+| [08-executor.md](08-executor.md) | daemon tasks and the `std.concurrency.executor` pool |
 
 ---
 
@@ -66,7 +66,7 @@ threads, detached threads, parked fibers, `Shared` boxes), then sweeps. A thread
 channel wait, a sleep, a socket or file read, a subprocess wait, an `extern` C call) detaches first,
 as Go's `entersyscall` does, so a blocked thread never delays a stop. M3.2: a channel, an `Atomic`
 and a Task's outcome hold the value itself, so the tasks that pass it share the one object (Go).
-M3.4: a `spawn`'s arguments and receiver, a `spawn:` block's captures and an `Executor` job's
+M3.4: a `spawn`'s arguments and receiver, a `spawn:` block's captures and a pool job's
 closure pass by handle too, so a task shares the parent's values.
 
 Known limits:
@@ -171,7 +171,7 @@ Share a counter through `Shared[T]` (`update` runs under the box's guard) or an 
 initialized *after* an earlier nursery is visible, a write by the root task between two spawns is
 visible to the second task, and a task's own write (in-place, `q.push(x)`, `m[k] = v`, `p.x = 1`, or
 by reassignment) is visible to the parent and to every other task once the two are ordered by a
-`Channel`, a join or a box. An `Executor` job reads the same globals. To share mutable state that
+`Channel`, a join or a box. A pool job reads the same globals. To share mutable state that
 two tasks write concurrently, use `Shared[T]` / `RwShared[T]` / `Atomic[T]`
 ([03-shared.md](03-shared.md)) or a `Channel[T]`.
 
@@ -378,14 +378,12 @@ Cross-task print order is nondeterministic by contract; do not build a program (
 channel and the join, so it prints the same under every sink. A cancelled task's
 already-printed lines are kept, not retracted.
 
-**This covers `Executor` jobs exactly as it covers `spawn`ed tasks.** An `Executor`'s slots are
-indexed by *submission* order, and that decides which fault wins and what order the **buffered** sink
-emits; it is **not** a promise about live CLI output. Three jobs that each `print` once and return
-usually come out in submission order because they are too short to overlap; give them real work and
-they come out in completion order. CPython 3.14.6 `ThreadPoolExecutor` with `shutdown(wait=True)` over
-three jobs doing a few million loop iterations each held submission order in **0 of 30** measured
-runs. If you need ordered output, collect the results (`submit` and `Task.get`) and
-print them yourself after the join.
+**This covers pool jobs exactly as it covers `spawn`ed tasks.** A job runs inside a worker daemon,
+so its output is handed over with that daemon's at the join (or streamed at the moment it prints
+under the CLI) — in completion order, never submission order. Three jobs that each `print` once and
+return usually seem ordered because they are too short to overlap; give them real work and they
+interleave. If you need ordered output, collect the results (`submit` and `Task.get()`) and print
+them yourself after `shutdown()`.
 
 ### Early exit from a `parallel:` cancels silently
 

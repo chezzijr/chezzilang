@@ -153,18 +153,6 @@ impl Compiler {
                 self.compile_call_args(fc, call_id, callee, args, named, span)?;
                 fc.emit(Op::NewAtomicInt, span);
             }
-            // `Executor()` is uncapped; `Executor(n)` caps the running jobs at `n`.
-            Builtin::Executor => {
-                let argc = self.compile_call_args(fc, call_id, callee, args, named, span)?;
-                fc.emit(
-                    if argc == 0 {
-                        Op::NewExecutor
-                    } else {
-                        Op::NewExecutorN
-                    },
-                    span,
-                );
-            }
         }
         Ok(())
     }

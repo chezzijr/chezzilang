@@ -574,8 +574,8 @@ fn grid_samples(k: super::proto::RecvKind) -> Vec<GridSample> {
         }],
         RecvKind::Handle => vec![
             GridSample {
-                prelude: "import Executor from std.concurrency\n",
-                lit: "Executor()",
+                prelude: "import Executor from std.concurrency.executor\n",
+                lit: "Executor.new(1)",
                 ..GRID_BARE
             },
             GridSample {

@@ -14,28 +14,15 @@ fn golden_executor_autodrain_matches_expected() {
 }
 
 #[test]
-fn executor_autodrain_runs_unshut_at_exit() {
-    let src = "import Executor from std.concurrency\nfn j(n: int):\n    print(n)\nfn main():\n    ex := Executor()\n    ex.submit(fn(): j(1))\n    ex.submit(fn(): j(2))\n    print(0)\nmain()\n";
-    assert_eq!(run(src), "0\n1\n2\n");
-}
-
-#[test]
 fn executor_autodrain_not_redrained_after_explicit_shutdown() {
-    let src = "import Executor from std.concurrency\nfn j(n: int):\n    print(n)\nfn main():\n    ex := Executor()\n    ex.submit(fn(): j(1))\n    ex.shutdown()\n    print(0)\nmain()\n";
-    assert_eq!(run(src), "1\n0\n");
-}
-
-#[test]
-fn executor_autodrain_survives_gc_stress() {
-    // The VM executor registry roots un-shut work so it isn't collected before the exit drain.
-    // Under collect-before-every-instruction, the drained closures must still be reachable.
-    let src = "import Executor from std.concurrency\nfn j(n: int):\n    print(n)\nfn main():\n    ex := Executor()\n    ex.submit(fn(): j(1))\n    ex.submit(fn(): j(2))\n    print(0)\nmain()\n";
-    let normal = run(src);
-    assert_eq!(
-        run_capture_stress(src),
-        normal,
-        "VM gc_stress diverged (executor auto-drain rooting bug?)"
-    );
+    // The job runs exactly once: an explicit `shutdown()` joins the worker, and nothing joins it
+    // again at main's end. Cross-task order is not the contract (a buffered sink flushes the
+    // worker's line after main's), so compare the line set.
+    let src = "import Executor from std.concurrency.executor\nfn j(n: int):\n    print(n)\nfn main():\n    ex := Executor.new(1)\n    ex.submit(fn(_): j(1))\n    ex.shutdown()\n    print(0)\nmain()\n";
+    let out = run(src);
+    let mut lines: Vec<&str> = out.lines().collect();
+    lines.sort();
+    assert_eq!(lines, ["0", "1"], "the job ran once: {out:?}");
 }
 
 #[test]
@@ -43,7 +30,7 @@ fn a_job_fault_stays_in_its_task_and_ends_nothing() {
     // TICKET-289 (replaces TICKET-208 owner decision 3, where a fire-and-forget job's fault ended
     // the whole run) — a job's fault appears only in its Task. `shutdown()` raises nothing, the
     // `recover:` around it has nothing to catch, the siblings run, and `done` prints.
-    let src = "import Executor from std.concurrency\nfn boom():\n    x := [1]\n    print(x[9])\nfn run():\n    ex := Executor()\n    _ := ex.submit(fn(): print(\"A\"))\n    t := ex.submit(fn(): boom())\n    _ := ex.submit(fn(): print(\"C\"))\n    ex.shutdown()\n    match t.get():\n        ?_: print(\"no fault\")\n        !e: print(\"fault: {e.error()}\")\nfn main():\n    r := recover:\n        run()\n        0\n    match r:\n        ?_: print(\"nothing raised\")\n        !e: print(\"recovered: {e.error()}\")\n    print(\"done\")\nmain()\n";
+    let src = "import Executor from std.concurrency.executor\nfn boom():\n    x := [1]\n    print(x[9])\nfn run():\n    ex := Executor.new(1)\n    _ := ex.submit(fn(_): print(\"A\"))\n    t := ex.submit(fn(_): boom())\n    _ := ex.submit(fn(_): print(\"C\"))\n    ex.shutdown()\n    match t.get():\n        ?_: print(\"no fault\")\n        !e: print(\"fault: {e.error()}\")\nfn main():\n    r := recover:\n        run()\n        0\n    match r:\n        ?_: print(\"nothing raised\")\n        !e: print(\"recovered: {e.error()}\")\n    print(\"done\")\nmain()\n";
     let (out, res) = run_program(src);
     res.expect("a job's fault must not end the run");
     assert!(
@@ -68,7 +55,7 @@ fn a_job_fault_stays_in_its_task_and_ends_nothing() {
 #[test]
 fn each_faulting_job_keeps_its_own_fault_in_its_task() {
     let src = r#"
-import Executor from std.concurrency
+import Executor from std.concurrency.executor
 
 fn boom_a():
     print("a-before-fault")
@@ -79,9 +66,9 @@ fn boom_b():
     panic("boom b")
 
 fn main():
-    ex := Executor()
-    ta := ex.submit(boom_a)
-    tb := ex.submit(boom_b)
+    ex := Executor.new(1)
+    ta := ex.submit(fn(_): boom_a())
+    tb := ex.submit(fn(_): boom_b())
     r: None!Error = recover: ex.shutdown()
     match r:
         ?_: print("no fault")

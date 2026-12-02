@@ -197,7 +197,7 @@ impl Checker {
                 c.harvest_native_module(&lm.ast, &mut sig);
                 // Re-attach the checker-side metadata that native decls can't express (hover docs,
                 // module constants like math.pi/e, std.concurrency's
-                // `RwShared.read`/`Executor.submit` closure-param sigs). Run for EVERY native module
+                // `RwShared.read` closure-param sigs). Run for EVERY native module
                 // (idempotent for those it doesn't cover) so the doc/const/poly attach no longer lives
                 // in the deleted per-module arms.
                 attach_native_module_metadata(name, &mut sig);

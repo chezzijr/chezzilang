@@ -937,52 +937,6 @@ fn collect_under_swapped_in_fiber_sweeps_the_whole_heap() {
     assert!(vm.heap.holds(hf), "the parked fiber's object survives");
 }
 
-/// B3.1: `shut` lives in the shared core, so a second handle on the core observes a shutdown done
-/// through the first — `submit` on the alias then settles its Task with the byte-identical
-/// refusal (TICKET-289: a refused submit is no longer a fault of the caller).
-#[test]
-fn executor_core_shut_is_shared_across_handles() {
-    let mut vm = Vm::new(Arc::new(empty_program()));
-    let core = Arc::new(ExecutorCore::default());
-    let h1 = vm.heap.alloc(Obj::Executor(Arc::clone(&core)));
-    let h2 = vm.heap.alloc(Obj::Executor(core));
-    let sp = Span::RUNTIME;
-    vm.executor_method(
-        h1,
-        crate::base::builtin_method::ExecutorMethod::Shutdown,
-        &[],
-        sp,
-    )
-    .unwrap();
-    let ch = Arc::new(ChannelCore::default());
-    let chv = vm.heap.alloc(Obj::Channel(Arc::clone(&ch)));
-    vm.executor_method(
-        h2,
-        crate::base::builtin_method::ExecutorMethod::StdSubmitSettled,
-        &[Value::nil(), Value::obj(chv)],
-        sp,
-    )
-    .expect("a refused submit returns Ok with its Task settled");
-    assert!(
-        ch.q.lock().unwrap().is_sealed(),
-        "the refusal must seal the Task's channel"
-    );
-    // M3.2: the refusal is sealed as text, and the receive builds it into the `Err` value.
-    let got = vm
-        .channel_method(
-            chv,
-            crate::base::builtin_method::ChannelMethod::Recv,
-            &[],
-            sp,
-        )
-        .unwrap();
-    let sealed = vm.display(got);
-    assert!(
-        sealed.contains("submit on a shut-down Executor (it no longer accepts work)"),
-        "sealed with: {sealed}"
-    );
-}
-
 /// B3.1: `display` of a `Shared` box renders its contents. M3.3: the box holds the `str` itself,
 /// by handle.
 #[test]

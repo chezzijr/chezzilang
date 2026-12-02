@@ -1983,7 +1983,7 @@ mod tests {
 
     // 8. std.concurrency (phase 4c-concurrency) is FILE-BACKED: it keeps the `native` marker (runtime
     // dispatch stays name-keyed / opcode-backed) but the resolver loads the REAL `std/concurrency.chz`
-    // AST — its four `native struct` decls (Shared/RwShared/Atomic/Executor, WITH harvested method
+    // AST — its three `native struct` decls (Shared/RwShared/Atomic, WITH harvested method
     // tables) are present, unlike a virtual native module's empty AST. This was the LAST virtual native
     // std module; after its migration EVERY native std module is file-backed.
     #[test]
@@ -2030,11 +2030,11 @@ mod tests {
                 .unwrap_or_else(|| panic!("{name} should be in the graph"));
             assert_eq!(m.native, Some(*name));
             assert!(
-                m.ast
-                    .stmts
-                    .iter()
-                    .any(|s| matches!(&s.kind, crate::ast::StmtKind::Native(_))),
-                "{name} must load its real std file (a `native fn` decl)"
+                m.ast.stmts.iter().any(|s| matches!(
+                    &s.kind,
+                    crate::ast::StmtKind::Native(_) | crate::ast::StmtKind::NativeStruct { .. }
+                )),
+                "{name} must load its real std file (a `native fn` or `native struct` decl)"
             );
         }
     }

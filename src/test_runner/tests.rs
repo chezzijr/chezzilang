@@ -553,10 +553,10 @@ fn over_memory_counts_an_executor_result_backlog() {
     // nothing to trigger a GC on; see the W7-26r sampling residual on the gaps.md row).
     let ex = d.write(
         "ex_test.chz",
-        "import Executor from std.concurrency\n\ntest fn execres():\n    parts: List[str] = []\n    \
+        "import Executor from std.concurrency.executor\n\ntest fn execres():\n    parts: List[str] = []\n    \
              for i in 0..10000:\n        parts.push(\"0123456789\")\n    \
-             blob := \"\".join(parts)\n    ex := Executor()\n    for i in 0..300:\n        \
-             ex.submit(fn(): print(blob))\n    ex.shutdown()\n    assert true\n",
+             blob := \"\".join(parts)\n    ex := Executor.new(1)\n    for i in 0..300:\n        \
+             ex.submit(fn(_): print(blob))\n    ex.shutdown()\n    assert true\n",
     );
     {
         let report = run_tests_capped(&ex, CAP);
@@ -622,8 +622,8 @@ fn over_memory_trips_while_the_parent_is_blocked_in_a_join() {
     let ex = d.write(
         "join_test.chz",
         &format!(
-            "import Executor from std.concurrency\n\n{noisy}test fn exjoin():\n    ex := Executor()\n    \
-                 for i in 0..300:\n        ex.submit(noisy)\n    ex.shutdown()\n    assert true\n"
+            "import Executor from std.concurrency.executor\n\n{noisy}test fn exjoin():\n    ex := Executor.new(1)\n    \
+                 for i in 0..300:\n        ex.submit(fn(_): noisy())\n    ex.shutdown()\n    assert true\n"
         ),
     );
     let d2 = TmpDir::new();
@@ -659,45 +659,30 @@ fn over_memory_trips_while_the_parent_is_blocked_in_a_join() {
     }
 }
 
-/// W7-26r's sibling — a job DISPATCHED BUT NOT FINISHED counts against the cap (the test name
-/// predates TICKET-205, which moved the discharge from job start to job end). Before M3.4
-/// `spawn_into` rebuilt each submitted closure's captures at submit time, so a queue deeper than
-/// the pool held N copies of a ~1 MB capture. M3.4: a job holds its captures by handle (Go: a
-/// goroutine shares the captured string), so 60 jobs over ONE captured `blob` hold ~1 MB and PASS;
-/// the trip is now driven by what each unfinished job allocates for itself (`own`). The original
-/// measurement (before TICKET-205): Measured on
-/// the release binary, 300 slow jobs each capturing ~1 MB: **PASS, rc=0, peak RSS 666 MB**
-/// against an 8 MB cap. The submitter is charged for them until they finish
-/// (`ExecutorCore::pending`, TICKET-205), and — the W6-10 lesson yet again — the same bytes ALSO pace the
-/// submitter's sweeps, without which they were counted and never looked at (measured: still PASS
-/// at 666 MB with the accounting alone, because a loop submitting slow jobs finishes none of
-/// them and allocates almost nothing itself).
+/// A job's own live payload counts against `--max-heap` while it runs. `Executor.new(60)` runs all
+/// 60 concurrently, and each builds its own ~1 MB `own`, so ~60 MB live trips an 8 MB cap. A job
+/// that builds nothing (`captured`) holds only the submitter's ~1 MB string by handle (M3.4, Go:
+/// a goroutine shares the captured string), so any number of them pass; the control shrinks the
+/// capture so even a fully backed-up queue cannot trip.
 ///
-/// The job body must OUTLAST the submit loop, or there is no queue to miss.
-///
-/// **The control below is sized, not timed, and that distinction is the lesson.** The obvious
-/// control — the same 1 MB capture with a fast body, asserting the pool keeps up — FAILED in the
-/// full suite: under load the pool falls behind, ~48 jobs really do queue, and ~48 MB really is
-/// live, so the trip was CORRECT and the assertion was wrong. A cap verdict that depends on how
-/// busy the machine is, is honest (both ancestors are load-dependent the same way: a backed-up
-/// `ThreadPoolExecutor` queue really does hold more memory) but it cannot be asserted on. So the
-/// control shrinks the CAPTURE instead: even if every one of the 60 jobs queues at once, the
-/// total is far under the cap, and no scheduling outcome can trip it.
+/// The job body OUTLASTS the submit loop, so the payloads are live while the cap is read. The
+/// 1 s absolute deadline is sized from the old measurement window (idle trip ~0.1 s, 24 background
+/// spinners ~0.3 s); it is 10x that margin so the test is not green-but-vacuous.
 #[test]
-fn over_memory_counts_jobs_queued_but_not_started() {
+fn over_memory_counts_a_jobs_live_payload() {
     // Serialize against the other heavy `Executor` `--max-heap` tests — see the lock's doc.
     let _lock = EXEC_MEM_CAP_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     const CAP: usize = 8_000_000;
     // Every job that has NOT FINISHED counts (TICKET-205), so the trip needs the jobs to outlast
     // the submit loop — hence a body that spins past it.
-    let prog = |blob_len: usize, body: &str| {
+    let prog = |blob_len: usize, n: usize, body: &str| {
         format!(
-            "import Executor from std.concurrency\nimport std.time\n\ntest fn queued():\n    \
+            "import Executor from std.concurrency.executor\nimport std.time\n\ntest fn queued():\n    \
                  parts: List[str] = []\n    \
                  for i in 0..{blob_len}:\n        parts.push(\"0123456789\")\n    \
                  blob := \"\".join(parts)\n    deadline := time.monotonic() + 1.0\n    \
                  fn job() -> int:\n{body}\n    \
-                 ex := Executor()\n    for i in 0..60:\n        ex.submit(job)\n    \
+                 ex := Executor.new({n})\n    for i in 0..60:\n        ex.submit(fn(_): job())\n    \
                  ex.shutdown()\n    assert true\n"
         )
     };
@@ -722,6 +707,7 @@ fn over_memory_counts_jobs_queued_but_not_started() {
             // ~1 MB that each job builds for itself × the unfinished ones — many times the cap.
             &prog(
                 100_000,
+                60,
                 "        own := blob + \"!\"\n        while time.monotonic() < deadline:\n            pass\n        return own.len()",
             ),
         );
@@ -732,6 +718,7 @@ fn over_memory_counts_jobs_queued_but_not_started() {
             "captured_test.chz",
             &prog(
                 100_000,
+                1,
                 "        while time.monotonic() < deadline:\n            pass\n        return blob.len()",
             ),
         );
@@ -762,6 +749,7 @@ fn over_memory_counts_jobs_queued_but_not_started() {
             "small_test.chz",
             &prog(
                 1_000,
+                1,
                 "        while time.monotonic() < deadline:\n            pass\n        return blob.len()",
             ),
         );
@@ -771,20 +759,18 @@ fn over_memory_counts_jobs_queued_but_not_started() {
         "a queue whose whole contents fit under the cap must not trip; report head:\n{}",
         &report.text[..report.text.len().min(2000)]
     );
-    // Adversarial-review regression #1 — the charge must not count `Arc`-SHARED core payloads.
-    // A captured `Shared` is ONE allocation the submitter already counts; charging it per queued
-    // job made 60 jobs holding one ~1 MB box report ~60 MB and trip a 20 MB cap while the true
-    // peak was 3.8 MB. `Heap::own_bytes` (not `live_bytes`) is what keeps this PASS.
+    // A captured `Shared` is ONE allocation: 60 jobs holding the same ~1 MB box hold ~1 MB, so an
+    // ~1 MB heap with a 20 MB cap passes.
     let d3 = TmpDir::new();
     let shared = d3.write(
         "shared_test.chz",
-        "import Executor, Shared from std.concurrency\nimport std.time\n\ntest fn queued():\n    \
+        "import Shared from std.concurrency\nimport Executor from std.concurrency.executor\nimport std.time\n\ntest fn queued():\n    \
              parts: List[str] = []\n    for i in 0..100000:\n        \
              parts.push(\"0123456789\")\n    box := Shared(\"\".join(parts))\n    \
              deadline := time.monotonic() + 1.0\n    \
              fn job() -> int:\n        while time.monotonic() < deadline:\n            \
              pass\n        return box.get().len()\n    \
-             ex := Executor()\n    for i in 0..60:\n        ex.submit(job)\n    \
+             ex := Executor.new(1)\n    for i in 0..60:\n        ex.submit(fn(_): job())\n    \
              ex.shutdown()\n    assert true\n",
     );
     let report = run_tests_capped(&shared, 20_000_000);
@@ -793,17 +779,14 @@ fn over_memory_counts_jobs_queued_but_not_started() {
         "60 queued jobs sharing ONE ~1 MB box hold ~1 MB, not ~60 MB; report head:\n{}",
         &report.text[..report.text.len().min(2000)]
     );
-    // Adversarial-review regression #2 — measuring the new worker must take NO executor lock and
-    // must run OFF `core.inner`, which `submit` holds while dispatching. A job capturing its own
-    // executor puts an `Obj::Executor` over that same core into the worker heap, and the full
-    // `live_bytes` walk re-takes `core.inner`: `std::sync::Mutex` is not reentrant, so this
-    // program HUNG (rc=124) under a cap and only under a cap.
+    // A job that captures its own executor must not deadlock its own `submit`: the handle is a
+    // value (channels and atomics), so copying it into the closure takes no pool lock.
     let d4 = TmpDir::new();
     let selfcap = d4.write(
         "selfcap_test.chz",
-        "import Executor from std.concurrency\n\ntest fn queued():\n    ex := Executor()\n    \
+        "import Executor from std.concurrency.executor\n\ntest fn queued():\n    ex := Executor.new(1)\n    \
              fn job() -> int:\n        mine := ex\n        return 1\n    \
-             ex.submit(job)\n    ex.shutdown()\n    assert true\n",
+             ex.submit(fn(_): job())\n    ex.shutdown()\n    assert true\n",
     );
     let report = run_tests_capped(&selfcap, CAP);
     assert!(
@@ -1302,7 +1285,7 @@ fn a_job_fault_does_not_end_a_test_so_its_spinning_sibling_times_out() {
     let d = TmpDir::new();
     let f = d.write(
             "exhalt_test.chz",
-            "import Executor from std.concurrency\nfn boom():\n    panic(\"ordinary\")\nfn spin():\n    while true:\n        pass\ntest fn t():\n    ex := Executor()\n    _ := ex.submit(boom)\n    _ := ex.submit(spin)\n    r := recover: ex.shutdown()\n    assert false, \"SWALLOWED\"\n",
+            "import Executor from std.concurrency.executor\nfn boom():\n    panic(\"ordinary\")\nfn spin():\n    while true:\n        pass\ntest fn t():\n    ex := Executor.new(1)\n    _ := ex.submit(fn(_): boom())\n    _ := ex.submit(fn(_): spin())\n    r := recover: ex.shutdown()\n    assert false, \"SWALLOWED\"\n",
         );
     let report = run_tests_timed(&f, 0, 50);
     assert!(!report.passed, "report:\n{}", report.text);
@@ -1354,11 +1337,11 @@ fn timeout_reaches_a_job_blocked_on_a_channel_and_on_wait() {
     for (name, body) in [
         (
             "blockrecv_test.chz",
-            "import Executor from std.concurrency\nch: Channel[int] = Channel[int](1)\nfn w():\n    print(ch.recv())\nfn spin():\n    while true:\n        pass\ntest fn t():\n    ex := Executor()\n    ex.submit(w)\n    ex.submit(spin)\n    ex.shutdown()\n    assert false, \"SWALLOWED\"\n",
+            "import Executor from std.concurrency.executor\nch: Channel[int] = Channel[int](1)\nfn w():\n    print(ch.recv())\nfn spin():\n    while true:\n        pass\ntest fn t():\n    ex := Executor.new(2)\n    ex.submit(fn(_): w())\n    ex.submit(fn(_): spin())\n    ex.shutdown()\n    assert false, \"SWALLOWED\"\n",
         ),
         (
             "blockwait_test.chz",
-            "import Executor from std.concurrency\na: Channel[int] = Channel[int](1)\nb: Channel[int] = Channel[int](1)\nfn w():\n    wait:\n        v := a.recv(): print(v)\n        v := b.recv(): print(v)\nfn spin():\n    while true:\n        pass\ntest fn t():\n    ex := Executor()\n    ex.submit(w)\n    ex.submit(spin)\n    ex.shutdown()\n    assert false, \"SWALLOWED\"\n",
+            "import Executor from std.concurrency.executor\na: Channel[int] = Channel[int](1)\nb: Channel[int] = Channel[int](1)\nfn w():\n    wait:\n        v := a.recv(): print(v)\n        v := b.recv(): print(v)\nfn spin():\n    while true:\n        pass\ntest fn t():\n    ex := Executor.new(2)\n    ex.submit(fn(_): w())\n    ex.submit(fn(_): spin())\n    ex.shutdown()\n    assert false, \"SWALLOWED\"\n",
         ),
     ] {
         let d = TmpDir::new();
@@ -1367,7 +1350,7 @@ fn timeout_reaches_a_job_blocked_on_a_channel_and_on_wait() {
         assert!(!report.passed, "{name} report:\n{}", report.text);
         assert!(
             report.text.contains("TIMED-OUT t"),
-            "import Executor from std.concurrency\n{name}: --timeout must reach a job blocked in an eager Executor; report:\n{}",
+            "import Executor from std.concurrency.executor\n{name}: --timeout must reach a job blocked in an eager Executor; report:\n{}",
             report.text
         );
         assert!(
@@ -1424,11 +1407,11 @@ fn timeout_aborts_a_sleeping_test_everywhere() {
         ),
         (
             "execsleep_test.chz",
-            "import std.time\nimport Executor from std.concurrency\nfn nap():\n    time.sleep_ms(3000)\ntest fn t():\n    ex := Executor()\n    ex.submit(nap)\n    ex.shutdown()\n    assert false, \"SWALLOWED\"\n",
+            "import std.time\nimport Executor from std.concurrency.executor\nfn nap():\n    time.sleep_ms(3000)\ntest fn t():\n    ex := Executor.new(1)\n    ex.submit(fn(_): nap())\n    ex.shutdown()\n    assert false, \"SWALLOWED\"\n",
         ),
         (
             "exectimer_test.chz",
-            "import std.time\nimport Executor from std.concurrency\nfn nap():\n    tm := time.timer(3000)\n    _ := tm.recv()\ntest fn t():\n    ex := Executor()\n    ex.submit(nap)\n    ex.shutdown()\n    assert false, \"SWALLOWED\"\n",
+            "import std.time\nimport Executor from std.concurrency.executor\nfn nap():\n    tm := time.timer(3000)\n    _ := tm.recv()\ntest fn t():\n    ex := Executor.new(1)\n    ex.submit(fn(_): nap())\n    ex.shutdown()\n    assert false, \"SWALLOWED\"\n",
         ),
         // W7-17 — the single-`recv` park (`chan_recv_step`'s M:N timer branch).
         (
@@ -1842,14 +1825,14 @@ fn timeout_join_waits_out_a_job_in_a_host_call() {
     let d = TmpDir::new();
     let f = d.write(
         "joinnocp_test.chz",
-        "import Executor from std.concurrency\n\
+        "import Executor from std.concurrency.executor\n\
              import std.process\n\
              fn uninterruptible():\n    \
                  defer: print(\"job defer\")\n    \
                  _ := recover: process.run(\"sleep 2\")\n\
              test fn t():\n    \
-                 ex := Executor()\n    \
-                 _ := ex.submit(uninterruptible)\n    \
+                 ex := Executor.new(1)\n    \
+                 _ := ex.submit(fn(_): uninterruptible())\n    \
                  ex.shutdown()\n    \
                  assert true\n",
     );
@@ -1873,14 +1856,14 @@ fn timeout_join_waits_out_a_job_in_a_host_call() {
 /// pre-fix: this fixture reported `BODY OUT` alone; post-fix `BODY OUT` + `QUICK DONE`.
 /// `MnSched::take_finished_streams` is the length-preserving flush that fixes it.
 ///
-/// This is the same loss the `join_executor` doc cites when explaining the `os.exit` rung — so
+/// This is the same loss the `join_daemons` doc cites when explaining the `os.exit` rung — so
 /// leaving it in the deadline path would have been the very inconsistency that doc warns about.
 #[test]
 fn a_finished_jobs_output_survives_a_timeout_bail() {
     let d = TmpDir::new();
     let f = d.write(
         "bailflush_test.chz",
-        "import Executor from std.concurrency\n\
+        "import Executor from std.concurrency.executor\n\
              import std.process\n\
              import std.time\n\
              fn quick():\n    \
@@ -1889,10 +1872,10 @@ fn a_finished_jobs_output_survives_a_timeout_bail() {
                  r := recover: process.run(\"sleep 2\")\n\
              test fn t():\n    \
                  print(\"BODY OUT\")\n    \
-                 ex := Executor()\n    \
-                 ex.submit(quick)\n    \
+                 ex := Executor.new(1)\n    \
+                 ex.submit(fn(_): quick())\n    \
                  time.sleep_ms(150)\n    \
-                 ex.submit(slow)\n    \
+                 ex.submit(fn(_): slow())\n    \
                  ex.shutdown()\n    \
                  assert true\n",
     );
@@ -1929,14 +1912,14 @@ fn a_bailed_join_stops_its_jobs_from_starting_new_work() {
     let f = d.write(
         "bailcancel_test.chz",
         &format!(
-            "import Executor from std.concurrency\n\
+            "import Executor from std.concurrency.executor\n\
                  import std.process\n\
                  fn two_blocking():\n    \
                      r1 := recover: process.run(\"sleep 1\")\n    \
                      r2 := recover: process.run(\"touch {}\")\n\
                  test fn t():\n    \
-                     ex := Executor()\n    \
-                     ex.submit(two_blocking)\n    \
+                     ex := Executor.new(1)\n    \
+                     ex.submit(fn(_): two_blocking())\n    \
                      ex.shutdown()\n    \
                      assert true\n",
             marker.display()
@@ -1958,51 +1941,68 @@ fn a_bailed_join_stops_its_jobs_from_starting_new_work() {
 /// program-EXIT drain, under a generous cap and under no cap at all.
 ///
 /// This is the shape the new rungs are most likely to break. `Vm::drain_live_executors` calls
-/// `join_executor` at every clean program end, so `--timeout` and cancel are now evaluated
+/// `join_daemons` at every clean program end, so `--timeout` and cancel are now evaluated
 /// there on every run — and every pre-existing exit-drain fence completes in under 10 ms, i.e.
 /// they exercise the rungs against near-instant completion rather than against a job that
 /// legitimately outlives a poll interval. A wrongly-armed deadline (or a cancel flag that
 /// reaches `main`, which holds none) would show up here as a `TIMED-OUT`/error on a program
 /// whose only sin is taking 800 ms.
 ///
-/// No explicit `shutdown()`: the drain is the join under test. Deliberately paired with the
-/// no-cap run, because a cap of `0` takes a different path (`deadline == None`) and only the two
-/// together say "the rungs fire on expiry and never before it".
+/// Go's exit rule for a test: a pool a test leaves running is cancelled at the test's end (its
+/// daemons), so the test passes at once; `defer ex.shutdown()` makes it wait for the job instead.
+/// Neither case aborts a healthy job under `--max-heap`.
 #[test]
-fn a_slow_but_healthy_job_at_the_exit_drain_is_untouched() {
+fn a_tests_pool_is_cancelled_at_its_end_unless_a_defer_joins_it() {
     let d = TmpDir::new();
-    let f = d.write(
-        "slowdrain_test.chz",
-        "import Executor from std.concurrency\n\
-             import std.time\n\
-             fn slow():\n    \
-                 time.sleep_ms(800)\n    \
-                 print(\"job done\")\n\
-             test fn t():\n    \
-                 ex := Executor()\n    \
-                 ex.submit(slow)\n    \
-                 assert true\n",
-    );
+    let write = |name: &str, tail: &str| {
+        d.write(
+            name,
+            &format!(
+                "import Executor from std.concurrency.executor\n\
+                 import std.time\n\
+                 fn slow():\n    \
+                     time.sleep_ms(800)\n    \
+                     print(\"job done\")\n\
+                 test fn t():\n    \
+                     ex := Executor.new(1)\n    \
+                     ex.submit(fn(_): slow())\n    \
+                     {tail}",
+            ),
+        )
+    };
     for cap in [30_000, 0] {
+        let f = write("slowdrain_test.chz", "assert true\n");
         let started = std::time::Instant::now();
         let (text, passed) = run_tests_timed_watchdog("slowdrain_test.chz", &f, cap);
         let elapsed = started.elapsed();
         assert!(
             passed,
-            "cap={cap}: a healthy 800 ms job must PASS; report:\n{text}"
+            "cap={cap}: a pool a test leaves running must not fail it; report:\n{text}"
         );
         assert!(
             !text.contains("TIMED-OUT"),
-            "cap={cap}: the exit drain must not abort a job under the cap; report:\n{text}"
+            "cap={cap}: cancelling the test's daemons must not time it out; report:\n{text}"
         );
-        // The drain must WAIT, not merely decline to fault: a rung that broke the join early
-        // would return here in ~5 ms with the job abandoned, and `passed` alone cannot tell that
-        // apart from a correct wait. (The job's own `print` lands on its executor slot, which the
-        // runner does not fold into the per-test report, so the clock is the observable.)
+        assert!(
+            elapsed < std::time::Duration::from_millis(700),
+            "cap={cap}: the test must not wait for a pool it never shut down (took {elapsed:?}); \
+             report:\n{text}"
+        );
+
+        let f = write(
+            "slowdefer_test.chz",
+            "defer ex.shutdown()\n    assert true\n",
+        );
+        let started = std::time::Instant::now();
+        let (text, passed) = run_tests_timed_watchdog("slowdefer_test.chz", &f, cap);
+        let elapsed = started.elapsed();
+        assert!(
+            passed,
+            "cap={cap}: defer ex.shutdown() must join a healthy 800 ms job; report:\n{text}"
+        );
         assert!(
             elapsed >= std::time::Duration::from_millis(700),
-            "cap={cap}: the exit drain returned in {elapsed:?} — it abandoned the job instead of \
-                 joining it; report:\n{text}"
+            "cap={cap}: the defer must WAIT, not abandon the job (took {elapsed:?}); report:\n{text}"
         );
     }
 }
@@ -2874,9 +2874,9 @@ fn a_tests_detached_executor_is_joined_and_its_job_fault_stays_in_its_task() {
     let d = TmpDir::new();
     let f = d.write(
         "f7_test.chz",
-        "import std.concurrency\n\nfn boom() -> int:\n    return [1][9]\n\n\
-         test fn t():\n    ex := concurrency.Executor()\n    _ := ex.submit(boom)\n\n\
-         test fn kept():\n    ex := concurrency.Executor()\n    t := ex.submit(boom)\n    ex.shutdown()\n    \
+        "import Executor from std.concurrency.executor\n\nfn boom() -> int:\n    return [1][9]\n\n\
+         test fn t():\n    ex := Executor.new(1)\n    _ := ex.submit(fn(_): boom())\n\n\
+         test fn kept():\n    ex := Executor.new(1)\n    t := ex.submit(fn(_): boom())\n    ex.shutdown()\n    \
          match t.get():\n        ?v: assert false, \"value {v}\"\n        !e: assert e.error().contains(\"index 9 out of bounds (len 1)\")\n",
     );
     let report = run_tests(&f);
@@ -2894,9 +2894,9 @@ fn an_executor_created_before_the_first_test_is_not_joined_by_it() {
     let d = TmpDir::new();
     let f = d.write(
         "shared_ex_test.chz",
-        "import std.concurrency\n\nex := concurrency.Executor()\n\n\
-             test fn one():\n    ex.submit(fn() -> int: 1)\n    assert true\n\n\
-             test fn two():\n    ex.submit(fn() -> int: 2)\n    assert true\n",
+        "import Executor from std.concurrency.executor\n\nex := Executor.new(1)\n\n\
+             test fn one():\n    ex.submit(fn(_) -> int: 1)\n    assert true\n\n\
+             test fn two():\n    ex.submit(fn(_) -> int: 2)\n    assert true\n",
     );
     let report = run_tests(&f);
     assert!(report.passed, "report:\n{}", report.text);
@@ -3216,38 +3216,38 @@ fn a_row_reports_one_over_memory_per_test() {
         };
         format!("{kind} {}", verdict_msg(v).unwrap_or(""))
     };
-    use FaultSource::{ExecutorJob, Own, TestDaemon};
+    use FaultSource::{Own, TestDaemon};
     let cap = "test exceeded --max-heap (8000000 bytes)";
     let grid = vec![
         (
-            "(a) body own, reap job, one stamp",
+            "(a) body own, reap daemon, one stamp",
             vec![
                 (Phase::Body, vec![om(Own, 1)]),
-                (Phase::Reap, vec![om(ExecutorJob, 1)]),
+                (Phase::Reap, vec![om(TestDaemon, 1)]),
             ],
             format!("OVER-MEMORY {cap}"),
             vec![],
         ),
         (
-            "(b) suite: body own, reap job, a later stamp",
+            "(b) suite: body own, reap daemon, a later stamp",
             vec![
                 (Phase::Body, vec![om(Own, 1)]),
-                (Phase::Reap, vec![om(ExecutorJob, 3)]),
+                (Phase::Reap, vec![om(TestDaemon, 3)]),
             ],
             format!("OVER-MEMORY {cap}"),
             vec![],
         ),
         (
-            "(c) one list: own and job, one stamp",
-            vec![(Phase::Body, vec![om(Own, 1), om(ExecutorJob, 1)])],
+            "(c) one list: own and daemon, one stamp",
+            vec![(Phase::Body, vec![om(Own, 1), om(TestDaemon, 1)])],
             format!("OVER-MEMORY {cap}"),
             vec![],
         ),
         (
-            "(d) before_each own, reap job",
+            "(d) before_each own, reap daemon",
             vec![
                 (Phase::BeforeEach, vec![om(Own, 1)]),
-                (Phase::Reap, vec![om(ExecutorJob, 2)]),
+                (Phase::Reap, vec![om(TestDaemon, 2)]),
             ],
             format!("ERROR before_each failed: {cap}"),
             vec![],

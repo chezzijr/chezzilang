@@ -110,30 +110,34 @@ before the collect, so a task never outlives the call (structured concurrency); 
 handle. `pmap_limited` is also the standard concurrency limiter: use it to cap
 parallel calls into a rate-limited resource.
 
-### `std.concurrency.Task` — result handles for `Executor` work
-`ex.submit(f)` returns a `Task[T]` (after `import Executor from std.concurrency`). It is pure Chezzi over
-the sealed cap-1 channel of the job's outcome. Every copy of the handle reads that channel, so
-a spawned task or an Executor job holding a copy gets the same answer as the parent (CPython `Future`).
-`ex.submit` is the one submit form.
+### `std.concurrency.executor` — `Executor` and `Task`
+`import Executor from std.concurrency.executor` (or `import Executor, Task, TaskCancelled from
+std.concurrency.executor`). The pool is plain Chezzi over daemons and channels: `submit` queues a job
+and returns its `Task[T]`. Every copy of a Task's handle shares one outcome (a `Shared` cache plus the
+job's cap-1 channel), so a task holding a copy reads the same answer (CPython `Future`).
 
 | item | signature | semantics |
 | --- | --- | --- |
-| `Executor.submit` | `submit[T](self, f: fn() -> T) -> Task[T]` | Submit `f` for detached execution and get a handle for its result. The work STARTS at the submit; `shutdown()` (or the program-exit join) waits for it. |
-| `Task.get` | `get(self) -> T!` | Block until the outcome is available, then return it: `?value`, or `!message` when the job faulted or `cancel()` cancelled it (CPython `Future.result()`, a `T!E` in place of a raise). A job fault appears only here. Idempotent, and the same answer in every task. See the identity rules below. |
-| `Task.done` | `done(self) -> bool` | `true` once the job has finished, faulted, or been cancelled by `cancel()`, in every task holding a copy of the handle. Never blocks, and never reads `false` after `true` (it reads `concurrency.is_settled`). A faulted job is done; `get()` then returns its `!e`. |
-| `Task.cancel` | `cancel(self) -> None` | Drop the job when it is held, cut it at its next cancellation point when it runs. A job that already returned keeps its value. |
+| `Executor.new` | `new(self, n: int) -> Executor` | Start `n` worker daemons; `n` is required and `n < 1` faults `Executor.new(n) needs n >= 1`. |
+| `Executor.submit` | `submit[T](self, f: fn(cancel.Token) -> T) -> Task[T]` | Queue `f` and return its handle at once; never blocks. A shut-down pool returns an already-settled Task. |
+| `Executor.shutdown` | `shutdown(self)` | Stop accepting work, close the queue, and wait for the workers. Raises no job fault. |
+| `Executor.cancel` | `cancel(self)` | Drop every queued job (their `get()` is `!TaskCancelled`), trip every running job's token, and stop accepting; returns without waiting. Call `shutdown()` after it to join. |
+| `Task.get` | `get(self) -> T!` | Block until the outcome is available, then return it: `?value`, or `!e` when the job faulted or was cancelled (CPython `Future.result()`, a `T!E` in place of a raise). A job fault appears only here. Idempotent and the same answer in every task. Does **not** flatten: a job returning `U!` gives `U!!`. |
+| `Task.done` | `done(self) -> bool` | `true` once the job has finished, faulted, been cancelled, or been refused, in every task holding a copy of the handle. Never blocks, and never reads `false` after `true`. |
+| `Task.cancel` | `cancel(self) -> None` | Drop a queued job; trip a running job's token (the job decides when to return); an ended job keeps its outcome. |
 
-`Task.get` identity:
-- Every call, in every task that holds the handle, returns the same object (M3.3: the sealed channel
-  holds the outcome by handle), so `a := t.get(); a.push(3)` shows in the next `t.get()`, in any task
-  (CPython `fut.result() is fut.result()`).
-- A task that `cancel()` cancelled and a held job that `cancel()` dropped return `task cancelled: cancel() stopped it before it finished` at
-  once (CPython: `CancelledError`).
+- **Go's exit rule.** A pool the program never shuts down is a set of daemon workers: nothing waits
+  for it, so `main`'s end kills it and queued jobs never run. The idiom is `defer ex.shutdown()`.
+- Every `get()` returns the same value (the outcome is cached on the handle), so
+  `a := t.get(); a.push(3)` shows in the next `t.get()`, in any task (CPython
+  `fut.result() is fut.result()`).
+- A queued job cancelled by `t.cancel()` or `ex.cancel()` gets `!TaskCancelled()`, whose `error()` is
+  `task cancelled` (CPython `CancelledError`).
+- A job takes its Task's `cancel.Token`; write `fn(_): …` to ignore it.
 
-Canonical shape: submit every task, `shutdown()`, then `.get()` each. **Determinism rule:** a `Task`'s
-value is deterministic (it is `f()`); only *when* it runs varies (the OS-thread workers race), so
-`.get()` is identical across runs **as long as you await in a fixed (e.g. submission) order**. There is
-no `join_next()`/select-on-completion API: completion order is nondeterministic.
+Canonical shape: submit every job, `defer ex.shutdown()` (or `shutdown()`), then `.get()` each in a
+fixed order. A Task's value is deterministic (it is `f()`); only *when* it runs varies, so await in a
+fixed (e.g. submission) order. There is no `join_next()`/select-on-completion API.
 
 ### `std.concurrency.broadcast` — pub/sub over `Channel`
 
@@ -182,7 +186,7 @@ ascending; otherwise the results are undefined.
 result cached (`K: Hashable`; `Hashable` embeds `Eq`, so it is a map key).
 
 - The cache is an `RwShared[Map[K, V]]`, so the wrapper works from any task: a call in a spawned task or
-  an Executor job reads and fills the same cache as its creator, as CPython `functools.cache` does from
+  a pool job reads and fills the same cache as its creator, as CPython `functools.cache` does from
   any thread. Lookups and inserts are O(1) expected.
 - The cache holds each result by handle (M3.3), so every call with an equal argument, in every task,
   returns the **same object** (CPython `f(1) is f(1)`; a mutation of the result is visible to every

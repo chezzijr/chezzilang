@@ -447,31 +447,6 @@ pub trait Host {
             message: "this host does not support list arguments".into(),
         })
     }
-    /// TICKET-219 — seal the channel `args[ch]` with `args[v]` (`std.concurrency._settle`) and wake
-    /// its receivers when this seal was the first. The default errors, as
-    /// [`Host::arg_str_list`]'s does.
-    fn arg_settle_channel(&mut self, ch: usize, v: usize) -> Result<(), HostError> {
-        let _ = (ch, v);
-        Err(HostError {
-            message: "this host does not support channel settles".into(),
-        })
-    }
-    /// TICKET-289 — cancel the one job of the Executor `args[ex]` whose Task channel is `args[ch]`
-    /// (`std.concurrency._cancel_job`). The default errors, as [`Host::arg_str_list`]'s does.
-    fn arg_cancel_job(&mut self, ex: usize, ch: usize) -> Result<(), HostError> {
-        let _ = (ex, ch);
-        Err(HostError {
-            message: "this host does not support job cancels".into(),
-        })
-    }
-    /// TICKET-219 — whether the channel `args[i]` is sealed (`std.concurrency.is_settled`). The
-    /// default errors, as [`Host::arg_str_list`]'s does.
-    fn arg_channel_settled(&self, i: usize) -> Result<bool, HostError> {
-        let _ = i;
-        Err(HostError {
-            message: "this host does not support channel settles".into(),
-        })
-    }
     /// R1 — `args[i]` as raw bytes, copied out at the boundary (no heap aliasing). A `bytes` only:
     /// every seam param is typed `bytes`, and a `bytearray` is NOT assignable to a `bytes` sink
     /// (commit 7b29552 — a mutable buffer aliased as immutable `bytes` is the hole that rule closes);
@@ -704,9 +679,10 @@ pub type Member = (&'static str, NativeFn, Kind);
 /// Every native std module, `(import name, callable members)`: the one list of native modules.
 /// Each one's signature is its `std/<M>.chz` (bodyless `native fn`/`native struct` decls, harvested
 /// by the checker); its members are `(name, fn, kind)`, the single source of truth for how each one
-/// is called and, since `future.md` §3c, how it is run ([`Kind`]). `std.concurrency`'s members are
-/// `_settle` / `is_settled` (TICKET-219) and `_cancel_job` (TICKET-289); its four TYPE names lower
-/// via the compiler's name→opcode path. `std.string` is absent: it is a plain Chezzi file.
+/// is called and, since `future.md` §3c, how it is run ([`Kind`]). `std.concurrency` has no callable
+/// members left (the Executor/Task natives moved to `std/concurrency/executor.chz`); its four TYPE
+/// names lower via the compiler's name→opcode path. `std.string` is absent: it is a plain Chezzi
+/// file.
 pub const MODULES: &[(&str, &[Member])] = &[
     ("std.math", math::MEMBERS),
     ("std.io", io::MEMBERS),
@@ -778,13 +754,29 @@ mod tests {
     use super::*;
     use std::collections::VecDeque;
 
-    /// Every module in [`MODULES`] is a native module path with a member table.
+    /// Every module in [`MODULES`] is a native module path that injects something: callable members,
+    /// or (only `std.concurrency` today) the `native struct` type decls its table no longer carries.
     #[test]
     fn native_modules_all_have_members() {
+        let mut type_decls: Vec<String> = Vec::new();
+        for (i, (rel, _)) in std_embed::STD_FILES.iter().enumerate() {
+            let (module, _) = std_embed::decode_ast(i).expect("std file parses");
+            if module
+                .stmts
+                .iter()
+                .any(|s| matches!(s.kind, crate::ast::StmtKind::NativeStruct { .. }))
+            {
+                let path = format!("std.{}", rel.trim_end_matches(".chz").replace('/', "."));
+                type_decls.push(path);
+            }
+        }
         for (module, members) in MODULES {
             let path: Vec<String> = module.split('.').map(str::to_string).collect();
             assert_eq!(native_name(&path), Some(*module), "not a native module");
-            assert!(!members.is_empty(), "{module} has no callable members");
+            assert!(
+                !members.is_empty() || type_decls.iter().any(|m| m == module),
+                "{module} has no callable members and no native type"
+            );
         }
     }
 
@@ -1036,16 +1028,9 @@ mod tests {
             native_name(&["std".into(), "concurrency".into()]),
             Some("std.concurrency")
         );
-        // ...and its callable members are the handle-channel pair _settle / is_settled
-        // (TICKET-219) and _cancel_job (TICKET-289).
-        assert_eq!(
-            kinds("std.concurrency"),
-            [
-                ("_settle", Kind::Inline),
-                ("_cancel_job", Kind::Inline),
-                ("is_settled", Kind::Inline),
-            ]
-        );
+        // ...and it has no callable members left: the Executor/Task natives moved to
+        // `std/concurrency/executor.chz` as plain Chezzi.
+        assert_eq!(kinds("std.concurrency"), []);
         // The len-3 `std.concurrency.collection` is the REAL file — NOT native (no collision).
         assert_eq!(
             native_name(&["std".into(), "concurrency".into(), "collection".into()]),

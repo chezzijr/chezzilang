@@ -901,28 +901,28 @@ fn reserved_name_local_shadow_still_ok() {
 #[test]
 fn executor_construct_and_methods_ok() {
     entry_ok(
-        "import Executor from std.concurrency\nfn job():\n    print(1)\nfn main():\n    ex := Executor()\n    ex.submit(fn(): job())\n    ex.shutdown()\nmain()\n",
+        "import Executor from std.concurrency.executor\nfn job():\n    print(1)\nfn main():\n    ex := Executor.new(1)\n    ex.submit(fn(_): job())\n    ex.shutdown()\nmain()\n",
     );
 }
 
 #[test]
 fn executor_cancel_ok() {
     entry_ok(
-        "import Executor from std.concurrency\nfn main():\n    ex := Executor()\n    ex.cancel()\nmain()\n",
+        "import Executor from std.concurrency.executor\nfn main():\n    ex := Executor.new(1)\n    ex.cancel()\nmain()\n",
     );
 }
 
 #[test]
 fn executor_defer_shutdown_ok() {
     entry_ok(
-        "import Executor from std.concurrency\nfn job():\n    print(1)\nfn main():\n    ex := Executor()\n    defer ex.shutdown()\n    ex.submit(fn(): job())\nmain()\n",
+        "import Executor from std.concurrency.executor\nfn job():\n    print(1)\nfn main():\n    ex := Executor.new(1)\n    defer ex.shutdown()\n    ex.submit(fn(_): job())\nmain()\n",
     );
 }
 
 #[test]
 fn executor_type_arg_rejected() {
     rejects(
-        "import Executor from std.concurrency\nfn main():\n    ex := Executor[int]()\nmain()\n",
+        "import Executor from std.concurrency.executor\nfn main():\n    ex := Executor[int]()\nmain()\n",
         "takes no type arguments",
     );
 }
@@ -930,7 +930,7 @@ fn executor_type_arg_rejected() {
 #[test]
 fn executor_unknown_method_rejected() {
     entry_rejects(
-        "import Executor from std.concurrency\nfn main():\n    ex := Executor()\n    ex.run()\nmain()\n",
+        "import Executor from std.concurrency.executor\nfn main():\n    ex := Executor.new(1)\n    ex.run()\nmain()\n",
         "has no method 'run'",
     );
 }
@@ -939,7 +939,7 @@ fn executor_unknown_method_rejected() {
 fn executor_is_sendable() {
     // The handle crosses a spawn like Channel/Shared — submitting from a spawned task is legal.
     entry_ok(
-        "import Executor from std.concurrency\nfn use_ex(ex: Executor):\n    ex.submit(fn(): print(1))\nfn main():\n    ex := Executor()\n    parallel:\n        spawn use_ex(ex)\n    ex.shutdown()\nmain()\n",
+        "import Executor from std.concurrency.executor\nfn use_ex(ex: Executor):\n    ex.submit(fn(_): print(1))\nfn main():\n    ex := Executor.new(1)\n    parallel:\n        spawn use_ex(ex)\n    ex.shutdown()\nmain()\n",
     );
 }
 
@@ -1008,10 +1008,10 @@ fn reserved_typeparam_fix_does_not_overreject() {
 fn concurrency_from_import_ok() {
     // A from-import binds each named type, in value and annotation positions.
     entry_ok(
-        "import Atomic, Executor, RwShared, Shared from std.concurrency\nfn main():\n    s := Shared(0)\n    r := RwShared(0)\n    a := Atomic(0)\n    ex := Executor()\n    print(s.get())\nmain()\n",
+        "import Atomic, RwShared, Shared from std.concurrency\nimport Executor from std.concurrency.executor\nfn main():\n    s := Shared(0)\n    r := RwShared(0)\n    a := Atomic(0)\n    ex := Executor.new(1)\n    print(s.get())\nmain()\n",
     );
     entry_ok(
-        "import Atomic, Executor, RwShared, Shared from std.concurrency\nfn f(s: Shared[int], r: RwShared[int], a: Atomic[int], ex: Executor):\n    print(s.get())\nfn main():\n    print(1)\nmain()\n",
+        "import Atomic, RwShared, Shared from std.concurrency\nimport Executor from std.concurrency.executor\nfn f(s: Shared[int], r: RwShared[int], a: Atomic[int], ex: Executor):\n    print(s.get())\nfn main():\n    print(1)\nmain()\n",
     );
 }
 
@@ -1177,7 +1177,7 @@ fn submit_protocol_capture_ok() {
     // protocol existential is sendable (witness `Boxy` crosses by deep value copy to the pool thread).
     // (Was rejected under the old rule; the submit capture gate routes through `self.sendable()`.)
     entry_ok(
-        "import Executor from std.concurrency\nprotocol NS:\n    fn tag(self) -> int\nstruct Boxy:\n    v: int\n    fn tag(self) -> int:\n        return self.v\nfn main():\n    p: NS = Boxy(0)\n    ex := Executor()\n    ex.submit(fn(): print(p.tag()))\n    ex.shutdown()\nmain()\n",
+        "import Executor from std.concurrency.executor\nprotocol NS:\n    fn tag(self) -> int\nstruct Boxy:\n    v: int\n    fn tag(self) -> int:\n        return self.v\nfn main():\n    p: NS = Boxy(0)\n    ex := Executor.new(1)\n    ex.submit(fn(_): print(p.tag()))\n    ex.shutdown()\nmain()\n",
     );
 }
 
@@ -1187,7 +1187,7 @@ fn submit_capturefree_closure_ok() {
     // ACCEPTED — closures cross by handle. A submitted closure that
     // captures a `ref` is still rejected (`submit_non_sendable_capture_rejected`).
     entry_ok(
-        "import Executor from std.concurrency\nfn main():\n    g := fn() -> int: 1\n    ex := Executor()\n    ex.submit(fn(): print(g()))\n    ex.shutdown()\nmain()\n",
+        "import Executor from std.concurrency.executor\nfn main():\n    g := fn() -> int: 1\n    ex := Executor.new(1)\n    ex.submit(fn(_): print(g()))\n    ex.shutdown()\nmain()\n",
     );
 }
 
@@ -1195,7 +1195,7 @@ fn submit_capturefree_closure_ok() {
 fn submit_captured_channel_ok() {
     // A Channel handle is sendable — capturing it in a submitted task is fine.
     entry_ok(
-        "import Executor from std.concurrency\nfn main():\n    ch := Channel[int]()\n    ex := Executor()\n    ex.submit(fn(): ch.send(1))\n    ex.shutdown()\nmain()\n",
+        "import Executor from std.concurrency.executor\nfn main():\n    ch := Channel[int]()\n    ex := Executor.new(1)\n    ex.submit(fn(_): ch.send(1))\n    ex.shutdown()\nmain()\n",
     );
 }
 
@@ -1203,7 +1203,7 @@ fn submit_captured_channel_ok() {
 fn submit_captured_int_ok() {
     // A sendable capture (int) gets its own copy — reading it in the task is the whole point.
     entry_ok(
-        "import Executor from std.concurrency\nfn main():\n    n := 42\n    ex := Executor()\n    ex.submit(fn(): print(n))\n    ex.shutdown()\nmain()\n",
+        "import Executor from std.concurrency.executor\nfn main():\n    n := 42\n    ex := Executor.new(1)\n    ex.submit(fn(_): print(n))\n    ex.shutdown()\nmain()\n",
     );
 }
 
@@ -1213,7 +1213,7 @@ fn submit_capturefree_closure_through_nested_closure_ok() {
     // is now ACCEPTED (both closures cross by handle). Previously rejected under
     // the old "Func non-sendable" rule; a nested closure that captures a `ref` is Task 2b's backstop.
     entry_ok(
-        "import Executor from std.concurrency\nfn main():\n    g := fn() -> int: 1\n    ex := Executor()\n    ex.submit(fn(): print((fn() -> int: g())()))\n    ex.shutdown()\nmain()\n",
+        "import Executor from std.concurrency.executor\nfn main():\n    g := fn() -> int: 1\n    ex := Executor.new(1)\n    ex.submit(fn(_): print((fn() -> int: g())()))\n    ex.shutdown()\nmain()\n",
     );
 }
 
@@ -1223,7 +1223,7 @@ fn top_level_closure_submitted_ok() {
     // global — submitting a closure that reads it is fine (M3.4: a job holds every capture by
     // handle, so no gate exists to tighten).
     entry_ok(
-        "import Executor from std.concurrency\ng := fn() -> int: 7\nfn main():\n    ex := Executor()\n    ex.submit(fn(): print(g()))\n    ex.shutdown()\nmain()\n",
+        "import Executor from std.concurrency.executor\ng := fn() -> int: 7\nfn main():\n    ex := Executor.new(1)\n    ex.submit(fn(_): print(g()))\n    ex.shutdown()\nmain()\n",
     );
 }
 

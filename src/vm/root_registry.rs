@@ -29,9 +29,6 @@ pub(super) struct RootView<'a> {
     pub(super) start: Option<&'a PendingCall>,
     /// The module namespace objects (the run's, M3.1): every context roots them.
     pub(super) module_objs: Option<&'a super::module_table::ModuleTable>,
-    /// Live executors (C5 / A2): their queued work must survive to the program-exit auto-drain
-    /// even when no in-program handle remains.
-    pub(super) executors: &'a [GcRef],
     /// The heap-keyed caches, `None` for a context that has none (a generator's).
     pub(super) caches: Option<HeapCaches<'a>>,
 }
@@ -61,7 +58,6 @@ impl RootView<'_> {
         if let Some(modules) = self.module_objs {
             out.extend(modules.iter());
         }
-        out.extend(self.executors.iter().copied());
         let Some(c) = &self.caches else {
             return;
         };
@@ -80,7 +76,6 @@ impl Vm {
             frames: &self.frames,
             start: None,
             module_objs: Some(&self.module_objs),
-            executors: &self.executors,
             caches: Some(HeapCaches {
                 str_intern: &self.str_intern,
             }),
@@ -107,7 +102,6 @@ impl FiberCtx {
             frames: &self.frames,
             start: self.start.as_ref(),
             module_objs: Some(&self.module_objs),
-            executors: &self.executors,
             caches: Some(HeapCaches {
                 str_intern: &self.str_intern,
             }),

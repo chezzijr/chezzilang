@@ -136,9 +136,7 @@ fn bin_kind(op: &Op) -> Option<BinKind> {
         | Op::NewShared
         | Op::NewRwShared
         | Op::NewAtomic
-        | Op::NewAtomicInt
-        | Op::NewExecutor
-        | Op::NewExecutorN => return None,
+        | Op::NewAtomicInt => return None,
     })
 }
 
@@ -260,9 +258,7 @@ fn jump_target(op: &Op) -> Option<usize> {
         | Op::NewShared
         | Op::NewRwShared
         | Op::NewAtomic
-        | Op::NewAtomicInt
-        | Op::NewExecutor
-        | Op::NewExecutorN => None,
+        | Op::NewAtomicInt => None,
     }
 }
 
@@ -383,9 +379,7 @@ fn jump_target_mut(op: &mut Op) -> Option<&mut usize> {
         | Op::NewShared
         | Op::NewRwShared
         | Op::NewAtomic
-        | Op::NewAtomicInt
-        | Op::NewExecutor
-        | Op::NewExecutorN => None,
+        | Op::NewAtomicInt => None,
     }
 }
 
@@ -517,9 +511,7 @@ fn try_fold_tail(out: &[Op]) -> Option<Fold> {
             | Op::NewShared
             | Op::NewRwShared
             | Op::NewAtomic
-            | Op::NewAtomicInt
-            | Op::NewExecutor
-            | Op::NewExecutorN => None,
+            | Op::NewAtomicInt => None,
         };
         if let Some(op) = op {
             // The arithmetic is `ast::consteval`'s (TICKET-225), the one evaluator the checker

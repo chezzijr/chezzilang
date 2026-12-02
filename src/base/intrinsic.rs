@@ -236,8 +236,8 @@ pub enum RecvKind {
     Shared,
     RwShared,
     Atomic,
-    /// A native handle `==` compares by its core (`Identity::Core` in `vm/heap.rs`): `Executor`,
-    /// `Socket`, `Listener`, `Writer`, `Reader` and `ptr`.
+    /// A native handle `==` compares by its core (`Identity::Core` in `vm/heap.rs`): a `Socket`,
+    /// `Listener`, `Writer`, `Reader` and `ptr`.
     Handle,
 }
 

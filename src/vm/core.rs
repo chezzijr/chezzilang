@@ -667,9 +667,6 @@ pub struct ChannelCore {
     /// instead of by the clock. `false` for an ordinary `Channel[T]`. A `trip()` reuses `close()`'s
     /// wake fan-out (minus the `closed` flag) so a parked `recv`/`wait` re-runs and observes it.
     pub done_latch: AtomicBool,
-    /// Set once by `_submit_settled`: this channel is a Task's outcome handle, so a receive parked
-    /// on it (`t.get()`) is listed as an Executor join by the deadlock report.
-    pub handle: AtomicBool,
     /// TICKET-205 — gated threads waiting in place on this channel; a wake queues each for the permit.
     pub(super) gated: Mutex<Vec<GatedWaiter>>,
 }
@@ -1460,7 +1457,7 @@ pub enum Backing {
     },
 }
 
-/// The mutable inside of an [`ExecutorCore`]: the shut flag. `submit` starts every job at once
+/// The mutable inside of an [`DaemonCore`]: the shut flag. `submit` starts every job at once
 /// (decision D3), so the Executor holds no queue of its own.
 #[derive(Debug, Default)]
 pub struct ExecState {
@@ -1553,62 +1550,23 @@ pub(super) fn halt_over_backlog(
     }
 }
 
-/// `Executor` core (B3.1 / C5 escape hatch): the explicitly-owned work queue. `submit` runs EAGERLY
-/// (the job goes straight to the pool, matching Python's `ThreadPoolExecutor` / Java's
-/// `ExecutorService`); the pending work lives in its scope's sched.
-/// `shut` lives in the **shared** core, so any handle on this core sees the same shutdown state.
+/// A bare-`spawn` daemon group's core: the sched its daemons run on, built at the group's first
+/// `spawn`. Part A made a `spawn` outside `parallel:` a daemon; this is the detached scope those
+/// daemons start on. It is NOT an `Executor`: no cap, no `Task`, no settle record, no registry.
 #[derive(Default)]
-pub struct ExecutorCore {
-    /// At most this many jobs run at once; zero means no cap; set once at construction.
-    pub limit: usize,
-    /// TICKET-213 — runner threads this Executor has started, over its whole life. Observability
-    /// only (the runner-reuse test reads it); no scheduling decision reads it.
-    pub(super) runner_starts: AtomicUsize,
-    pub inner: Mutex<ExecState>,
-    /// TICKET-208 — the detached scope this Executor's jobs run in: a sched built at the first
-    /// `submit` and taken by the join that reduces its slots. The Executor's tasks, their results
-    /// and their byte charge live in that sched and nowhere else.
+pub struct DaemonCore {
+    /// The detached sched built at the group's first `spawn`, taken by the join that reduces it.
     pub(super) scope: Mutex<Option<super::EagerScope>>,
-    /// The cooperative cancel flag shared by every job this executor has dispatched. Per-CORE, not
-    /// per-drain (the pre-eager model had no running jobs to cancel): `cancel` trips it so
-    /// already-started jobs die at their next back-edge (decision D4 — "attempts to stop",
-    /// cooperative, not preemptive), and a hard halt inside a job trips it via `run_outcome`.
+    /// Scope 0's cancel flag on that sched.
     pub cancel: Arc<AtomicBool>,
-    /// The cancel-flag chain of the job that CREATED this executor (`Vm::scope_ancestors()` captured at
-    /// `Op::NewExecutor`), empty for an executor created by `main` or by a `parallel:`/`spawn` fiber.
-    /// Every job dispatched from this core inherits it as its `cancel_outer`, so an outer
-    /// `cancel()` reaches a nested executor's jobs (W7-39, `docs/reference/concurrency/` §Executor).
-    ///
-    /// **Keyed on the CREATOR, never on the submitter.** Any task can hold an `Executor`
-    /// handle, so `submit` can be reached from a job of an entirely unrelated executor; keying on the
-    /// submitter made *that* executor's `cancel()` kill a job belonging to `main`'s executor, and
-    /// `main`'s own graceful `shutdown()` then returned with the work silently dropped.
-    ///
-    /// Set once at construction and read-only afterwards — the core crosses threads by `Arc`, so a
-    /// plain `Vec` (no lock) is only sound because nothing ever writes it again.
-    pub creator_cancel: Vec<Arc<AtomicBool>>,
-    /// TICKET-048 — the source span of the `Op::NewExecutor` that built this core. The program-exit
-    /// drain (`Vm::drain_live_executors`) joins this executor from no source position of its own, so
-    /// its fault names the `Executor()` call instead of claiming a false
-    /// `line 1, col 1`.
-    pub created_at: Span,
-    /// Where this Executor sits in its creator's spawn tree: its jobs' listing entries follow the
-    /// run's tasks, in Executor order ([`super::deadlock::TaskPath::job`]).
-    pub(super) key: Vec<u64>,
-    /// This core is a daemon group ([`Vm::daemons`](super::Vm)), not a user's `Executor`: it has no
-    /// cap, no `Task` and no inherited cancel, and it is in no `exec_registry`.
-    pub(super) daemon: bool,
+    /// The span of the `spawn` that built this group, for a listing with no site of its own.
+    pub(super) created_at: Span,
+    /// Runner threads this group has started, over its whole life. Observability only.
+    pub(super) runner_starts: AtomicUsize,
 }
 
-impl ExecutorCore {
-    /// Jobs submitted and not yet finished. With [`held_bytes`](Self::held_bytes), the one facade
-    /// over what an Executor holds outside every heap; every production reader goes through it.
-    pub fn outstanding(&self) -> usize {
-        self.sched().map_or(0, |s| s.lock().undone_tasks())
-    }
-
-    /// This Executor's sched, when a `submit` has built it and no join has reduced it. Clones the
-    /// `Arc` out and drops the `scope` lock before it returns.
+impl DaemonCore {
+    /// The detached sched, once the group's first `spawn` built it.
     pub(super) fn sched(&self) -> Option<Arc<super::MnSched>> {
         self.scope
             .lock()
@@ -1616,51 +1574,16 @@ impl ExecutorCore {
             .as_ref()
             .map(|s| Arc::clone(&s.sched))
     }
-
-    /// Test seam: attach `sched` as this Executor's scope, as `new_detached_sched` does.
-    #[cfg(test)]
-    pub(super) fn attach_test_sched(&self, sched: Arc<super::MnSched>) {
-        *self.scope.lock().unwrap() = Some(super::EagerScope {
-            sched,
-            cancel: Arc::clone(&self.cancel),
-            scope: 0,
-            more_scopes: Vec::new(),
-        });
-    }
-
-    /// Bytes this Executor holds outside every heap: its finished jobs' retained output plus the
-    /// submit-time bytes of its unfinished jobs. Both `--max-heap` walks read this one number.
-    pub fn held_bytes(&self) -> usize {
-        self.sched().map_or(0, |s| s.held_bytes())
-    }
 }
 
-impl std::fmt::Debug for ExecutorCore {
+impl std::fmt::Debug for DaemonCore {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ExecutorCore").finish_non_exhaustive()
+        f.debug_struct("DaemonCore").finish_non_exhaustive()
     }
 }
-
-/// Every `ExecutorCore` created during one run, in creation order — the list the program-exit join
-/// walks (decision D1: an executor is detached, and the program waits for its work at exit).
-///
-/// **Why this exists alongside `Vm.executors`** (W7-5b). `Vm.executors` is a `Vec<GcRef>`: heap-keyed,
-/// so it is swapped per fiber (`swap_ctx`, under `owns_side`) and an executor created INSIDE an M:N task
-/// lands in that task's throwaway worker list, which is dropped when the task finishes. The top-level
-/// join therefore never saw it, and its work was silently lost. An `ExecutorCore` lives OUTSIDE every
-/// heap (B3.1), so a list of `Arc`s is heap-independent by construction: `spawn_worker` hands the SAME
-/// list to every worker, and an executor created anywhere in the run is visible to the one join.
-/// That is why closing W7-5b needs no change to `swap_ctx`'s `owns_side` gate — the change that a
-/// previous attempt stopped at because it drags in GC rooting for a parked parent ctx.
-///
-/// Strong `Arc`s, not `Weak`: the whole point is to join work whose creating heap is already gone, so
-/// the core must outlive its `Obj::Executor` handle. Entries are never pruned — same shape (and same
-/// bound: one small struct per `Executor` the program constructs) as `Vm.executors`, whose
-/// "reap only those alive at exit" snapshot has always been push-only too.
-pub type ExecRegistry = Arc<Mutex<Vec<Arc<ExecutorCore>>>>;
 
 /// A task's daemon group: the core its `spawn`s outside `parallel:` start on, built at the first one.
-pub type DaemonGroup = Arc<std::sync::OnceLock<Arc<ExecutorCore>>>;
+pub type DaemonGroup = Arc<std::sync::OnceLock<Arc<DaemonCore>>>;
 
 #[cfg(test)]
 mod tests {

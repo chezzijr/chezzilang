@@ -38,7 +38,7 @@ tasks that are not asleep (`quiesce::Awake`) reaches 0 while tasks are alive, an
 fatal; `recover:` does not catch it. A lock cycle or a re-lock blocks and is reported by it. A
 partial deadlock hangs, as in Go (`chezzi test --timeout` is the backstop). `chezzi test` decides it
 per test: the test fails, its tasks are dropped, a guard one held is released `CUT`, and the rest
-of the file runs. Main runs as fiber 1, and an Executor's jobs run on the root sched's workers.
+of the file runs. Main runs as fiber 1.
 Grids: `tests/awake_count_grid.rs`, `tests/wait_counts_grid.rs`, `tests/cut_release_grid.rs`.
 
 Every wait in user code parks its fiber, as every Go goroutine wait goes through `gopark`
@@ -48,12 +48,12 @@ a `json.decode` default, a `Shared`/`RwShared` closure and a generator body run 
 `RetAction` (`src/vm/ret_action.rs`); every `defer` drain, a hard halt's included, is a trampoline
 frame (`src/vm/defer_drain.rs`). Only a map/set probe hook and an FFI callback keep a host frame:
 their wait demotes and counts awake, so a deadlock there hangs (`gaps.md` W23-1); stdin demotes and
-a C call blocks in place. A guard wait and `Executor.shutdown()` park too, and a guard holder is
+a C call blocks in place. A guard wait and a pool's `shutdown()` (a channel `recv`) park too, and a guard holder is
 preempted: every op of `tests/blocking_context_grid.rs` (two contexts, `Park` and `Reentered`) but
 `stdin` runs with `demotes=0`. Grid: `tests/callback_park_grid.rs`.
 
 A cancel is a wake (2026-11-23, plan `2026-11-21-cancel-is-a-wake`). Every source (a child fault,
-an owner's abort, `Executor.cancel()`, `Task.cancel()`, `os.exit`, a join's `--timeout`) goes through
+an owner's abort, `os.exit`, a join's `--timeout`) goes through
 one `cancel(registry, CancelTarget)` (`src/vm/mnsched_verdict.rs`): trip, drain the target, drain
 under the flag on every live sched, poke every sched and kick its demoted waits. `time.sleep_ms` in
 a fiber parks with one timer. No wait polls for a cancel, except a demoted socket. Three timed waits
@@ -81,12 +81,24 @@ T=2, 0.33 s at the default count (28 workers; it was 2.2-2.5 s, 36,836 wakes -> 
 `2026-11-23-spawn-detached-executor-std`, Part A). A `spawn` directly in a `parallel:` block joins
 at the block's end. Any other `spawn` starts on the run's daemon group: nothing waits for it, its
 fault ends the run, a parent's fault or cancel does not reach it, and `main`'s end kills it without
-running its `defer`s. `Executor` joins run before that. Under `chezzi test`, a test's daemons are
+running its `defer`s. Under `chezzi test`, a test's daemons are
 cancelled at its end, a module-level or `before_all` daemon lives until the file's end, and a test
 daemon's fault or a deadlock errors that test alone. A file daemon's fault ends the file, and the
 summary counts the tests it stopped (`N not run`). A daemon that returned gives its slot back, so
 a server that starts daemons forever holds memory for its peak of live ones. The implicit function
 join is gone. Grid: `tests/spawn_daemon_grid.rs`.
+`Executor` is plain Chezzi in `std/concurrency/executor.chz`, built on daemons and channels
+(2026-12-02, plan `2026-11-27-executor-in-std`, phase 4 Part B). `Executor.new(n)` starts `n` worker
+daemons reading one unbounded job queue; `submit(f)` queues a job and returns its `Task[T]` at once;
+`t.get()` returns the job's value or its fault (`T!`, no flatten); `shutdown()` closes the queue and
+waits for the workers; `t.cancel()` drops a queued job and trips a running job's token, and a running
+job is never cut. A job's fault appears only in its Task, so it never ends the run. Nothing waits
+for a pool the program never shut down, as Go's exit rule; under `chezzi test` its workers are the
+test's daemons. The VM keeps no Executor machinery: `Obj::Executor`, `Op::NewExecutor`, the
+scheduler job slots, the `ExecutorJoin` wait, the held-job cap and the per-test and exit joins are
+gone, and `tests/owner_guards.rs` bans their symbols. Docs:
+[`08-executor.md`](docs/reference/concurrency/08-executor.md). Tests:
+`tests/chz/stdlib/executor_std_test.chz`, `src/vm/tests/executor_std.rs`.
 
 `chezzi test` shows a failing test's captured stdout under its line and its stderr on fd 2 by
 default, as `cargo test`, `go test` and pytest do; `--show-output` adds passing tests (cargo's flag
@@ -108,7 +120,7 @@ its order stamp at the trip (`QuiesceState::over_memory_trip`), so a daemon faul
 during the abort's `defer`s is an `also` under `OVER-MEMORY` (before, it took the verdict).
 Grid: `tests/test_fault_owner_grid.rs`.
 
-A `--timeout` join waits for the `Executor` jobs and test daemons it cancelled, so their `defer`s run
+A `--timeout` join waits for the test daemons it cancelled (a pool's workers among them), so their `defer`s run
 before the next test starts, at every worker count (2026-11-25, plan
 `2026-11-25-timeout-executor-settle`). Before, the join freed the cancelled jobs unrun: at 1 worker
 no such `defer` ran. Owner: `Vm::join_deadline_cut` in `src/vm/worker_vm.rs`.
@@ -144,8 +156,8 @@ first: the per-scope, per-sched and family judges, the lock-cycle and re-entry c
 walks, native callees, drains, json defaults and hard-halt drains as frames; the block table down
 to two contexts; the builder nursery, `pool.rs` and `runner_cache.rs` deleted), phase 2, a
 cancel is a wake (2026-11-23), `spawn` as a daemon (2026-11-24, phase 4 Part A), and one ready task
-wakes one worker (2026-11-27). Next in that model: phase 4 Part B (`Executor` in `std`), with its
-own plan.
+wakes one worker (2026-11-27), and phase 4 Part B, `Executor` in `std` (2026-12-02, plan
+`2026-11-27-executor-in-std`).
 
 ## What is next
 
@@ -340,4 +352,4 @@ bench than predicted. Ranked levers are in [`docs/design/roadmap.md`](docs/desig
 | owner of each fact | [`docs/contributing/owners.md`](docs/contributing/owners.md) |
 | engineering lessons | [`docs/contributing/lessons.md`](docs/contributing/lessons.md) |
 | roadmap and design proposals | [`docs/design/roadmap.md`](docs/design/roadmap.md) |
-| this month's dated log | [`docs/history/progress/2026-11.md`](docs/history/progress/2026-11.md) |
+| this month's dated log | [`docs/history/progress/2026-12.md`](docs/history/progress/2026-12.md) |

@@ -64,8 +64,8 @@ field, mutated through `self`.
   a passing test's output. Output from shared setup (module top-level code, a suite's fields,
   `before_all`) goes with the first test that runs after it, as pytest does; when that setup fails,
   it goes on the failure's row (the file's `ERROR` line, or the suite's first `ERROR` row).
-  A test cut by `--timeout` or `--max-heap` has its open `parallel:` tasks, its `Executor` jobs and
-  its daemons stopped and joined before the next test starts, so their `defer`s run and a later test
+  A test cut by `--timeout` or `--max-heap` has its open `parallel:` tasks and its daemons (a pool's
+  workers included) stopped and joined before the next test starts, so their `defer`s run and a later test
   never sees them. A task inside a blocking host call delays the next test until that call returns.
 - A suite runs `before_all? → [before_each? → test → after_each? (always, even on failure)]* →
   after_all?` and builds the suite instance once.

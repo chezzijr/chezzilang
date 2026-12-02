@@ -92,7 +92,6 @@ impl Vm {
             | Obj::RwShared(_)
             | Obj::Atomic(_)
             | Obj::AtomicInt(_)
-            | Obj::Executor(_)
             | Obj::Socket(_)
             | Obj::Listener(_)
             | Obj::Writer(_)
@@ -141,7 +140,6 @@ impl Vm {
             | Obj::RwShared(_)
             | Obj::Atomic(_)
             | Obj::AtomicInt(_)
-            | Obj::Executor(_)
             | Obj::Socket(_)
             | Obj::Listener(_)
             | Obj::Writer(_)
@@ -296,7 +294,6 @@ impl Vm {
             | Obj::RwShared(_)
             | Obj::Atomic(_)
             | Obj::AtomicInt(_)
-            | Obj::Executor(_)
             | Obj::Socket(_)
             | Obj::Listener(_)
             | Obj::Writer(_)
@@ -464,7 +461,6 @@ impl Vm {
                 Obj::RwShared(_) => MethodRow::RwShared,
                 Obj::Atomic(_) => MethodRow::Atomic,
                 Obj::AtomicInt(_) => MethodRow::AtomicInt,
-                Obj::Executor(_) => MethodRow::Executor,
                 Obj::Socket(_) => MethodRow::Socket,
                 Obj::Listener(_) => MethodRow::Listener,
                 Obj::Writer(_) => MethodRow::Writer,
@@ -600,14 +596,6 @@ impl Vm {
             NativeArm::AtomicInt(m) => {
                 self.sched_seed_point();
                 self.atomic_int_method(recv.as_gcref(), m, &args, span)?
-            }
-            NativeArm::Executor(m) => {
-                self.sched_seed_point();
-                let r = self.executor_method(recv.as_gcref(), m, &args, span)?;
-                if self.exec_join_suspend.is_some() {
-                    return Ok(()); // a parked `shutdown` re-pushed its receiver and rewound.
-                }
-                r
             }
             // D6: `Socket` / `Listener` ops operate on the fd in the `Arc`'d core and may park the
             // fiber on the netpoller (a would-block `read`/`write`/`accept`); gate the result-push
@@ -814,7 +802,6 @@ impl Vm {
             | Obj::RwShared(_)
             | Obj::Atomic(_)
             | Obj::AtomicInt(_)
-            | Obj::Executor(_)
             | Obj::Socket(_)
             | Obj::Listener(_)
             | Obj::Writer(_)

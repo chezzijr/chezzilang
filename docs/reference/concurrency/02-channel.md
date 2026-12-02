@@ -113,9 +113,11 @@ c := bch.cap()             # capacity: 2 here; 0 for a rendezvous Channel[T](0);
   panicking goroutine blocked in a deferred call ends `all goroutines are asleep`).
 
   **What the deadlock report names.** Every task of the run, each at its own wait with its frames,
-  joins included: main at a `parallel:` block's end is `waiting for a nursery join`, main at
-  `shutdown()` or `t.get()` is `waiting for an Executor join`. Order: main is task 1, a task before
-  the tasks it spawned, Executor jobs after every run task. The error's position is task 1's site.
+  joins included: main at a `parallel:` block's end is `waiting for a nursery join`, a test's daemon
+  reap is `waiting for a daemon join`, and a pool's `shutdown()`/`t.get()` waits on a channel, so it
+  lists as `recv() on an empty channel`. Order: main is task 1, a task before the tasks it spawned.
+  A pool job is the worker task's current frame, so it lists under that worker; a queued job is not a
+  task and is not listed. The error's position is task 1's site.
   `chezzi test` decides it per test: the deadlocked test fails with the listing, its tasks are
   dropped without their `defer`s, and the rest of the file runs; a `Shared` guard one of those tasks held is released
   `CUT`. How the count is kept without false faults:
@@ -204,42 +206,34 @@ the result is byte-identical at every worker count. The nursery lives inside the
 before the collect (a task can't outlive the call); each task holds `f` by handle (M3.4).
 See [`stdlib.md`](../stdlib/01-builtins.md) for signatures.
 
-### 5b. `std.concurrency.Task` — result handles for `Executor` work
+### 5b. `std.concurrency.executor.Task` — result handles for `Executor` work
 
-`Executor.submit[T](f: fn() -> T) -> Task[T]` is the one submit form. Its `Task` wraps a cap-1 channel
-that carries the outcome (`?value` or `!message`). That channel is **sealed**: its outcome is written
-once, and every `recv` returns that one value (M3.2: by handle) and takes nothing, so `len()` stays
-`1` and every reader shares the same outcome object. Do not iterate it with `for` (it never ends); to collect several outcomes keep
-a list of `submit` channels. Two writers can seal it, and the first wins: the job body seals
-the value of `recover: f()`, and the job transition seals
-`!"task cancelled: cancel() stopped it before it finished"` when it drops a held job or a job
-ends cut (see [Job states](08-executor.md#job-states)). The `Task` handle is a
-future-style handle (every copy of the handle, in any task, reads the same channel):
+`Executor.submit[T](f: fn(cancel.Token) -> T) -> Task[T]` is the one submit form
+(`import Executor from std.concurrency.executor`). The pool is plain Chezzi over daemons and
+channels. Each Task owns one cap-1 `Channel[T!]` for the job's outcome and a `Shared[T!?]` cache, so
+the handle is future-style: every copy, in any task, reads the same outcome.
 
-- `ex.submit(f) -> Task[T]` — submit `f` detached, get a handle. The work starts at the `submit` and
-  is waited for by `shutdown()` (or the program-exit join). Read the result AFTER that call. It is the
-  one submit form: `Task[None]` for a job with no value.
-- `Task.get() -> T!` — block until the outcome lands, then return it as a value; idempotent, and the
-  same answer in every task. Every handle, in any task, gets the same object back each call (M3.4:
-  a task holds the parent's handle, not a copy). `get()` never faults: a job that returned `v` gives `?v`, and a job
-  that faulted gives `!message` with the job's own fault text (CPython's `Future.result()`, with a
-  `T!` in place of a raise) — handle it with `match`, `else e:` or `?`. M3.2: it is the job's own
-  error, so `origin()` gives the job's fault site, as a local `recover:` does
-  (CPython: the future's exception keeps its traceback). A refused or cancelled Task's error has none. A job fault appears ONLY here: `shutdown()` returns normally (measured: `shutdown ok`,
-  then `get()` gives `!boom`) and a job fault never cancels a sibling. A task `cancel()` cancelled
-  gives `!"task cancelled: cancel() stopped it before it finished"` at once, never hangs (CPython:
-  `CancelledError`), and `done()` is `true`. When `f` itself returns a `T!E`, `get()` is `(T!E)!`: the
-  outer layer says whether the job faulted, the inner one is the job's own result.
-- `Task.cancel() -> None` — cancel this job: drop it when held, cut it at its next cancellation point
-  when running, and settle `get()` with the cancel text. A job that already returned keeps its value.
-- `Task.done() -> bool` — non-blocking readiness poll; `true` once the job has finished, faulted or
-  not. It reads `concurrency.is_settled(ch)`, so it never reads `false` after `true`.
+- `ex.submit(f) -> Task[T]` — queue `f` and get its handle at once; never blocks. The job takes its
+  Task's `cancel.Token`; write `fn(_): …` to ignore it. `Task[None]` is a job with no value. A
+  submit on a shut-down (or cancelled) pool returns an already-settled Task, so `submit` never
+  faults.
+- `Task.get() -> T!` — block until the outcome lands, then return `?value` or `!e`; idempotent, and
+  the same answer in every task. A job that faulted gives `!e` with the job's own fault text and
+  `origin()` (CPython's `Future.result()`, with a `T!` in place of a raise). A refused or cancelled
+  Task's error has no origin. A job fault appears ONLY here: `shutdown()` returns normally, and a
+  job fault never cancels a sibling. `get()` does **not** flatten: when `f` itself returns `U!`,
+  `get()` is `U!!` — write `t.get()??` or match twice.
+- `Task.cancel() -> None` — a queued job is dropped at once and `get()` is `!TaskCancelled()`
+  (`error()` = `task cancelled`); a running job's token is tripped and the job decides when to
+  return; an ended job keeps its value. Never blocks.
+- `Task.done() -> bool` — non-blocking readiness poll; `true` once the job has finished, faulted,
+  been cancelled or been refused. It never reads `false` after `true`.
 
-Canonical shape: submit all → `shutdown()` → `.get()` each. **Determinism rule:** a task's value is
-deterministic (`f()`); only its *timing* varies at runtime, so `.get()` is byte-identical across runs
-**as long as you await in a fixed (submission) order**. There is deliberately **no**
-`join_next()`/select-on-completion — completion order is nondeterministic and would break that
-determinism.
+Canonical shape: submit all → `defer ex.shutdown()` (or `shutdown()`) → `.get()` each. **Determinism
+rule:** a task's value is deterministic (`f()`); only its *timing* varies at runtime, so `.get()` is
+byte-identical across runs **as long as you await in a fixed (submission) order**. There is
+deliberately **no** `join_next()`/select-on-completion — completion order is nondeterministic and
+would break that determinism.
 
 ### 5c. `std.concurrency.broadcast` — one sender, many receivers
 

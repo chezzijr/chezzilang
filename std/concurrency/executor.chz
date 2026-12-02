@@ -1,0 +1,211 @@
+# std.concurrency.executor — `Executor`, a work queue in plain Chezzi (phase 4 Part B).
+#
+# The pool is a fixed set of daemon workers reading one job queue, so the VM keeps no Executor
+# machinery at all: no scheduler slots, no `Obj::Executor`, no `Op::NewExecutor`. Every field here
+# is a `Channel`, a `Shared`, an `AtomicInt` or a fixed int, so an `Executor` and a `Task` cross a
+# task boundary by handle exactly as a `Channel` does.
+#
+# `Executor.new(n)` starts `n` worker daemons and returns the pool. `submit(f)` queues a job and
+# returns its `Task[T]` at once; it never blocks (the queue is an unbounded channel). `shutdown()`
+# stops accepting work, closes the queue and waits for the `n` workers. Nothing else waits: a pool
+# the program never shuts down is a set of plain daemons (Go's exit rule), killed at `main`'s end
+# and cancelled at a test's end. The idiom is `defer ex.shutdown()`.
+#
+# A job that faults does not fault the run: the worker calls the job under `recover:` and puts the
+# outcome (`?value` or `!e`) in the Task's channel. `t.get()` is the only place a job's fault or a
+# cancel appears; `shutdown()` raises nothing.
+#
+# `t.get()` does NOT flatten a job's own `U!`: a job returning `int!` gives `t.get() -> int!!`
+# (Rust's `JoinHandle`: the job's own error nests inside the join error). The caller writes `t.get()??` or matches twice.
+#
+# Cancellation is cooperative (std.cancel): `t.cancel()` drops a queued job (its `get()` is
+# `!TaskCancelled`) and trips a running job's token; a running job is never cut and decides for
+# itself. `ex.cancel()` drops every queued job, trips every running token, and stops accepting
+# work without waiting; call `shutdown()` after it to wait for the workers.
+
+import std.concurrency
+import std.cancel
+
+# `t.get()`'s error when the job was dropped before it started (`t.cancel()` or `ex.cancel()`).
+struct TaskCancelled:
+    fn error(self) -> str:
+        return "task cancelled"
+
+    # `print(t.get())` reads the same text as `error()`, like a native error's `!message`.
+    fn str(self) -> str:
+        return "task cancelled"
+
+# A Task's lifecycle, stored in its `AtomicInt` `_state`:
+#   0 queued    — in the pool's queue, not started
+#   1 running   — a worker owns it
+#   2 done      — the job returned, faulted, or the submit was refused
+#   3 cancelled — dropped before it ran
+#
+# One job in the pool's queue. `run` settles the Task's result channel; `drop_job` settles it with
+# `!TaskCancelled` if the job is still queued when a cancel drains the queue, so a job is cancelled
+# at most once and a claimed one always runs.
+struct _Job:
+    tok: cancel.Token
+    state: concurrency.AtomicInt
+    run: fn() -> None
+    drop_job: fn() -> None
+
+# Run `f` under the worker's `recover:` and put its outcome in the Task's channel. The channel is
+# bounded at one value: the first send wins, so a result racing a cancel never blocks a worker.
+fn _run_job[T](f: fn(cancel.Token) -> T, tok: cancel.Token, ch: Channel[T!]):
+    r := recover: f(tok)
+    _ := ch.try_send(r)
+
+# Drop a job that has not run: still queued (0). A job a worker has already claimed (1) is running
+# for cancellation's purpose: `cancel()` trips its token and the job decides, so it is never dropped
+# here. A job that is done (2) or already cancelled (3) keeps what it has.
+fn _drop_job[T](ch: Channel[T!], state: concurrency.AtomicInt):
+    if state.cas(0, 3):
+        _ := ch.try_send(!TaskCancelled())
+
+# Settle a Task as refused by a pool that no longer accepts work.
+fn _refuse[T](ch: Channel[T!]):
+    _ := ch.try_send(!"submit on a shut-down Executor (it no longer accepts work)")
+
+# A future handle for one `Executor.submit` job. The outcome is sealed once into `_ch` and cached
+# in `_out`, so `get()` is idempotent and every copy of the handle reads the same outcome. `_state`
+# is the job's lifecycle; `_tok` is its cancellation token; `_lock` is a one-token channel that
+# serialises the first `get()` so two readers cannot race the receive.
+struct Task[T]:
+    _ch: Channel[T!]
+    _out: concurrency.Shared[T!?]
+    _state: concurrency.AtomicInt
+    _tok: cancel.Token
+    _lock: Channel[int]
+
+    # Block until the outcome is available, then return it: `?value`, or `!e` for the job's own
+    # fault or a cancel. Idempotent: the first call takes the outcome and every later call reads
+    # the cache.
+    fn get(self) -> T!:
+        tok := self._lock.recv() else: panic("task lock closed")
+        defer:
+            self._lock.send(tok)
+        match self._out.get():
+            ?r: return r
+            None: pass
+        match self._ch.recv():
+            ?r:
+                self._out.set(?r)
+                return r
+            !e: return !e
+
+    # True once the job has finished, faulted, been cancelled or been refused. Never blocks, and
+    # never reads false after true.
+    fn done(self) -> bool:
+        if self._state.load() >= 2:
+            return true
+        match self._out.get():
+            None: return false
+            ?_: return true
+
+    # Cancel this one job. A queued job is dropped at once and `get()` gives `!TaskCancelled`; a
+    # running job's token is tripped and the job decides when to return. A job that already ended
+    # keeps its outcome. Never blocks.
+    fn cancel(self):
+        if self._state.cas(0, 3):
+            _ := self._ch.try_send(!TaskCancelled())
+        elif self._state.load() == 1:
+            self._tok.cancel()
+
+# An explicitly-owned work queue: `n` daemon workers reading one unbounded channel of jobs.
+struct Executor:
+    _q: Channel[_Job]
+    _done: Channel[bool]
+    _joined: Channel[bool]
+    _shut: concurrency.AtomicInt
+    _cancel: concurrency.AtomicInt
+    _join: concurrency.AtomicInt
+    # One cell per worker: the token of the job it runs now, or None. `cancel()` trips the tokens it
+    # finds here, so it never has to keep a growing registry of every job ever submitted.
+    _cur: List[concurrency.Shared[cancel.Token?]]
+    _n: int
+
+    # A pool of `n` workers. `n` must be at least 1 — a pool with no worker would accept jobs that
+    # can never run, so `n < 1` faults.
+    fn new(n: int) -> Executor:
+        if n < 1:
+            panic("Executor.new(n) needs n >= 1")
+        cur: List[concurrency.Shared[cancel.Token?]] = []
+        for _ in 0..n:
+            cur.push(concurrency.Shared[cancel.Token?](None))
+        ex := Executor(_q=Channel[_Job](), _done=Channel[bool](), _joined=Channel[bool](),
+                       _shut=concurrency.AtomicInt(0), _cancel=concurrency.AtomicInt(0),
+                       _join=concurrency.AtomicInt(0), _cur=cur, _n=n)
+        for i in 0..n:
+            spawn ex._worker(i)
+        return ex
+
+    # One worker: take jobs until the queue closes. The token is published BEFORE the queued->running
+    # step so a concurrent `cancel()` either sees it (and trips it) or this worker trips it below.
+    # A pool cancel never cuts a job whose body has started: it runs and its token decides.
+    fn _worker(self, i: int):
+        defer:
+            self._done.send(true)
+        for job in self._q:
+            self._cur[i].set(?job.tok)
+            if job.state.cas(0, 1):
+                # A cancel that landed between the queue take and the publication above drained
+                # nothing (this job was already out of the queue) and did not see the token; trip it
+                # here so the job still learns. A job already claimed is never dropped.
+                if self._cancel.load() == 1:
+                    job.tok.cancel()
+                job.run()
+                job.state.store(2)
+            self._cur[i].set(None)
+
+    # Queue `f` as a job and return its Task at once. The job takes this Task's token as its only
+    # argument. On a shut-down (or cancelled) pool the returned Task is already settled with the
+    # refusal, so `submit` never faults.
+    fn submit[T](self, f: fn(cancel.Token) -> T) -> Task[T]:
+        state := concurrency.AtomicInt(0)
+        tok := cancel.manual()
+        ch := Channel[T!](1)
+        out := concurrency.Shared[T!?](None)
+        lock := Channel[int](1)
+        lock.send(0)
+        task := Task[T](_ch=ch, _out=out, _state=state, _tok=tok, _lock=lock)
+        if self._shut.load() == 1:
+            _refuse(ch)
+            state.store(2)
+            return task
+        job := _Job(tok=tok, state=state, run=fn(): _run_job(f, tok, ch),
+                    drop_job=fn(): _drop_job(ch, state))
+        if not self._q.try_send(job):
+            _refuse(ch)
+            state.store(2)
+        return task
+
+    # Stop accepting work, close the queue, and wait for every worker. Already-queued jobs run to
+    # their end. Idempotent, and safe from several tasks: the first caller joins, the rest wait for
+    # it. Raises no job fault (that lives in each Task).
+    fn shutdown(self):
+        self._shut.store(1)
+        if self._join.cas(0, 1):
+            self._q.close()
+            for _ in 0..self._n:
+                _ := self._done.recv()
+            self._join.store(2)
+            self._joined.close()
+        else:
+            _ := self._joined.recv()
+
+    # Stop accepting work, drop every job that has not started, and trip every running job's token.
+    # Does not wait: a running job decides when to return, so call `shutdown()` after this to join
+    # the workers.
+    fn cancel(self):
+        self._cancel.store(1)
+        self._shut.store(1)
+        while true:
+            match self._q.try_recv():
+                ?job: job.drop_job()
+                None: break
+        self._q.close()
+        for cell in self._cur:
+            match cell.get():
+                ?tok: tok.cancel()
+                None: pass

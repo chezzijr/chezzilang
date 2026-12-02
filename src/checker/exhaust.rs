@@ -90,7 +90,6 @@ fn dom_of_ty(chk: &Checker, ty: &Ty) -> Dom {
         | Ty::Atomic(_)
         | Ty::AtomicInt
         | Ty::RwShared(_)
-        | Ty::Executor
         | Ty::Socket
         | Ty::Listener
         | Ty::Writer

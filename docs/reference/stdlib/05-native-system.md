@@ -104,12 +104,12 @@ clock that can step backwards and is never clamped, so never subtract a `monoton
 `import timer from std.time` (an alias works, and `f := time.timer` is a function value).
 
 Both `sleep_ms` and a `timer(ms)` `recv` are **continuous cancellation checkpoints**: the runtime owns
-the deadline, so a scope cancel or an `Executor.cancel()` ends the wait at once, and the task
-still runs its `defer`s. `chezzi test --timeout` uses the same checkpoint and reaches every timer wait,
+the deadline, so a scope cancel (a test's end, `os.exit`) ends the wait at once, and the task still
+runs its `defer`s. A pool's `cancel()` only trips the job's `cancel.Token`: the job decides, and a
+sleeping job wakes normally. `chezzi test --timeout` uses the same checkpoint and reaches every timer wait,
 also one parked in a `parallel:` nursery with no runnable sibling (`concurrency.md` §cancellation
-points). **A nested `Executor` JOIN ends the same way**: a job parked in an inner
-`shutdown()`/`cancel()` is woken by an outer cancel and at the `--timeout` deadline (measured:
-cancel 6 011 ms → **213 ms**, `--timeout=500` 9 010 ms → **509 ms** over a job that runs `process.run`).
+points). **A job parked in a pool's `shutdown()` ends the same way**: `shutdown()` waits on a channel,
+so a scope cancel and the `--timeout` deadline wake it.
 The wake cannot cross the [uninterruptible in-flight call](04-native-core.md#blocking-calls-cannot-be-interrupted)
 itself: the join unwinds at once, and the child process it waited on runs to completion.
 

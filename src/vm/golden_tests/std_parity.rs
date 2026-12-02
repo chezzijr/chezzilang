@@ -1,4 +1,4 @@
-//! Golden tests: order-insensitive output, Executor exit drain, the full suite program, std HOF
+//! Golden tests: order-insensitive output, the Go exit rule for a pool, the full suite program, std HOF
 //! goldens, std.io/os/csv/math goldens.
 //! Split out of `src/vm/golden_tests.rs`. `super::*` is the parent module.
 
@@ -129,12 +129,12 @@ fn spawned_tasks_share_stdin_exactly_once() {
     assert_lines_multiset(&out, &["got a", "got b", "got c"]);
 }
 
-/// Same shared-stdin contract at the OTHER task-entry family: `Executor.submit` (the M:N pool
-/// drain). An invariant enforced at one seam is not enforced.
+/// Same shared-stdin contract at the OTHER task-entry family: a std-pool job (`Executor.submit`).
+/// An invariant enforced at one seam is not enforced.
 #[test]
 fn executor_tasks_share_stdin_exactly_once() {
     use crate::native::{HostConfig, Stdin};
-    let src = "import std.io\nimport Executor from std.concurrency\nfn t():\n    match io.read_line():\n        ?v: io.print(\"got {v}\")\n        None: io.print(\"eof\")\nfn main():\n    e := Executor()\n    e.submit(t)\n    e.submit(t)\n    e.shutdown()\n    t()\nmain()";
+    let src = "import std.io\nimport Executor from std.concurrency.executor\nfn t():\n    match io.read_line():\n        ?v: io.print(\"got {v}\")\n        None: io.print(\"eof\")\nfn main():\n    e := Executor.new(1)\n    e.submit(fn(_): t())\n    e.submit(fn(_): t())\n    e.shutdown()\n    t()\nmain()";
     let out = golden_entry_cfg_lines(src, || HostConfig {
         stdin: Stdin::lines(["a".to_string(), "b".to_string(), "c".to_string()]),
         ..Default::default()
@@ -254,32 +254,26 @@ match json.decode[(In, In)](r'[{"w":"p"},{"w":"q"}]'):
     );
 }
 
-/// Task 1 — the `Executor` PROGRAM-EXIT drain (`drain_live_executors`) runs each queued job
-/// against EMPTY frames (it runs AFTER `run()` popped the top-level
-/// frame). This exercises that path under `gc_stress` (collect before every instruction): both
-/// un-`shutdown()`'d jobs mutate a module-global aggregate (forcing the snapshot path) and allocate,
-/// and the drain must complete with no error and full isolation (the parent's `xs` untouched).
-///
-/// No GC pin is needed: the ONLY thing that swaps `module_objs` out of the VM is [`Vm::swap_ctx`],
-/// which moves the fiber's heap in the same call, so a swapped-out view always parks together with
-/// the heap its `GcRef`s index and `collect()` (which walks only the LIVE heap) can never sweep it.
+/// Go's exit rule under `gc_stress` (collect before every instruction): a pool the program never
+/// shuts down is a set of daemon workers, killed at `main`'s end, so a job still asleep at that
+/// point never runs and mutates nothing. The run must end cleanly (no UAF, no abort) with no output.
 #[test]
-fn executor_exit_drain_module_globals_survive_gc_stress() {
+fn a_pool_not_shut_down_is_killed_at_main_end_under_gc_stress() {
     let src = "\
 import std.concurrency
+import Executor from std.concurrency.executor
+import std.time
 xs := [1, 2, 3]
 fn worker():
+    time.sleep_ms(300)
     recover: xs.push(99)
     junk := []
     for i in 0..30:
         junk.push([\"{i}\", \"{i + 1}\"])
 fn main():
-    ex := concurrency.Executor()
-    ex.submit(worker)
-    ex.submit(worker)
+    ex := Executor.new(1)
+    _ := ex.submit(fn(_): worker())
 main()";
-    // No `shutdown()` → both jobs run at the EMPTY-frames program-exit drain. Each mutates its
-    // private copy (isolated); the parent's `xs` is untouched. The point is it does not UAF/abort.
     let t = TmpDir::new();
     let entry = t.write("main.chz", src);
     let graph = crate::resolver::build_graph(&entry).unwrap();
@@ -288,8 +282,7 @@ main()";
     vm.gc_stress = true;
     vm.host = crate::native::HostConfig::default();
     vm.run().unwrap();
-    vm.drain_live_executors().unwrap();
-    assert_eq!(vm.out, b"");
+    assert_eq!(vm.out, b"", "a job killed at main's end printed");
 }
 
 /// Bug 3 — a module-qualified generic fn (`geo.empty_list[int]()`) type-checks AND runs

@@ -487,9 +487,7 @@ impl Vm {
             | Op::NewShared
             | Op::NewRwShared
             | Op::NewAtomic
-            | Op::NewAtomicInt
-            | Op::NewExecutor
-            | Op::NewExecutorN => unreachable!(),
+            | Op::NewAtomicInt => unreachable!(),
         };
         let name = Hook::of_binary(bop)
             .expect("an arithmetic op has a hook")
@@ -615,9 +613,7 @@ impl Vm {
                 | Op::NewShared
                 | Op::NewRwShared
                 | Op::NewAtomic
-                | Op::NewAtomicInt
-                | Op::NewExecutor
-                | Op::NewExecutorN => unreachable!(),
+                | Op::NewAtomicInt => unreachable!(),
             };
             self.box_float(f)
         } else {
@@ -951,9 +947,7 @@ impl Vm {
             | Op::NewShared
             | Op::NewRwShared
             | Op::NewAtomic
-            | Op::NewAtomicInt
-            | Op::NewExecutor
-            | Op::NewExecutorN => unreachable!("struct_arith only handles + - * / %"),
+            | Op::NewAtomicInt => unreachable!("struct_arith only handles + - * / %"),
         };
         if self.hook_op(flat, hook, l, &[r], RetAction::Push, span)? {
             Ok(())
@@ -1082,9 +1076,7 @@ impl Vm {
             | Op::NewShared
             | Op::NewRwShared
             | Op::NewAtomic
-            | Op::NewAtomicInt
-            | Op::NewExecutor
-            | Op::NewExecutorN => unreachable!(),
+            | Op::NewAtomicInt => unreachable!(),
         };
         let name = Hook::of_binary(bop)
             .expect("a bitwise op has a hook")
@@ -1225,9 +1217,7 @@ impl Vm {
                         | Op::NewShared
                         | Op::NewRwShared
                         | Op::NewAtomic
-                        | Op::NewAtomicInt
-                        | Op::NewExecutor
-                        | Op::NewExecutorN => SetOp::SymmetricDifference,
+                        | Op::NewAtomicInt => SetOp::SymmetricDifference,
                     };
                     self.set_op(set_op, ha, hb, span)?
                 }

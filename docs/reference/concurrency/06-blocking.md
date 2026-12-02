@@ -54,7 +54,7 @@ Contexts:
 
 | context | what it is |
 |---|---|
-| **Park** | a fiber with no host frame under it. Every party that runs Chezzi code is a fiber (`main` is fiber 1, a `spawn:` task, an `Executor` job), and every callback runs as a frame on it, so its waits are **Park** too: a hook, an operator, a nested `==`/`!=`/`in`/`str`/`<` walk (`contains`, `index_of`, `unique`, `dedup`, `sort`, `sort_by_key`, `min`/`max`, `x.eq(y)`, `x.str()`, `x.compare(y)`, `print`, an f-string, a failed `assert`'s operand text), a HOF callback (a native callee such as `xs.map(time.sleep_ms)` included), a sort comparator, a `T.from_iter(it)` or `ch.iter()` drain, a `json.decode` `default` thunk, a `Shared`/`RwShared` closure, a generator body and every `defer` drain, a hard-halt one (`--timeout`, `--max-heap`, a cancel) included |
+| **Park** | a fiber with no host frame under it. Every party that runs Chezzi code is a fiber (`main` is fiber 1, a `spawn:` task, a pool job), and every callback runs as a frame on it, so its waits are **Park** too: a hook, an operator, a nested `==`/`!=`/`in`/`str`/`<` walk (`contains`, `index_of`, `unique`, `dedup`, `sort`, `sort_by_key`, `min`/`max`, `x.eq(y)`, `x.str()`, `x.compare(y)`, `print`, an f-string, a failed `assert`'s operand text), a HOF callback (a native callee such as `xs.map(time.sleep_ms)` included), a sort comparator, a `T.from_iter(it)` or `ch.iter()` drain, a `json.decode` `default` thunk, a `Shared`/`RwShared` closure, a generator body and every `defer` drain, a hard-halt one (`--timeout`, `--max-heap`, a cancel) included |
 | **Reentered** | a fiber with a host frame under it: an FFI callback (a C frame is under it, as under Go's cgo callback), a map/set probe hook (`hash`, or a key's `eq` during a lookup or set algebra), or a `defer` drain under one of those. An `Inline` native or a builtin (`ord`, `chr`, `panic`) still runs its callee nested, but none of them can wait or call user code |
 
 Modes:
@@ -80,7 +80,7 @@ Modes:
 | socket `accept`/`read`/`write` | P | D | yes |
 | `net.connect` handshake | P | I | yes |
 | `Shared` update guard | P | D | no |
-| `Executor.shutdown()` / join | P | D | no |
+| a pool's `shutdown()` (a channel wait) | P | D | no |
 | `parallel:` nursery join | P | D | no |
 | `extern` C call (the watcher hands over a long call's permit) | I | I | yes |
 
@@ -105,7 +105,7 @@ How `will_return` drives the deadlock accounting, and the cells judged against G
 
 ### `std.net` — where a would-block socket op blocks
 
-A fiber parks on the netpoller: `main`, a `spawn`/`parallel:` task and an `Executor` job alike. A
+A fiber parks on the netpoller: `main`, a `spawn`/`parallel:` task and a pool job alike. A
 socket op **blocks its thread in place** only in the Reentered context (an FFI callback or a map/set
 probe hook): `accept`/`read`/`read_bytes`/`write` demote the worker first (a replacement worker runs
 the other fibers), and a `connect` handshake blocks in place and keeps its slot, since the kernel
@@ -118,7 +118,7 @@ completes it and it starves no Chezzi party. Use `spawn`/`parallel:` for socket 
   trip. `accept()`/`read()`/`write()` on `main` with no `timeout_ms` therefore blocks forever on an fd
   that never becomes ready — Go-identical. Pass a `timeout_ms` when you need a bound.
 - **A socket-blocked `main` is awake, so no deadlock is reported** while its op is
-  outstanding — for a never-ready fd, permanently. `main` in `accept()` plus an `Executor` job blocked
+  outstanding — for a never-ready fd, permanently. `main` in `accept()` plus a pool job blocked
   on a `Channel` nothing can send: Chezzi prints `listening` and hangs (rc=124). Go hangs identically —
   an open socket is a runnable party, so `all goroutines are asleep` never fires (measured, rc=124).
 - **Closing a `Socket`/`Listener` from another task while a sibling is parked on it wakes the parked

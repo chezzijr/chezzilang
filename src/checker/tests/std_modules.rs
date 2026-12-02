@@ -1279,8 +1279,8 @@ fn enc_fn_sigs_exact() {
 
 // ===== phase 4c-concurrency: std.concurrency is FILE-BACKED (native struct decls in std/concurrency.chz)
 
-/// PROVENANCE — the whole std.concurrency signature (the four `Shared`/`RwShared`/`Atomic`/`Executor`
-/// native structs WITH their harvested method tables) comes from parsing `std/concurrency.chz`: a full
+/// PROVENANCE — the std.concurrency signature (the `Shared`/`RwShared`/`Atomic`/`AtomicInt` native
+/// structs WITH their harvested method tables) comes from parsing `std/concurrency.chz`: a full
 /// graph check that `import std.concurrency` resolves all four types and their methods.
 #[test]
 fn concurrency_sig_from_file_not_native_module_sig() {
@@ -1297,7 +1297,6 @@ fn concurrency_sig_from_file_not_native_module_sig() {
             "AtomicInt",
             &["load", "store", "exchange", "cas", "add", "sub"],
         ),
-        ("Executor", &["submit", "shutdown", "cancel"]),
     ];
     for (tname, methods) in expected {
         let info = sig
@@ -1314,11 +1313,11 @@ fn concurrency_sig_from_file_not_native_module_sig() {
     }
 }
 
-/// METADATA PORT (phase 4c-concurrency) — two method sigs a plain harvested sig cannot express are
+/// METADATA PORT (phase 4c-concurrency) — one method sig a plain harvested sig cannot express is
 /// re-attached in `attach_native_module_metadata`: `RwShared.read`'s closure param becomes `fn(T) -> ?`
-/// (any return; R recovered at the call site). `Executor.submit[T]` (TICKET-289) takes the zero-arity `fn() -> T`
-/// and returns `Task[T]`. The GENERIC `Shared[T]`/`RwShared[T]`/`Atomic[T]` method sigs carry `Ty::Param("T")` so
-/// they substitute at each call site (the net-style native-method-binding capability extended to generics).
+/// (any return; R recovered at the call site). The GENERIC `Shared[T]`/`RwShared[T]`/`Atomic[T]`
+/// method sigs carry `Ty::Param("T")` so they substitute at each call site (the net-style
+/// native-method-binding capability extended to generics).
 #[test]
 fn concurrency_harvested_method_sigs_shape() {
     let sig = native_module_sig_via_graph("concurrency");
@@ -1336,20 +1335,6 @@ fn concurrency_harvested_method_sigs_shape() {
             assert_eq!(**ret, Ty::Unknown, "read closure return must be ? (any R)");
         }
         other => panic!("RwShared.read param 0 must be fn(T) -> ?, got: {other:?}"),
-    }
-    // Executor.submit(f) — metadata retyped the closure param to fn() -> ? (zero-arity, any return).
-    let ex = sig.struct_defs.get("Executor").expect("Executor");
-    let submit = ex.methods.get("submit").expect("Executor.submit");
-    match submit.params.first() {
-        Some(Ty::Func { params, ret, .. }) => {
-            assert!(params.is_empty(), "submit closure must be zero-arity");
-            assert_eq!(
-                **ret,
-                Ty::Param("T".into()),
-                "submit closure return is the Task's T"
-            );
-        }
-        other => panic!("Executor.submit param 0 must be fn() -> T, got: {other:?}"),
     }
 }
 
@@ -1422,15 +1407,15 @@ fn concurrency_methods_resolve_via_harvested_table_with_subst() {
     );
 }
 
-/// Executor.submit accepts a closure with ANY return type (its result is discarded) but STILL rejects a
-/// wrong-arity closure — the metadata port types the param `fn() -> ?`, so a 1-arg closure is an error.
+/// Executor.submit accepts a closure with ANY return type `T` (the Task's type) but STILL rejects a
+/// wrong-arity closure: the job takes its Task's `cancel.Token`, so a zero-arity closure is an error.
 #[test]
 fn executor_submit_accepts_any_return_rejects_arity() {
     entry_ok(
-        "import Executor from std.concurrency\nfn main():\n    ex := Executor()\n    t := ex.submit(fn(): 42)\n    print(t.get())\n    ex.shutdown()\nmain()\n",
+        "import Executor from std.concurrency.executor\nfn main():\n    ex := Executor.new(1)\n    t := ex.submit(fn(_): 42)\n    print(t.get())\n    ex.shutdown()\nmain()\n",
     );
     entry_rejects(
-        "import Executor from std.concurrency\nfn main():\n    ex := Executor()\n    ex.submit(fn(x): x)\nmain()\n",
+        "import Executor from std.concurrency.executor\nfn main():\n    ex := Executor.new(1)\n    ex.submit(fn(): 42)\nmain()\n",
         "argument to 'submit'",
     );
 }

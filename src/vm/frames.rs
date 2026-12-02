@@ -624,9 +624,7 @@ impl Vm {
                 | other @ Op::NewShared
                 | other @ Op::NewRwShared
                 | other @ Op::NewAtomic
-                | other @ Op::NewAtomicInt
-                | other @ Op::NewExecutor
-                | other @ Op::NewExecutorN => self.step(other, span),
+                | other @ Op::NewAtomicInt => self.step(other, span),
             };
             if let Err(rte) = step_result {
                 self.on_step_fault(base_level, rte)?;
@@ -1347,7 +1345,7 @@ impl Vm {
 
     /// TICKET-188 — THE halt predicate: must this party stop now, and why? Every checkpoint (`jump_checked`'s
     /// loop back-edge, `guarded`'s native-HOF re-entry, the would-wait path of every blocking op ([`Vm::wait_halt`]),
-    /// every demote loop, [`Vm::join_executor`]) asks exactly this, through
+    /// every demote loop, [`Vm::join_daemons`]) asks exactly this, through
     /// [`Vm::take_halt`]. It is [`block::halt_of`] over this party's cancel flags and open nurseries: a
     /// cancel, or a recorded fault of a child of a nursery it owns (unless a run-wide exit is pending).
     /// `None` while [`Vm::cancel_suppressed`]: two suppressions, both load-bearing:
@@ -1514,7 +1512,7 @@ impl Vm {
             self.unwind_no_defer(base_level);
             return Err(e);
         }
-        if executor_hard_halt(&e) {
+        if hard_halt(&e) {
             return self.unwind_halt(base_level, false, e);
         }
         Err(e)
@@ -1667,7 +1665,7 @@ impl Vm {
         // the inner nursery's tasks, so an owner parked at an inner join is freed (CPython
         // `TaskGroup` cancels the body, which cancels the inner group). An `Executor` created outside
         // an eager job inherits nothing (`creator_cancel` in `Op::NewExecutor`); an owner in its
-        // `shutdown()` is cut by its own halt read in `join_executor`. This used to be a
+        // `shutdown()` is cut by its own halt read in `join_daemons`. This used to be a
         // second walk, `nursery_ancestors`, read by only the eager-nursery seams.
         a.extend(self.owned_nurseries().map(|o| Arc::clone(o.flag)));
         a

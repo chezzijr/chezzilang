@@ -657,7 +657,6 @@ mod tests {
             park_site: None,
             park_deadline: None,
             timer_wait: None,
-            job_cancel: None,
             cut: None,
             cancel_unwind_faulted: false,
         }

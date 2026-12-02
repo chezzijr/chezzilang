@@ -91,7 +91,6 @@ pub fn from_ty<F: Clone>(
         | other @ Ty::Atomic(_)
         | other @ Ty::AtomicInt
         | other @ Ty::RwShared(_)
-        | other @ Ty::Executor
         | other @ Ty::Socket
         | other @ Ty::Listener
         | other @ Ty::Writer

@@ -626,7 +626,7 @@ main()";
 /// `Executor.submit` job drives the run's one generator (M3.1).
 #[test]
 fn generator_module_global_via_executor_crosses_both() {
-    let src = "import Executor from std.concurrency\n\
+    let src = "import Executor from std.concurrency.executor\n\
 fn gen() -> Iterator[int]:
     yield 1
     yield 2
@@ -636,8 +636,8 @@ fn job():
     for x in g:
         out.send(x)
 fn main():
-    ex := Executor()
-    ex.submit(job)
+    ex := Executor.new(1)
+    ex.submit(fn(_): job())
     ex.shutdown()
     print(out.recv())
     print(out.recv())

@@ -470,7 +470,7 @@ fn intrinsic_grants_all_have_vm_arms() {
         ),
         r(
             RecvKind::Channel,
-            "import std.concurrency\nimport Atomic, Executor, RwShared, Shared from std.concurrency\nfn mkc() -> Channel[int]:\n    c := Channel[int](1)\n    c.close()\n    return c\n",
+            "import std.concurrency\nimport Atomic, RwShared, Shared from std.concurrency\nimport Executor from std.concurrency.executor\nfn mkc() -> Channel[int]:\n    c := Channel[int](1)\n    c.close()\n    return c\n",
             "mkc()",
             "-",
             "-",
@@ -481,7 +481,7 @@ fn intrinsic_grants_all_have_vm_arms() {
         ),
         r(
             RecvKind::Shared,
-            "import std.concurrency\nimport Atomic, Executor, RwShared, Shared from std.concurrency\n",
+            "import std.concurrency\nimport Atomic, RwShared, Shared from std.concurrency\nimport Executor from std.concurrency.executor\n",
             "Shared(1)",
             "-",
             "-",
@@ -492,7 +492,7 @@ fn intrinsic_grants_all_have_vm_arms() {
         ),
         r(
             RecvKind::RwShared,
-            "import std.concurrency\nimport Atomic, Executor, RwShared, Shared from std.concurrency\n",
+            "import std.concurrency\nimport Atomic, RwShared, Shared from std.concurrency\nimport Executor from std.concurrency.executor\n",
             "RwShared(1)",
             "-",
             "-",
@@ -503,7 +503,7 @@ fn intrinsic_grants_all_have_vm_arms() {
         ),
         r(
             RecvKind::Atomic,
-            "import std.concurrency\nimport Atomic, Executor, RwShared, Shared from std.concurrency\n",
+            "import std.concurrency\nimport Atomic, RwShared, Shared from std.concurrency\nimport Executor from std.concurrency.executor\n",
             "Atomic(1)",
             "-",
             "-",
@@ -515,8 +515,8 @@ fn intrinsic_grants_all_have_vm_arms() {
         // Wave 24 F4 — a native handle compared by its core (`Executor`, `Socket`, …, `ptr`).
         r(
             RecvKind::Handle,
-            "import std.concurrency\nimport Atomic, Executor, RwShared, Shared from std.concurrency\n",
-            "Executor()",
+            "import std.concurrency\nimport Atomic, RwShared, Shared from std.concurrency\nimport Executor from std.concurrency.executor\n",
+            "Executor.new(1)",
             "-",
             "-",
             "-",
@@ -1354,7 +1354,7 @@ print(r.read(fn(v: int) -> int: v))
 #[test]
 fn ticket_016_closure_over_module_global_crossing_into_spawn() {
     let src = "\
-import std.concurrency\nimport Atomic, Executor, RwShared, Shared from std.concurrency
+import std.concurrency\nimport Atomic, RwShared, Shared from std.concurrency\nimport Executor from std.concurrency.executor
 n := 1
 f := fn(x: int) -> int: x * n
 n = 100
@@ -1374,7 +1374,7 @@ parallel:
 #[test]
 fn ticket_016_spawned_task_own_write_visible_to_module_closure_it_calls() {
     let src = "\
-import std.concurrency\nimport Atomic, Executor, RwShared, Shared from std.concurrency
+import std.concurrency\nimport Atomic, RwShared, Shared from std.concurrency\nimport Executor from std.concurrency.executor
 n := 1
 f := fn(x: int) -> int: x * n
 parallel:
@@ -1398,7 +1398,7 @@ parallel:
 #[test]
 fn ticket_016_closure_over_module_global_written_by_closure_stays_late() {
     let src = "\
-import std.concurrency\nimport Atomic, Executor, RwShared, Shared from std.concurrency
+import std.concurrency\nimport Atomic, RwShared, Shared from std.concurrency\nimport Executor from std.concurrency.executor
 n := 1
 ch := Channel[fn(int) -> int]()
 fn outer() -> fn(int) -> int:
@@ -1428,7 +1428,7 @@ print(g(3))
 #[test]
 fn ticket_016_closure_over_module_global_read_by_nested_closure() {
     let src = "\
-import std.concurrency\nimport Atomic, Executor, RwShared, Shared from std.concurrency
+import std.concurrency\nimport Atomic, RwShared, Shared from std.concurrency\nimport Executor from std.concurrency.executor
 n := 1
 ch := Channel[fn(int) -> int]()
 parallel:
@@ -1454,7 +1454,7 @@ print(g(3))
 #[test]
 fn ticket_016_closure_over_module_global_reads_the_senders_write() {
     let src = "\
-import std.concurrency\nimport Atomic, Executor, RwShared, Shared from std.concurrency
+import std.concurrency\nimport Atomic, RwShared, Shared from std.concurrency\nimport Executor from std.concurrency.executor
 
 n := 1
 ch := Channel[fn(int) -> int]()
@@ -1481,7 +1481,7 @@ print(f(3))
 #[test]
 fn ticket_016_closure_over_a_captured_local_reads_the_tasks_write() {
     let src = "\
-import std.concurrency\nimport Atomic, Executor, RwShared, Shared from std.concurrency
+import std.concurrency\nimport Atomic, RwShared, Shared from std.concurrency\nimport Executor from std.concurrency.executor
 
 fn main():
     n := 1
@@ -1809,7 +1809,7 @@ main()
 /// wire form; this pins the result.
 #[test]
 fn rwshared_map_get_key_is_not_linear() {
-    let src = "import std.concurrency\nimport Atomic, Executor, RwShared, Shared from std.concurrency\nimport ConcurrentMap from std.concurrency.collection\nfn main():\n    n := 2000\n    m: Map[int, int] = {}\n    i := 0\n    while i < n:\n        m[i] = i\n        i = i + 1\n    box := ConcurrentMap(concurrency.RwShared(m))\n    s := 0\n    i = 0\n    while i < n:\n        match box.get(i):\n            ?v: s = s + 1\n            None: s = s\n        i = i + 1\n    print(s)\nmain()\n";
+    let src = "import std.concurrency\nimport Atomic, RwShared, Shared from std.concurrency\nimport Executor from std.concurrency.executor\nimport ConcurrentMap from std.concurrency.collection\nfn main():\n    n := 2000\n    m: Map[int, int] = {}\n    i := 0\n    while i < n:\n        m[i] = i\n        i = i + 1\n    box := ConcurrentMap(concurrency.RwShared(m))\n    s := 0\n    i = 0\n    while i < n:\n        match box.get(i):\n            ?v: s = s + 1\n            None: s = s\n        i = i + 1\n    print(s)\nmain()\n";
     let out = super::golden_tests::golden_entry(src);
     assert_eq!(out, "2000\n");
 }
@@ -1818,7 +1818,7 @@ fn rwshared_map_get_key_is_not_linear() {
 /// on one box. M3.3: a writer stores its key and its value by handle.
 #[test]
 fn rwshared_map_set_key_is_not_linear() {
-    let src = "import std.concurrency\nimport Atomic, Executor, RwShared, Shared from std.concurrency\nimport ConcurrentMap from std.concurrency.collection\nfn main():\n    n := 2000\n    m: Map[int, int] = {}\n    box := ConcurrentMap(concurrency.RwShared(m))\n    i := 0\n    while i < n:\n        _ := box.insert(i, i)\n        i = i + 1\n    i = 0\n    while i < n:\n        _ := box.insert(i, i + 1)\n        i = i + 1\n    print(box.len())\n    match box.get(1999):\n        ?v: print(v)\n        None: print(-1)\nmain()\n";
+    let src = "import std.concurrency\nimport Atomic, RwShared, Shared from std.concurrency\nimport Executor from std.concurrency.executor\nimport ConcurrentMap from std.concurrency.collection\nfn main():\n    n := 2000\n    m: Map[int, int] = {}\n    box := ConcurrentMap(concurrency.RwShared(m))\n    i := 0\n    while i < n:\n        _ := box.insert(i, i)\n        i = i + 1\n    i = 0\n    while i < n:\n        _ := box.insert(i, i + 1)\n        i = i + 1\n    print(box.len())\n    match box.get(1999):\n        ?v: print(v)\n        None: print(-1)\nmain()\n";
     let out = super::golden_tests::golden_entry(src);
     assert_eq!(out, "2000\n2000\n");
 }
@@ -1829,15 +1829,15 @@ fn rwshared_map_set_key_is_not_linear() {
 #[test]
 fn returned_job_keeps_its_result_across_cancel() {
     let src = r#"
-import Executor from std.concurrency
+import Executor from std.concurrency.executor
 lost := 0
 for _ in 0..20:
-    ex := Executor()
+    ex := Executor.new(1)
     gate := Channel[int](0)
     fn job() -> int:
         v := gate.recv() else: panic("gate closed")
         return v
-    t := ex.submit(job)
+    t := ex.submit(fn(_): job())
     gate.send(7)
     match t.get():
         ?_: pass

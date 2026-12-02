@@ -8,7 +8,7 @@ use crate::base::builtin_method::DECLARED_METHODS;
 /// Does `method` mutate its receiver in place (as opposed to returning a new value)? Reads the one
 /// table, `crate::native::is_mutating_native_kind`, under the receiver's builtin type name.
 ///
-/// The handle types (`Channel`/`Shared`/`RwShared`/`Atomic`/`Executor`/`Socket`/`Listener`/`Writer`/
+/// The handle types (`Channel`/`Shared`/`RwShared`/`Atomic`/`Socket`/`Listener`/`Writer`/
 /// `Reader`) have no row there and must not get one: a task holds them by handle, so a task-side
 /// `s.update(...)` / `ch.send(v)` IS visible to the parent. This predicate feeds the DEC-089
 /// read-temporary warning.
@@ -56,7 +56,7 @@ pub(super) fn mutates_receiver(recv: &Ty, method: &str) -> bool {
 
 /// A DISPLAY/PLACEHOLDER signature for the STILL-SYNTHETIC free / constructor builtins (editor hover,
 /// v1): the GENERIC / reserved-type container & runtime ctors
-/// (`range`/`List`/`Map`/`Set`/`Channel`/`Shared`/`RwShared`/`Atomic`/`timer`/`Executor`). (`print` is
+/// (`range`/`List`/`Map`/`Set`/`Channel`/`Shared`/`RwShared`/`Atomic`/`timer`). (`print` is
 /// no longer here — it is now the file-backed variadic `native fn print(...)` decl, so its sig flows
 /// through `builtin_sig` BEFORE this fallback.) This is the FLAT sig the container ctors keep here BECAUSE their real generic
 /// type-identity (`List[int]` → `Ty::List(Int)`, …) is NOT a flat `FnSig` and lives in
@@ -86,8 +86,6 @@ pub(super) fn builtin_container_sig(name: &str) -> Option<FnSig> {
         "RwShared" => (vec![Ty::Unknown], Ty::rwshared(Ty::Unknown)),
         "Atomic" => (vec![Ty::Unknown], Ty::atomic(Ty::Unknown)),
         "AtomicInt" => (vec![Ty::Int], Ty::AtomicInt),
-        // `Executor()` — zero-arg work queue.
-        "Executor" => (vec![], Ty::Executor),
         _ => return None,
     };
     Some(FnSig::plain(params, ret))
@@ -130,7 +128,6 @@ pub(super) fn builtin_type_doc(name: &str) -> Option<String> {
             "cross-task atomic cell — Atomic(v) (import std.concurrency; add/sub need numeric T)"
         }
         "AtomicInt" => "monomorphic lock-free int atomic — AtomicInt(v) (import std.concurrency)",
-        "Executor" => "task pool — Executor() (import std.concurrency)",
         "Socket" => "TCP connection handle from std.net connect()/accept()",
         "Listener" => "TCP listening socket from std.net listen()",
         "Writer" => {

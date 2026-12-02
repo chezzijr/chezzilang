@@ -118,7 +118,6 @@ impl Vm {
                 | Obj::RwShared(_)
                 | Obj::Atomic(_)
                 | Obj::AtomicInt(_)
-                | Obj::Executor(_)
                 | Obj::Socket(_)
                 | Obj::Listener(_)
                 | Obj::Writer(_)
@@ -310,7 +309,6 @@ impl Vm {
                     core.v.load(std::sync::atomic::Ordering::SeqCst)
                 )),
                 // Work not yet finished: the jobs submitted and not yet ended.
-                Obj::Executor(core) => Ok(format!("Executor(pending={})", core.outstanding())),
                 // D6: render open/closed without exposing the fd; mirrors the core handles'
                 // structural
                 // `Display`.
@@ -907,7 +905,6 @@ impl Vm {
             | Obj::RwShared(_)
             | Obj::Atomic(_)
             | Obj::AtomicInt(_)
-            | Obj::Executor(_)
             | Obj::Socket(_)
             | Obj::Listener(_)
             | Obj::Writer(_)
@@ -1087,7 +1084,6 @@ impl Vm {
             // Channel / Executor / sockets have no protocol hook: the structural `Display`.
             Obj::Channel(_)
             | Obj::AtomicInt(_)
-            | Obj::Executor(_)
             | Obj::Socket(_)
             | Obj::Listener(_)
             | Obj::Ptr(_) => out.push_str(&self.display_guarded(v, d)?),

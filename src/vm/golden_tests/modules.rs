@@ -849,7 +849,7 @@ fn executor_autodrain_skipped_on_os_exit() {
     let t = TmpDir::new();
     let entry = t.write(
         "main.chz",
-        "import Executor from std.concurrency\nimport std.os\ngate := Channel[int]()\nfn j():\n    _ := gate.recv()\n    print(\"RAN\")\nfn main():\n    ex := Executor()\n    ex.submit(j)\n    print(\"before exit\")\n    os.exit(0)\nmain()\n",
+        "import Executor from std.concurrency.executor\nimport std.os\ngate := Channel[int]()\nfn j():\n    _ := gate.recv()\n    print(\"RAN\")\nfn main():\n    ex := Executor.new(1)\n    ex.submit(fn(_): j())\n    print(\"before exit\")\n    os.exit(0)\nmain()\n",
     );
     let (out, _err, result, code) = crate::vm::run_file_engine(
         &entry,
@@ -870,7 +870,7 @@ fn executor_autodrain_skipped_on_os_exit() {
 fn executor_submit_generator_capturing_closure_crosses_by_value() {
     // F3 path C: a submitted closure captures a LIVE local generator (`it`, Pending). M3.4: the job
     // drives the parent's generator by handle. WAS: this faulted the generator crossing.
-    let src = "import Executor from std.concurrency\n\
+    let src = "import Executor from std.concurrency.executor\n\
 fn gen() -> Iterator[int]:
     yield 1
 fn main():
@@ -878,8 +878,8 @@ fn main():
     fn task():
         for x in it:
             print(x)
-    ex := Executor()
-    ex.submit(task)
+    ex := Executor.new(1)
+    ex.submit(fn(_): task())
     ex.shutdown()
 main()";
     assert_eq!(golden_entry(src), "1\n");
@@ -891,7 +891,7 @@ fn executor_submit_mutating_closure_lands_parity() {
     // the job holds the submitter's `box` by handle, so its push lands (Go, a goroutine appends to
     // a captured slice through a pointer: `2`).
     let out = golden_entry(
-        "import Executor from std.concurrency\nfn bump_box(b):\n    b.push(1)\nfn main():\n    box := [0]\n    ex := Executor()\n    ex.submit(fn(): bump_box(box))\n    ex.shutdown()\n    print(box.len())\nmain()\n",
+        "import Executor from std.concurrency.executor\nfn bump_box(b):\n    b.push(1)\nfn main():\n    box := [0]\n    ex := Executor.new(1)\n    ex.submit(fn(_): bump_box(box))\n    ex.shutdown()\n    print(box.len())\nmain()\n",
     );
     assert_eq!(out, "2\n");
 }
@@ -901,7 +901,7 @@ fn executor_submit_module_global_inplace_mutation_lands_parity() {
     // Task 1 (Executor path) — a submitted closure that mutates a MODULE-GLOBAL aggregate in place
     // writes the run's one `xs` (M3.1). Go (go1.27.0, `m31go/rust`): `4`.
     let out = golden_entry(
-        "import Executor from std.concurrency\nxs := [1, 2, 3]\nfn bump_xs():\n    xs.push(99)\nfn main():\n    ex := Executor()\n    ex.submit(fn(): bump_xs())\n    ex.shutdown()\n    print(xs.len())\nmain()\n",
+        "import Executor from std.concurrency.executor\nxs := [1, 2, 3]\nfn bump_xs():\n    xs.push(99)\nfn main():\n    ex := Executor.new(1)\n    ex.submit(fn(_): bump_xs())\n    ex.shutdown()\n    print(xs.len())\nmain()\n",
     );
     assert_eq!(out, "4\n");
 }
@@ -910,10 +910,10 @@ fn executor_submit_module_global_inplace_mutation_lands_parity() {
 fn executor_submit_module_global_callee_reassign_lands_parity() {
     // Task 1 (Executor path) — a submitted closure whose free-fn callee REASSIGNS a module global
     // (`bump()` does `count = count + 1`). M3.1: both jobs write the run's one `count`;
-    // `Executor(1)` runs them one after the other, so they never race. Go (go1.27.0, `m31go/rust`):
+    // `Executor.new(1)` runs them one after the other, so they never race. Go (go1.27.0, `m31go/rust`):
     // `2`.
     let out = golden_entry(
-        "import Executor from std.concurrency\ncount := 0\nfn bump():\n    count = count + 1\nfn main():\n    ex := Executor(1)\n    ex.submit(fn(): bump())\n    ex.submit(fn(): bump())\n    ex.shutdown()\n    print(count)\nmain()\n",
+        "import Executor from std.concurrency.executor\ncount := 0\nfn bump():\n    count = count + 1\nfn main():\n    ex := Executor.new(1)\n    ex.submit(fn(_): bump())\n    ex.submit(fn(_): bump())\n    ex.shutdown()\n    print(count)\nmain()\n",
     );
     assert_eq!(out, "2\n");
 }
@@ -924,7 +924,7 @@ fn executor_submit_atomic_visible_to_parent_parity() {
     // task-side `add` IS visible to the parent. It once guarded that the per-task snapshot kept the
     // `Arc` (trap #1) on the Executor path too.
     let out = golden_entry(
-        "import Atomic, Executor from std.concurrency\na := Atomic(0)\nfn main():\n    ex := Executor()\n    ex.submit(fn(): a.add(1))\n    ex.submit(fn(): a.add(1))\n    ex.shutdown()\n    print(a.load())\nmain()\n",
+        "import Atomic from std.concurrency\nimport Executor from std.concurrency.executor\na := Atomic(0)\nfn main():\n    ex := Executor.new(1)\n    ex.submit(fn(_): a.add(1))\n    ex.submit(fn(_): a.add(1))\n    ex.shutdown()\n    print(a.load())\nmain()\n",
     );
     assert_eq!(out, "2\n");
 }
@@ -935,7 +935,7 @@ fn executor_submit_sendable_closure_runs_parity() {
     // deep-copied), so a value sent from inside the submitted job is visible to the parent's `recv`.
     // Must stay `7` — the by-value collapse must not over-isolate a shared handle.
     let out = golden_entry(
-        "import Executor from std.concurrency\nfn main():\n    ch := Channel[int]()\n    ex := Executor()\n    ex.submit(fn(): ch.send(7))\n    ex.shutdown()\n    print(ch.recv())\nmain()\n",
+        "import Executor from std.concurrency.executor\nfn main():\n    ch := Channel[int]()\n    ex := Executor.new(1)\n    ex.submit(fn(_): ch.send(7))\n    ex.shutdown()\n    print(ch.recv())\nmain()\n",
     );
     assert_eq!(out, "7\n");
 }

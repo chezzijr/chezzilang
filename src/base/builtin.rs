@@ -23,7 +23,6 @@ pub enum Builtin {
     RwShared,
     Atomic,
     AtomicInt,
-    Executor,
 }
 
 /// How a direct call of a builtin lowers.
@@ -38,7 +37,7 @@ pub enum Lowering {
 }
 
 impl Builtin {
-    pub const ALL: [Builtin; 19] = [
+    pub const ALL: [Builtin; 18] = [
         Builtin::Print,
         Builtin::Ord,
         Builtin::Chr,
@@ -57,7 +56,6 @@ impl Builtin {
         Builtin::RwShared,
         Builtin::Atomic,
         Builtin::AtomicInt,
-        Builtin::Executor,
     ];
 
     /// The name a program writes.
@@ -81,7 +79,6 @@ impl Builtin {
             Builtin::RwShared => "RwShared",
             Builtin::Atomic => "Atomic",
             Builtin::AtomicInt => "AtomicInt",
-            Builtin::Executor => "Executor",
         }
     }
 
@@ -108,8 +105,7 @@ impl Builtin {
             | Builtin::Shared
             | Builtin::RwShared
             | Builtin::Atomic
-            | Builtin::AtomicInt
-            | Builtin::Executor => Lowering::Opcode,
+            | Builtin::AtomicInt => Lowering::Opcode,
         }
     }
 
@@ -131,8 +127,7 @@ impl Builtin {
             | Builtin::Shared
             | Builtin::RwShared
             | Builtin::Atomic
-            | Builtin::AtomicInt
-            | Builtin::Executor => false,
+            | Builtin::AtomicInt => false,
         }
     }
 }

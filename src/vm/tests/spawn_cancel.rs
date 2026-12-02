@@ -789,7 +789,7 @@ fn golden_parallel_cross_nursery_nested_send_to_outer_recv_matches_expected() {
 /// off to silence the false positive. 30s watchdog.
 #[test]
 fn parallel_cross_nursery_nested_no_send_still_deadlocks() {
-    let src = "import Atomic, AtomicInt, Executor, RwShared, Shared from std.concurrency\nfn main():\n    ready := Channel[int]()\n    parallel:\n        spawn:\n            parallel:\n                spawn:\n                    print(\"grandchild ran\")\n        spawn:\n            v := ready.recv()\n            print(\"receiver got {v}\")\nmain()\n";
+    let src = "import Atomic, AtomicInt, RwShared, Shared from std.concurrency\nfn main():\n    ready := Channel[int]()\n    parallel:\n        spawn:\n            parallel:\n                spawn:\n                    print(\"grandchild ran\")\n        spawn:\n            v := ready.recv()\n            print(\"receiver got {v}\")\nmain()\n";
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let _ = tx.send(run_capture(src));
@@ -820,7 +820,7 @@ fn parallel_cross_nursery_nested_no_send_still_deadlocks() {
 /// error winning. 30s watchdog.
 #[test]
 fn parallel_cross_nursery_nested_real_fault_reports_real_error() {
-    let src = "import Atomic, AtomicInt, Executor, RwShared, Shared from std.concurrency\nfn main():\n    ready := Channel[int]()\n    parallel:\n        spawn:\n            parallel:\n                spawn:\n                    xs := [1]\n                    ready.send(xs[9])\n        spawn:\n            v := ready.recv()\n            print(\"receiver got {v}\")\nmain()\n";
+    let src = "import Atomic, AtomicInt, RwShared, Shared from std.concurrency\nimport Executor from std.concurrency.executor\nfn main():\n    ready := Channel[int]()\n    parallel:\n        spawn:\n            parallel:\n                spawn:\n                    xs := [1]\n                    ready.send(xs[9])\n        spawn:\n            v := ready.recv()\n            print(\"receiver got {v}\")\nmain()\n";
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let _ = tx.send(run_capture(src));
@@ -849,7 +849,7 @@ fn parallel_cross_nursery_nested_real_fault_reports_real_error() {
 /// bare accept-either-outcome test); now it must deterministically succeed. 30s watchdog.
 #[test]
 fn parallel_cross_nursery_parent_to_child_send_wakes_the_deeper_receiver() {
-    let src = "import Atomic, AtomicInt, Executor, RwShared, Shared from std.concurrency\nfn main():\n    ready := Channel[int]()\n    parallel:\n        spawn:\n            parallel:\n                spawn:\n                    v := ready.recv()\n                    print(\"got {v}\")\n        spawn:\n            ready.send(1)\nmain()\n";
+    let src = "import Atomic, AtomicInt, RwShared, Shared from std.concurrency\nimport Executor from std.concurrency.executor\nfn main():\n    ready := Channel[int]()\n    parallel:\n        spawn:\n            parallel:\n                spawn:\n                    v := ready.recv()\n                    print(\"got {v}\")\n        spawn:\n            ready.send(1)\nmain()\n";
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let _ = tx.send(run_capture(src));
@@ -1110,16 +1110,16 @@ fn oversubscribed_runners_keep_their_permit_across_slices() {
         .unwrap_or_else(|e| e.into_inner());
     crate::vm::set_worker_count(2);
     let src = "
-import Executor from std.concurrency
+import Executor from std.concurrency.executor
 fn burn():
     i := 0
     while i < 200000:
         i += 1
-a := Executor()
-b := Executor()
+a := Executor.new(1)
+b := Executor.new(1)
 for _ in 0..4:
-    a.submit(fn(): burn())
-    b.submit(fn(): burn())
+    a.submit(fn(_): burn())
+    b.submit(fn(_): burn())
 a.shutdown()
 b.shutdown()
 print(\"done\")
@@ -1311,14 +1311,14 @@ fn vm_rwshared_get_returns_the_live_value() {
 
 #[test]
 fn executor_submit_runs_fifo_at_shutdown() {
-    let src = "import Executor from std.concurrency\nfn j(n: int):\n    print(n)\nfn main():\n    ex := Executor()\n    ex.submit(fn(): j(1))\n    ex.submit(fn(): j(2))\n    print(0)\n    ex.shutdown()\nmain()\n";
+    let src = "import Executor from std.concurrency.executor\nfn j(n: int):\n    print(n)\nfn main():\n    ex := Executor.new(1)\n    ex.submit(fn(_): j(1))\n    ex.submit(fn(_): j(2))\n    print(0)\n    ex.shutdown()\nmain()\n";
     assert_eq!(run(src), "0\n1\n2\n");
 }
 
 #[test]
 fn executor_submit_after_shutdown_settles_the_task_with_the_refusal() {
     // TICKET-289: the refused submit returns an already-settled Task; the run does not fault.
-    let src = "import Executor from std.concurrency\nfn main():\n    ex := Executor()\n    ex.shutdown()\n    t := ex.submit(fn(): print(1))\n    match t.get():\n        ?_: print(\"ran\")\n        !e: print(e.error())\nmain()\n";
+    let src = "import Executor from std.concurrency.executor\nfn main():\n    ex := Executor.new(1)\n    ex.shutdown()\n    t := ex.submit(fn(_): print(1))\n    match t.get():\n        ?_: print(\"ran\")\n        !e: print(e.error())\nmain()\n";
     let out = run_capture(src).expect("a refused submit must not fault the run");
     assert_eq!(
         out,

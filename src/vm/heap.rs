@@ -10,8 +10,8 @@
 
 use super::chzstr::ChzStr;
 use super::core::{
-    AtomicCore, AtomicIntCore, ChannelCore, ExecutorCore, ListenerCore, ReaderCore, RwSharedCore,
-    SharedCore, SocketCore, WriterCore,
+    AtomicCore, AtomicIntCore, ChannelCore, ListenerCore, ReaderCore, RwSharedCore, SharedCore,
+    SocketCore, WriterCore,
 };
 use super::heap_core::HeapCore;
 pub use super::map_data::{MapData, MapEntry, SetData, SetEntry};
@@ -281,10 +281,6 @@ pub enum Obj {
     /// `AtomicInt` — a *handle* to the monomorphic LOCK-FREE int atomic [`AtomicIntCore`]. Same
     /// handle/core split as [`Atomic`](Obj::Atomic), but the core is a raw `AtomicI64` (no lock).
     AtomicInt(Arc<AtomicIntCore>),
-    /// `Executor` (C5 escape hatch) — a *handle* to the shared work queue [`ExecutorCore`] (B3.1).
-    /// `shut` lives in the shared core so every handle agrees on shutdown state. See
-    /// [`Channel`](Obj::Channel).
-    Executor(Arc<ExecutorCore>),
     /// `Socket` (D6) — a *handle* to a non-blocking connected TCP stream [`SocketCore`]. Same
     /// handle/core split as [`Channel`](Obj::Channel); the core holds an OS fd (no `GcRef`s), so it
     /// traces no GC children.
@@ -336,7 +332,6 @@ pub enum HandleKind {
     RwShared,
     Atomic,
     AtomicInt,
-    Executor,
     Socket,
     Listener,
     Writer,
@@ -352,7 +347,6 @@ impl HandleKind {
             HandleKind::RwShared => "RwShared",
             HandleKind::Atomic => "Atomic",
             HandleKind::AtomicInt => "AtomicInt",
-            HandleKind::Executor => "Executor",
             HandleKind::Socket => "Socket",
             HandleKind::Listener => "Listener",
             HandleKind::Writer => "Writer",
@@ -369,7 +363,6 @@ impl Obj {
             Obj::RwShared(_) => HandleKind::RwShared,
             Obj::Atomic(_) => HandleKind::Atomic,
             Obj::AtomicInt(_) => HandleKind::AtomicInt,
-            Obj::Executor(_) => HandleKind::Executor,
             Obj::Socket(_) => HandleKind::Socket,
             Obj::Listener(_) => HandleKind::Listener,
             Obj::Writer(_) => HandleKind::Writer,
@@ -428,7 +421,6 @@ impl Obj {
             | Obj::RwShared(_)
             | Obj::Atomic(_)
             | Obj::AtomicInt(_)
-            | Obj::Executor(_)
             | Obj::Socket(_)
             | Obj::Listener(_)
             | Obj::Writer(_)
@@ -466,7 +458,6 @@ impl Obj {
             | Obj::RwShared(_)
             | Obj::Atomic(_)
             | Obj::AtomicInt(_)
-            | Obj::Executor(_)
             | Obj::Socket(_)
             | Obj::Listener(_)
             | Obj::Writer(_)
@@ -508,7 +499,6 @@ impl Obj {
             | Obj::RwShared(_)
             | Obj::Atomic(_)
             | Obj::AtomicInt(_)
-            | Obj::Executor(_)
             | Obj::Socket(_)
             | Obj::Listener(_)
             | Obj::Writer(_)
@@ -546,7 +536,6 @@ impl Obj {
             | Obj::RwShared(_)
             | Obj::Atomic(_)
             | Obj::AtomicInt(_)
-            | Obj::Executor(_)
             | Obj::Socket(_)
             | Obj::Listener(_)
             | Obj::Writer(_)
@@ -576,7 +565,6 @@ impl Obj {
             Obj::RwShared(c) => core(Arc::as_ptr(c) as usize),
             Obj::Atomic(c) => core(Arc::as_ptr(c) as usize),
             Obj::AtomicInt(c) => core(Arc::as_ptr(c) as usize),
-            Obj::Executor(c) => core(Arc::as_ptr(c) as usize),
             Obj::Socket(c) => core(Arc::as_ptr(c) as usize),
             Obj::Listener(c) => core(Arc::as_ptr(c) as usize),
             Obj::Writer(c) => core(Arc::as_ptr(c) as usize),
@@ -637,7 +625,6 @@ fn obj_bytes_shallow(obj: &Obj) -> usize {
         | Obj::RwShared(_)
         | Obj::Atomic(_)
         | Obj::AtomicInt(_)
-        | Obj::Executor(_)
         | Obj::Socket(_)
         | Obj::Listener(_)
         | Obj::Writer(_)
@@ -1089,9 +1076,6 @@ impl Heap {
             Obj::Atomic(core) => push(&core.load()),
             // `AtomicInt` holds a plain i64 — no heap refs to trace.
             Obj::AtomicInt(_) => {}
-            // An Executor holds no value: a job's outcome is in its Task channel, and a running
-            // job's context is in the run's root registry.
-            Obj::Executor(_) => {}
             // D6/R2/R2b: a socket/listener/writer/reader core holds only an fd/buffer + a key — no heap refs.
             Obj::Socket(_) | Obj::Listener(_) | Obj::Writer(_) | Obj::Reader(_) => {}
             // Experimental generators — root the suspended frames/stack/args (see `gc_roots`).
@@ -1204,14 +1188,6 @@ impl Heap {
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
                     .held_bytes(),
-                // W7-26r — what the Executor holds outside every heap: its finished jobs' retained
-                // output, and the submit-time bytes of the jobs DISPATCHED BUT NOT YET FINISHED
-                // (300 of them summing to 666 MB sailed past an 8 MB cap while every individual
-                // heap stayed well under it; the submitter is charged until the job finishes,
-                // TICKET-205). One facade, `ExecutorCore::held_bytes`.
-                Obj::Executor(core) if cores.insert(Arc::as_ptr(core) as usize) => {
-                    core.held_bytes()
-                }
                 // Every non-core variant — the plain owned backing, sized in ONE place so a new
                 // `Obj` variant cannot be counted here and forgotten at the `alloc`/`write`
                 // charges. A core arm whose guard above failed (already counted for this heap)
@@ -1243,7 +1219,6 @@ impl Heap {
                 | other @ Obj::RwShared(_)
                 | other @ Obj::Atomic(_)
                 | other @ Obj::AtomicInt(_)
-                | other @ Obj::Executor(_)
                 | other @ Obj::Socket(_)
                 | other @ Obj::Listener(_)
                 | other @ Obj::Writer(_)
@@ -1722,13 +1697,11 @@ mod iter_obj_tests {
         let bufr = h.alloc(Obj::Channel(Arc::clone(&buf)));
         let rvr = h.alloc(Obj::Channel(Arc::clone(&rv)));
         let atr = h.alloc(Obj::Atomic(Arc::clone(&at)));
-        let exr = h.alloc(Obj::Executor(Arc::new(ExecutorCore::default())));
         assert_eq!(h.children(bufr), vec![queued, offered]);
         assert_eq!(h.children(rvr), vec![filled]);
         assert_eq!(h.children(atr), vec![stored]);
-        assert!(h.children(exr).is_empty());
 
-        let mut stack = vec![bufr, rvr, atr, exr];
+        let mut stack = vec![bufr, rvr, atr];
         while let Some(x) = stack.pop() {
             if h.mark(x) {
                 stack.extend(h.children(x));

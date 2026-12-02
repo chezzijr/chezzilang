@@ -77,7 +77,7 @@ is carried across reads and reassembled exactly, while a **binary** payload is a
 binary, use `Socket.read_bytes` / `write_bytes` (§3).
 
 **A would-block socket op parks its fiber on the netpoller** (`main`, a `spawn`/`parallel:` task and
-an `Executor` job alike), as Go parks a goroutine. Under a host frame (an FFI callback, a map/set
+a pool job alike), as Go parks a goroutine. Under a host frame (an FFI callback, a map/set
 probe hook) `accept`/`read`/`read_bytes`/`write` demote the worker and block in place, and a
 `connect` handshake blocks in place, as CPython `socket.connect` and Go `net.Dial` block. The wait
 honours `--timeout`, cancellation and `os.exit`

@@ -133,7 +133,6 @@ pub(super) fn ty_all_holes(ty: &Ty, ok: &dyn Fn(&Ty) -> bool) -> bool {
         | Ty::Atomic(_)
         | Ty::AtomicInt
         | Ty::RwShared(_)
-        | Ty::Executor
         | Ty::Socket
         | Ty::Listener
         | Ty::Writer
@@ -265,7 +264,6 @@ pub(super) fn pin_generic_fn_value(
         | Ty::Atomic(_)
         | Ty::AtomicInt
         | Ty::RwShared(_)
-        | Ty::Executor
         | Ty::Socket
         | Ty::Listener
         | Ty::Writer
@@ -428,7 +426,6 @@ pub(super) fn subst(ty: &Ty, map: &HashMap<String, Ty>) -> Ty {
         | other @ Ty::ByteArray
         | other @ Ty::Nil
         | other @ Ty::AtomicInt
-        | other @ Ty::Executor
         | other @ Ty::Socket
         | other @ Ty::Listener
         | other @ Ty::Writer
@@ -775,7 +772,6 @@ pub(super) fn mask_closure_ret(actual: &Ty) -> Ty {
         | other @ Ty::Atomic(_)
         | other @ Ty::AtomicInt
         | other @ Ty::RwShared(_)
-        | other @ Ty::Executor
         | other @ Ty::Socket
         | other @ Ty::Listener
         | other @ Ty::Writer
@@ -910,7 +906,6 @@ pub(super) fn ty_collect_params(
         | Ty::ByteArray
         | Ty::Nil
         | Ty::AtomicInt
-        | Ty::Executor
         | Ty::Socket
         | Ty::Listener
         | Ty::Writer

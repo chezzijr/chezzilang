@@ -11,7 +11,7 @@ its own methods: `protocol Sized: fn len(self) -> int` is satisfied by `[1,2,3]`
 methods (wave 24 F4: the requirement of each std protocol with no type parameters it satisfies, such
 as `str`, `eq`, `hash`, `compare`, `add`), and they witness a user protocol too:
 `protocol Show: fn str(self) -> str` is satisfied by `5`, a struct, a tuple and a handle
-(`Channel`, `Shared`, `Executor`, ...).
+(`Channel`, `Shared`, ...).
 
 **Runtime-answered defaults.** A std protocol may declare a `native fn` line: a method the runtime
 answers for every type that satisfies the protocol. It is not a requirement. A type that
@@ -134,7 +134,7 @@ prebuilt **`Eq`** protocol (`eq(self, other: Self) -> bool`) owns them: a struct
 structs `==`; Rust spells it `#[derive(PartialEq, Eq)]`). So `where T: Eq` accepts:
 `int`/`float`/`bool`/`str`, `bytes`, tuples, `List`/`Map`/`Set`, `T?`/`T!E`, any struct or enum, a
 function value, a protocol-typed (existential) value, and every handle (`Channel`, `Shared`,
-`RwShared`, `Atomic`, `Executor`, `Socket`, `Listener`, `Writer`, `Reader`, `ptr`), by identity.
+`RwShared`, `Atomic`, `Socket`, `Listener`, `Writer`, `Reader`, `ptr`), by identity.
 `List.contains`/`index_of`/`dedup`/`unique` declare `where T: Eq`.
 
 - A function value compares by identity: two loads of one `fn` def (or builtin) are equal; two calls to
@@ -311,7 +311,7 @@ different structs can only answer `false` (Python answers `False` at runtime; Ch
   bound: `fn f[T](a: T, xs: List[T]): return a == 1` is `T is not bounded by Eq`.
 - A handle (`Channel[T]` vs `Channel[int]`) compares by identity, never by element, so `cmp`'s `T`
   needs no `Eq` bound. The identity survives every crossing (spawn capture or argument, `Channel` send,
-  `Shared`/`RwShared`/`Atomic` store, `Executor` submit).
+  `Shared`/`RwShared`/`Atomic` store).
 
 A non-conforming concrete stays an error at every depth (`sh: Shape` vs a `str`, `List[Shape]` vs
 `List[str]`, `Container[T]` vs an `int`), and handles with disjoint element types are disjoint

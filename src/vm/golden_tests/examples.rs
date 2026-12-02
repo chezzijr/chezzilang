@@ -1303,7 +1303,7 @@ fn executor_task_fault_trace_matches() {
 
     // Executor.submit path (TICKET-289): the job's fault is its Task's outcome. The run does not
     // fault and `t.get()` gives the message.
-    let ex_src = "import Executor from std.concurrency\nfn boom():\n    panic(\"kaboom\")\nfn main():\n    ex := Executor()\n    t := ex.submit(fn(): boom())\n    ex.shutdown()\n    match t.get():\n        ?_: print(\"value\")\n        !e: print(\"task {e.error()}\")\nmain()\n";
+    let ex_src = "import Executor from std.concurrency.executor\nfn boom():\n    panic(\"kaboom\")\nfn main():\n    ex := Executor.new(1)\n    t := ex.submit(fn(_): boom())\n    ex.shutdown()\n    match t.get():\n        ?_: print(\"value\")\n        !e: print(\"task {e.error()}\")\nmain()\n";
     let ex_path = dir.join("ex.chz");
     std::fs::write(&ex_path, ex_src).unwrap();
     let (so, _e, se, _) = run_file(&ex_path);
@@ -1325,7 +1325,7 @@ fn executor_task_fault_trace_matches() {
 
     // B4 review edge 1 (TICKET-289): IMPLICIT end-of-program drain (no `ex.shutdown()`). The drain
     // joins the executor and raises no job fault, so the run ends clean.
-    let im_src = "import Executor from std.concurrency\nfn boom():\n    panic(\"kaboom\")\nfn main():\n    ex := Executor()\n    _ := ex.submit(fn(): boom())\nmain()\n";
+    let im_src = "import Executor from std.concurrency.executor\nfn boom():\n    panic(\"kaboom\")\nfn main():\n    ex := Executor.new(1)\n    _ := ex.submit(fn(_): boom())\nmain()\n";
     let im_path = dir.join("implicit.chz");
     std::fs::write(&im_path, im_src).unwrap();
     let (_o, _e, ise, _) = run_file(&im_path);
@@ -1333,7 +1333,7 @@ fn executor_task_fault_trace_matches() {
 
     // B4 review edge 2 (TICKET-289): `defer ex.shutdown()` while `main` is unwinding from an outer
     // panic. The dropped job's fault stays in its Task, so `main`'s own fault is the report.
-    let df_src = "import Executor from std.concurrency\nfn boom():\n    panic(\"kaboom\")\nfn main():\n    ex := Executor()\n    _ := ex.submit(fn(): boom())\n    defer ex.shutdown()\n    panic(\"outer\")\nmain()\n";
+    let df_src = "import Executor from std.concurrency.executor\nfn boom():\n    panic(\"kaboom\")\nfn main():\n    ex := Executor.new(1)\n    _ := ex.submit(fn(_): boom())\n    defer ex.shutdown()\n    panic(\"outer\")\nmain()\n";
     let df_path = dir.join("defer_unwind.chz");
     std::fs::write(&df_path, df_src).unwrap();
     let (_o, _e, dse, _) = run_file(&df_path);

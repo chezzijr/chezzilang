@@ -2185,7 +2185,7 @@ fn resolve_type_and_resolve_ty_ro_map_every_annotation_to_the_same_ty() {
         "fn(a: int, ...b: str) -> int",
         "Self",
         "List[P?]",
-        "Executor",
+        "AtomicInt",
         "Shared[int]",
         "Channel[int]",
         "Iterator[int]",
@@ -2214,7 +2214,7 @@ fn resolve_type_and_resolve_ty_ro_map_every_annotation_to_the_same_ty() {
     let (diffs_a, seen_a) = resolver_diffs(&decls, Some(&dep), &annotations, |c| {
         c.current_self_ty = Some(Ty::strukt("P".to_string()));
         c.type_params.insert("T".to_string(), Vec::new());
-        for (bound, builtin) in [("Exec", "Executor"), ("Sh", "Shared"), ("I32", "int32")] {
+        for (bound, builtin) in [("Exec", "AtomicInt"), ("Sh", "Shared"), ("I32", "int32")] {
             c.builtin_binds
                 .insert(bound.to_string(), builtin.to_string());
         }
