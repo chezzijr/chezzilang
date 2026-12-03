@@ -100,7 +100,9 @@ Run #1 (panic-fuzz) and #2 (CPython differential) unattended. Together they cove
 answers. Triage a finding with `/kit:debug`, then fix it and run `/kit:review`.
 
 Pre-JIT gate: the JIT must produce byte-identical results to the VM, so it assumes the VM semantics
-are correct. Fuzz and differentially validate the reference semantics before you write the JIT.
+are correct. The gate is one bounded sweep (W25) on the refactored core: every P0/P1 it finds is
+fixed and no finding family is left open, then the JIT ABI freezes (DEC-301). Fuzz and differentially
+validate the reference semantics before you write the JIT.
 
 ## Manual feature-audit playbook
 

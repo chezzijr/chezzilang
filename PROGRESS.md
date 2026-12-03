@@ -274,27 +274,31 @@ measured, accepted for that cell only); every other bench cell keeps the 10% gat
 
 ## JIT entry rule
 
-Owner decision, 2026-09-22. The bug-hunt phase ends and the JIT starts (Tier 2 quickening and Tier 3
-Cranelift, [`docs/design/roadmap.md`](docs/design/roadmap.md) §4) when all four conditions hold. The
-ledger does not have to be empty.
+Owner decision, 2026-09-22, amended 2026-12-03 (DEC-301). The bug-hunt phase ends and the JIT starts
+(Tier 3 Cranelift, [`docs/design/roadmap.md`](docs/design/roadmap.md) §4) when all four conditions
+hold. The ledger does not have to be empty.
 
 | # | condition | status |
 |---|---|---|
-| 1 | The seeded scheduler oracle is built and re-finds reverted historical races (TICKET-167) | built; it re-finds 2 of 3 reverted races. The owner decides if that is enough. See [`docs/contributing/bug-discovery.md`](docs/contributing/bug-discovery.md) "Seeded scheduler oracle" |
-| 2 | Two consecutive bug-hunt sweeps with zero new P0/P1 in the core: lexer, parser, checker, compiler, VM exec/call/arith/stmt, scheduler, GC, value model | count is 0. Sweeps #1 to #8 (waves 16 to 23) were not clean; wave 23 had 5 P0 and 9 P1 |
+| 1 | The seeded scheduler oracle is built and re-finds reverted historical races (TICKET-167) | built; it re-finds 2 of 3 reverted races. **Accepted as enough (DEC-301):** the interpreter-vs-JIT oracle is the real gate |
+| 2 | **One bounded sweep (W25)** on the refactored core: every P0/P1 it finds is fixed, and no finding family is left open. P2/P3 go to the ledger | not started. The old "two consecutive clean sweeps" bar is retired: 8 sweeps never met it, and it described the pre-refactor code |
 | 3 | Every open P0/P1 ledger row is closed | met since 2026-09-28; the open rows are P2/P3 |
-| 4 | Feature freeze for the window: no new language surface or std API unless it is a sweep finding | not declared; new surface still lands |
+| 4 | **ABI freeze:** opcode set, `Value`/`Obj` layout, calling convention, GC safepoint contract. Language surface may still grow if it adds no opcode; a new opcode ships with its JIT arm | not declared; the freeze is the first step after W25 |
 
 Rules for counting:
 
 - A **sweep** is a hunt wave the size of W11-W14. It covers disjoint domains and reproduces each
   finding in the repo. It judges each finding against a Go, CPython or Rust program that you run. It
   also runs the TICKET-167 seed sweep.
-- Findings in `std.*`, `std.net`, FFI, diagnostic wording, the LSP and perf do not reset the count.
+- A **finding family** is one shared root cause behind two or more findings. W25 fails on an open
+  family, not on a non-zero finding count.
+- Findings in `std.*`, `std.net`, FFI, diagnostic wording, the LSP and perf are out of W25's scope.
   The JIT does not compile them.
-- A core P0/P1 found by a sweep resets the count to zero once it is fixed.
-- At JIT start, the bytecode and the `Value` layout freeze. The JIT's correctness oracle is the
-  interpreter against the JIT, byte-identical on `tests/chz` and the CPython differential corpus.
+- The JIT is off by default behind a flag. Its correctness oracle is the interpreter against the JIT,
+  byte-identical on `tests/chz` and the CPython differential corpus at the default worker count and
+  at `CHEZZI_THREADS=2`. A JIT bug is fixed in the JIT; an interpreter bug is fixed in the
+  interpreter. The CPython differential stays the semantic oracle.
+- In the JIT window, language work is limited to a W25 finding or a change that adds no opcode.
 
 ## Ledger
 
