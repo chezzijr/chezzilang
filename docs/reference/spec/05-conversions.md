@@ -75,8 +75,11 @@ The intrinsic grants and their methods are: `Comparable`→`compare`, `Eq`→`eq
 `98 in b"abc"` asks `Contains`; every value satisfies `Stringable`. A type that DEFINES the method always
 gets its own (intrinsic dispatch is a resolution fallback, never a shadow).
 
-`origin()` is callable through the `Error` existential but is **not** an `Error` requirement; only
-`error()` is. (As a requirement it would un-satisfy every struct error type that has only `error()`.)
+`origin()` is an `Error` **default** (a bodied method), not a requirement; only `error()` is. (As a
+requirement it would un-satisfy every struct error type that has only `error()`.) A default is
+callable through a protocol value when the protocol declares it. The same split covers `Eq.ne` and
+`Sized.is_empty`: the mapping above lists requirements only, so a listed type inherits these unless
+it writes them.
 
 **A NATIVE-TABLE witness for a USER protocol.** A built-in (`List`/`Map`/`Set`/`str`/`bytes`/
 `bytearray`) that satisfies a user-declared protocol does not use the intrinsic-grant table (a user

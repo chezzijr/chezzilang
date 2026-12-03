@@ -1,7 +1,7 @@
 # tests/chz/spec/error_origin_grid_test.chz — every error records where `!x` first made it.
 #
-# `origin()` is the one `native fn` default of `protocol Error`: a type that declares only `error()`
-# still satisfies `Error`, and its `origin()` is a `Location?` (Python `__traceback__`, Rust
+# `origin()` is `protocol Error`'s bodied default: a type that declares only `error()` and lists
+# `Error` still gets `origin()`, a `Location?` (Python `__traceback__`, Rust
 # `panic::Location`). A type that declares `fn origin(self) -> Location?` answers with it; its own
 # `line`/`col` fields stay its own. The first `!x` of a value stamps it (Python: the traceback starts at
 # the `raise`); a later `!e` of the same value, a `?` and a `recover:` boundary keep that stamp. A std
@@ -148,6 +148,29 @@ test fn a_std_err_names_no_origin_until_the_user_raises_it():
         ?_: assert false, "expected Err"
         !e: assert line_of(e) == ?141, "line: {line_of(e)}"
 
+# A bare `str` IS an `Error` (its std declaration lists it): unraised, its `origin()` is `None`.
+test fn an_unraised_str_error_names_no_origin():
+    e: Error = "plain"
+    assert e.error() == "plain"
+    assert e.origin() == None, "never raised: {e.origin()}"
+
+enum CodeErr(Error):
+    A
+    B
+    fn error(self) -> str:
+        return "code"
+
+fn make_enum_err() -> int!:
+    return !CodeErr.B
+
+test fn an_enum_error_inherits_origin():
+    e: Error = CodeErr.A
+    assert e.error() == "code"
+    assert e.origin() == None
+    match make_enum_err():
+        ?_: assert false, "expected Err"
+        !e: assert line_of(e) != None, "raised enum: {line_of(e)}"
+
 # Two `""` literals are two values: each `!""` names its own line, and a later `panic("")` its own.
 fn empty_a() -> int!:
     return !""
@@ -158,11 +181,11 @@ fn empty_b() -> int!:
 test fn each_empty_str_err_names_its_own_line():
     match empty_a():
         ?_: assert false, "expected Err"
-        !e: assert line_of(e) == ?153, "a: {line_of(e)}"
+        !e: assert line_of(e) == ?176, "a: {line_of(e)}"
     match empty_b():
         ?_: assert false, "expected Err"
-        !e: assert line_of(e) == ?156, "b: {line_of(e)}"
+        !e: assert line_of(e) == ?179, "b: {line_of(e)}"
     r: int! = recover: panic("")
     match r:
         ?_: assert false, "expected a fault"
-        !e: assert line_of(e) == ?165, "panic: {line_of(e)}"
+        !e: assert line_of(e) == ?188, "panic: {line_of(e)}"

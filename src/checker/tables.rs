@@ -54,6 +54,12 @@ pub type HookCallTable = HashMap<CarrierKey, Hook>;
 /// field has no entry.
 pub type FieldWidthTable = HashMap<String, Vec<Option<CType>>>;
 
+/// The protocol keys each declared type LISTS (a struct, enum or native struct), keyed by the
+/// type's runtime identity key. The compiler inserts each listed protocol's defaults into the
+/// type's method table; only a listing type inherits, so the checker's resolved list is the one
+/// source (a from-imported or qualified protocol resolves here, never by re-reading the AST).
+pub type ListedProtocolTable = HashMap<String, Vec<String>>;
+
 /// Every checker-to-compiler side table [`resolve_call_tables`] returns, in this order.
 pub type CallTables = (
     CallPlanTable,
@@ -68,6 +74,7 @@ pub type CallTables = (
     HookTable,
     HookCallTable,
     FieldWidthTable,
+    ListedProtocolTable,
 );
 
 /// W7-49 — side-table keys asked to hold two different decisions, as `(span, message)`. Empty for

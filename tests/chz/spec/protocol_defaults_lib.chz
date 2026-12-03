@@ -1,0 +1,15 @@
+# A protocol default is compiled ONCE, in its protocol's module, so its body reads that module's
+# globals (`suffix`) — not the importing type's. `protocol_defaults_test.chz` inherits it.
+
+suffix: const str = "!"
+
+protocol Named:
+    fn name(self) -> str
+    fn greet(self) -> str:
+        return "hello {self.name()}{suffix}"
+
+# A static default is compiled here too, so a call through an importing type must read THIS
+# module's globals (not the importing type's).
+protocol Tagged:
+    fn tag() -> str:
+        return "tag{suffix}"

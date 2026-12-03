@@ -327,14 +327,21 @@ import Ok, Err from Result
 protocol Any:
     pass
 
-# `Error` -- what `!x` carries. `error()` is its one requirement. `origin()` is a `native fn` default:
-# the runtime answers it for every type that satisfies `Error`, with where the value was first made an
-# error (its first `!x`, or the fault a `recover:` caught), or `None` when it never was or was made
-# inside the stdlib. A type that satisfies `Error` may declare `fn origin(self) -> Location?` (then it
-# wins), but no other member named `origin` (the checker's member rule).
+# `Error` -- what `!x` carries. `error()` is its one requirement. `origin()` is an ordinary bodied
+# default: where the value was first made an error (its first `!x`, or the fault a `recover:` caught),
+# or `None` when it never was or was made inside the stdlib. Every type that LISTS `Error` inherits
+# it; one that declares `fn origin(self) -> Location?` with the same signature wins, and no other
+# member named `origin` is allowed (the checker's member rule).
 protocol Error:
     fn error(self) -> str
-    native fn origin(self) -> Location?
+    fn origin(self) -> Location?:
+        return _origin_of(self)
+
+# The engine seam `Error.origin`'s default calls: the stamp the runtime keeps for the value, as the
+# `Location?` the default returns. Bodyless on purpose -- its lowering is `Op::ErrorOrigin`
+# (`base::op::native_decl_op`), the same seam shape as `std.json`'s `_to_json`. The `_` name is
+# std-internal (the module-export pass hides it), so no user program can call it.
+native fn _origin_of(e: Error) -> Location?
 
 # `Location` -- where an error was first made one (`Error.origin`; Rust `panic::Location`): the
 # 1-based line and column and the display path of the file. The VM builds it.

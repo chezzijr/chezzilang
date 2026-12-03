@@ -1,9 +1,8 @@
 //! Build script of chezzi-base: reads every `native struct` / `native enum` with methods in `std/**/*.chz`
 //! with the real parser and writes `$OUT_DIR/builtin_methods.rs` — one `<Type>Method` enum per type
-//! (its instance methods), one `<Protocol>Method` enum per std protocol with `native fn` lines (what
-//! the VM answers for every receiver that satisfies it), the `NativeStatic` enum (every static
-//! method, one variant per type and method) and the `DECLARED_METHODS` table. `std/*.chz` is the one
-//! owner of a builtin type's method set.
+//! (its instance methods), the `NativeStatic` enum (every static method, one variant per type and
+//! method) and the `DECLARED_METHODS` table. `std/*.chz` is the one owner of a builtin type's method
+//! set.
 
 use chezzi_syntax::ast::{ExprKind, FnDecl, NativeDecl, Param, StmtKind, Type, UnaryOp};
 use chezzi_syntax::{lexer, parser};
@@ -261,8 +260,6 @@ fn main() {
     let mut rows: Vec<Row> = Vec::new();
     // (owner, native, its parameter names, its `DeclDefaults`) for each native decl with a default.
     let mut defaults: Vec<(String, String, Vec<String>, String)> = Vec::new();
-    // (protocol, its `native fn` names) for each std protocol with one.
-    let mut protocol_natives: Vec<(String, Vec<String>)> = Vec::new();
     for path in &files {
         let src =
             std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
@@ -273,16 +270,6 @@ fn main() {
         for stmt in &module.stmts {
             if let StmtKind::Native(decl) = &stmt.kind {
                 defaults.extend(defaults_row(path, &module_name(&std_dir, path), decl));
-            }
-            if let StmtKind::Protocol { name, methods, .. } = &stmt.kind {
-                let natives: Vec<String> = methods
-                    .iter()
-                    .filter(|m| m.native)
-                    .map(|m| m.name.clone())
-                    .collect();
-                if !natives.is_empty() {
-                    protocol_natives.push((name.clone(), natives));
-                }
             }
             if let StmtKind::NativeStruct { name, methods, .. }
             | StmtKind::NativeEnum { name, methods, .. } = &stmt.kind
@@ -343,11 +330,6 @@ fn main() {
         if !r.instance.is_empty() {
             method_enum(&mut out, &r.ty, &r.instance, "type");
         }
-    }
-    // A std protocol's `native fn` lines: the methods the VM answers for every receiver that
-    // satisfies it (`ErrorMethod`).
-    for (name, natives) in &protocol_natives {
-        method_enum(&mut out, name, natives, "protocol");
     }
     // The static methods: one variant per (type, method), `List.from_iter` -> `ListFromIter`.
     let mut statics: Vec<(String, &String, &String, usize)> = Vec::new();

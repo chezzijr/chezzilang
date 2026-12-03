@@ -1,5 +1,6 @@
 //! Method dispatch, one cell per (receiver kind, column): a declared method, an intrinsic method
-//! (a std protocol's method the kind has with no declaration behind it) and a miss. The kinds are
+//! (a std protocol's method the kind has with no declaration behind it), a protocol DEFAULT the
+//! kind inherits (`Sized.is_empty` / `Eq.ne`) and a miss. The kinds are
 //! every runtime shape a receiver can have: the inline scalars and each `Obj` variant, each handle
 //! kind among them ([`kind_of`] names every variant, so a new one fails the build until it has
 //! cells). The declared and intrinsic cells run checked programs through the `chezzi` binary; a
@@ -14,7 +15,7 @@ use grid_cell::{Cell, Expect, run_grid};
 
 const CONC: &str =
     "import std.concurrency\nimport Atomic, AtomicInt, RwShared, Shared from std.concurrency\n";
-const DECLS: &str = "struct P:\n    x: int\n    f: fn(int) -> int\n    fn get(self) -> int:\n        return self.x\nenum E:\n    A\n    B\n    fn name(self) -> str:\n        return \"e\"\nfn dbl(x: int) -> int:\n    return x * 2\nfn noop():\n    pass\nfn ho() -> int?:\n    return ?1\nfn hr() -> int!str:\n    return ?1\nimport Iterator from std.iter\nfn gen() -> Iterator[int]:\n    yield 1\n    yield 2\n";
+const DECLS: &str = "import Eq from std.cmp\nimport Sized from std.collections\nstruct P:\n    x: int\n    f: fn(int) -> int\n    fn get(self) -> int:\n        return self.x\nenum E:\n    A\n    B\n    fn name(self) -> str:\n        return \"e\"\nfn dbl(x: int) -> int:\n    return x * 2\nfn noop():\n    pass\nfn ho() -> int?:\n    return ?1\nfn hr() -> int!str:\n    return ?1\nimport Iterator from std.iter\nfn gen() -> Iterator[int]:\n    yield 1\n    yield 2\nfn probe_origin() -> Location?:\n    e: Error = \"x\"\n    return e.origin()\nfn probe_defaults() -> bool:\n    return (1).ne(2) and \"\".is_empty()\n";
 
 /// The kind of an `Obj`, by the name its cells use. Every variant is named; the inline scalars
 /// (`int`, `float`, `bool`, `None`) have no `Obj` and are listed in [`KINDS`] beside these.
@@ -319,6 +320,42 @@ fn declared_and_intrinsic_methods_answer() {
     run_grid("method-dispatch", &cells, &[]);
 }
 
+/// (kind, call, output) for the std protocol DEFAULTS a kind inherits: `Sized.is_empty` on a sized
+/// type, `Eq.ne` on an Eq type. A user struct/enum is free Eq but does not LIST it, so it inherits
+/// no default (plan 2's listing rule); a tuple/option/result has no native method row.
+fn defaults() -> Vec<(&'static str, &'static str, &'static str)> {
+    vec![
+        ("int", "{r}.ne(8)", "true"),
+        ("float", "{r}.ne(2.5)", "true"),
+        ("bool", "{r}.ne(false)", "true"),
+        ("bigint", "{r}.ne(8)", "true"),
+        ("str", "{r}.is_empty()", "false"),
+        ("bytes", "{r}.is_empty()", "false"),
+        ("bytearray", "{r}.is_empty()", "false"),
+        ("list", "{r}.is_empty()", "false"),
+        ("map", "{r}.is_empty()", "false"),
+        ("set", "{r}.is_empty()", "false"),
+        ("channel", "{r}.is_empty()", "false"),
+    ]
+}
+
+#[test]
+fn default_methods_answer() {
+    let mut cells = Vec::new();
+    for (kind, call, out) in defaults() {
+        let (_, setup, recv) = receivers()
+            .into_iter()
+            .find(|(n, ..)| *n == kind)
+            .expect("a receiver");
+        cells.push(cell(
+            format!("{kind}/default"),
+            program(setup, &call.replace("{r}", recv)),
+            out,
+        ));
+    }
+    run_grid("method-dispatch", &cells, &[]);
+}
+
 /// The text a miss faults with, per kind: `a.nope()` compiled without the checker.
 fn misses() -> Vec<(&'static str, &'static str)> {
     vec![
@@ -404,12 +441,12 @@ fn a_miss_faults_with_its_kind_text() {
 
 /// Every method the checker's method set grants a builtin kind has an entry in the one table the
 /// VM reads (`Program::methods`): each declared method of a builtin type's std decl in that type's
-/// row, each intrinsic row's method in each row its kind lands in, and each std protocol default
-/// in every row that answers defaults. A struct and an enum of the probe program stand for every
+/// row, each intrinsic row's method in each row its kind lands in, and each std protocol default in
+/// the row of a builtin that lists it. A struct and an enum of the probe program stand for every
 /// user struct and enum.
 #[test]
 fn every_granted_method_has_a_table_entry() {
-    use chezzi::base::builtin_method::{DECLARED_METHODS, ErrorMethod, NativeStatic};
+    use chezzi::base::builtin_method::{DECLARED_METHODS, NativeStatic};
     use chezzi::base::hooks::protocol_method;
     use chezzi::base::intrinsic::INTRINSIC_PROTO_METHODS;
     use chezzi::base::method_table::{KindRows, MethodEntry, MethodRow};
@@ -471,14 +508,19 @@ fn every_granted_method_has_a_table_entry() {
             fails.push(format!("({protocol}, {kind}).{m}: granted, no entry"));
         }
     }
-    for m in ErrorMethod::ALL.iter().map(|m| m.name()) {
-        for row in [MethodRow::Int, MethodRow::Str, MethodRow::Tuple] {
-            if t.fixed(row, id(m)) == MethodEntry::Miss {
-                fails.push(format!("{row:?}.{m}: a protocol default, no entry"));
-            }
-        }
-        if t.of_struct(p_tid, id(m)) == MethodEntry::Miss {
-            fails.push(format!("struct.{m}: a protocol default, no entry"));
+    // A std protocol default: the row of a type that lists the protocol points at the protocol's
+    // shared proto. `str` lists `Error` and `Sized`, `int` lists `Eq`; `int` does NOT list `Error`
+    // (only a listing type inherits a default).
+    let origin = id("origin");
+    if t.fixed(MethodRow::Str, origin) == MethodEntry::Miss {
+        fails.push("str.origin: a protocol default, no entry".to_string());
+    }
+    if t.fixed(MethodRow::Int, origin) != MethodEntry::Miss {
+        fails.push("int.origin: a default answered for an unlisted type".to_string());
+    }
+    for (row, method) in [(MethodRow::Str, "is_empty"), (MethodRow::Int, "ne")] {
+        if t.fixed(row, id(method)) == MethodEntry::Miss {
+            fails.push(format!("{row:?}.{method}: a protocol default, no entry"));
         }
     }
     assert!(fails.is_empty(), "{}", fails.join("\n"));

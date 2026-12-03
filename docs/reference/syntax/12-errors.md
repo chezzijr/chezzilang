@@ -97,7 +97,8 @@ name it in `T!E`:
 ```chezzi
 protocol Error:                 # built-in; shown for reference
     fn error(self) -> str
-    native fn origin(self) -> Location?  # a runtime-answered default, not a requirement
+    fn origin(self) -> Location?:        # a default, not a requirement
+        return _origin_of(self)          # private std engine seam (the stored stamp)
 
 struct Location:                # built-in; what `origin()` gives
     line: int
@@ -116,9 +117,9 @@ match query():
     ?row: use(row)
     !e:  print(e.error())   # error() is declared by DbErr itself
          print(e.origin())    # Location(line=…, col=…, file=…) of `return !DbErr(503)` (see below)
-# `origin()` is `Error`'s `native fn` default: every type that satisfies `Error` has it, `DbErr` and
-# `Error` alike. DbErr may keep its own `line`/`col` fields; it may not declare a member `origin`
-# other than `fn origin(self) -> Location?`.
+# `origin()` is `Error`'s ordinary bodied default: every type that LISTS `Error` inherits it, `DbErr`
+# included. DbErr may keep its own `line`/`col` fields; it may not declare a member `origin` other
+# than `fn origin(self) -> Location?` (that exact method wins).
 ```
 
 **`?` must match the enclosing function's return kind.** A `T!E`-`?` needs a `T!E`-returning fn (its
@@ -281,9 +282,9 @@ match r:
 **An error carries its origin:** `e.origin() -> Location?`, with `Location(line, col, file)` (Rust's
 `panic::Location`, Python's `__traceback__`). For a fault caught by `recover:` it is the coordinate an
 uncaught fault prints (`runtime error (file:line:col): message`). For a value it is where `!x` first
-made it an error (Python's rule: the traceback starts at the `raise`). It is a `native fn` line of
-`protocol Error` (`std/prelude.chz`): not a requirement, so a type that lists `Error` and writes only
-`error()` satisfies it.
+made it an error (Python's rule: the traceback starts at the `raise`). It is an ordinary bodied
+default of `protocol Error` (`std/prelude.chz`), whose body asks a private engine seam for the stored
+stamp: not a requirement, so a type that lists `Error` and writes only `error()` still gets `origin()`.
 
 ```chezzi
 match e.origin():
@@ -299,8 +300,7 @@ match e.origin():
 
 - The first stamp wins: a `?`, a later `!e` of the same value and a `recover:` keep it. A value
   made once and raised from two places names the first.
-- A value never made an error (`MyErr(1)` held as an `Error`), and an `int`/`float`/`bool` payload,
-  have `None`.
+- A value never made an error (`MyErr(1)` held as an `Error`) has `None`.
 - A `!x` inside the stdlib names no origin (`None`), so your own `!e` of a std error is its origin.
 - `panic(e.error())` re-raises at `e`'s origin, not at the `panic` line, when `e` is a `str`
   error or a fault caught by `recover:`. A struct error's `error()` builds a new `str`, so that

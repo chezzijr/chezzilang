@@ -5,8 +5,8 @@ use super::call::py_blank;
 use super::*;
 use crate::ast::BinaryOp;
 use crate::base::builtin_method::{
-    BytearrayMethod, BytesMethod, ErrorMethod, FloatMethod, IntMethod, ListMethod, MapMethod,
-    SetMethod, StrMethod,
+    BytearrayMethod, BytesMethod, FloatMethod, IntMethod, ListMethod, MapMethod, SetMethod,
+    StrMethod,
 };
 use crate::base::hooks::Hook;
 use crate::base::method_table::{Intrinsic, NativeArm};
@@ -26,41 +26,8 @@ impl Vm {
     ) -> Result<Option<Value>, RuntimeError> {
         let hook = match which {
             Intrinsic::Hook(hook) => hook,
-            // `Error`'s `native fn` default (`std/prelude.chz`): where the value was first made an
-            // error, stamped on its handle by its first `!x` or by the `recover:` boundary that
-            // caught it ([`Vm::stamp_err_span`]), as `Some(Location(line, col, file))`, `file` the
-            // display path `lexer::render_span` prints for an uncaught fault. `None` for a receiver
-            // never stamped, or stamped with a span that has no file coordinate (`file` 0: a
-            // synthesized span, or the standalone test graph's entry), so `Location.file` is a path.
-            Intrinsic::Error(ErrorMethod::Origin) if args.is_empty() => {
-                let sp = recv.as_obj().and_then(|r| self.heap.err_span(r));
-                let at = sp.and_then(|sp| {
-                    let path = self.program.file_path(sp.file)?;
-                    Some((
-                        sp,
-                        crate::lexer::display_path(path)
-                            .to_string_lossy()
-                            .into_owned(),
-                    ))
-                });
-                return Ok(Some(match at {
-                    Some((sp, path)) => {
-                        let file = self.alloc_str(path);
-                        let tid = self.struct_tid(&self.program.location_key);
-                        let fields =
-                            vec![Value::int(sp.line as i64), Value::int(sp.col as i64), file];
-                        let loc = self.heap.alloc(Obj::Struct {
-                            tid,
-                            fields: Fields::from_vec(fields),
-                        });
-                        self.alloc_enum("Option", "Some", &[Value::obj(loc)])
-                    }
-                    None => self.alloc_enum("Option", "None", &[]),
-                }));
-            }
             Intrinsic::AsPath if args.is_empty() => return self.intrinsic_as_path(recv),
-            Intrinsic::Error(_)
-            | Intrinsic::AsPath
+            Intrinsic::AsPath
             | Intrinsic::CollectionIter
             | Intrinsic::SelfIter
             | Intrinsic::CursorNext

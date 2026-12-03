@@ -1258,3 +1258,44 @@ fn every_hook_consumer_gives_the_same_failure_path() {
     }
     assert_rows("hook failure path", bad);
 }
+
+/// TICKET-301: a protocol DEFAULT is not a hook. A type that writes `ne`/`is_empty` keeps `==`,
+/// `!=`, `<` and `print` exactly as with no such method; only a direct call answers the written one.
+#[test]
+fn a_default_method_is_not_a_hook() {
+    let src = r#"import Eq, Comparable from std.cmp
+import Sized from std.collections
+struct S(Eq, Comparable, Sized):
+    n: int
+    fn eq(self, other: S) -> bool:
+        return self.n == other.n
+    fn compare(self, other: S) -> int:
+        if self.n < other.n:
+            return -1
+        if other.n < self.n:
+            return 1
+        return 0
+    fn len(self) -> int:
+        return self.n
+    fn ne(self, other: S) -> bool:
+        return true
+    fn is_empty(self) -> bool:
+        return true
+print(S(1) == S(1))
+print(S(1) != S(1))
+print(S(1) < S(2))
+print(S(1))
+print(S(1).ne(S(1)))
+print(S(1).is_empty())
+"#;
+    let mut bad = Vec::new();
+    let got = run("default_not_a_hook", src, &mut bad);
+    let want = "true\nfalse\ntrue\nS(n=1)\ntrue\ntrue\nEND\n";
+    if got.stdout != want {
+        bad.push(format!(
+            "default_not_a_hook: want {want:?}, got {:?}",
+            got.stdout
+        ));
+    }
+    assert_rows("default-not-a-hook", bad);
+}

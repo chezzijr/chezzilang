@@ -63,6 +63,7 @@ fn empty_core() -> Arc<ChannelCore> {
 pub(crate) fn empty_program() -> Program {
     Program {
         protos: vec![],
+        proto_home: Default::default(),
         structs: Default::default(),
         range_key: "Range".to_string(),
         recv_error_key: "RecvError".to_string(),

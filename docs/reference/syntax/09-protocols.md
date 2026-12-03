@@ -1,11 +1,21 @@
 ### Protocols
 
-**Protocols** are named contracts: a block of body-less method signatures. A type satisfies a
+**Protocols** are named contracts: a block of method signatures, each required (body-less) or a
+**default** (with a body). A type satisfies a
 protocol only when its declaration **lists** it, as Rust's `impl P for T`: `struct Sq(Shape):`,
-`enum E(P):`, `struct Box[T](Comparable):`. A listed protocol's own methods must be written with
-the protocol's signature; the declaration is checked. The list is the declaration. `Self` in a
+`enum E(P):`, `struct Box[T](Comparable):`. A listed protocol's own required methods must be written
+with the protocol's signature; the declaration is checked. The list is the declaration. `Self` in a
 signature is the conforming type. Another module uses a protocol after
 `import Drawable from shapes` or as the qualified `shapes.Drawable`.
+
+A method with a body is a default, as Rust's `trait` provided method. Only a type that **lists** the
+protocol inherits it, and only when it does not write that method itself. An override must keep the
+protocol's signature; another signature is an error at the type's declaration. A default is checked
+once as a method of the protocol, with `Self` bound to the protocol and no fields, so it may call the
+protocol's required methods and other defaults. A field named after a default on a listing type is an
+error, and two listed protocols that both default one name are an ambiguity error until the type
+writes that method. A default is not a hook: it changes `==`, `<`, `print` or `for` only through the
+protocol that owns it.
 
 A struct or enum is free `Eq` and `Stringable` with nothing listed (its `==` is structural and its
 display is the default); it lists one only to write its own hook. Listing a protocol that builds on
@@ -19,12 +29,15 @@ Every built-in also has its intrinsic std methods (the requirement of each std p
 declaration lists, such as `str`, `eq`, `hash`, `compare`, `add`). Those are std protocols only: a
 `fn str(self) -> str` on a user struct is the display hook only when the struct lists `Stringable`.
 
-**Runtime-answered defaults.** A std protocol may declare a `native fn` line: a method the runtime
-answers for every type that satisfies the protocol. It is not a requirement. A type that
-satisfies the protocol may declare a method of the name only with the default's signature (then
-its own wins); a field of the name, or a method of another signature, is a type error. `Error`'s
-`origin()` is the only one ([`12-errors.md`](12-errors.md)). A user protocol cannot declare one (`native fn declarations are
-only allowed in standard-library modules`), and no protocol method has a body.
+A protocol line is never `native`: the old runtime-answered default form is retired. `Error`'s
+`origin()` is an ordinary default whose body asks a private engine seam for the stored stamp
+([`12-errors.md`](12-errors.md)). It is checked, inherited and overridden like every default above.
+The other std defaults are `Sized.is_empty` (`self.len() == 0`) and `Eq.ne` (`not self.eq(other)`).
+A default is declared in its protocol's module, so a program that **calls** one imports that module
+(`import Sized from std.collections`, `import Eq from std.cmp`); a bound already names it. A direct
+call without the import is a missing method, not a runtime surprise. A std default no source names
+is tree-shaken: its body is neither checked nor compiled. None of these is a hook: `!=` negates
+`eq`, and `is_empty` changes no operator.
 
 **Where the std protocols live.** Each std protocol is declared in a std module. A bound or a value
 type names it after an import (`import Add from std.ops`). Without the import the name is

@@ -158,6 +158,9 @@ no fault, and `try_recv` gives `None`. The full contract is in
 - `Comparable` embeds `Eq`, and `Eq` is free for every struct/enum (structural `==`), so defining
   `compare(self, other: Self) -> int` is enough. An `eq` is optional and only needed to *override* `==`.
   int/float/bool/str satisfy `Comparable` intrinsically, with no method to write.
+- `Eq.ne(other) -> bool` is a bodied default (`not self.eq(other)`): every type that lists `Eq`
+  inherits it, a written `ne` of the same signature wins, and `!=` still negates `eq` (it never
+  calls `ne`). A direct call needs `import Eq from std.cmp`; a `[T: Eq]` bound names it already.
 - Its `compare` is **total on floats**: a `NaN` operand returns an ordering int, never a fault. It uses
   the total order of `List.sort()`/`sort_by_key`/`min`/`max` (`f64::total_cmp`, `NaN` to one end;
   `+0.0` and `-0.0` are Equal, so sort is stable across them and `min`/`max` keep the first). The

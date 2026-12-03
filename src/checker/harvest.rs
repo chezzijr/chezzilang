@@ -678,6 +678,7 @@ impl Checker {
             std::sync::OnceLock::new();
         if let Some(shapes) = SHAPES.get() {
             self.protocols.extend(shapes.iter().cloned());
+            self.keep_loaded_defaults();
             return;
         }
         let outer_std = std::mem::replace(&mut self.current_module_is_stdlib, true);
@@ -707,6 +708,28 @@ impl Checker {
                     .filter_map(|d| Some((d.name.clone(), self.protocols.get(&d.name)?.clone())))
                     .collect(),
             );
+        }
+        self.keep_loaded_defaults();
+    }
+
+    /// Drop the DEFAULTS of a seeded std protocol whose declaring module is not loaded in the
+    /// graph. The compiler compiles a default from its home module, so granting the call without
+    /// that module would check clean and miss at run time. A source-less test graph
+    /// ([`Self::loaded_std_modules`] is `None`) keeps every default; a graph built from source
+    /// keeps the defaults of the modules it loads, which is only the prelude in a source-less
+    /// standalone graph (`Error.origin`).
+    fn keep_loaded_defaults(&mut self) {
+        let Some(loaded) = &self.loaded_std_modules else {
+            return;
+        };
+        for (name, info) in &mut self.protocols {
+            let keep = match super::graph_pass::std_protocol_owner(name) {
+                Some(home) => loaded.contains(home),
+                None => true,
+            };
+            if !keep {
+                info.defaults = std::sync::Arc::default();
+            }
         }
     }
 

@@ -186,6 +186,8 @@ fn std_fn_reach_grid() {
 fn a_std_import_checks_only_the_reached_bodies() {
     let graph = graph_of("import is_empty from std.string\nprint(is_empty(\"\"))\n");
     let bodies = crate::checker::check_graph_counting_fn_bodies(&graph);
+    // Only `is_empty`: `Error.origin` is a default no source names (`print(is_empty(""))`), so its
+    // body is skipped.
     assert_eq!(bodies, 1, "checked {bodies} fn bodies");
 }
 
@@ -199,7 +201,51 @@ fn a_std_import_compiles_only_the_reached_fns() {
         .map(|p| p.name.as_str())
         .filter(|n| !n.starts_with('<'))
         .collect();
+    // Only the reached std fn; an unreached protocol default gets no proto.
     assert_eq!(names, ["is_empty"], "compiled protos {names:?}");
+}
+
+/// A std protocol default is reached only by a spelling `.<name>`: a type that lists the protocol
+/// but never calls the default pays neither a checked body nor a proto.
+#[test]
+fn a_std_default_is_compiled_and_checked_only_when_spelled() {
+    let base = "import Sized from std.collections\nstruct S(Sized):\n    n: int\n    fn len(self) -> int:\n        return self.n\n";
+    let cases: Vec<(String, Vec<&str>)> = vec![
+        ("print(1)\n".to_string(), vec![]),
+        (format!("{base}print(S(1).len())\n"), vec![]),
+        (
+            format!("{base}print(S(1).is_empty())\n"),
+            vec!["Sized.is_empty"],
+        ),
+        (
+            "import Eq from std.cmp\nprint((1).ne(2))\n".to_string(),
+            vec!["Eq.ne"],
+        ),
+    ];
+    for (src, want) in &cases {
+        let graph = graph_of(src);
+        let program = compile_graph(&graph).expect("compile");
+        let defaults: Vec<&str> = program
+            .protos
+            .iter()
+            .map(|p| p.name.as_str())
+            .filter(|n| ["Sized.is_empty", "Eq.ne", "Error.origin"].contains(n))
+            .collect();
+        assert_eq!(
+            defaults.as_slice(),
+            want.as_slice(),
+            "{src:?}: compiled defaults {defaults:?}"
+        );
+    }
+    let listed = graph_of(&format!("{base}print(S(1).len())\n"));
+    let called = graph_of(&format!("{base}print(S(1).is_empty())\n"));
+    let a = crate::checker::check_graph_counting_fn_bodies(&listed);
+    let b = crate::checker::check_graph_counting_fn_bodies(&called);
+    assert_eq!(
+        b,
+        a + 1,
+        "an unspelled default body was checked: {a} vs {b}"
+    );
 }
 
 /// The entry module keeps every fn, a std file included: `chezzi check std/string.chz` checks

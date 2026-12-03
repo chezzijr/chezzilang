@@ -290,12 +290,14 @@
 <field>         ::= "IDENT" "COLON" <type> "NEWLINE"
                   | "IDENT" "COLON" <type> <typeAssign> <value>
 
-# A protocol is a named contract: a block of body-less method signatures. A type satisfies it only
-# when its declaration lists it (`struct Sq(Shape):`), as Rust's `impl P for T`. The
+# A protocol is a named contract: a block of method signatures, each required (body-less) or a
+# default (with a body, `<fnBlock>`). A type satisfies it only when its declaration lists it
+# (`struct Sq(Shape):`), as Rust's `impl P for T`. The
 # protocols it builds on (its parents, Rust's `trait Ord: Eq`) go in its header, in the same
 # <protocolList> a struct uses: `protocol Comparable(Eq):`. With no body it is a bundle:
 # `protocol Arithmetic(Add, Sub, Mul, Div)`, a NEWLINE and no `:`. Listing a protocol requires
-# satisfying every parent (transitively) AND writing every own method; a bundle is satisfied by its
+# satisfying every parent (transitively) AND writing every own required method; a default is
+# inherited unless the type writes it. A bundle is satisfied by its
 # parts and is never listed. It may carry type parameters
 # (`protocol Container[T]:`); a bound supplies concrete args (`[X: Container[int]]`). A body line that
 # is not an `fn` signature is a parse error ("a protocol body holds only `fn` signatures").
@@ -310,13 +312,15 @@
 # is a whole-body alternative so `pass`+member and `pass pass` are parse errors, matching the parser.
 <protoBody>    ::= <protoLines> | "PASS" "NEWLINE"
 <protoLines>   ::= <protoLine> | <protoLine> <protoLines>
-# A `native fn` line (std protocols only, a checker rule) is a method the runtime answers for every
-# type that satisfies the protocol: not a requirement, and a type's own method of the name wins.
-<protoLine>    ::= <fnSig> | "NATIVE" <fnSig>
-<fnSig>        ::= "FN" <memberName> "LPAREN" "RPAREN" "NEWLINE"
-                 | "FN" <memberName> "LPAREN" <params> "RPAREN" "NEWLINE"
-                 | "FN" <memberName> "LPAREN" "RPAREN" "ARROW" <type> "NEWLINE"
-                 | "FN" <memberName> "LPAREN" <params> "RPAREN" "ARROW" <type> "NEWLINE"
+# A body-less line is a REQUIRED method. A line with a body is a DEFAULT: a type that lists the
+# protocol inherits it unless it writes its own method of the same signature (same parameters and
+# return type). A protocol line is never `native`: a default is the ordinary bodied form.
+<protoLine>    ::= <fnSig> | <fnSigHead> <fnBlock>
+<fnSig>        ::= <fnSigHead> "NEWLINE"
+<fnSigHead>    ::= "FN" <memberName> "LPAREN" "RPAREN"
+                 | "FN" <memberName> "LPAREN" <params> "RPAREN"
+                 | "FN" <memberName> "LPAREN" "RPAREN" "ARROW" <type>
+                 | "FN" <memberName> "LPAREN" <params> "RPAREN" "ARROW" <type>
 
 # A dynamic C-ABI FFI block: a body-less list of C function signatures bound to a shared library
 # (`extern "libc":` — the string is a literal; `libc`/`libm` are logical aliases the loader resolves

@@ -130,6 +130,26 @@ const ACCEPT: &[(&str, &str)] = &[
     ("print([1].add([2]))", "[1, 2]"),
     ("print({1, 2}.sub({1}))", "{2}"),
     ("print(\"a\".as_path())", "b'a'"),
+    // A std protocol DEFAULT: `Eq.ne` inherited by a builtin and a listing struct, and a written
+    // method of the same name wins. `Eq` is imported by `PRELUDE`.
+    ("print((1).ne(2), \"a\".ne(\"a\"))", "true false"),
+    (
+        "struct E2(Eq):\n    n: int\n    fn eq(self, other: E2) -> bool:\n        return self.n == other.n\nprint(E2(1).ne(E2(2)))",
+        "true",
+    ),
+    (
+        "struct NE(Eq):\n    n: int\n    fn eq(self, other: NE) -> bool:\n        return true\n    fn ne(self, other: NE) -> bool:\n        return true\nprint(NE(1).ne(NE(1)))",
+        "true",
+    ),
+    // `Sized.is_empty` inherited by a builtin and a listing struct.
+    (
+        "import Sized from std.collections\nxs: List[int] = []\nprint(xs.is_empty(), [1].is_empty())",
+        "true false",
+    ),
+    (
+        "import Sized from std.collections\nstruct Z(Sized):\n    n: int\n    fn len(self) -> int:\n        return self.n\nprint(Z(0).is_empty(), Z(3).is_empty())",
+        "true false",
+    ),
     ("it := [1].iter()\nprint(it.eq(it))", "true"),
     ("f := fn(x: int) -> int: x\nprint(f.eq(f))", "true"),
     // A native handle is `Eq` by identity, as `==` compares it: `eq` is a direct method, and the

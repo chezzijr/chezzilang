@@ -196,10 +196,11 @@ wakes one worker (2026-11-27), and phase 4 Part B, `Executor` in `std` (2026-12-
    `Listener`, `Writer`, `Reader`, `ptr`) are `Eq` and `Stringable` (`RecvKind::Handle`), so
    `List.contains`/`index_of`/`dedup`/`unique` carry `where T: Eq` on their decls.
    Error origin landed (2026-11-15, owner decision): every error records where `!x` first made it
-   (first stamp wins, none in a std file); `origin() -> Location?` is the one `native fn` default
-   of `protocol Error` (2026-11-15, owner decision, replacing `line()`/`col()`/`file()`), so an
-   error struct keeps its own `line`/`col` fields; a type that satisfies `Error` may declare only
-   `fn origin(self) -> Location?` under that name (the member rule). Method ids and
+   (first stamp wins, none in a std file); `origin() -> Location?` is now an ordinary bodied default
+   of `protocol Error` (2026-12-03, plan 2 Task 4) whose body calls the private engine seam
+   `_origin_of` (`Op::ErrorOrigin`), so a type that lists `Error` inherits it; an error struct keeps
+   its own `line`/`col` fields and may declare only `fn origin(self) -> Location?` under that name
+   (the member rule). Method ids and
    one VM method table landed (2026-11-15, same plan, Task 2): a method call carries an interned
    `MethodId` and `Vm::do_method_call` reads one dense entry of `Program::methods`
    (`base/method_table.rs`), built from the std decls, the intrinsic rows (moved to
@@ -240,21 +241,24 @@ wakes one worker (2026-11-27), and phase 4 Part B, `Executor` in `std` (2026-12-
     select2's heap check.
 12. **`Set.map` / `Set.filter`:** later.
 13. **Bug-hunt sweeps** resume after the refactor. They count toward the JIT entry rule below.
-14. **Nominal protocol conformance** (plan `2026-11-22-protocol-defaults`, branch
-    `feat/nominal-protocols`). Task 1 landed: a struct, enum, `native struct` or `native enum` lists
-    its protocols after its name and type parameters (`struct Sq(Shape):`, Rust's `impl P for T`),
-    checked at the declaration (each listed protocol's own methods, exact signature; each parent
-    satisfied; a bundle is listed by its parts). A protocol names its parents in its header
-    (`protocol Comparable(Eq):`, bodyless `protocol Arithmetic(Add, Sub, Mul, Div)`); embed lines
-    in a protocol body are gone (a parse error). Task 2 landed: every decl-backed built-in lists its
-    std protocols in `std/*.chz`, `bool` has a sole-`pass` native declaration, and the build generates
-    its intrinsic rows from those lists (decl-less kinds keep hand rows). `std.collections` declares
-    `Sized` and the pure `Collection[T]` bundle (`Sized + Iterable[T] + Contains[T]`); List, Set, str,
-    bytes and bytearray meet it, while Map does not (its iteration element is `(K, V)`, its membership
-    element `K`). Task 4 then switched satisfaction to nominal (a type lists what it conforms to;
-    free Eq/Stringable; a hook only when listed; a builtin only its std list) and deleted the
-    `CHEZZI_LIST_AUDIT` migration aid with the structural path. Next:
-    migrate every program, then switch to nominal.
+14. **Protocol defaults** (plan `2026-11-27-protocol-defaults`, branch `feat/protocol-defaults`,
+    plan 2 of 2). Nominal protocol conformance (plan 1) is merged: a struct, enum, `native struct`
+    or `native enum` lists its protocols after its name and type parameters (`struct Sq(Shape):`,
+    Rust's `impl P for T`), checked at the declaration; a protocol names its parents in its header
+    (`protocol Comparable(Eq):`, bodyless `protocol Arithmetic(Add, Sub, Mul, Div)`), a bundle is
+    listed by its parts, and a hook applies only when listed. Task 1 landed: a protocol method may
+    carry a body, parsed and desugared as a default. Task 2 landed: a default is inherited only by a
+    listing type, an override must keep the signature, a field of the name or two listed defaults
+    for one name is an error, and each body is checked once with `Self` bound to the protocol. Task 3
+    landed: each default is compiled once in its protocol's module and every listing type's method
+    row points at it (value, bound, protocol value, and a static default through its type or a
+    witness). Task 4 landed: `Error.origin()` is an ordinary default over the private `_origin_of`
+    seam and the old intrinsic surface is gone. Task 5 landed: `Sized.is_empty` (`std.collections`)
+    and `Eq.ne` (`std.cmp`) are the std defaults (owner choice 2026-12-03; `max`/`min`/`clamp` stay
+    free functions because `List.min/max` owns those method names), `Heap`/`Deque` inherit
+    `is_empty` (their duplicate bodies are gone), and an unspelled std default is tree-shaken
+    (`ModuleGraph::spelled_members`; a direct call needs the protocol's module imported). Next:
+    Task 6, the full gate and the merge.
 
 Standing owner decision (2026-11-02): `benches/sched/extern_abs` may run slower than base (5-14%
 measured, accepted for that cell only); every other bench cell keeps the 10% gate.

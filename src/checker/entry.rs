@@ -326,6 +326,7 @@ pub(super) fn compile_tables_pass(
             std::mem::take(&mut c.hook_table),
             std::mem::take(&mut c.hook_calls),
             std::mem::take(&mut c.field_widths),
+            std::mem::take(&mut c.listed_protocols),
         );
         (externs, tables)
     })
