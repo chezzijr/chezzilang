@@ -1208,10 +1208,17 @@ impl Vm {
                                 Some(m) => m.entries.to_vec(),
                                 None => unreachable!(),
                             };
-                            // Root BOTH source maps: `out` is a Rust local and its snapshot keys are
-                            // reachable only from it, so the receiver + argument (whose entries every
-                            // value in `out` came from) must stay alive across a re-entrant user `eq`.
-                            let out = self.with_roots(&[Value::obj(h), args[0]], |vm| {
+                            // Root BOTH source maps AND the entries of the two Rust-local snapshots:
+                            // `out` holds values reachable only from `mine`/`incoming`, and a
+                            // re-entrant user `eq` can empty the source maps mid-walk, orphaning
+                            // every entry still to be read. Rooting the containers alone is not
+                            // enough (the same defect `set_op` fixed for set algebra).
+                            let mut roots: Vec<Value> = vec![Value::obj(h), args[0]];
+                            if self.eq_may_reenter() {
+                                roots.extend(mine.iter().flat_map(|entry| [entry.1, entry.2]));
+                                roots.extend(incoming.iter().flat_map(|entry| [entry.1, entry.2]));
+                            }
+                            let out = self.with_roots(&roots, |vm| {
                                 let out = MapData::default();
                                 for (hk, key, val) in mine {
                                     // A snapshot key is a FRESH object reachable only from the local
@@ -1234,11 +1241,14 @@ impl Vm {
                             })?;
                             Ok(Value::obj(self.heap.alloc(Obj::Map(out))))
                         } else {
-                            // Root both maps for the WHOLE loop: the not-yet-upserted tail of `incoming`
-                            // is a Rust local reachable only through the argument map, which is unrooted
-                            // when it is an inline temporary (`m.update(make_map())`) — and each upsert
-                            // now probes with a possibly re-entrant user `eq`.
-                            self.with_roots(&[Value::obj(h), args[0]], |vm| {
+                            // Root both maps AND the not-yet-upserted tail of `incoming` for the
+                            // WHOLE loop: it is a Rust local reachable only through the argument
+                            // map, which a re-entrant user `eq` can empty.
+                            let mut roots: Vec<Value> = vec![Value::obj(h), args[0]];
+                            if self.eq_may_reenter() {
+                                roots.extend(incoming.iter().flat_map(|entry| [entry.1, entry.2]));
+                            }
+                            self.with_roots(&roots, |vm| {
                                 for (hk, key, val) in incoming {
                                     let _replaced = vm.map_upsert_in_heap(h, hk, key, val, span)?;
                                 }
@@ -1304,8 +1314,9 @@ impl Vm {
                         // Both operands already carry per-element cached hashes, so set algebra needs no
                         // re-hashing — purely build a fresh hash set, deduping and membership-testing via
                         // the cached hashes confirmed by `elem_equal` (which since M23 may dispatch a user
-                        // `eq` and re-enter the VM; `mine`/`other`/`out` are Rust locals holding elements
-                        // reachable only through the two source sets, so both are rooted).
+                        // `eq` and re-enter the VM). Root the ELEMENTS of both Rust-local snapshots, not
+                        // just the two source sets: an `eq` that empties a source orphans every element
+                        // still to be compared (the `set_op` discipline, `arith.rs`).
                         let mine = match self.heap.get(h).as_set() {
                             Some(s) => s.entries.to_vec(),
                             None => unreachable!(),
@@ -1324,7 +1335,12 @@ impl Vm {
                             }
                             Ok(())
                         };
-                        let out = self.with_roots(&[Value::obj(h), args[0]], |vm| {
+                        let mut roots: Vec<Value> = vec![Value::obj(h), args[0]];
+                        if self.eq_may_reenter() {
+                            roots.extend(mine.iter().map(|entry| entry.1));
+                            roots.extend(other.entries.iter().map(|entry| entry.1));
+                        }
+                        let out = self.with_roots(&roots, |vm| {
                             let out = SetData::default();
                             // This arm serves exactly Union, Intersection and Difference.
                             if which == SetMethod::Union {

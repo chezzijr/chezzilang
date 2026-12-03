@@ -468,6 +468,76 @@ main()";
     assert_eq!(run_capture_stress(src), "true\ntrue\n");
 }
 
+/// W25 P0 — the bulk Map/Set METHODS root the two source CONTAINERS, not the children of their
+/// Rust-local entry snapshots. A user `eq` that empties the real operands mid-walk (as it can: a
+/// heap Set/Map is mutated in place) orphans every entry still to be compared, and the next
+/// `elem_equal` reads a freed slot (`dangling GcRef`). The `==` walk and the set OPERATORS already
+/// root their snapshot elements (`Vm::with_elem_roots`, `set_op`); these five arms did not.
+///
+/// Each arm runs against 8 identical keys, so the first duplicate reaches `elem_equal`; `eq` then
+/// clicks `armed`, empties both real operands, and allocates, and the loop continues over the
+/// snapshot. Under capture-at-every-allocation the pre-fix binary aborts.
+#[test]
+fn bulk_map_set_methods_root_their_snapshot_elements() {
+    let src = "\
+import Eq, Hashable from std.cmp
+sa: Set[K] = Set.from_iter([])
+sb: Set[K] = Set.from_iter([])
+ma: Map[K, List[str]] = {}
+mb: Map[K, List[str]] = {}
+armed: List[int] = []
+
+struct K(Eq, Hashable):
+    n: int
+    fn hash(self) -> int:
+        return self.n
+    fn eq(self, other: K) -> bool:
+        if armed.len() > 0:
+            armed.remove(0)
+            # Empty the REAL operands, not a copy: the method already snapshotted their entries into
+            # a Rust local, so the elements still to be compared are reachable only from that local.
+            while sa.len() > 0:
+                sa.remove(K(sa.len() - 1))
+            while sb.len() > 0:
+                sb.remove(K(sb.len() - 1))
+            while ma.len() > 0:
+                ma.remove(K(ma.len() - 1))
+            while mb.len() > 0:
+                mb.remove(K(mb.len() - 1))
+            junk := [\"{self.n}\", \"{other.n}\"]
+        return self.n == other.n
+
+fn fill():
+    while armed.len() > 0:
+        armed.remove(0)
+    i := 0
+    while i < 8:
+        sa.insert(K(i))
+        sb.insert(K(i))
+        ma[K(i)] = [\"v{i}\"]
+        mb[K(i)] = [\"v{i}\"]
+        i = i + 1
+
+fn main():
+    fill()
+    armed.push(1)
+    print(sa.union(sb).len())
+    fill()
+    armed.push(1)
+    print(sa.intersection(sb).len())
+    fill()
+    armed.push(1)
+    print(sa.difference(sb).len())
+    fill()
+    armed.push(1)
+    print(ma.merge(mb).len())
+    fill()
+    armed.push(1)
+    print(ma.update(mb))
+main()";
+    assert_eq!(run_capture_stress(src), "8\n8\n0\n8\nNone\n");
+}
+
 /// Same hazard via `sort_by` with an allocating comparator on an inline-temporary list.
 #[test]
 fn struct_sort_by_inline_temporary_survives_gc_stress() {
