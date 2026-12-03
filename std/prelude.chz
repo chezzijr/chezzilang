@@ -377,15 +377,18 @@ struct Range(Sized, Iterable[int], Contains[int], Hashable, Eq, Stringable):
             return cur < e
         return cur > e
 
-    # True when `cur + step` is inside the end bound. No expression here can overflow:
-    # opposite signs add toward zero, equal signs subtract toward zero.
+    # True when `cur + step` is inside the end bound. Neither branch may overflow:
+    # `cur + step` moves toward zero when `cur` and `step` have opposite signs, and the gap
+    # branch only runs when `cur` and `e` are on the same side of zero (or the step crosses 0,
+    # which the first branch takes). The `e == 0` / `cur == 0` cases must take the first branch:
+    # there the gap would be `0 - i64::MIN`, which does not fit.
     fn _has_next(self, cur: int, e: int) -> bool:
         if self.step > 0:
-            if cur < 0 and e > 0:
+            if cur < 0 and e >= 0:
                 return self._in(cur + self.step, e)
             gap := e - cur
             return gap - self.step > 0 or (self.inclusive and gap - self.step == 0)
-        if cur > 0 and e < 0:
+        if cur >= 0 and e < 0:
             return self._in(cur + self.step, e)
         gap := cur - e
         return gap + self.step > 0 or (self.inclusive and gap + self.step == 0)
@@ -424,6 +427,11 @@ struct Range(Sized, Iterable[int], Contains[int], Hashable, Eq, Stringable):
                     yield cur
                     cur = cur + self.step
 
+    # The element count, without forming `end - start`: that distance can exceed `i64` while the
+    # count is small (a step wider than half the range), and `0 - step` cannot represent
+    # `i64::MIN`'s magnitude. The bounded-step branch advances at most three times (a span under
+    # `4 * |step|` holds at most four elements); the division branch folds the two remainders
+    # (`in (-|step|, |step|)`) into one, which fits because `|step| <= i64::MAX / 2` there.
     fn len(self) -> int:
         n := 0
         match self.end:
@@ -432,16 +440,41 @@ struct Range(Sized, Iterable[int], Contains[int], Hashable, Eq, Stringable):
                     ?s:
                         if self.step == 0:
                             panic("Range() step cannot be zero")
-                        if self._in(s, e):
-                            span := e - s
-                            if self.step < 0:
-                                span = s - e
-                            mag := self.step
-                            if mag < 0:
-                                mag = 0 - mag
-                            n = span / mag
-                            if span % mag != 0 or self.inclusive:
+                        if not self._in(s, e):
+                            return 0
+                        if self.step == (-9223372036854775807 - 1):
+                            # |step| does not fit; at most one step can land inside the bounds.
+                            if self._has_next(s, e):
+                                return 2
+                            return 1
+                        mag := self.step
+                        if mag < 0:
+                            mag = 0 - mag
+                        if mag > 4611686018427387903:
+                            # The span is under 4 * |step|, so count the (at most four) elements.
+                            n = 1
+                            cur := s
+                            while self._has_next(cur, e):
+                                cur = cur + self.step
                                 n = n + 1
+                            return n
+                        hi := e
+                        lo := s
+                        if self.step < 0:
+                            hi = s
+                            lo = e
+                        qh := hi / mag
+                        ql := lo / mag
+                        r := (hi % mag) - (lo % mag)
+                        while r < 0:
+                            r = r + mag
+                            qh = qh - 1
+                        while r >= mag:
+                            r = r - mag
+                            qh = qh + 1
+                        n = qh - ql
+                        if self.inclusive or r != 0:
+                            n = n + 1
                     None:
                         panic("len() needs a range with a start and an end")
             None:

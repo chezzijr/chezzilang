@@ -63,6 +63,34 @@ test fn len_needs_both_bounds():
     assert (2..=5).len() == 4
     assert Range(0, 10, 3).len() == 4
 
+test fn len_and_iteration_agree_at_the_i64_edges():
+    MIN := (-9223372036854775807 - 1)
+    MAX := 9223372036854775807
+    HALF := 4611686018427387904
+    # CPython 3.14.7, each cell: `list(range(...))` and `len(range(...))`.
+    cells: List[(Range, List[int])] = [
+        (Range(MIN, 0, MAX), [MIN, -1]),
+        (Range(MAX, MIN, 0 - MAX), [MAX, 0, 0 - MAX]),
+        (Range(0 - 5000000000000000000, 5000000000000000000, 5000000000000000000),
+            [0 - 5000000000000000000, 0]),
+        (Range(MIN, MAX, MAX), [MIN, -1, MAX - 1]),
+        (Range(MIN, MAX, HALF), [MIN, 0 - HALF, 0, HALF]),
+        (Range(0 - HALF, HALF, HALF + 1), [0 - HALF, 1]),
+        (Range(10, 0, MIN), [10]),
+    ]
+    for r, want in cells:
+        got := List.from_iter(r)
+        assert got == want, "iter {r}: {got}"
+        assert r.len() == want.len(), "len {r.len()} != {want.len()} for {r}"
+
+test fn a_count_beyond_i64_faults_instead_of_wrapping():
+    MIN := (-9223372036854775807 - 1)
+    MAX := 9223372036854775807
+    out := recover: Range(MIN, MAX, 1).len()
+    match out:
+        ?n: assert false, "the count wraps to {n}"
+        !e: assert e.error().contains("integer overflow"), e.error()
+
 test fn contains_tests_the_bounds_and_the_alignment_of_a_step():
     assert not (3 in 5..)
     assert 7 in 5..
