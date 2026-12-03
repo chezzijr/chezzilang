@@ -1061,13 +1061,24 @@ impl Walker {
                     self.fn_depth -= 1;
                 }
             }
+            // A protocol method's default body is a Chezzi function body: desugar it exactly like a
+            // struct/enum method. A required (body-less) signature has nothing, and a protocol
+            // parameter takes no default (the parser rejects one), so only the body is walked.
+            StmtKind::Protocol { methods, .. } => {
+                for m in methods.iter_mut() {
+                    if let Some(body) = &mut m.body {
+                        self.enter_fn(&m.name, m.name_span)?;
+                        self.walk_block(body)?;
+                        self.fn_depth -= 1;
+                    }
+                }
+            }
             // No nested expressions / bindings to rewrite.
             StmtKind::Return(None)
             | StmtKind::Break
             | StmtKind::Continue
             | StmtKind::Pass
             | StmtKind::Import(_)
-            | StmtKind::Protocol { .. }
             | StmtKind::Extern { .. }
             // A `native fn`/`native ctor` decl is a body-less signature — no nested exprs/bindings.
             | StmtKind::Native(_)
@@ -1615,6 +1626,7 @@ mod tests {
             entry: id.clone(),
             prelude_used: crate::resolver::PreludeUse::ALL,
             skipped_fns: std::collections::HashMap::new(),
+            spelled_members: None,
             modules: vec![LoadedModule {
                 id,
                 dotted: vec![],
@@ -1635,6 +1647,7 @@ mod tests {
             entry: id.clone(),
             prelude_used: crate::resolver::PreludeUse::ALL,
             skipped_fns: std::collections::HashMap::new(),
+            spelled_members: None,
             modules: vec![LoadedModule {
                 id,
                 dotted: vec![],

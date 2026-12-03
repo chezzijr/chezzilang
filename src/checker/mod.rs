@@ -731,11 +731,11 @@ struct ProtocolInfo {
     /// Shared: a copy of the table (each checker's seed of the std protocols, an import) copies
     /// no signature.
     methods: std::sync::Arc<Vec<(String, FnSig)>>,
-    /// The `native fn` lines of a std protocol (`Error`'s `origin`): methods the runtime answers for
-    /// every type that satisfies it. NOT requirements, so `methods` stays the satisfaction set; a
+    /// A protocol's DEFAULTS: a bodied method the listing type inherits unless it writes its own
+    /// method of the same signature. NOT requirements, so `methods` stays the satisfaction set; a
     /// type's own method of the name wins ([`Checker::intrinsic_method`]), and the member rule
     /// ([`Checker::check_default_members`]) admits only a method of the default's signature.
-    defaults: std::sync::Arc<Vec<(String, FnSig)>>,
+    defaults: std::sync::Arc<Vec<ProtocolDefault>>,
     /// Parents (M22), from the header: `protocol Vector(Add, Sub):` carries `[Add, Sub]`. A type
     /// satisfies this protocol iff it satisfies every embed (transitively) AND has every OWN method
     /// in `methods`. Empty for an ordinary protocol. Reuses [`Bound`] — an embed ref is identical to
@@ -744,10 +744,18 @@ struct ProtocolInfo {
     embeds: Vec<TyBound>,
 }
 
+/// One protocol DEFAULT: its resolved signature. The BODY lives in the declaration's AST (the one
+/// source the compiler reads and the checker's body pass walks), so a default has no second copy.
+#[derive(Clone)]
+struct ProtocolDefault {
+    name: String,
+    sig: FnSig,
+}
+
 /// A protocol declaration's resolved methods, split ([`Checker::protocol_method_sigs`]).
 struct ProtocolSigs {
     required: Vec<(String, FnSig)>,
-    defaults: Vec<(String, FnSig)>,
+    defaults: Vec<ProtocolDefault>,
 }
 
 /// A user enum variant: which enum it belongs to and its payload field types.
@@ -981,6 +989,11 @@ struct Checker {
     structs: HashMap<String, StructInfo>,
     /// Structural protocols by name. Program-global (like structs). Pre-seeded with `Comparable`.
     protocols: HashMap<String, ProtocolInfo>,
+    /// The std modules loaded in the graph, dotted (`std.cmp`), or `None` when no graph pass ran
+    /// (a direct `check_module`). A seeded std protocol's DEFAULTS exist only when its declaring
+    /// module is loaded: the compiler compiles a default from that module, so the checker must not
+    /// grant a call to a default whose home module is absent.
+    loaded_std_modules: Option<HashSet<String>>,
     /// Generic type parameters currently in scope (name → its protocol bounds), set while
     /// building/checking a generic fn's signature and body. Save/restore to nest. Bounds carry their
     /// type args (`Iterator[T]`) so element-type recovery can read them in scope.
@@ -1198,6 +1211,8 @@ struct Checker {
     hook_calls: HookCallTable,
     /// TICKET-262 — see [`FieldWidthTable`]. Written only by [`Checker::note_field_widths`].
     field_widths: FieldWidthTable,
+    /// The protocol keys each declared type lists. See [`ListedProtocolTable`].
+    listed_protocols: ListedProtocolTable,
     fresh_subscripts: HashSet<CarrierKey>,
     /// Which `.sum()` sites sum a `List[float]` and so need a `0.0` seed, keyed by
     /// [`carrier_key`] on the method-name token and consumed verbatim by the compiler (which cannot
@@ -1405,6 +1420,10 @@ struct Checker {
     /// TICKET-265 — set per module by `run_graph_pass` from [`ModuleGraph::fn_skips`]: the top-level
     /// fns of a std module that the program does not reach. Their bodies are not checked.
     skip_fn_bodies: crate::resolver::SkippedFns,
+    /// TICKET-301 — set per module by `run_graph_pass` from [`ModuleGraph::spelled_members`]: in a
+    /// gated std module, only the protocol defaults whose names the sources spell have their bodies
+    /// checked. `None` (a user module, the entry, or a source-less test graph) checks every default.
+    keep_default_names: Option<HashSet<String>>,
     /// Module-scoped types: `(declaring module id, bare type name) → runtime key`. Bare in the
     /// no-collision case; `<dotted>::Name` on a genuine cross-module clash. Built once in
     /// [`check_graph`] with the IDENTICAL graph-order, first-declarer-wins-bare rule as the compiler's

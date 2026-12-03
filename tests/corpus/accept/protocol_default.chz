@@ -1,0 +1,8 @@
+# rule: protocolDecl, fnSig, block
+protocol Shape:
+    fn area(self) -> float
+    fn describe(self) -> str:
+        return "shape of area {self.area()}"
+
+protocol Zero:
+    fn zero() -> int: 0

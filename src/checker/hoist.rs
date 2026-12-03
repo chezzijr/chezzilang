@@ -1040,6 +1040,13 @@ impl Checker {
                 self.enum_methods.get(&key).cloned().unwrap_or_default(),
             )
         };
+        // The compiler's default-inheritance source: the RESOLVED protocol keys this type lists,
+        // keyed by its runtime identity. A from-imported or qualified protocol is already a key
+        // here, so the backend never re-resolves a spelling.
+        if !listed.is_empty() {
+            self.listed_protocols
+                .insert(key.clone(), listed.iter().map(|b| b.name.clone()).collect());
+        }
         let entries: Vec<&ListedProtocol> = protocols
             .iter()
             .filter(|e| self.listed_entry_ok(e))
@@ -1168,23 +1175,42 @@ impl Checker {
         self.exit_type_params(saved);
     }
 
-    /// The member rule (Rust: a trait's provided method): a struct or enum that satisfies a std
-    /// protocol cannot hold a member named after one of that protocol's `native fn` defaults
-    /// ([`ProtocolInfo::defaults`], `Error.origin`) unless it is a method with the default's
-    /// signature, which then wins. A field of the name, or a method of another signature, is a type
-    /// error: the runtime's method table puts the field or the method in the default's slot
-    /// (`MethodTable::build`), so a call through the protocol, typed by the default, would get it.
+    /// The member rule (Rust: a trait's provided method): a struct or enum that LISTS a protocol
+    /// cannot hold a member named after one of that protocol's defaults ([`ProtocolInfo::defaults`])
+    /// unless it is a method with the default's signature, which then wins. A field of the name, or
+    /// a method of another signature, is a type error: the runtime's method table puts the field or
+    /// the method in the default's slot (`MethodTable::build`), so a call through the protocol,
+    /// typed by the default, would get it. Two listed protocols that default one name, with the type
+    /// writing neither, is an ambiguity error here: there is no declaration to pick one.
     fn check_default_members(&mut self, s: &Stmt) {
-        let (name, fields, methods, ty, is_struct) = match &s.kind {
+        let (name, name_span, fields, methods, ty, is_struct) = match &s.kind {
             StmtKind::Struct {
                 name,
+                name_span,
                 fields,
                 methods,
                 ..
-            } => (name, &fields[..], methods, self.struct_self_ty(name), true),
-            StmtKind::Enum { name, methods, .. } => {
-                (name, &[][..], methods, self.enum_self_ty(name), false)
-            }
+            } => (
+                name,
+                *name_span,
+                &fields[..],
+                methods,
+                self.struct_self_ty(name),
+                true,
+            ),
+            StmtKind::Enum {
+                name,
+                name_span,
+                methods,
+                ..
+            } => (
+                name,
+                *name_span,
+                &[][..],
+                methods,
+                self.enum_self_ty(name),
+                false,
+            ),
             StmtKind::Let { .. }
             | StmtKind::Assign { .. }
             | StmtKind::Fn(_)
@@ -1219,28 +1245,37 @@ impl Checker {
             .map(|(n, _)| n.clone())
             .collect();
         protocols.sort();
+        // Defaults inherited by this declaration, by name: more than one protocol offering the
+        // same name (and the type writing neither) is the ambiguity below. Each source carries its
+        // RENDERED signature, so an ambiguity whose signatures differ gets the drop-a-protocol
+        // advice instead of an override that cannot satisfy both.
+        let mut inherited: HashMap<String, Vec<(String, String)>> = HashMap::new();
         for protocol in protocols {
             // Gate on the declaration's list, not on `satisfies`: a free `Eq`/`Stringable` grant
             // must not make an unlisted type subject to a protocol's member rule.
             if !self.lists_protocol(&ty, &protocol) {
                 continue;
             }
-            let defaults = self.protocols[&protocol].defaults.clone();
+            let pinfo = &self.protocols[&protocol];
+            let defaults = pinfo.defaults.clone();
+            let listed_args = self
+                .listed_protocol_args(&ty, &protocol)
+                .unwrap_or_default();
+            let mut map: HashMap<String, Ty> =
+                pinfo.type_params.iter().cloned().zip(listed_args).collect();
+            map.insert("Self".to_string(), ty.clone());
             let shown = crate::base::words::bare_display(&protocol).to_string();
-            for (dname, dsig) in defaults.iter() {
+            for d in defaults.iter() {
+                let dname = &d.name;
+                let dsig = subst_sig(&d.sig, &map);
                 let sig = {
-                    let map = HashMap::from([("Self".to_string(), ty.clone())]);
                     let rest: Vec<String> = dsig
                         .params
                         .iter()
                         .skip(1)
-                        .map(|p| format!(", {}", subst(p, &map)))
+                        .map(|p| format!(", {p}"))
                         .collect();
-                    format!(
-                        "fn {dname}(self{}) -> {}",
-                        rest.concat(),
-                        subst(&dsig.ret, &map)
-                    )
+                    format!("fn {dname}(self{}) -> {}", rest.concat(), dsig.ret)
                 };
                 if let Some(f) = fields.iter().find(|f| f.name == *dname) {
                     self.error(
@@ -1252,6 +1287,14 @@ impl Checker {
                     );
                 }
                 let Some(m) = methods.iter().find(|m| m.name == *dname) else {
+                    // A field of the name already took the member-rule error above; it also wins
+                    // the runtime slot, so it is not the inherited-defaults ambiguity.
+                    if !fields.iter().any(|f| f.name == *dname) {
+                        inherited
+                            .entry(dname.clone())
+                            .or_default()
+                            .push((shown.to_string(), sig.clone()));
+                    }
                     continue;
                 };
                 let key = self.bare_key(name);
@@ -1260,7 +1303,7 @@ impl Checker {
                 } else {
                     self.enum_methods.get(&key).and_then(|ms| ms.get(dname))
                 };
-                if declared.is_some_and(|actual| !self.method_matches(dsig, actual, &ty)) {
+                if declared.is_some_and(|actual| !self.method_matches(&dsig, actual, &ty)) {
                     self.error(
                         m.name_span,
                         format!(
@@ -1269,6 +1312,41 @@ impl Checker {
                         ),
                     );
                 }
+            }
+        }
+        let mut ambiguous: Vec<(String, Vec<(String, String)>)> = inherited
+            .into_iter()
+            .filter(|(_, sources)| sources.len() > 1)
+            .collect();
+        ambiguous.sort();
+        for (dname, mut sources) in ambiguous {
+            sources.sort();
+            sources.dedup();
+            let names: Vec<&str> = sources.iter().map(|(n, _)| n.as_str()).collect();
+            let mut shapes: Vec<&str> = sources.iter().map(|(_, s)| s.as_str()).collect();
+            shapes.sort();
+            shapes.dedup();
+            if shapes.len() > 1 {
+                // No single override can satisfy two different signatures; writing one leaves the
+                // other protocol's default still conflicting. Only dropping a list entry can.
+                self.error(
+                    name_span,
+                    format!(
+                        "'{name}' inherits '{dname}' from {} with different signatures ({}): no \
+                         single `fn {dname}` can override both — drop one protocol from the list",
+                        names.join(" and "),
+                        shapes.join(", ")
+                    ),
+                );
+            } else {
+                self.error(
+                    name_span,
+                    format!(
+                        "'{name}' inherits '{dname}' from both {}: two listed protocols default it, \
+                         and '{name}' writes neither — write `fn {dname}` to choose one",
+                        names.join(" and ")
+                    ),
+                );
             }
         }
     }

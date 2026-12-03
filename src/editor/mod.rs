@@ -809,12 +809,14 @@ fn overlay_stmt(stmt: &crate::ast::Stmt, map: &mut std::collections::HashMap<(us
             }
         }
         StmtKind::Protocol { methods, .. } => {
-            // A `MethodSig` carries no name span (Deliverable B scope), so only its params/return
-            // type are roled.
             for sig in methods {
+                overlay_mark(map, sig.name_span, FUNCTION);
                 overlay_params(&sig.params, map);
                 if let Some(ret) = &sig.ret {
                     overlay_type(ret, map);
+                }
+                if let Some(body) = &sig.body {
+                    overlay_block(body, map);
                 }
             }
         }

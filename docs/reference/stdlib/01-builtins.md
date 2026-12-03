@@ -60,6 +60,13 @@ own type: `List[int?].from_iter([5])` is a type error (Rust rejects the same pro
 | `bytes.zeroed(n)` / `bytes.from_iter(xs)` | `bytes` | `n` zero bytes (Python `bytes(n)`; a negative `n` faults `bytes.zeroed() size -1 must be non-negative`, a size that cannot be allocated faults `bytes.zeroed() size ... is too large to allocate`) / the bytes of any iterable of `int` (a `bytes`, a `bytearray`, a `List[int]`, a `Range`, a generator; each element 0–255, else the fault `bytes.from_iter() element 300 out of range (must be 0..=255)`, as Python `bytes(it)`). To UTF-8 encode a `str`, use `s.encode()` (Python's `bytes(str)` also errors without an encoding). Literal: `b"..."`. `bytes()` is a type error. |
 | `bytearray()` / `bytearray.zeroed(n)` / `bytearray.from_iter(xs)` | `bytearray` | Empty growable byte buffer / `n` zero bytes / a mutable buffer of any iterable of `int` (a copy of a `bytes` or `bytearray`). There is no `bytearray` literal. |
 
+**Inherited std defaults.** A builtin type's method set is its `native struct` decl plus the defaults
+of every std protocol that decl lists: `Sized.is_empty` on `str`/`List`/`Map`/`Set`/`Channel`/`bytes`/
+`bytearray`, `Eq.ne` on every `Eq` type (`int`, `float`, `bool`, `str`, …), and `Error.origin` on
+`str`. A default is declared in its protocol's module, so a direct call needs that module imported
+(`import Sized from std.collections`, `import Eq from std.cmp`); a bound already names it. An
+unspelled std default is tree-shaken, so a program pays for none it does not call.
+
 ### Which failures fault, and why they are not `T!E`s
 
 The calls below **fault** instead of returning a `T?`/`T!E` carrier. Each one matches the ancestor

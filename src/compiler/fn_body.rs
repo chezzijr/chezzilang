@@ -227,6 +227,7 @@ impl Compiler {
             // Lever #3: cold-path capture-name metadata in slot order (empty for non-closures).
             capture_names: fc.captured_names,
         });
+        self.program.proto_home.insert(pid, self.current_module_idx);
         pid
     }
 

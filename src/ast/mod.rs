@@ -11,9 +11,11 @@ mod carrier_temp;
 pub mod codec;
 pub mod consteval;
 mod names;
+mod protocol;
 
 pub use carrier_temp::CarrierTemp;
 pub use names::{dotted_path, is_private_name, private_name, unprivate};
+pub use protocol::{Bound, ListedProtocol, MethodSig};
 
 /// A whole parsed source file: a flat sequence of top-level statements.
 #[derive(Debug, Clone, PartialEq, borsh::BorshSerialize, borsh::BorshDeserialize)]
@@ -141,10 +143,11 @@ pub enum StmtKind {
         /// Doc-comment (see `Let::doc`). Runtime-inert; surfaced on hover for the struct name.
         doc: Option<String>,
     },
-    /// `protocol Name:` (or `protocol Name[T]:`) — a structural interface: a list of method
-    /// signatures (no bodies). A type satisfies it by having matching methods (Go-style; no explicit
-    /// `implements`). `type_params` is empty for a bare protocol; for `protocol Container[T]` the
-    /// method signatures may reference `T`, and a bound names concrete args (`[X: Container[int]]`).
+    /// `protocol Name:` (or `protocol Name[T]:`) — a nominal interface: a list of method
+    /// signatures, each either required (body-less) or a default (with a body). A type satisfies it
+    /// only when its declaration lists it (`struct Sq(Shape):`), as Rust's `impl P for T`.
+    /// `type_params` is empty for a bare protocol; for `protocol Container[T]` the method signatures
+    /// may reference `T`, and a bound names concrete args (`[X: Container[int]]`).
     Protocol {
         name: String,
         /// Source span of the declared-NAME token (`Bar` in `protocol Bar:`). Diagnostic-only
@@ -537,37 +540,6 @@ pub struct TypeParam {
     /// `Param.name_span`. `Span::default()` for any synthesized type param.
     pub name_span: Span,
     pub bounds: Vec<Bound>,
-}
-
-/// A single protocol bound on a type parameter. `args` is empty for a bare bound (`Comparable`) and
-/// non-empty for a parameterized one (`Iterator[T]` → name `Iterator`, args `[Named("T")]`). Only
-/// `Iterator` consumes its args today (element-type recovery); other protocols ignore them.
-/// `name` is the SOURCE spelling, bare (`Comparable`) or module-qualified `alias.Name`
-/// (`m.Factory`, TICKET-173); the checker re-spells a stored bound to its protocol key (DEC-027).
-#[derive(Debug, Clone, PartialEq, borsh::BorshSerialize, borsh::BorshDeserialize)]
-pub struct Bound {
-    pub name: String,
-    pub args: Vec<Type>,
-}
-
-/// One entry of a struct's, enum's or native decl's protocol list (`Shape` in `struct Sq(Shape):`):
-/// a [`Bound`] and the span of its first name token (the checker's error site, the editor's role).
-#[derive(Debug, Clone, PartialEq, borsh::BorshSerialize, borsh::BorshDeserialize)]
-pub struct ListedProtocol {
-    pub bound: Bound,
-    pub span: Span,
-}
-
-/// A protocol method signature — like an [`FnDecl`] but body-less. `Self` (as `Type::Named("Self")`)
-/// inside the params/ret refers to the conforming type. `native` marks a `native fn` line: a method
-/// the runtime answers for every type that satisfies the protocol, so it is not a requirement (a
-/// std protocol only; `Error`'s `line`/`col`/`file`).
-#[derive(Debug, Clone, PartialEq, borsh::BorshSerialize, borsh::BorshDeserialize)]
-pub struct MethodSig {
-    pub name: String,
-    pub params: Vec<Param>,
-    pub ret: Option<Type>,
-    pub native: bool,
 }
 
 /// A function or closure parameter. `ty` is `None` for closure params, whose types are inferred.
@@ -2022,6 +1994,9 @@ fn ids_in_stmt(s: &mut Stmt, f: &mut dyn FnMut(&mut NodeId, Span, u32)) {
         StmtKind::Protocol { methods, .. } => {
             for m in methods {
                 ids_in_params(&mut m.params, f);
+                if let Some(body) = &mut m.body {
+                    ids_in_block(body, f);
+                }
             }
         }
         StmtKind::If {

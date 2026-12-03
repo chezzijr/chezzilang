@@ -153,18 +153,15 @@ impl Checker {
     /// gated the same way. Ordinary instance-method protocols (all `is_static == false`) return `false`
     /// and stay usable as value existentials (`c: Container[int]`).
     pub(super) fn protocol_has_static_method(&self, n: &str) -> bool {
-        let Some(p) = self.protocol_shape(n) else {
+        if self.protocol_shape(n).is_none() {
             return false;
-        };
-        if p.methods.iter().any(|(_, s)| s.is_static) {
-            return true;
         }
-        // Flatten the transitive embed method set (cycle-capped, read-only) and check it too, so a
-        // bundle that pulls in a static-ctor requirement via `embeds` is gated the same as one declaring
-        // it directly.
-        let mut path = vec![n.to_string()];
-        let (required, _cyclic, _conflict) = self.flatten_embed_methods(&p.embeds, &mut path);
-        required.values().any(|s| s.is_static)
+        // The protocol's whole method set — own required, own DEFAULTS (a static default is
+        // callable only through a witness) and every transitive embed — read through the one pair
+        // that already flattens and re-spells embeds.
+        self.protocol_method_names(n)
+            .into_iter()
+            .any(|m| self.protocol_method_sig(n, &m).is_some_and(|s| s.is_static))
     }
 
     /// M24 — the type-param names of `decl` that need a hidden trailing witness argument. TWO

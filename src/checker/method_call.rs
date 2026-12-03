@@ -98,6 +98,12 @@ impl Checker {
         if !self.declares_member(&obj_ty, method)
             && let Some(sig) = self.intrinsic_method(&obj_ty, method)
         {
+            // An inherited STATIC default (`s.zero()`) has no receiver to strip: report the
+            // type-path spelling a declared static gets, instead of `receiverless`'s param-0 pop.
+            if sig.is_static {
+                self.static_on_value(&obj_ty.to_string(), method, args, span);
+                return Ty::Unknown;
+            }
             let sig = sig.receiverless();
             self.record_method_hover(name_span, &sig);
             let Some(args) = self.bind_sig(&sig, method, args, 0, span) else {

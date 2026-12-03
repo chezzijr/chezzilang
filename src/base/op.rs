@@ -122,6 +122,7 @@ pub enum DrainStep {
 pub fn native_decl_op(name: &str) -> Option<Op> {
     match name {
         "_to_json" => Some(Op::JsonToValue),
+        "_origin_of" => Some(Op::ErrorOrigin),
         _ => None,
     }
 }
@@ -352,6 +353,10 @@ pub enum Op {
     /// — `encode` is `stringify(_to_json(x))` in Chezzi, so number/string formatting have exactly
     /// one implementation.
     JsonToValue,
+    /// `Error.origin`'s engine seam (`std/prelude.chz`'s bodyless `native fn _origin_of`). Pops the
+    /// receiver and pushes its stored first-error stamp as `Location?` — `Some(Location(line, col,
+    /// file))`, or `None` when it was never made an error (or was made inside the stdlib).
+    ErrorOrigin,
 
     // ----- construction -----
     NewList(usize),
@@ -732,6 +737,10 @@ pub struct CompileError {
 #[derive(Debug, Clone)]
 pub struct Program {
     pub protos: Vec<Proto>,
+    /// Every proto's HOME module: the module whose globals its body resolves against. A method
+    /// table row reads this before the type's own module, because a shared protocol DEFAULT is
+    /// compiled once in the protocol's module but points from every listing type's row.
+    pub proto_home: HashMap<ProtoId, usize>,
     pub structs: HashMap<String, StructDef>,
     /// The runtime key of the prelude's `Range` struct (TICKET-253): what a slice site reads a
     /// `Range` value by. Module 0 of a graph is the prelude.

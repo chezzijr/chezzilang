@@ -146,6 +146,74 @@ impl Checker {
         }
     }
 
+    /// `protocol`'s type arguments EXACTLY as `ty`'s declaration lists them, re-spelled in `ty`'s
+    /// own instantiation: a struct/enum's bound args with the owner's parameters substituted, or a
+    /// bound type parameter's bound args. `None` when `ty` does not list `protocol`; `Some([])` for
+    /// a bare listing. [`Self::lists_protocol`] answers only the yes/no; this is the args half a
+    /// default's signature (and an override's expected signature) is substituted with.
+    pub(super) fn listed_protocol_args(&self, ty: &Ty, protocol: &str) -> Option<Vec<Ty>> {
+        let want = self.protocol_key(protocol);
+        let pick = |listed: &[TyBound], tps: &[TyParam], targs: &[Ty]| {
+            let b = listed.iter().find(|b| self.protocol_key(&b.name) == want)?;
+            let map: HashMap<String, Ty> = tps
+                .iter()
+                .map(|tp| tp.name.clone())
+                .zip(targs.iter().cloned())
+                .collect();
+            Some(b.args.iter().map(|a| subst(a, &map)).collect())
+        };
+        match ty {
+            Ty::Param(name) => {
+                let b = self
+                    .type_params
+                    .get(name)?
+                    .iter()
+                    .find(|b| self.protocol_key(&b.name) == want)?;
+                Some(b.args.clone())
+            }
+            Ty::Struct(k, targs) => {
+                let info = self.struct_shape(k)?;
+                pick(&info.listed, &info.type_params, targs)
+            }
+            Ty::Enum(k, targs) => {
+                let listed = self.enum_listed_of(k)?;
+                let tps = self.enum_type_params_of(k)?;
+                pick(listed, tps, targs)
+            }
+            // A built-in satisfies through `satisfies`, not a user declaration. No std built-in
+            // lists a type-parameterized protocol with a default, so none needs args here.
+            Ty::Int
+            | Ty::Float
+            | Ty::Bool
+            | Ty::Str
+            | Ty::Bytes
+            | Ty::ByteArray
+            | Ty::Nil
+            | Ty::List(_)
+            | Ty::Map(..)
+            | Ty::Set(_)
+            | Ty::Func { .. }
+            | Ty::Tuple(_)
+            | Ty::Result(..)
+            | Ty::Option(_)
+            | Ty::Channel(_)
+            | Ty::Shared(_)
+            | Ty::Atomic(_)
+            | Ty::AtomicInt
+            | Ty::RwShared(_)
+            | Ty::Socket
+            | Ty::Listener
+            | Ty::Writer
+            | Ty::Reader
+            | Ty::Ptr
+            | Ty::Width(_)
+            | Ty::Protocol(..)
+            | Ty::Module(_)
+            | Ty::Unknown
+            | Ty::Var(_) => None,
+        }
+    }
+
     /// The one decider: the protocol's own requirement run through
     /// [`Self::requirement_matches_at`]. An `Err` says why the method is not the hook.
     ///

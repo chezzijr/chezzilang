@@ -196,11 +196,13 @@ impl Parser {
         Ok(list)
     }
 
-    /// A body-less method signature inside a `protocol` block: `[native] fn name(params) -> ret` then
-    /// NEWLINE. The checker rejects a `native` line outside the stdlib.
+    /// A method signature inside a `protocol` block: `fn name(params) -> ret`, then either NEWLINE
+    /// (a required method) or a body (a default the listing type inherits). The body is parsed
+    /// exactly like an [`parse_fn`] body (inline single statement or indented block). A `native fn`
+    /// line is not a protocol method (the mechanism is retired), so `native` fails `expect(fn)`.
     fn parse_fn_sig(&mut self) -> PResult<MethodSig> {
-        let native = self.eat(&Token::Native);
         self.expect(&Token::Fn)?;
+        let name_span = self.cur_span();
         let name = self.expect_member_name()?;
         self.expect(&Token::LParen)?;
         let params = self.parse_params(false)?;
@@ -210,11 +212,31 @@ impl Parser {
         } else {
             None
         };
+        // A method may carry a default body: `fn describe(self) -> str: return "…"`.
+        // The inline form is one statement on the same line, so `peek_at(1)` is what follows the
+        // body `:` (mirrors [`parse_fn`]).
+        let (body, inline_expr_body, is_generator) = if self.check(&Token::Colon) {
+            let inline = self.peek_at(1) != &Token::Newline;
+            if inline {
+                self.open_value(ValueSite::FnBody, self.pos + 1);
+            }
+            let block = self.parse_block()?;
+            let is_generator = body_contains_yield(&block);
+            let inline_expr_body = inline
+                && !is_generator
+                && matches!(block.as_slice(), [s] if matches!(s.kind, StmtKind::Expr(_)));
+            (Some(block), inline_expr_body, is_generator)
+        } else {
+            (None, false, false)
+        };
         Ok(MethodSig {
             name,
+            name_span,
             params,
             ret,
-            native,
+            body,
+            inline_expr_body,
+            is_generator,
         })
     }
 
@@ -270,14 +292,19 @@ impl Parser {
                 doc,
             });
         }
-        // A protocol body line is an `fn` signature (or `native fn`, a runtime-answered default).
+        // A protocol body line is an `fn` signature (required or a default body).
         // The protocols it builds on go in the header, never in the body.
         while !self.check(&Token::Dedent) && !self.check(&Token::Eof) {
-            if !self.check(&Token::Fn) && !self.check(&Token::Native) {
+            if !self.check(&Token::Fn) {
                 return Err(self.err(PROTOCOL_BODY_LINE.to_string()));
             }
-            methods.push(self.parse_fn_sig()?);
-            self.expect_stmt_end()?;
+            let sig = self.parse_fn_sig()?;
+            // A default body owns its terminator (an inline statement's NEWLINE or the block's
+            // DEDENT); only a body-less signature still needs the line ending.
+            if sig.body.is_none() {
+                self.expect_stmt_end()?;
+            }
+            methods.push(sig);
             self.skip_newlines();
         }
         self.expect(&Token::Dedent)?;

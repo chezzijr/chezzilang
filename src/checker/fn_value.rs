@@ -404,9 +404,19 @@ impl Checker {
                     sig.type_params = tps.clone();
                     (sig, tps, res)
                 } else {
+                    // A DEFAULT (`E.zero()`, `E.describe(e)`) is not in the declared method table;
+                    // ask the one default lookup, which gates on the declaration's list. Naming it
+                    // through the type takes the receiver first, like a declared instance method.
+                    let fallback;
                     let msig = match pick {
                         Some(k) => self.enum_overloads_of(key)?.get(name)?.get(k)?,
-                        None => self.enum_methods.get(key)?.get(name)?,
+                        None => match self.enum_methods.get(key)?.get(name) {
+                            Some(m) => m,
+                            None => {
+                                fallback = self.default_method(&recv, name)?;
+                                &fallback
+                            }
+                        },
                     };
                     method(tps, msig, recv)
                 }
@@ -431,9 +441,18 @@ impl Checker {
                 let info = self.struct_shape(key)?;
                 let tps = info.type_params.clone();
                 let recv = Ty::Struct(key.clone(), params_of(&tps));
+                // A DEFAULT (`S.zero()`, `S.describe(s)`) is not in the declared method table; the
+                // value takes the receiver first, exactly like a declared instance method.
+                let fallback;
                 let msig = match pick {
                     Some(k) => info.overloads.get(name)?.get(k)?,
-                    None => info.methods.get(name)?,
+                    None => match info.methods.get(name) {
+                        Some(m) => m,
+                        None => {
+                            fallback = self.default_method(&recv, name)?;
+                            &fallback
+                        }
+                    },
                 };
                 method(tps, msig, recv)
             }
@@ -689,10 +708,10 @@ impl Checker {
     ) -> bool {
         let spelled = th.spelled.clone();
         if th.kind == TypeHeadKind::Protocol {
-            let has = self
-                .protocols
-                .get(&th.key)
-                .is_some_and(|p| p.methods.iter().any(|(m, _)| m == name));
+            let has = self.protocols.get(&th.key).is_some_and(|p| {
+                p.methods.iter().any(|(m, _)| m == name)
+                    || p.defaults.iter().any(|d| d.name == name)
+            });
             if !has {
                 return false;
             }
@@ -716,7 +735,11 @@ impl Checker {
         let source = if native {
             "a method of the native type"
         } else if self.type_head_ty(th).is_some_and(|ty| {
-            !self.declares_member(&ty, name) && self.intrinsic_method(&ty, name).is_some()
+            // A DEFAULT has a real body, so its type path IS a value (receiver first). Only a
+            // runtime-answered intrinsic with no proto behind it is refused.
+            !self.declares_member(&ty, name)
+                && self.default_method(&ty, name).is_none()
+                && self.intrinsic_method(&ty, name).is_some()
         }) {
             "an intrinsic method of"
         } else {

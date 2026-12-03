@@ -98,15 +98,14 @@ fn main() {
                                 protocol_names.insert(name.clone()),
                                 "std/{rel}: protocol `{name}` is declared in two std files"
                             );
-                            if methods
-                                .iter()
-                                .any(|m| !m.native && m.params.first().is_some_and(|p| p.is_self()))
-                            {
+                            if methods.iter().any(|m| {
+                                m.body.is_none() && m.params.first().is_some_and(|p| p.is_self())
+                            }) {
                                 intrinsic_protocols.insert(name.clone());
                             }
-                            // A `native fn` line is a runtime-answered default, not a method
-                            // the protocol requires.
-                            for m in methods.iter().filter(|m| !m.native) {
+                            // A bodied default is not a method the protocol requires: a listing
+                            // type inherits it.
+                            for m in methods.iter().filter(|m| m.body.is_none()) {
                                 let _ = writeln!(protocol_methods, "    ({name:?}, {:?}),", m.name);
                             }
                             protocols.push((i as u32, stmt.clone()));

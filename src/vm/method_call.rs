@@ -110,12 +110,24 @@ impl Vm {
             Obj::Struct { tid, .. } => {
                 let def = self.program.structs.get(self.struct_name_of_tid(*tid))?;
                 let proto = *def.methods.get(hook.method())?;
-                Some((proto, self.module_obj(def.module_idx)))
+                let home = self
+                    .program
+                    .proto_home
+                    .get(&proto)
+                    .copied()
+                    .unwrap_or(def.module_idx);
+                Some((proto, self.module_obj(home)))
             }
             Obj::Enum { variant_id, .. } => {
                 let key = self.enum_names(*variant_id).0;
                 let proto = *self.program.enum_methods.get(key)?.get(hook.method())?;
-                Some((proto, self.module_obj(self.enum_home_module(key))))
+                let home = self
+                    .program
+                    .proto_home
+                    .get(&proto)
+                    .copied()
+                    .unwrap_or_else(|| self.enum_home_module(key));
+                Some((proto, self.module_obj(home)))
             }
             Obj::Str(_)
             | Obj::Bytes(_)
@@ -730,7 +742,7 @@ impl Vm {
                 self.stack.extend(args);
                 return self.do_call(argc, span);
             }
-            Intrinsic::Hook(_) | Intrinsic::AsPath | Intrinsic::Error(_) => {
+            Intrinsic::Hook(_) | Intrinsic::AsPath => {
                 if self.push_intrinsic(recv, which, &args, span)? {
                     return Ok(());
                 }
@@ -811,25 +823,32 @@ impl Vm {
     }
 
     /// The proto of method `method` on the struct, the enum or the builtin `type_key`, and the
-    /// index of the type's declaring module (its home). The one lookup `CallStatic` and `MakeMethodFunc`
-    /// share (TICKET-204).
+    /// index of the module the proto's body runs against (its home). The one lookup `CallStatic`
+    /// and `MakeMethodFunc` share (TICKET-204). A shared protocol default's home is the PROTOCOL's
+    /// module (`Program::proto_home`), not the listing type's.
     pub(super) fn type_method_proto(
         &self,
         type_key: &str,
         method: &str,
     ) -> Option<(ProtoId, usize)> {
         let prog = &self.program;
+        let home =
+            |p: ProtoId, fallback: usize| prog.proto_home.get(&p).copied().unwrap_or(fallback);
         if let Some(def) = prog.structs.get(type_key) {
-            return def.methods.get(method).map(|&p| (p, def.module_idx));
+            return def
+                .methods
+                .get(method)
+                .map(|&p| (p, home(p, def.module_idx)));
         }
         if let Some(ms) = prog.enum_methods.get(type_key) {
             return ms
                 .get(method)
-                .map(|&p| (p, self.enum_home_module(type_key)));
+                .map(|&p| (p, home(p, self.enum_home_module(type_key))));
         }
         // A builtin's bodied static (`int.from`), compiled under the builtin's bare name.
         let ms = prog.native_methods.get(type_key)?;
-        ms.get(method).map(|&p| (p, prog.native_home[type_key]))
+        ms.get(method)
+            .map(|&p| (p, home(p, prog.native_home[type_key])))
     }
 
     /// The one fn object for `key` in this run (TICKET-215, M3.1), and the only allocator of

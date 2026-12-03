@@ -177,8 +177,8 @@ impl Checker {
     /// every reader; a protocol value offers only its protocol's methods (object safety), so it
     /// has none here.
     ///
-    /// The other half: a `native fn` default of a std protocol `ty` satisfies (`Error.line`), which
-    /// the runtime answers for every receiver.
+    /// The other half: a bodied protocol default the type inherits ([`Self::default_method`]),
+    /// which is the type's own method and so wins over an intrinsic row of the same name.
     pub(super) fn intrinsic_method(&self, ty: &Ty, method: &str) -> Option<FnSig> {
         let ty = ty.scalar();
         let kind = Self::intrinsic_recv_kind(ty).filter(|k| *k != RecvKind::Protocol)?;
@@ -188,30 +188,101 @@ impl Checker {
             .find_map(|(protocol, _)| {
                 let pinfo = self.protocol_shape(protocol)?;
                 let (_, sig) = pinfo.methods.iter().find(|(n, _)| n == method)?;
-                self.protocol_sig_for(ty, protocol, pinfo, sig)
+                self.protocol_sig_for(ty, protocol, pinfo, sig, &[])
             });
-        row.or_else(|| {
-            self.protocols.iter().find_map(|(protocol, pinfo)| {
-                let (_, sig) = pinfo.defaults.iter().find(|(n, _)| n == method)?;
-                self.protocol_sig_for(ty, protocol, pinfo, sig)
-            })
+        // A default the type inherits is the type's method, so it wins over an intrinsic of the
+        // same name — the method table's layering (intrinsic row, then the type's methods).
+        self.default_method(ty, method).or(row)
+    }
+
+    /// The DEFAULT named `method` that `ty` inherits, if any: a bodied protocol method. Gated on
+    /// the declaration's LIST (`Self` through its bound, a builtin through its std list), never on
+    /// a free `Eq`/`Stringable` grant. A parameterized protocol's default is spelled in the
+    /// listing's arguments (`struct IB(Box[int])` ⇒ `describe` returns `int`).
+    pub(super) fn default_method(&self, ty: &Ty, method: &str) -> Option<FnSig> {
+        self.protocols.iter().find_map(|(protocol, pinfo)| {
+            let d = pinfo.defaults.iter().find(|d| d.name == method)?;
+            if !self.inherits_default(ty, protocol) {
+                return None;
+            }
+            let args = if pinfo.type_params.is_empty() {
+                Vec::new()
+            } else {
+                self.listed_protocol_args(ty, protocol)?
+            };
+            self.protocol_sig_for(ty, protocol, pinfo, &d.sig, &args)
         })
     }
 
-    /// `sig`, a method of the type-parameter-free `protocol`, as `ty`'s own method, when `ty`
-    /// satisfies `protocol`: `Self` and the receiver read as `ty`.
+    /// Does `ty` INHERIT `protocol`'s defaults: does it list the protocol (a user struct/enum by
+    /// name, a type param through its bound, a protocol value through an embed), or is it a builtin
+    /// whose std declaration lists it? A free `Eq`/`Stringable` grant is NOT a listing, so it never
+    /// brings a default (plan 2's rule: only a listing type inherits).
+    fn inherits_default(&self, ty: &Ty, protocol: &str) -> bool {
+        let is_user_decl = match ty {
+            Ty::Struct(k, _) => self
+                .struct_shape(k)
+                .is_some_and(|i| i.origin == StructOrigin::User),
+            Ty::Enum(..) => true,
+            Ty::Int
+            | Ty::Float
+            | Ty::Bool
+            | Ty::Str
+            | Ty::Bytes
+            | Ty::ByteArray
+            | Ty::Nil
+            | Ty::List(_)
+            | Ty::Map(..)
+            | Ty::Set(_)
+            | Ty::Func { .. }
+            | Ty::Tuple(_)
+            | Ty::Param(_)
+            | Ty::Result(..)
+            | Ty::Option(_)
+            | Ty::Channel(_)
+            | Ty::Shared(_)
+            | Ty::Atomic(_)
+            | Ty::AtomicInt
+            | Ty::RwShared(_)
+            | Ty::Socket
+            | Ty::Listener
+            | Ty::Writer
+            | Ty::Reader
+            | Ty::Ptr
+            | Ty::Width(_)
+            | Ty::Protocol(..)
+            | Ty::Module(_)
+            | Ty::Unknown
+            | Ty::Var(_) => false,
+        };
+        if is_user_decl {
+            return self.lists_protocol(ty, protocol);
+        }
+        self.satisfies(ty, protocol).is_ok()
+    }
+
+    /// `sig`, a method of `protocol`, as `ty`'s own method, when `ty` satisfies `protocol`: `Self`
+    /// and the receiver read as `ty`, and the protocol's type params as `args` (the listing's, in
+    /// declaration order; empty for a bare protocol).
     fn protocol_sig_for(
         &self,
         ty: &Ty,
         protocol: &str,
         pinfo: &ProtocolInfo,
         sig: &FnSig,
+        args: &[Ty],
     ) -> Option<FnSig> {
-        if !pinfo.type_params.is_empty() {
+        if pinfo.type_params.len() != args.len() {
             return None;
         }
-        self.satisfies(ty, protocol).ok()?;
-        let map = HashMap::from([("Self".to_string(), ty.clone())]);
+        self.satisfies_args(ty, protocol, args).ok()?;
+        let mut map: HashMap<String, Ty> = pinfo
+            .type_params
+            .iter()
+            .cloned()
+            .zip(args.iter().cloned())
+            .collect();
+        map.insert("Self".to_string(), ty.clone());
         let mut sig = subst_sig(sig, &map);
         if let Some(recv) = sig.params.first_mut() {
             *recv = ty.clone();
@@ -259,7 +330,7 @@ impl Checker {
             .chain(
                 self.protocols
                     .values()
-                    .flat_map(|p| p.defaults.iter().map(|(n, _)| n.clone())),
+                    .flat_map(|p| p.defaults.iter().map(|d| d.name.clone())),
             )
             .filter(|n| self.intrinsic_method(ty, n).is_some())
             .collect();
@@ -290,76 +361,78 @@ impl Checker {
     }
 
     /// The methods of a `protocol` declaration, resolved with `Self` and the protocol's own type
-    /// params in scope: its requirements, then its `native fn` defaults (the runtime answers them for
-    /// every type that satisfies it, so they are not requirements). A `native fn` line is std-only,
-    /// like every `native` decl. `hoist_protocol` and `harvest_protocol_stmt` both call it.
+    /// params in scope: its requirements (body-less) and its defaults (a Chezzi body). Neither kind
+    /// is a requirement. `hoist_protocol` and `harvest_protocol_stmt` call it.
     pub(super) fn protocol_method_sigs(
         &mut self,
         methods: &[MethodSig],
         span: Span,
     ) -> ProtocolSigs {
-        if !self.current_module_is_stdlib && methods.iter().any(|m| m.native) {
-            self.error(
-                span,
-                "native fn declarations are only allowed in standard-library modules".to_string(),
-            );
-        }
-        let (natives, required): (Vec<&MethodSig>, Vec<&MethodSig>) =
-            methods.iter().partition(|m| m.native);
-        let defaults = if self.current_module_is_stdlib {
-            self.protocol_sigs_of(&natives, span)
-        } else {
-            Vec::new()
-        };
+        let is_default = |m: &&MethodSig| m.body.is_some();
+        let (defaults, required): (Vec<&MethodSig>, Vec<&MethodSig>) =
+            methods.iter().partition(is_default);
         ProtocolSigs {
             required: self.protocol_sigs_of(&required, span),
-            defaults,
+            defaults: self.protocol_defaults_of(&defaults, span),
         }
     }
 
     fn protocol_sigs_of(&mut self, methods: &[&MethodSig], span: Span) -> Vec<(String, FnSig)> {
         methods
             .iter()
+            .map(|m| self.protocol_sig_of(m, span))
+            .collect()
+    }
+
+    fn protocol_defaults_of(&mut self, methods: &[&MethodSig], span: Span) -> Vec<ProtocolDefault> {
+        methods
+            .iter()
             .map(|m| {
-                let self_param = Ty::Param("Self".to_string());
-                let receiver = self.receiver_or_report(&m.params, Some(&self_param), span);
-                let params = m
-                    .params
-                    .iter()
-                    .enumerate()
-                    .map(|(i, p)| match &p.ty {
-                        // The receiver slot stays untyped in a requirement: `method_matches`
-                        // compares an implementor's operands, never its receiver.
-                        _ if i == 0 && receiver.is_some() => Ty::Unknown,
-                        Some(t) => self.resolve_type(t, span),
-                        None => {
-                            self.error(
-                                span,
-                                format!("protocol method parameter '{}' needs a type", p.name),
-                            );
-                            Ty::Unknown
-                        }
-                    })
-                    .collect();
-                let ret = m
-                    .ret
-                    .as_ref()
-                    .map(|t| self.resolve_ret_type(t, span))
-                    .unwrap_or(Ty::Nil);
-                // A protocol method whose first param is NOT `self` (or which has no params) is a STATIC
-                // (associated) requirement — mirrors `Checker::fn_sig`'s rule for concrete methods. This
-                // is load-bearing for `From`-style static-ctor protocols: it drives both the
-                // static-slot witnessing check (`method_matches`) and the bound-only value-position gate
-                // (`protocol_has_static_method`). Ordinary `fn get(self, …)` requirements are instance
-                // methods (`is_static == false`), unchanged.
-                let mut sig = FnSig::plain(params, ret);
-                sig.is_static = receiver.is_none();
-                // TICKET-187: a protocol's parameter names are part of its contract — a call through
-                // the protocol binds by them, and an implementor conforms only with the same names.
-                sig.labels = protocol_labels(&m.params);
-                (m.name.clone(), sig)
+                let (name, sig) = self.protocol_sig_of(m, span);
+                ProtocolDefault { name, sig }
             })
             .collect()
+    }
+
+    /// One method signature of a protocol declaration, resolved once.
+    fn protocol_sig_of(&mut self, m: &MethodSig, span: Span) -> (String, FnSig) {
+        let self_param = Ty::Param("Self".to_string());
+        let receiver = self.receiver_or_report(&m.params, Some(&self_param), span);
+        let params = m
+            .params
+            .iter()
+            .enumerate()
+            .map(|(i, p)| match &p.ty {
+                // The receiver slot stays untyped in a requirement: `method_matches`
+                // compares an implementor's operands, never its receiver.
+                _ if i == 0 && receiver.is_some() => Ty::Unknown,
+                Some(t) => self.resolve_type(t, span),
+                None => {
+                    self.error(
+                        span,
+                        format!("protocol method parameter '{}' needs a type", p.name),
+                    );
+                    Ty::Unknown
+                }
+            })
+            .collect();
+        let ret = m
+            .ret
+            .as_ref()
+            .map(|t| self.resolve_ret_type(t, span))
+            .unwrap_or(Ty::Nil);
+        // A protocol method whose first param is NOT `self` (or which has no params) is a STATIC
+        // (associated) requirement — mirrors `Checker::fn_sig`'s rule for concrete methods. This
+        // is load-bearing for `From`-style static-ctor protocols: it drives both the
+        // static-slot witnessing check (`method_matches`) and the bound-only value-position gate
+        // (`protocol_has_static_method`). Ordinary `fn get(self, …)` requirements are instance
+        // methods (`is_static == false`), unchanged.
+        let mut sig = FnSig::plain(params, ret);
+        sig.is_static = receiver.is_none();
+        // TICKET-187: a protocol's parameter names are part of its contract — a call through
+        // the protocol binds by them, and an implementor conforms only with the same names.
+        sig.labels = protocol_labels(&m.params);
+        (m.name.clone(), sig)
     }
 
     /// Register a `protocol` declaration's method signatures. `Self` resolves to `Ty::Param("Self")`.
@@ -629,13 +702,11 @@ impl Checker {
             return None;
         }
         let pinfo = self.protocol_shape(pname)?;
-        if let Some((_, sig)) = pinfo
-            .methods
-            .iter()
-            .chain(pinfo.defaults.iter())
-            .find(|(n, _)| n == method)
-        {
+        if let Some((_, sig)) = pinfo.methods.iter().find(|(n, _)| n == method) {
             return Some(sig.clone());
+        }
+        if let Some(d) = pinfo.defaults.iter().find(|d| d.name == method) {
+            return Some(d.sig.clone());
         }
         for emb in &pinfo.embeds {
             let Some(sig) = self.protocol_method_sig_d(&emb.name, method, seen) else {
@@ -675,13 +746,8 @@ impl Checker {
         let Some(pinfo) = self.protocol_shape(pname) else {
             return;
         };
-        out.extend(
-            pinfo
-                .methods
-                .iter()
-                .chain(pinfo.defaults.iter())
-                .map(|(n, _)| n.clone()),
-        );
+        out.extend(pinfo.methods.iter().map(|(n, _)| n.clone()));
+        out.extend(pinfo.defaults.iter().map(|d| d.name.clone()));
         for emb in &pinfo.embeds {
             self.protocol_method_names_d(&emb.name, seen, out);
         }

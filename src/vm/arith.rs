@@ -440,6 +440,7 @@ impl Vm {
             | Op::Try
             | Op::JsonDecode(_)
             | Op::JsonToValue
+            | Op::ErrorOrigin
             | Op::NewList(_)
             | Op::NewTuple(_)
             | Op::NewMap(_)
@@ -566,6 +567,7 @@ impl Vm {
                 | Op::Try
                 | Op::JsonDecode(_)
                 | Op::JsonToValue
+                | Op::ErrorOrigin
                 | Op::NewList(_)
                 | Op::NewTuple(_)
                 | Op::NewMap(_)
@@ -900,6 +902,7 @@ impl Vm {
             | Op::Try
             | Op::JsonDecode(_)
             | Op::JsonToValue
+            | Op::ErrorOrigin
             | Op::NewList(_)
             | Op::NewTuple(_)
             | Op::NewMap(_)
@@ -1029,6 +1032,7 @@ impl Vm {
             | Op::Try
             | Op::JsonDecode(_)
             | Op::JsonToValue
+            | Op::ErrorOrigin
             | Op::NewList(_)
             | Op::NewTuple(_)
             | Op::NewMap(_)
@@ -1170,6 +1174,7 @@ impl Vm {
                         | Op::Try
                         | Op::JsonDecode(_)
                         | Op::JsonToValue
+                        | Op::ErrorOrigin
                         | Op::NewList(_)
                         | Op::NewTuple(_)
                         | Op::NewMap(_)

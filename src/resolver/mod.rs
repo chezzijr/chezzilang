@@ -217,6 +217,11 @@ pub struct ModuleGraph {
     /// ([`unreached_std_fns`]). Desugar, the checker and the compiler skip their bodies; each reads
     /// its module's entry through [`ModuleGraph::fn_skips`].
     pub skipped_fns: HashMap<u32, SkippedFns>,
+    /// The member names every module's source spells after `.` / `?.` (`IdentWords::members`).
+    /// A std protocol default is checked and compiled only when its name is here: no source names
+    /// it, so no call can reach it. `None` for a graph built without source text (the test entry
+    /// points and [`standalone_graph`]), where every default is kept.
+    pub spelled_members: Option<HashSet<String>>,
 }
 
 /// TICKET-265 — the top-level fns of one std module that the program does not reach. The one owner
@@ -279,6 +284,15 @@ impl ModuleGraph {
             .get(&lm.file)
             .is_some_and(|s| s.skips(name))
     }
+}
+
+/// The NAME gate for a std protocol default: true when a source-built graph spells `.<name>`
+/// somewhere ([`ModuleGraph::spelled_members`]). `reached` is `None` for a source-less test graph,
+/// which has no names to scan, so this gate keeps every default. The loaded-module gate
+/// (`Checker::keep_loaded_defaults`) still applies: a default whose declaring module is not in
+/// the graph has no body to compile.
+pub fn keeps_default(reached: Option<&HashSet<String>>, name: &str) -> bool {
+    reached.is_none_or(|set| set.contains(name))
 }
 
 /// TICKET-265 — one module's identifier words; see [`crate::lexer::IdentWords`].
@@ -550,6 +564,7 @@ pub fn standalone_graph(stmts: &[crate::ast::Stmt]) -> ModuleGraph {
         entry: id.clone(),
         prelude_used: PreludeUse::ALL,
         skipped_fns: HashMap::new(),
+        spelled_members: None,
         modules: vec![
             prelude.clone(),
             LoadedModule {
@@ -885,12 +900,20 @@ fn build_graph_impl(
     }) {
         prelude_used.1 = true;
     }
-    let skipped_fns = unreached_std_fns(&b.order, &entry_id, &b.words.take());
+    let words = b.words.take();
+    // A default is reached only through a member spelling; the union across every module also
+    // covers a default called from a kept std body (and over-keeps one named in a skipped body).
+    let spelled_members = words
+        .values()
+        .flat_map(|w| w.members.iter().cloned())
+        .collect();
+    let skipped_fns = unreached_std_fns(&b.order, &entry_id, &words);
     let mut graph = ModuleGraph {
         entry: entry_id,
         modules: b.order,
         prelude_used,
         skipped_fns,
+        spelled_members: Some(spelled_members),
     };
     // ENTRY-LAST BACKSTOP: every positional-entry consumer (compiler `entry_idx = modules.len()-1`,
     // the VM's `entry_home() = modules.last()`) derives the entry as the FINAL module, so the

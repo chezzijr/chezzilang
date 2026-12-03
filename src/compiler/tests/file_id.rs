@@ -49,10 +49,11 @@ fn program_without_a_range_compiles_no_prelude_fn_protos() {
         .map(|p| p.name.as_str())
         .filter(|n| !n.starts_with('<'))
         .collect();
+    // No prelude fn proto and no protocol default: `Error.origin` is compiled only when a source
+    // spells `.origin` (plan 2 Task 5 tree-shakes an unreached default).
     assert!(
         range_protos.is_empty(),
-        "print(1) compiled {} prelude fn protos: {range_protos:?}",
-        range_protos.len()
+        "print(1) compiled prelude fn protos: {range_protos:?}"
     );
 }
 
@@ -110,6 +111,8 @@ fn range_free_graph_checks_no_prelude_fn_bodies() {
             !graph.prelude_used.uses(crate::resolver::RANGE_STRUCT),
             "{src:?} recorded a Range use"
         );
+        // No protocol default body either: `Error.origin` is checked only when a source spells
+        // `.origin`. No `Range` body is checked.
         let bodies = crate::checker::check_graph_counting_fn_bodies(&graph);
         assert_eq!(bodies, 0, "{src:?} checked {bodies} fn bodies");
     }

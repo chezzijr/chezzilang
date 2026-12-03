@@ -307,6 +307,11 @@ impl Vm {
             Op::JsonToValue => {
                 self.json_to_value(span)?;
             }
+            Op::ErrorOrigin => {
+                let recv = self.pop();
+                let origin = self.error_origin(recv);
+                self.push(origin);
+            }
             Op::NewList(n) => {
                 let at = self.stack.len() - *n;
                 let items = RVec::from_slice(&self.stack[at..]);

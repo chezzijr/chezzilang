@@ -3,6 +3,25 @@
 
 use super::*;
 
+/// A loaded std module's dotted name (`std.cmp`), including a std file run as the ENTRY (whose
+/// `dotted` is empty): its name comes from the path under the `std` directory.
+fn std_module_name(lm: &crate::resolver::LoadedModule) -> Option<String> {
+    if !lm.dotted.is_empty() {
+        return Some(lm.dotted.join("."));
+    }
+    let mut parts: Vec<&str> = lm
+        .id
+        .0
+        .components()
+        .filter_map(|c| c.as_os_str().to_str())
+        .collect();
+    let at = parts.iter().rposition(|c| *c == "std")?;
+    let mut out = parts.split_off(at);
+    let last = out.last_mut()?;
+    *last = last.strip_suffix(".chz")?;
+    Some(out.join("."))
+}
+
 impl Checker {
     /// TICKET-265 — `stmt` is a top-level fn of this module that the program does not reach
     /// ([`ModuleGraph::skips_fn_body`]): no pass reads its body.
@@ -52,6 +71,68 @@ impl Checker {
         }
     }
 
+    /// Check each protocol DEFAULT body once, as a method of its protocol: `Self` is a type param
+    /// bound by the protocol (so `self.required()` and another default are callable, and `Self` in a
+    /// return type is the eventual witness), the protocol's own type params are in scope, and there
+    /// are no fields. `decl` is a synthetic [`FnDecl`] over the signature the protocol already
+    /// resolved; only the body is new. Mirrors `check_native_struct_bodies`.
+    pub(super) fn check_protocol_default_bodies(&mut self, stmts: &[Stmt]) {
+        for s in stmts {
+            let StmtKind::Protocol {
+                name,
+                type_params,
+                methods,
+                ..
+            } = &s.kind
+            else {
+                continue;
+            };
+            if !methods.iter().any(|m| m.body.is_some()) {
+                continue;
+            }
+            let saved = self.enter_type_params(type_params);
+            // `Self` is the protocol being checked, spelled as a bound type param so a default body
+            // can call its own protocol's methods (a protocol VALUE would refuse a `Self` operand).
+            let self_ty = Ty::Param("Self".to_string());
+            let args: Vec<Ty> = type_params
+                .iter()
+                .map(|tp| Ty::Param(tp.name.clone()))
+                .collect();
+            self.type_params.insert(
+                "Self".to_string(),
+                vec![TyBound {
+                    name: self.bare_key(name),
+                    args,
+                }],
+            );
+            for m in methods {
+                let Some(body) = &m.body else {
+                    continue;
+                };
+                // An unreached std default: no source spells `.<name>`, so no call can run it.
+                if !crate::resolver::keeps_default(self.keep_default_names.as_ref(), &m.name) {
+                    continue;
+                }
+                let decl = FnDecl {
+                    name: m.name.clone(),
+                    name_span: m.name_span,
+                    type_params: Vec::new(),
+                    where_bounds: Vec::new(),
+                    params: m.params.clone(),
+                    ret: m.ret.clone(),
+                    body: body.clone(),
+                    is_generator: m.is_generator,
+                    is_test: false,
+                    inline_expr_body: m.inline_expr_body,
+                    doc: None,
+                };
+                let msig = self.fn_sig(&decl, m.name_span, Some(&self_ty));
+                self.check_fn_body(&decl, Some(self_ty.clone()), msig);
+            }
+            self.exit_type_params(saved);
+        }
+    }
+
     /// Check the prelude's bodied native-struct methods (`int.try_from` calls `x.to_int()`), which
     /// read the method tables just harvested into `container_seeds`: the tables are lent to
     /// `structs` for the check and taken back, so no table is copied.
@@ -81,6 +162,17 @@ impl Checker {
     /// signatures into `self.extern_sigs`.
     pub(super) fn run_graph_pass(&mut self, graph: &ModuleGraph, harvest_externs: bool) {
         let c = self;
+        // The std modules the graph loads. A seeded std protocol's defaults exist only for these:
+        // the compiler compiles a default from its declaring module (see `seed_std_protocols`).
+        // A std file run as the ENTRY has an empty `dotted`; its module name comes from its path.
+        c.loaded_std_modules = Some(
+            graph
+                .modules
+                .iter()
+                .filter(|m| m.is_std())
+                .filter_map(std_module_name)
+                .collect(),
+        );
         // Every file's index is known before any body is checked.
         for (idx, lm) in graph.modules.iter().enumerate() {
             c.module_idx_of_file.insert(lm.file, idx);
@@ -152,6 +244,14 @@ impl Checker {
             c.module_idx_of.insert(lm.id.clone(), idx);
             c.skipped_prelude_structs = graph.skipped_prelude_structs(lm);
             c.skip_fn_bodies = graph.fn_skips(lm);
+            // A default declared in a std module is checked only when its name is spelled after a
+            // `.`. A user module, the entry (a std file checked as one) and a source-less test
+            // graph keep every default.
+            c.keep_default_names = if lm.is_std() && lm.id != graph.entry {
+                graph.spelled_members.clone()
+            } else {
+                None
+            };
             // Keys every checker->compiler table this module's bodies record, the bodied fns of a native
             // std module included (they are checked below, before the AST-module branch sets it).
             c.graph_module_idx = idx;

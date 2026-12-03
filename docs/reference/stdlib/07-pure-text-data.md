@@ -7,8 +7,11 @@ These modules are written in Chezzi (`std/*.chz`) and use the same `import std.<
 `ends_with(s, suffix)` · `index_of(s, sub) -> int` (or `-1`) · `count(s, sub) -> int` ·
 `replace(s, old, new)` · `strip_prefix(s, p)` · `strip_suffix(s, p)`.
 
-Except `is_empty`, this first set is also available as receiver methods on `str` (no import needed):
-`s.ends_with(x)` ≡ `text.ends_with(s, x)`. See the `str` method table in §2.
+Every function in this first set is also available as a receiver method on `str`:
+`s.ends_with(x)` ≡ `text.ends_with(s, x)`. `is_empty` is the exception in *where* the method comes
+from: `s.is_empty()` is the inherited `Sized.is_empty` default, so it needs `import Sized from
+std.collections` (the free `is_empty(s)` needs `import is_empty from std.string`). See the `str`
+method table in §2.
 
 **Free functions only** (no receiver-method alias; Python `str` semantics):
 - `capitalize(s) -> str`: first char upper, rest lower (`"hello WORLD"` → `"Hello world"`); `""` unchanged.
@@ -180,7 +183,11 @@ Pure-Chezzi generic structs over `T` on top of the builtin `list`/`map`, with no
 `import std.collections` (or `as col`).
 
 **Empty semantics:** every removal/peek returns `T?`. An empty container yields `None`, never a fault,
-like the builtin `list.pop() -> T?`.
+like the builtin `list.pop() -> T?`. `Sized` (`fn len(self) -> int`) also carries `is_empty()`
+(`self.len() == 0`) as a **default**: `Heap`/`Deque` inherit it (they no longer declare a copy), and so
+does every builtin that lists `Sized` (`List`, `Map`, `Set`, `Channel`, `str`, `bytes`, `bytearray`).
+A direct call on a builtin needs `import Sized from std.collections`; a `Sized` value or bound already
+names it.
 
 **`Heap[T]`**: a binary heap over a backing `List[T]` with a comparator **closure**. The comparator
 contract: `less(a, b) == true` means `a` is **more extreme** than `b`, so `a` pops **first**. Pass

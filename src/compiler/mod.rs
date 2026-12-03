@@ -107,11 +107,12 @@ pub fn compile_graph(graph: &ModuleGraph) -> Result<Program, CompileError> {
     // witness params and what fills each witness at each call site. The compiler CONSUMES it — it
     // never re-derives which protocols carry a static requirement (that resolves through
     // imports/aliases/embeds, which is checker work).
-    let (kw, wt, ct, ns, rc, conflicts, rs, nf, wr, ht, hc, fw) = tables;
+    let (kw, wt, ct, ns, rc, conflicts, rs, nf, wr, ht, hc, fw, lp) = tables;
     reject_table_conflicts(conflicts)?;
     c.hook_table = ht;
     c.hook_calls = hc;
     c.field_widths = fw;
+    c.listed_protocols = lp;
     c.fall_off = nf;
     c.call_plans = kw;
     c.witnesses = wt;
@@ -130,10 +131,10 @@ pub fn compile_graph(graph: &ModuleGraph) -> Result<Program, CompileError> {
     for (idx, lm) in graph.modules.iter().enumerate() {
         c.hoist_types(idx, &lm.ast.stmts)?;
     }
-    // Pass 2: compile each module's toplevel + functions. The entry module is last (deps first);
-    // only its `test fn`s / suites are recorded for `chezzi test` discovery.
     let entry_idx = graph.modules.len().saturating_sub(1);
     let binds = crate::resolver::graph_global_binds(graph);
+    // Pass 2: compile each module's toplevel + functions. The entry module is last (deps first);
+    // only its `test fn`s / suites are recorded for `chezzi test` discovery.
     for (idx, lm) in graph.modules.iter().enumerate() {
         c.skip_fns = graph.fn_skips(lm);
         c.skip_native_bodies = graph.skips_prelude_native_bodies(lm);
@@ -153,6 +154,47 @@ pub fn compile_graph(graph: &ModuleGraph) -> Result<Program, CompileError> {
             let_lines,
             file: lm.file,
         });
+    }
+    // Pass 2.5: compile every protocol default ONCE, now that `program.modules` holds each module's
+    // globals (a default body may read `json.decode`'s `parse` slot). The prelude's native structs
+    // list protocols declared in std modules the graph loads after it, so defaults are compiled
+    // before any inherited row is applied below.
+    for (idx, lm) in graph.modules.iter().enumerate() {
+        c.compile_module_defaults(
+            idx,
+            lm,
+            &binds[idx],
+            idx == entry_idx,
+            graph.spelled_members.as_ref(),
+        )?;
+    }
+    // A default the type did not write joins its method map, pointing at the shared proto. Own
+    // methods were inserted in Pass 2, so `entry` keeps an override.
+    for p in std::mem::take(&mut c.pending_inheritance) {
+        let inherited = c.inherited_defaults_of(&p.listed);
+        if inherited.is_empty() {
+            continue;
+        }
+        match p.slot {
+            InheritSlot::Struct(key) => {
+                let def = c.program.structs.get_mut(&key).expect("hoisted");
+                for (m, pid) in inherited {
+                    def.methods.entry(m).or_insert(pid);
+                }
+            }
+            InheritSlot::Enum(key) => {
+                let methods = c.program.enum_methods.entry(key).or_default();
+                for (m, pid) in inherited {
+                    methods.entry(m).or_insert(pid);
+                }
+            }
+            InheritSlot::Native(name) => {
+                let methods = c.program.native_methods.entry(name).or_default();
+                for (m, pid) in inherited {
+                    methods.entry(m).or_insert(pid);
+                }
+            }
+        }
     }
     c.program.field_ic_sites = c.field_ic_next;
     c.program.task_entry = c.spawn_entry_proto("<task entry>", None, 0, Span::RUNTIME);
@@ -225,6 +267,20 @@ fn decode_fn_name(pid: ProtoId) -> String {
     format!("$json.decode#{pid}")
 }
 
+/// A type whose own methods were compiled in Pass 2 and whose inherited protocol defaults join its
+/// method map after the defaults are compiled.
+enum InheritSlot {
+    Struct(String),
+    Enum(String),
+    Native(String),
+}
+
+struct PendingInherit {
+    slot: InheritSlot,
+    /// The protocol keys the type lists, in declaration order.
+    listed: Vec<String>,
+}
+
 struct Compiler {
     program: Program,
     /// TICKET-255 — the prelude structs the graph records no use of ([`ModuleGraph::prelude_used`]):
@@ -243,6 +299,14 @@ struct Compiler {
     hook_calls: crate::checker::HookCallTable,
     /// TICKET-262 — the checker's [`FieldWidthTable`]; read only by `rebuild_struct_names`.
     field_widths: crate::checker::FieldWidthTable,
+    /// The protocol keys each declared type lists. See [`ListedProtocolTable`].
+    listed_protocols: crate::checker::ListedProtocolTable,
+    /// A bodied protocol default, compiled ONCE, keyed `(protocol runtime key, method name)`. Each
+    /// listing type's method-table row points at this shared proto (no per-type bytecode copy).
+    protocol_defaults: HashMap<(String, String), ProtoId>,
+    /// Types whose own methods are compiled before the defaults; their inherited rows are applied
+    /// after Pass 2.5 (a default body may need the module table a type pass does not yet have).
+    pending_inheritance: Vec<PendingInherit>,
     /// Runtime type key → its hooks, gathered at each declaration and materialized into
     /// `Program::hooks_struct` / `hooks_enum` by [`Compiler::build_hooks`].
     hook_sets: HashMap<String, crate::base::hooks::HookSet>,
@@ -360,6 +424,23 @@ impl Compiler {
             .cloned()
             .unwrap_or_else(|| m.name.clone())
     }
+
+    /// The defaults a type inherits from the protocols its declaration lists, sorted by protocol
+    /// then method, as `(method, shared proto)`. A type's own method is inserted FIRST and wins.
+    fn inherited_defaults_of(&self, listed: &[String]) -> Vec<(String, ProtoId)> {
+        let mut out = Vec::new();
+        for protocol in listed {
+            let mut hits: Vec<(&String, ProtoId)> = self
+                .protocol_defaults
+                .iter()
+                .filter(|((p, _), _)| p == protocol)
+                .map(|((_, m), pid)| (m, *pid))
+                .collect();
+            hits.sort_by(|a, b| a.0.cmp(b.0));
+            out.extend(hits.into_iter().map(|(m, pid)| (m.clone(), pid)));
+        }
+        out
+    }
 }
 
 /// A static-method witness value: the type's runtime key + the method name, joined by a control char
@@ -452,6 +533,7 @@ impl Compiler {
     fn new() -> Self {
         let mut program = Program {
             protos: Vec::new(),
+            proto_home: HashMap::new(),
             structs: HashMap::new(),
             range_key: crate::resolver::RANGE_STRUCT.to_string(),
             recv_error_key: crate::resolver::RECV_ERROR_STRUCT.to_string(),
@@ -525,6 +607,9 @@ impl Compiler {
             hook_table: crate::checker::HookTable::new(),
             hook_calls: crate::checker::HookCallTable::new(),
             field_widths: crate::checker::FieldWidthTable::new(),
+            listed_protocols: crate::checker::ListedProtocolTable::new(),
+            protocol_defaults: HashMap::new(),
+            pending_inheritance: Vec::new(),
             hook_sets: HashMap::new(),
             globals: HashMap::new(),
             provider_ids: HashMap::new(),
@@ -562,11 +647,10 @@ impl Compiler {
     /// keys). Reserved/native names are never user-declared here, so they keep their bare name (absent
     /// from this map).
     fn assign_type_keys(&mut self, graph: &ModuleGraph) {
-        // A protocol has no runtime layout, so it gets no key here.
+        // A protocol has no runtime layout, but its key names the home of its compiled defaults
+        // and must match the checker's resolved protocol keys (which are module-keyed).
         for k in crate::resolver::user_type_keys(graph) {
-            if !k.is_protocol {
-                self.type_keys.insert((k.module, k.name), k.key);
-            }
+            self.type_keys.insert((k.module, k.name), k.key);
         }
     }
 
@@ -737,21 +821,9 @@ impl Compiler {
         Ok(())
     }
 
-    /// Pass 2: compile one module to a toplevel proto; record method protos into the type table.
-    fn compile_module(
-        &mut self,
-        module_idx: usize,
-        module: &Module,
-        imports: &[ResolvedImport],
-        is_entry: bool,
-        binds: &[(String, crate::resolver::GlobalSource)],
-    ) -> Result<ProtoId, CompileError> {
-        // M19 Phase 2b: assign a stable slot to every module global before emitting any code, so
-        // forward references (method/fn bodies, imports used before their line) resolve to a slot.
-        self.collect_globals(binds);
-        // Module-scoped types: record this module's index + its imported module bindings, so a
-        // qualified `geo.Point(...)` resolves to the right module's runtime key.
-        self.current_module_idx = module_idx;
+    /// Record a module's imported module bindings, so a qualified `geo.Point(...)` resolves to the
+    /// right module's runtime key.
+    fn bind_module_imports(&mut self, imports: &[ResolvedImport]) {
         self.imported_modules.clear();
         for imp in imports {
             match &imp.import {
@@ -769,6 +841,80 @@ impl Compiler {
                 Import::From { .. } => {}
             }
         }
+    }
+
+    /// Pass 2.5: compile each bodied protocol DEFAULT once, under the protocol's runtime key. A
+    /// listing type's method table points at this shared proto, so a default is never copied per
+    /// type. This runs after `program.modules` holds every module's globals (a default body may
+    /// read `json.decode`'s `parse` slot), and before the inherited rows are applied.
+    fn compile_module_defaults(
+        &mut self,
+        module_idx: usize,
+        lm: &crate::resolver::LoadedModule,
+        binds: &[(String, crate::resolver::GlobalSource)],
+        is_entry: bool,
+        reached: Option<&HashSet<String>>,
+    ) -> Result<(), CompileError> {
+        self.collect_globals(binds);
+        self.current_module_idx = module_idx;
+        self.bind_module_imports(&lm.imports);
+        // A std protocol default is compiled only when a source spells it after a `.`. The entry
+        // module (a std file run or checked as one) and a source-less test graph keep every default.
+        let keep = if lm.is_std() && !is_entry {
+            reached
+        } else {
+            None
+        };
+        for stmt in &lm.ast.stmts {
+            let StmtKind::Protocol { name, methods, .. } = &stmt.kind else {
+                continue;
+            };
+            let key = self.type_key(module_idx, name);
+            for m in methods {
+                let Some(body) = &m.body else {
+                    continue;
+                };
+                // An unreached std default: no source spells `.<name>`, so no call can run it.
+                if !crate::resolver::keeps_default(keep, &m.name) {
+                    continue;
+                }
+                let decl = FnDecl {
+                    name: format!("{name}.{}", m.name),
+                    name_span: m.name_span,
+                    type_params: Vec::new(),
+                    where_bounds: Vec::new(),
+                    params: m.params.clone(),
+                    ret: m.ret.clone(),
+                    body: body.clone(),
+                    is_generator: m.is_generator,
+                    is_test: false,
+                    inline_expr_body: m.inline_expr_body,
+                    doc: None,
+                };
+                let pid = self.compile_fn(&decl, false)?;
+                self.protocol_defaults
+                    .insert((key.clone(), m.name.clone()), pid);
+            }
+        }
+        Ok(())
+    }
+
+    /// Pass 2: compile one module to a toplevel proto; record method protos into the type table.
+    fn compile_module(
+        &mut self,
+        module_idx: usize,
+        module: &Module,
+        imports: &[ResolvedImport],
+        is_entry: bool,
+        binds: &[(String, crate::resolver::GlobalSource)],
+    ) -> Result<ProtoId, CompileError> {
+        // M19 Phase 2b: assign a stable slot to every module global before emitting any code, so
+        // forward references (method/fn bodies, imports used before their line) resolve to a slot.
+        self.collect_globals(binds);
+        // Module-scoped types: record this module's index + its imported module bindings, so a
+        // qualified `geo.Point(...)` resolves to the right module's runtime key.
+        self.current_module_idx = module_idx;
+        self.bind_module_imports(imports);
         // Compile struct methods first, recording their proto ids + this module as their home.
         for stmt in &module.stmts {
             if let StmtKind::Struct {
@@ -803,6 +949,14 @@ impl Compiler {
                         hooks.insert(m.name.clone(), pid);
                     }
                 }
+                // Its inherited defaults join the row after Pass 2.5, when they are compiled.
+                let listed = self.listed_protocols.get(&key).cloned().unwrap_or_default();
+                if !listed.is_empty() {
+                    self.pending_inheritance.push(PendingInherit {
+                        slot: InheritSlot::Struct(key.clone()),
+                        listed,
+                    });
+                }
                 if !test_methods.is_empty() {
                     let def = self.program.structs.get_mut(&key).expect("hoisted");
                     def.test_methods = test_methods;
@@ -826,10 +980,13 @@ impl Compiler {
         // the enum's module-scoped runtime key. Mirrors the struct-method pass above.
         for stmt in &module.stmts {
             if let StmtKind::Enum { name, methods, .. } = &stmt.kind {
-                if methods.is_empty() {
+                let key = self.type_key(module_idx, name);
+                // An enum with no own method may still inherit a default, so only a type with
+                // neither is skipped.
+                let listed = self.listed_protocols.get(&key).cloned().unwrap_or_default();
+                if methods.is_empty() && listed.is_empty() {
                     continue;
                 }
-                let key = self.type_key(module_idx, name);
                 let mut compiled: HashMap<String, ProtoId> = HashMap::new();
                 if let Some(set) = self.hook_table.get(&(module_idx, key.clone())) {
                     self.hook_sets.insert(key.clone(), *set);
@@ -839,6 +996,12 @@ impl Compiler {
                     self.pending_witnesses = self.member_witnesses(module_idx, &key, &mname);
                     let pid = self.compile_fn(m, false)?;
                     compiled.insert(mname, pid);
+                }
+                if !listed.is_empty() {
+                    self.pending_inheritance.push(PendingInherit {
+                        slot: InheritSlot::Enum(key.clone()),
+                        listed,
+                    });
                 }
                 self.program
                     .enum_methods
@@ -857,24 +1020,41 @@ impl Compiler {
         for stmt in &module.stmts {
             if let StmtKind::NativeStruct {
                 name,
+                protocols,
                 bodied_methods,
                 ..
             } = &stmt.kind
             {
-                if bodied_methods.is_empty() || self.skip_native_bodies {
+                let listed: Vec<String> = protocols.iter().map(|p| p.bound.name.clone()).collect();
+                if bodied_methods.is_empty() && listed.is_empty() {
                     continue;
                 }
                 let mut compiled: HashMap<String, ProtoId> = HashMap::new();
-                for m in bodied_methods {
-                    let pid = self.compile_fn(m, false)?;
-                    compiled.insert(m.name.clone(), pid);
+                // A skipped prelude native-struct body still records its inherited defaults: those
+                // point at the protocol's shared proto, not at a prelude body.
+                if !self.skip_native_bodies {
+                    for m in bodied_methods {
+                        let pid = self.compile_fn(m, false)?;
+                        // A bodied method wins over an inherited default of the same name.
+                        compiled.insert(m.name.clone(), pid);
+                    }
                 }
-                self.program
-                    .native_methods
-                    .entry(name.clone())
-                    .or_default()
-                    .extend(compiled);
-                self.program.native_home.insert(name.clone(), module_idx);
+                if !compiled.is_empty() {
+                    self.program
+                        .native_methods
+                        .entry(name.clone())
+                        .or_default()
+                        .extend(compiled);
+                }
+                if !listed.is_empty() || self.program.native_methods.contains_key(name) {
+                    self.program.native_home.insert(name.clone(), module_idx);
+                }
+                if !listed.is_empty() {
+                    self.pending_inheritance.push(PendingInherit {
+                        slot: InheritSlot::Native(name.clone()),
+                        listed,
+                    });
+                }
             }
         }
         // The synthetic toplevel function: top-level `fn`s are hoisted as globals before the body.

@@ -11,6 +11,10 @@
 # that orders, or hashes, also compares equal).
 protocol Eq:
     fn eq(self, other: Self) -> bool
+    # The negation of `eq`, as a method (`a != b` is this answer negated, not a call to it). A
+    # listing type inherits it; writing it wins, and a type with only `eq` needs nothing else.
+    fn ne(self, other: Self) -> bool:
+        return not self.eq(other)
 
 protocol Comparable(Eq):
     fn compare(self, other: Self) -> int

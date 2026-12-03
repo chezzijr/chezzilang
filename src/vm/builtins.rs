@@ -124,6 +124,39 @@ impl Vm {
             .unwrap_or(span)
     }
 
+    /// `Op::ErrorOrigin` — `Error.origin`'s engine seam (`std/prelude.chz`'s `_origin_of`). The
+    /// receiver's [`Self::stamp_err_span`] stamp as `Some(Location(line, col, file))`, `file` the
+    /// display path `lexer::render_span` prints for an uncaught fault; `None` for a receiver never
+    /// stamped, or stamped with a span that has no file coordinate (`file` 0: a synthesized span, or
+    /// the standalone test graph's entry), so `Location.file` is a path.
+    pub(super) fn error_origin(&mut self, recv: Value) -> Value {
+        let at = recv
+            .as_obj()
+            .and_then(|r| self.heap.err_span(r))
+            .and_then(|sp| {
+                let path = self.program.file_path(sp.file)?;
+                Some((
+                    sp,
+                    crate::lexer::display_path(path)
+                        .to_string_lossy()
+                        .into_owned(),
+                ))
+            });
+        match at {
+            Some((sp, path)) => {
+                let file = self.alloc_str(path);
+                let tid = self.struct_tid(&self.program.location_key);
+                let fields = vec![Value::int(sp.line as i64), Value::int(sp.col as i64), file];
+                let loc = self.heap.alloc(Obj::Struct {
+                    tid,
+                    fields: Fields::from_vec(fields),
+                });
+                self.alloc_enum("Option", "Some", &[Value::obj(loc)])
+            }
+            None => self.alloc_enum("Option", "None", &[]),
+        }
+    }
+
     /// The error `panic(msg)` raises: the SAME recoverable `RuntimeError` (`self.err`) the runtime
     /// uses for overflow/OOB/decode, so it unwinds (running `defer`s) to the nearest `recover:` as
     /// `Err(e)` with `e.error() == msg`, else aborts. The checker guarantees a single `str` arg;

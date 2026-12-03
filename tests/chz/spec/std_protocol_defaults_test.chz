@@ -1,0 +1,112 @@
+# tests/chz/spec/std_protocol_defaults_test.chz — the two std defaults land as defaults, not hooks.
+#
+# `Sized.is_empty` and `Eq.ne` are bodied protocol methods (plan 2 Task 5). A type that LISTS the
+# protocol inherits them, a written method of the same signature wins, and neither changes `==`,
+# `!=`, `<`, `print` or `for`. `Heap`/`Deque` list `Sized`, so they inherit `is_empty` too (their
+# duplicate bodies were deleted).
+#
+# A default is declared in its protocol's module, so a program that calls one imports that module:
+# `import Sized from std.collections` / `import Eq from std.cmp`. Without the import the method is
+# absent, exactly like a bound that names the protocol.
+
+import Eq from std.cmp
+import Sized from std.collections
+import Heap, Deque from std.collections
+
+struct Bag(Sized):
+    n: int
+    fn len(self) -> int:
+        return self.n
+
+struct NeverEmpty(Sized):
+    n: int
+    fn len(self) -> int:
+        return self.n
+    fn is_empty(self) -> bool:
+        return false
+
+struct Pt(Eq):
+    x: int
+    fn eq(self, other: Pt) -> bool:
+        return self.x == other.x
+
+struct AlwaysNe(Eq):
+    x: int
+    fn eq(self, other: AlwaysNe) -> bool:
+        return true
+    fn ne(self, other: AlwaysNe) -> bool:
+        return true
+
+struct Marker(Eq):
+    x: int
+    fn eq(self, other: Marker) -> bool:
+        return self.x == other.x
+    fn ne(self, other: Marker) -> bool:
+        return true
+
+struct Emptyish(Sized):
+    n: int
+    fn len(self) -> int:
+        return self.n
+    fn is_empty(self) -> bool:
+        return true
+
+# ---- Sized.is_empty ----
+
+test fn a_builtin_that_lists_sized_inherits_is_empty():
+    xs: List[int] = []
+    assert xs.is_empty()
+    ys := [1, 2]
+    assert not ys.is_empty()
+    assert "".is_empty()
+    assert not "a".is_empty()
+    assert b"".is_empty()
+    assert not b"a".is_empty()
+
+test fn a_user_struct_listing_sized_inherits_is_empty():
+    assert Bag(0).is_empty()
+    assert not Bag(2).is_empty()
+
+test fn a_written_is_empty_wins():
+    assert not NeverEmpty(0).is_empty()
+
+test fn heap_and_deque_inherit_is_empty_from_sized():
+    h: Heap[int] = Heap([], fn(a: int, b: int) -> bool: a < b)
+    assert h.is_empty()
+    h.push(1)
+    assert not h.is_empty()
+    d: Deque[int] = Deque([], [])
+    assert d.is_empty()
+    d.push_back(1)
+    assert not d.is_empty()
+
+# ---- Eq.ne ----
+
+test fn a_builtin_that_lists_eq_inherits_ne():
+    assert (1).ne(2)
+    assert not (1).ne(1)
+    assert (1.5).ne(2.5)
+    assert "a".ne("b")
+    assert not ([1, 2].ne([1, 2]))
+
+test fn a_user_struct_listing_eq_inherits_ne():
+    assert Pt(1).ne(Pt(2))
+    assert not Pt(1).ne(Pt(1))
+
+test fn a_written_ne_wins():
+    # `not eq` would be false; the written method answers.
+    assert AlwaysNe(1).ne(AlwaysNe(1))
+
+# ---- Neither is a hook ----
+
+test fn ne_does_not_drive_eq_or_ne():
+    assert Marker(1) == Marker(1)
+    assert not (Marker(1) != Marker(1))
+    assert Marker(1).ne(Marker(1))
+
+test fn is_empty_does_not_drive_display_or_eq():
+    assert Emptyish(1) == Emptyish(1)
+    assert Emptyish(1) != Emptyish(2)
+    assert "{Emptyish(1)}" == "Emptyish(n=1)"
+    # The written method still answers a direct call.
+    assert Emptyish(1).is_empty()

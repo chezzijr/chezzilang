@@ -242,6 +242,7 @@ impl Checker {
             self.populate_struct_ctypes(stmts, id);
         }
         self.infer_returns(stmts);
+        self.check_protocol_default_bodies(stmts);
         self.record_hook_table(stmts);
         for stmt in stmts {
             self.check_stmt(stmt);

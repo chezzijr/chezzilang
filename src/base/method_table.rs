@@ -6,8 +6,8 @@
 
 use crate::base::builtin_method::{
     AtomicIntMethod, AtomicMethod, BytearrayMethod, BytesMethod, ChannelMethod, DECLARED_METHODS,
-    ErrorMethod, FloatMethod, IntMethod, ListMethod, ListenerMethod, MapMethod, ReaderMethod,
-    RwSharedMethod, RwSharedPrim, SetMethod, SharedMethod, SocketMethod, StrMethod, WriterMethod,
+    FloatMethod, IntMethod, ListMethod, ListenerMethod, MapMethod, ReaderMethod, RwSharedMethod,
+    RwSharedPrim, SetMethod, SharedMethod, SocketMethod, StrMethod, WriterMethod,
 };
 use crate::base::hooks::{HOOKS, Hook, Unhooked, protocol_method};
 use crate::base::intrinsic::{INTRINSIC_PROTO_METHODS, RecvKind};
@@ -29,17 +29,15 @@ pub struct MethodNames {
 }
 
 impl MethodNames {
-    /// The std names: the methods of each builtin type's decl, the `native fn` defaults of the std
-    /// protocols, and the one method of each protocol with a hook or an intrinsic row.
+    /// The std names: the methods of each builtin type's decl and the one method of each protocol
+    /// with a hook or an intrinsic row. A bodied protocol default is interned by the call site that
+    /// spells it, so a program that never calls one carries no column for it.
     pub fn with_std() -> Self {
         let mut n = Self::default();
         for (_, bodyless, bodied) in DECLARED_METHODS {
             for m in bodyless.iter().chain(bodied.iter()) {
                 n.intern(m);
             }
-        }
-        for m in ErrorMethod::ALL {
-            n.intern(m.name());
         }
         for row in HOOKS {
             n.intern(row.hook.method());
@@ -260,40 +258,6 @@ impl MethodRow {
             | MethodRow::Reader => &[],
         }
     }
-
-    /// Does a value of this row answer the std protocols' `native fn` defaults (`Error.line`)?
-    /// Every value does but a channel, a cursor, a generator, a handle and a module, whose
-    /// dispatch is their own methods only.
-    fn answers_defaults(self) -> bool {
-        match self {
-            MethodRow::Int
-            | MethodRow::Float
-            | MethodRow::Bool
-            | MethodRow::Nil
-            | MethodRow::Str
-            | MethodRow::Bytes
-            | MethodRow::ByteArray
-            | MethodRow::List
-            | MethodRow::Map
-            | MethodRow::Set
-            | MethodRow::Tuple
-            | MethodRow::Func
-            | MethodRow::Ptr
-            | MethodRow::Cell => true,
-            MethodRow::Channel
-            | MethodRow::Cursor
-            | MethodRow::Generator
-            | MethodRow::Module
-            | MethodRow::Shared
-            | MethodRow::RwShared
-            | MethodRow::Atomic
-            | MethodRow::AtomicInt
-            | MethodRow::Socket
-            | MethodRow::Listener
-            | MethodRow::Writer
-            | MethodRow::Reader => false,
-        }
-    }
 }
 
 /// The table rows an intrinsic row of a [`RecvKind`] lands in.
@@ -395,8 +359,6 @@ pub enum Intrinsic {
     Hook(Hook),
     /// `PathLike.as_path` on a `str` / `bytes` / `bytearray`.
     AsPath,
-    /// A std protocol's `native fn` default.
-    Error(ErrorMethod),
     /// A collection's or a channel's `iter`: a fresh cursor.
     CollectionIter,
     /// A cursor's or a generator's `iter`: itself.
@@ -484,20 +446,6 @@ impl MethodTable {
             }
         };
         let row_of = |r: MethodRow| r as usize;
-        let defaults = |row: usize, set: &mut dyn FnMut(usize, &str, MethodEntry)| {
-            for m in ErrorMethod::ALL {
-                set(row, m.name(), MethodEntry::Intrinsic(Intrinsic::Error(*m)));
-            }
-        };
-        // The std protocol defaults.
-        for r in MethodRow::ALL {
-            if r.answers_defaults() {
-                defaults(row_of(r), &mut set);
-            }
-        }
-        for row in fixed..rows {
-            defaults(row, &mut set);
-        }
         // The generated std-decl rows plus the hand rows for decl-less kinds.
         for (protocol, kind) in INTRINSIC_PROTO_METHODS {
             let (Some(method), Some(which)) =
@@ -535,10 +483,17 @@ impl MethodTable {
             let Some(r) = MethodRow::of_type(ty) else {
                 continue;
             };
-            let home = program.native_home.get(ty).copied().unwrap_or(0) as u32;
+            let ty_home = program.native_home.get(ty).copied().unwrap_or(0);
             for (m, &proto) in ms {
-                let proto = proto as u32;
-                set(row_of(r), m, MethodEntry::Proto { proto, home });
+                let home = program.proto_home.get(&proto).copied().unwrap_or(ty_home) as u32;
+                set(
+                    row_of(r),
+                    m,
+                    MethodEntry::Proto {
+                        proto: proto as u32,
+                        home,
+                    },
+                );
             }
         }
         for r in MethodRow::ALL {
@@ -551,9 +506,9 @@ impl MethodTable {
         for id in 0..width {
             entries[module * width + id] = MethodEntry::Intrinsic(Intrinsic::ModuleMember);
         }
-        // Each struct: its fn fields, then its methods. Either may fill a std protocol default's
-        // slot (`Error.origin`); the checker's member rule (`Checker::check_default_members`) admits
-        // only a method with the default's signature there, so the overwrite answers as it is typed.
+        // Each struct: its fn fields, then its methods. A method may override an inherited default
+        // (`Error.origin`); the checker's member rule (`Checker::check_default_members`) admits only
+        // a method with the default's signature there, so the overwrite answers as it is typed.
         for (tid, key) in program.struct_names.iter().enumerate() {
             let Some(def) = program.structs.get(&**key) else {
                 continue;
@@ -564,11 +519,17 @@ impl MethodTable {
                     entries[row * width + id.0 as usize] = MethodEntry::Field(i as u32);
                 }
             }
-            let home = def.module_idx as u32;
             for (m, &proto) in &def.methods {
                 if let Some(id) = names.get(m) {
-                    let proto = proto as u32;
-                    entries[row * width + id.0 as usize] = MethodEntry::Proto { proto, home };
+                    let home = program
+                        .proto_home
+                        .get(&proto)
+                        .copied()
+                        .unwrap_or(def.module_idx) as u32;
+                    entries[row * width + id.0 as usize] = MethodEntry::Proto {
+                        proto: proto as u32,
+                        home,
+                    };
                 }
             }
         }
@@ -578,11 +539,14 @@ impl MethodTable {
                 continue;
             };
             let row = fixed + structs + i;
-            let home = program.enum_home.get(*key).copied().unwrap_or(0) as u32;
+            let ty_home = program.enum_home.get(*key).copied().unwrap_or(0);
             for (m, &proto) in ms {
                 if let Some(id) = names.get(m) {
-                    let proto = proto as u32;
-                    entries[row * width + id.0 as usize] = MethodEntry::Proto { proto, home };
+                    let home = program.proto_home.get(&proto).copied().unwrap_or(ty_home) as u32;
+                    entries[row * width + id.0 as usize] = MethodEntry::Proto {
+                        proto: proto as u32,
+                        home,
+                    };
                 }
             }
         }

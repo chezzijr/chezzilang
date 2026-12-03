@@ -1,0 +1,155 @@
+# A protocol method with a body is a DEFAULT, as Rust's trait provided method. Only a type that
+# LISTS the protocol inherits it, only when it does not write that method itself, and an override
+# must keep the signature. The checker verdicts are `tests/nominal_defaults_grid.rs`; this file
+# runs the inherited body through a value, a bound, a protocol value and a static call.
+
+import Named, Tagged from protocol_defaults_lib
+
+protocol Shape:
+    fn area(self) -> float
+    fn describe(self) -> str:
+        return "shape of area {self.area()}"
+
+struct Sq(Shape):
+    side: float
+    fn area(self) -> float:
+        return self.side * self.side
+
+test fn a_listing_struct_inherits_the_default():
+    assert Sq(2.0).describe() == "shape of area 4.0"
+
+# A written method of the same signature wins.
+struct Tri(Shape):
+    side: float
+    fn area(self) -> float:
+        return self.side * self.side
+    fn describe(self) -> str:
+        return "tri"
+
+test fn an_override_wins():
+    assert Tri(2.0).describe() == "tri"
+
+# An enum inherits too.
+enum E(Shape):
+    A(float)
+    fn area(self) -> float:
+        match self:
+            E.A(x): return x
+
+test fn an_enum_inherits_the_default():
+    assert E.A(3.0).describe() == "shape of area 3.0"
+
+# A generic owner inherits.
+struct Box[T](Shape):
+    v: T
+    fn area(self) -> float:
+        return 1.0
+
+test fn a_generic_struct_inherits_the_default():
+    b: Box[int] = Box(5)
+    assert b.describe() == "shape of area 1.0"
+
+# Through a bound, through a protocol value, and through the type (receiver first).
+fn describe_bound[T: Shape](v: T) -> str:
+    return v.describe()
+
+fn describe_value(s: Shape) -> str:
+    return s.describe()
+
+test fn the_default_is_callable_through_a_bound_and_a_protocol_value():
+    assert describe_bound(Sq(2.0)) == "shape of area 4.0"
+    assert describe_value(Sq(2.0)) == "shape of area 4.0"
+
+test fn the_default_is_named_through_its_type_receiver_first():
+    assert Sq.describe(Sq(2.0)) == "shape of area 4.0"
+
+# A default may call a required method and another default.
+protocol Chain:
+    fn base(self) -> int
+    fn next(self) -> int:
+        return self.base() + 1
+    fn top(self) -> int:
+        return self.next() + 1
+
+struct C(Chain):
+    fn base(self) -> int:
+        return 1
+
+test fn a_default_calls_required_methods_and_other_defaults():
+    assert C().top() == 3
+
+# A static default, called through its type.
+protocol Zero:
+    fn zero() -> int:
+        return 0
+
+struct Z(Zero):
+    n: int
+
+fn zero_via[T: Zero]() -> int:
+    return T.zero()
+
+test fn a_static_default_runs_through_its_type_and_a_bound():
+    assert Z.zero() == 0
+    assert zero_via[Z]() == 0
+
+# A static default whose signature uses `Self` still returns the witness type.
+protocol Keep:
+    fn keep(x: Self) -> Self:
+        return x
+
+struct K(Keep):
+    n: int
+
+fn keep_via[T: Keep](x: T) -> T:
+    return T.keep(x)
+
+test fn a_static_default_takes_and_returns_self():
+    k := K(7)
+    assert K.keep(k).n == 7
+    assert keep_via[K](k).n == 7
+
+# Two listed protocols that both default a name: writing the method resolves the ambiguity.
+protocol A:
+    fn pick(self) -> str:
+        return "a"
+
+protocol B:
+    fn pick(self) -> str:
+        return "b"
+
+struct Both(A, B):
+    fn pick(self) -> str:
+        return "both"
+
+test fn a_written_method_resolves_two_defaults():
+    assert Both().pick() == "both"
+
+# The default is compiled in the protocol's module: its body reads that module's global.
+struct Person(Named):
+    n: str
+    fn name(self) -> str:
+        return self.n
+
+test fn a_cross_module_default_reads_its_own_module_globals():
+    assert Person("Ada").greet() == "hello Ada!"
+
+# A STATIC default and the same default as a value: both resolve their proto's real home module.
+struct TaggedS(Tagged):
+    n: int
+
+test fn a_cross_module_static_default_reads_its_own_module_globals():
+    assert TaggedS.tag() == "tag!"
+    g := TaggedS.tag
+    assert g() == "tag!"
+
+# An inherited default named after an intrinsic (`str`) is the type's method, not `Stringable.str`.
+protocol Shout:
+    fn str(self) -> str:
+        return "shout"
+
+struct Sh(Shout):
+    n: int
+
+test fn an_inherited_default_shadows_an_intrinsic():
+    assert Sh(1).str() == "shout"

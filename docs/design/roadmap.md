@@ -62,7 +62,9 @@ the backstop. Git keeps the proposal (`git log -S 'AND-OR'`).
 
 The §3 scripting features all shipped (comprehensions, `Range` slicing, the iterator protocol,
 generators, concat/merge, radix literals, `?.`/`??`, tuple `for`, by-reference capture, match guards
-and range patterns, `std.os.exit`, stack traces, static protocol requirements, `From[S]`).
+and range patterns, `std.os.exit`, stack traces, static protocol requirements, `From[S]`), plus
+bodied protocol defaults: a type that lists the protocol inherits them, an override must keep the
+signature, `Error.origin` is one, and the std set is `Sized.is_empty` and `Eq.ne`.
 
 **Open:**
 

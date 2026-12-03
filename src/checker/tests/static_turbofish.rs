@@ -1056,6 +1056,11 @@ fn prelude_table_is_single_source_of_truth() {
     let mut parsed_names: BTreeSet<&str> = BTreeSet::new();
     for s in &prelude_mod.ast.stmts {
         if let StmtKind::Native(d) = &s.kind {
+            // A compiler-op seam (`std.json`'s `_to_json`, `std/prelude.chz`'s `_origin_of`) names
+            // an engine operation, not a builtin: the backend lowers its call site.
+            if crate::base::op::native_decl_op(&d.name).is_some() {
+                continue;
+            }
             let b =
                 prelude_fn(&d.name).unwrap_or_else(|| panic!("'{}' is no prelude builtin", d.name));
             let fc = matches!(d.kind, crate::ast::NativeKind::Fn);
@@ -1122,16 +1127,19 @@ fn native_decl_in_user_file_rejected() {
     );
 }
 
-/// A `native fn` line in a `protocol` (a runtime-answered default, `Error.line`) is std-only too.
+/// A `native fn` line in a `protocol` is retired everywhere: a protocol line is only `fn`, so the
+/// parser rejects the shape in a user file and in std alike.
 #[test]
 fn native_fn_in_user_protocol_rejected() {
-    rejects(
+    // Retired everywhere, std included: a protocol line is only `fn` (a required method or a
+    // bodied default), so `native` fails at the parser.
+    parse_rejects(
         "protocol P:\n    native fn f(self)\n",
-        "native fn declarations are only allowed in standard-library modules",
+        "a protocol body holds only `fn` signatures",
     );
-    entry_rejects(
+    parse_rejects(
         "protocol P:\n    fn g(self) -> int\n    native fn f(self) -> int\n",
-        "native fn declarations are only allowed in standard-library modules",
+        "a protocol body holds only `fn` signatures",
     );
 }
 
