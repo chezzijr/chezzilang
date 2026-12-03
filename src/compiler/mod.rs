@@ -210,6 +210,14 @@ pub fn compile_graph(graph: &ModuleGraph) -> Result<Program, CompileError> {
     c.program.rebuild_struct_names(&c.field_widths);
     c.build_hooks();
     c.build_provider_table()?;
+    // The checker's bound lookup serves a protocol's defaults, so the runtime table must too. This
+    // is the same map the compiler used to point a listing type's row at the shared proto; the
+    // method table installs each one on the intrinsic rows its protocol grants.
+    c.program.protocol_defaults = c
+        .protocol_defaults
+        .iter()
+        .map(|((protocol, method), &proto)| (protocol.clone(), method.clone(), proto))
+        .collect();
     let names = std::mem::take(&mut c.method_names);
     c.program.methods = crate::base::method_table::MethodTable::build(&c.program, names);
     Ok(c.program)
@@ -539,6 +547,7 @@ impl Compiler {
             recv_error_key: crate::resolver::RECV_ERROR_STRUCT.to_string(),
             location_key: crate::resolver::LOCATION_STRUCT.to_string(),
             print_defaults: [String::new(), String::new()],
+            protocol_defaults: Vec::new(),
             enum_methods: HashMap::new(),
             enum_home: HashMap::new(),
             providers: Vec::new(),

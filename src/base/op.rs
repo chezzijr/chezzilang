@@ -753,6 +753,12 @@ pub struct Program {
     /// `print`'s `sep` and `end` defaults, read from the prelude's `native fn print` declaration (the
     /// one owner): what `Op::CallPrint` and a `print` fn value without those args join with.
     pub print_defaults: [String; 2],
+    /// Every compiled bodied protocol default, as `(protocol, method, shared proto)`. The checker's
+    /// bound lookup (`Checker::protocol_method_sig`) serves a protocol's defaults, so the runtime
+    /// must too: [`crate::base::method_table::MethodTable::build`] installs each on the intrinsic
+    /// rows its protocol grants (`Eq.ne` on a free-Eq struct/tuple/carrier/fn/handle, say), not
+    /// only on a listing type's row. The prototype's home is in [`Self::proto_home`].
+    pub protocol_defaults: Vec<(String, String, ProtoId)>,
     /// Enum methods, keyed by the enum's module-scoped runtime key → (method name → its proto). The
     /// enum analogue of `StructDef::methods` (enums are type-erased — no `StructDef`/`tid`). Read by
     /// `MethodTable::build` (each enum's row) and the arith/compare overload paths.

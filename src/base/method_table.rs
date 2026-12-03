@@ -448,29 +448,37 @@ impl MethodTable {
         let row_of = |r: MethodRow| r as usize;
         // The generated std-decl rows plus the hand rows for decl-less kinds.
         for (protocol, kind) in INTRINSIC_PROTO_METHODS {
-            let (Some(method), Some(which)) =
-                (protocol_method(protocol), Intrinsic::of_protocol(protocol))
-            else {
-                continue;
+            let rows: Vec<usize> = match kind.method_rows() {
+                KindRows::Fixed(rs) => rs.iter().map(|r| row_of(*r)).collect(),
+                KindRows::Structs => (0..structs).map(|tid| fixed + tid).collect(),
+                KindRows::Enums => (0..enum_keys.len()).map(|i| fixed + structs + i).collect(),
+                KindRows::Witness => Vec::new(),
             };
-            let e = MethodEntry::Intrinsic(which);
-            match kind.method_rows() {
-                KindRows::Fixed(rs) => {
-                    for r in rs {
-                        set(row_of(*r), method, e);
-                    }
+            if let (Some(method), Some(which)) =
+                (protocol_method(protocol), Intrinsic::of_protocol(protocol))
+            {
+                let e = MethodEntry::Intrinsic(which);
+                for &r in &rows {
+                    set(r, method, e);
                 }
-                KindRows::Structs => {
-                    for tid in 0..structs {
-                        set(fixed + tid, method, e);
-                    }
+            }
+            // A bodied protocol default (`Eq.ne`, `Sized.is_empty`) is a method a `[T: Eq]` bound
+            // admits, so every row this protocol grants carries it. A listing type's row gets the
+            // same entry from `inherited_defaults_of`; a later stage keeps its own method.
+            for (p, m, proto) in &program.protocol_defaults {
+                if p.as_str() != *protocol {
+                    continue;
                 }
-                KindRows::Enums => {
-                    for i in 0..enum_keys.len() {
-                        set(fixed + structs + i, method, e);
-                    }
+                let Some(&home) = program.proto_home.get(proto) else {
+                    continue;
+                };
+                let e = MethodEntry::Proto {
+                    proto: *proto as u32,
+                    home: home as u32,
+                };
+                for &r in &rows {
+                    set(r, m, e);
                 }
-                KindRows::Witness => {}
             }
         }
         // The native methods, then the bodied std methods, then the row's specials.
