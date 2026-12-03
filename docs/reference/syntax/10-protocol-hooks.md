@@ -170,9 +170,10 @@ The prebuilt **`Hashable`** protocol (`hash(self) -> int`, and it embeds `Eq`) g
 `set` elements.
 
 - `int`/`str`/`bool`/`bytes` satisfy it. A struct or enum satisfies it by listing `Hashable` and
-  writing `hash(self) -> int`; its parent `Eq` is free (write `eq(self, other: Self) -> bool` only to
-  override `==`). No struct or enum is a key on its own, not even an empty struct. `float` is
-  rejected (NaN).
+  writing `hash(self) -> int`. `Hashable` embeds `Eq`, so listing it also grants the `Eq` hook: a
+  written `eq(self, other: Self) -> bool` is the equality `==` and a `Map`/`Set` key use; with no
+  `eq`, equality stays structural. No struct or enum is a key on its own, not even an empty struct.
+  `float` is rejected (NaN).
 - A tuple is `Hashable` when every element type is: `{(1, 2): "a"}` and `{("a", true)}` work. A
   rejection names the element (`element List[int] is not Hashable`).
 - `T?` is not a key; declare an enum with `hash` and `eq`. A wrapper type takes none of `T`'s

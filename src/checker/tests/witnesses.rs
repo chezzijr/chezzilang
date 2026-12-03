@@ -301,15 +301,14 @@ fn witness_static_call_for_an_enclosing_type_param_still_rejected() {
         ),
         needle,
     );
-    // A NESTED `fn` in that method resets `current_self_ty`, so `enclosing_type_declaring` cannot
-    // name the host and the GENERAL diagnostic answers instead. It has to be true here too — it may
-    // not tell the user that a nested `fn` carries a witness while refusing one inside a nested
-    // `fn`. (This is the only shape that reaches it, so it is also its only coverage.)
+    // A NESTED `fn` in that method now keeps the enclosing `Self`/host binding (DEC-302), so the
+    // host-specific diagnostic answers — it says the type parameter of the enclosing TYPE has no
+    // witness, which is true for the nested `fn` too.
     entry_rejects(
         &format!(
             "{head}struct Bx[T: Default]:\n    v: T\n    fn get(self) -> T:\n        fn inner() -> T:\n            return T.default()\n        return inner()\nfn main():\n    print(1)\nmain()\n"
         ),
-        "A type parameter of an enclosing TYPE",
+        needle,
     );
 }
 

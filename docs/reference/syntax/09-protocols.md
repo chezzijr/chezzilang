@@ -89,13 +89,16 @@ struct Doc2(Rep):
   `cannot apply + to W and W (method 'add' parameter 1 is named 'o', but Add declares 'other')`. `==`
   dispatches a user `eq` by shape, whatever the operand is called.
 
-**`Self` in a struct/enum method.** `Self` is a keyword (no binder, field, variant or type may be
-spelled `Self`). It is usable in an inherent method's signature and body (param type, return type,
-local annotation) and names the enclosing type; `Self(...)`, `Self.m()` and `Self.Variant` are values
-of it: `fn dup(self) -> Self` in
-`struct P` returns a `P`; for `Box[T]` it carries the receiver's type args. A `-> Self` method that
-returns another type is a type error. Outside a method (a free-fn parameter, a struct field, a
-top-level annotation) it is `unknown type 'Self'`.
+**`Self` in a struct/enum declaration.** `Self` is a keyword (no binder, field, variant or type may
+be spelled `Self`). It names the enclosing type with the declaration's own type arguments, and is
+legal in the declaration's field types and enum payloads as well as in an inherent method's
+signature and body (param type, return type, local annotation): `struct Node[T]: next: Self?` is
+`Node[T]?`, `enum List[T]: Cons(T, Self)` is a `List[T]` payload, `Self(...)`, `Self.m()` and
+`Self.Variant` are values of it, and `fn dup(self) -> Self` in
+`struct P` returns a `P`; for `Box[T]` it carries the receiver's type args. A nested `fn` inside a
+method resolves `Self` in its own signature and body too. A `-> Self` method that returns another
+type is a type error. Outside the declaration (a free-fn parameter, a top-level annotation)
+it is `unknown type 'Self'`.
 
 ### Ordering: `Comparable`
 
@@ -110,8 +113,8 @@ struct Point(Comparable):            # lists the protocol; `Point` is Comparable
     y: int
     fn compare(self, other: Point) -> int:
         return (self.x + self.y) - (other.x + other.y)
-    # `Eq` is free: `==` is structural. To override it, list `Eq` too and write `eq`,
-    # keeping compare and eq in agreement.
+    # `Eq` is free: `==` is structural. To override it, write `eq` (listing Point as
+    # Comparable is enough — the parent chain grants Eq's hook), keeping compare and eq in agreement.
 
 print(max(Point(1, 2), Point(3, 0)).x)   # works: Point is Comparable
 ```
@@ -128,8 +131,9 @@ print(max(Point(1, 2), Point(3, 0)).x)   # works: Point is Comparable
 - A struct has no default ordering: write `compare`. `Map`, `Set` and `T!E` are unordered.
 - Operators on a `NaN` pair are all `false`; `sort`/`min`/`max` use the total order of bare floats.
 - `compare` alone is enough for `Comparable`: its parent `Eq` is free (structural `==`). To override
-  `==`, list `Eq` too and write `eq`; keeping `compare` and `eq` in agreement is your job (the
-  checker cannot verify `eq(a, b) == (compare(a, b) == 0)`).
+  `==`, write `eq`; listing `Comparable` (or `Hashable`) is enough, because the parent chain turns
+  the `Eq` hook on (listing `Eq` too is harmless). Keeping `compare` and `eq` in agreement is your
+  job (the checker cannot verify `eq(a, b) == (compare(a, b) == 0)`).
 
 ```chezzi
 print(Point(1, 1) < Point(5, 5))     # true  — `<` calls Point.compare
@@ -140,14 +144,15 @@ struct Ver(Comparable):
     maj: int
     fn compare(self, other: Ver) -> int:
         return self.maj - other.maj
-    # no `eq` needed — Ver lists Comparable, and `==` stays structural
+    # no `eq` needed — Ver lists Comparable, and without one `==` stays structural
 ```
 
 ### Equality: `Eq`
 
 `==` / `!=` do not use `compare` (a `compare` that ignores fields would redefine equality). The
-prebuilt **`Eq`** protocol (`eq(self, other: Self) -> bool`) owns them: a struct/enum that defines
-`eq` owns its `==` / `!=`. Without `eq`, `==` is structural (field by field).
+prebuilt **`Eq`** protocol (`eq(self, other: Self) -> bool`) owns them: a struct/enum that lists `Eq`,
+or a protocol that embeds it (`Comparable`, `Hashable`), and defines `eq` owns its `==` / `!=`.
+Without `eq`, `==` is structural (field by field), whatever the type lists.
 
 **`Eq` satisfaction is exactly "`==` works on it".** Structural `==` is an automatic derive (Go gives
 structs `==`; Rust spells it `#[derive(PartialEq, Eq)]`). So `where T: Eq` accepts:
@@ -372,8 +377,11 @@ reported under the protocol you asked for, with the parent's reason: `type N doe
 A struct that **lists** a protocol (`struct G(Greeter):`, §7) writes that protocol's own methods and
 must satisfy each of its parents: `struct G(Greeter):` where `protocol Greeter(Named):` is an error
 at `Greeter` (*'G' lists Greeter, which needs Named: list (Named)*) until `G` satisfies `Named`.
-Listing a protocol does not list its parents. A bundle cannot be listed (*Arithmetic is a bundle;
-list its parts*): `struct V(Add, Sub, Mul, Div):` lists the parts, and `V` then meets a
+Listing a protocol does not list its parents for CONFORMANCE: `G` must still satisfy `Named` on its
+own. The operator HOOKS are the exception: a listed protocol's parent chain counts, so a type that
+lists `Hashable` (or `Comparable`) and writes `eq` has that `eq` drive `==` and be the equality a
+`Map`/`Set` key uses — listing `Eq` directly is not required. A bundle cannot be listed (*Arithmetic
+is a bundle; list its parts*): `struct V(Add, Sub, Mul, Div):` lists the parts, and `V` then meets a
 `[T: Arithmetic]` bound.
 
 - **`Arithmetic`** is `(Add, Sub, Mul, Div)`.

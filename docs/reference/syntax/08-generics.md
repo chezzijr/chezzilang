@@ -277,8 +277,12 @@ R.zero()                     # static method through the alias
 ```
 
 An alias of a generic instantiation keeps its arguments (`type IB = Box[int]`: `IB.of("x")` is a type
-error, and `IB[str](…)` is rejected). An alias of a scalar or a protocol is a type spelling only:
-`type M = int` then `M(5)` is `unknown name 'M'`.
+error, and `IB[str](…)` is rejected). An alias of a scalar or a built-in collection is also a
+transparent call head, the same constructor the rewritten type has: `type M = int` then `M()` is
+`int()`, and `type L = List[int]` then `L()` is `List[int]()` (its argument is pinned). The alias
+shadows a builtin TYPE of its name (`type Bytes = Set[int]` then `Bytes()` is `Set[int]()`); a
+builtin FN is a value and keeps its call (`type print = int` leaves `print(1)` the builtin). A
+protocol alias is a type spelling only — a protocol has no constructor.
 
 **Distinct types: a one-field struct.** `newtype` is an ordinary identifier. Use a one-field `struct`
 with methods, as Rust's tuple struct `struct UserId(i64)`. Operators and protocols come from its methods.

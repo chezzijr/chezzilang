@@ -240,9 +240,9 @@ impl Checker {
     }
 
     /// `ty` when it names a struct/enum whose shape this module can reach (local table or
-    /// the owning module's sig), else `None` — a scalar, protocol or container alias body is a type
-    /// spelling, never a constructor head. A carrier (`T?`, `T!E`) alias body is a type spelling
-    /// too: its variants have no name the user can write.
+    /// the owning module's sig), else `None`. A scalar/container alias body is not a NOMINAL
+    /// target; its builtin call head is [`Self::alias_builtin_head`]. A carrier (`T?`, `T!E`) alias
+    /// body is a type spelling too: its variants have no name the user can write.
     fn nominal_alias_target(&self, ty: &Ty) -> Option<Ty> {
         let known = match ty {
             Ty::Struct(k, _) => self.struct_shape(k).is_some(),
@@ -367,8 +367,8 @@ impl Checker {
     }
 
     /// An alias whose body is an enum instantiation: `(identity key, pinned type args)`. `None` for
-    /// an alias of a non-enum body (a scalar alias like `type M = int` keeps its existing "not a
-    /// constructor" error) or a cycle.
+    /// an alias of a non-enum body (a scalar/container alias is a call head through
+    /// [`Self::alias_builtin_head`], not an enum head) or a cycle.
     pub(super) fn alias_enum_head(&self, name: &str) -> Option<(String, Vec<Ty>)> {
         self.alias_body_ty(name)?
             .as_enum()
@@ -411,6 +411,19 @@ impl Checker {
             | Ty::Unknown
             | Ty::Var(_) => None,
         }
+    }
+
+    /// The call head an alias of a BUILTIN type denotes: `type M = int` → `(Builtin::Int, [])`,
+    /// `type L = List[int]` → `(Builtin::List, [int])`. The alias is a spelling of its target, so a
+    /// call of it constructs exactly what the spelled head constructs. `None` for an alias of any
+    /// other type (a struct/enum takes `alias_struct_head`/`alias_enum_head`).
+    pub(super) fn alias_builtin_head(&self, name: &str) -> Option<(Builtin, Vec<Ty>)> {
+        let body = if let Some(b) = self.aliases.get(name) {
+            self.resolve_ty_ro(b)
+        } else {
+            self.imported_alias_tys.get(name)?.clone()
+        };
+        builtin_ctor_head(&body)
     }
 
     /// Bind a from-imported struct name: registers the layout and makes the name bare-visible as a
@@ -853,6 +866,46 @@ pub(super) fn variant_import_binds(stmts: &[Stmt]) -> Vec<(String, String, Strin
         }
     }
     out
+}
+
+/// The builtin constructor a TYPE denotes when written as a call head, with the type arguments the
+/// spelling pins: `int` → `(Int, [])`, `List[int]` → `(List, [int])`. `None` for every type that is
+/// not a builtin type with a call constructor (a struct, enum, protocol, tuple, fn, carrier, handle).
+fn builtin_ctor_head(ty: &Ty) -> Option<(Builtin, Vec<Ty>)> {
+    Some(match ty {
+        Ty::Int => (Builtin::Int, Vec::new()),
+        Ty::Float => (Builtin::Float, Vec::new()),
+        Ty::Bool => (Builtin::Bool, Vec::new()),
+        Ty::Str => (Builtin::Str, Vec::new()),
+        Ty::Bytes => (Builtin::Bytes, Vec::new()),
+        Ty::ByteArray => (Builtin::ByteArray, Vec::new()),
+        Ty::List(e) => (Builtin::List, vec![(**e).clone()]),
+        Ty::Map(k, v) => (Builtin::Map, vec![(**k).clone(), (**v).clone()]),
+        Ty::Set(e) => (Builtin::Set, vec![(**e).clone()]),
+        Ty::Channel(e) => (Builtin::Channel, vec![(**e).clone()]),
+        Ty::Shared(e) => (Builtin::Shared, vec![(**e).clone()]),
+        Ty::RwShared(e) => (Builtin::RwShared, vec![(**e).clone()]),
+        Ty::Atomic(e) => (Builtin::Atomic, vec![(**e).clone()]),
+        Ty::AtomicInt => (Builtin::AtomicInt, Vec::new()),
+        Ty::Nil
+        | Ty::Func { .. }
+        | Ty::Tuple(_)
+        | Ty::Struct(..)
+        | Ty::Enum(..)
+        | Ty::Param(_)
+        | Ty::Result(..)
+        | Ty::Option(_)
+        | Ty::Socket
+        | Ty::Listener
+        | Ty::Writer
+        | Ty::Reader
+        | Ty::Ptr
+        | Ty::Width(_)
+        | Ty::Protocol(..)
+        | Ty::Module(_)
+        | Ty::Unknown
+        | Ty::Var(_) => return None,
+    })
 }
 
 /// The [`TypeHead`] of a type alias whose nominal body is `body`: the target's kind and canonical

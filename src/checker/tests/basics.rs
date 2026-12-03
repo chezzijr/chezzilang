@@ -1052,8 +1052,10 @@ fn alias_of_generic_pins_its_type_arguments() {
 }
 
 #[test]
-fn alias_of_scalar_is_not_a_constructor() {
-    rejects("type M = int\nx := M(5)\n", "'M' is a type, not a value");
+fn alias_of_scalar_is_a_call_head() {
+    // DEC-302: an alias is a spelling of its target, so `M()` is `int()` (and takes no argument).
+    ok("type M = int\nx := M()\n");
+    rejects("type M = int\nx := M(5)\n", "int() takes no argument");
 }
 
 #[test]
@@ -1195,14 +1197,18 @@ fn imported_alias_heads_preserve_nominal_identity() {
 }
 
 #[test]
-fn imported_alias_scalar_is_not_a_constructor() {
-    // Must still fail: a scalar alias stays a type spelling, in every spelling.
+fn imported_alias_scalar_is_a_call_head() {
+    // DEC-302: an imported scalar alias is the same transparent call head a local one is.
+    files_ok(&[
+        ("aliases.chz", ALIAS_LIB),
+        ("main.chz", "import Count from aliases\nx := Count()\n"),
+    ]);
     files_reject(
         &[
             ("aliases.chz", ALIAS_LIB),
             ("main.chz", "import Count from aliases\nx := Count(3)\n"),
         ],
-        "'Count' is a type, not a value",
+        "int() takes no argument",
     );
     files_reject(
         &[
@@ -1219,7 +1225,7 @@ fn imported_alias_scalar_is_not_a_constructor() {
                 "import aliases as a\ntype C = a.Count\nx := C(3)\n",
             ),
         ],
-        "'C' is a type, not a value",
+        "int() takes no argument",
     );
 }
 

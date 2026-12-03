@@ -649,7 +649,10 @@ impl Checker {
             return ty;
         }
         let (e0, w0) = (self.errors.len(), self.warnings.len());
-        let ty = self.infer_inline_fn_ret(decl, None, sig, true);
+        // A nested `fn` in a method resolves `Self` to the enclosing type in this speculative
+        // inference too (`fn make(): Self(1)` has no annotation to read it from).
+        let self_ty = self.current_self_ty.clone();
+        let ty = self.infer_inline_fn_ret(decl, self_ty, sig, true);
         if self.memo_enabled {
             self.ret_memo.insert(
                 decl.name_span,
@@ -675,7 +678,8 @@ impl Checker {
         self.memo_verifying = true;
         let vmark = self.diag_mark();
         let (e0, w0) = (self.errors.len(), self.warnings.len());
-        let ty = self.infer_inline_fn_ret(decl, None, sig, true);
+        let self_ty = self.current_self_ty.clone();
+        let ty = self.infer_inline_fn_ret(decl, self_ty, sig, true);
         let recomputed = (ty, self.errors[e0..].to_vec(), self.warnings[w0..].to_vec());
         self.diag_rollback(vmark);
         self.memo_verifying = false;
@@ -708,8 +712,9 @@ impl Checker {
         }
         let mark = self.diag_mark();
         let saved_tps = self.enter_type_params(&decl.type_params);
-        // `Self` in this body/inline-expr resolves to the enclosing type (`None` for a free fn, which
-        // correctly resets an enclosing method's binding when a nested fn is inference-checked).
+        // `Self` in this body/inline-expr resolves to the enclosing type. A caller passes `None`
+        // for a free fn (which correctly resets an enclosing method's binding); a nested fn's
+        // speculative inference passes the enclosing method's type (see `infer_nested_fn_ret`).
         let saved_self = std::mem::replace(&mut self.current_self_ty, self_ty.clone());
         let saved_ret = std::mem::replace(&mut self.current_ret, Ty::Unknown);
         let saved_ret_decl = std::mem::replace(&mut self.ret_declared, false);

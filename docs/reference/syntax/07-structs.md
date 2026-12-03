@@ -18,6 +18,11 @@ print(p.dist())         # method call
 
 No inheritance (by design). Composition only.
 
+**A field may be typed `Self`**, naming the enclosing struct with its own type parameters:
+`struct Node[T]: v: T; next: Self?` is a `Node[T]?` field, the recursive shape. `Self` is legal only
+inside the declaration; a free fn's parameter or a top-level annotation still reads `unknown type
+'Self'` (see §9, "`Self` in a struct/enum declaration").
+
 **A protocol list** names the protocols the struct satisfies, after its name and type parameters
 (Rust's `impl P for T`): `struct Sq(Shape):`, `struct Box[T](Comparable, m.Tagged):`,
 `struct Rat(From[int], From[str]):`. Each entry is a protocol (bare, module-qualified, or with type

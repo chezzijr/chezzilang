@@ -158,6 +158,16 @@ impl Checker {
         if let Some(key) = self.struct_ctor_key(n) {
             return Some(Resolution::StructCtor(key));
         }
+        // An alias is a spelling of its target, so it is a transparent call head for a builtin TYPE
+        // of the same name (`type List = Map[str,int]; List()` is a `Map()`); the alias shadows the
+        // builtin in the type namespace already. A builtin FN (`print`, `ord`) is a VALUE: the type
+        // alias does not shadow it, so the value call keeps the fn (`type print = int` leaves
+        // `print(1)` the builtin — `keyword_binder_grid` T17).
+        if let Some((b, _)) = self.alias_builtin_head(n)
+            && !self.builtin_callee(n).is_some_and(Builtin::first_class)
+        {
+            return Some(Resolution::Builtin(b));
+        }
         if let Some(b) = self.builtin_callee(n) {
             return Some(Resolution::Builtin(b));
         }

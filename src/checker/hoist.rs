@@ -291,6 +291,19 @@ impl Checker {
                         .filter(|f| f.default.is_some())
                         .map(|f| f.name.clone())
                         .collect();
+                    // `Self` names this concrete struct in a field type and in a method sig alike
+                    // (parameterized by its own type params — the layout isn't inserted yet, so build
+                    // the self-ty directly from the in-scope `type_params`, matching
+                    // `struct_self_ty`'s shape). Installed across the field annotations too: a
+                    // recursive `next: Self?` is the same `Self` a method returns.
+                    let self_ty = Ty::Struct(
+                        self.bare_key(name),
+                        type_params
+                            .iter()
+                            .map(|tp| Ty::Param(tp.name.clone()))
+                            .collect(),
+                    );
+                    let saved_self = self.current_self_ty.replace(self_ty.clone());
                     let fields: Vec<(String, Ty)> = fields
                         .iter()
                         .map(|f| {
@@ -300,17 +313,6 @@ impl Checker {
                             )
                         })
                         .collect();
-                    // `Self` in a method sig resolves to this concrete struct (parameterized by its
-                    // own type params — the layout isn't inserted yet, so build the self-ty directly
-                    // from the in-scope `type_params`, matching `struct_self_ty`'s shape).
-                    let self_ty = Ty::Struct(
-                        self.bare_key(name),
-                        type_params
-                            .iter()
-                            .map(|tp| Ty::Param(tp.name.clone()))
-                            .collect(),
-                    );
-                    let saved_self = self.current_self_ty.replace(self_ty.clone());
                     let sigs: Vec<(String, FnSig)> = (0..methods.len())
                         .map(|i| {
                             let sig = self.method_sig_at(methods, i, &self_ty);
@@ -371,6 +373,19 @@ impl Checker {
                     let saved = self.declare_type_params(type_params, s.span);
                     let listed = self.resolve_listed(protocols, name);
                     self.enum_listed.insert(key.clone(), listed.clone());
+                    // `Self` names this concrete enum in a payload and in a method sig alike
+                    // (parameterized by its own type params — the enum tables aren't inserted yet,
+                    // so build the self-ty directly from the in-scope `type_params`, matching
+                    // `enum_self_ty`'s shape). Installed across the payloads too: a recursive
+                    // `Cons(T, Self)` is the same `Self` a method returns.
+                    let self_ty = Ty::Enum(
+                        key.clone(),
+                        type_params
+                            .iter()
+                            .map(|tp| Ty::Param(tp.name.clone()))
+                            .collect(),
+                    );
+                    let saved_self = self.current_self_ty.replace(self_ty.clone());
                     let mut names = Vec::new();
                     for v in variants {
                         // Variants are scoped under their enum, so two *different* enums may share a
@@ -404,17 +419,7 @@ impl Checker {
                     // A repeated method name silently last-wins (the HashMap collapses it) — reject,
                     // except a repeat a protocol slot keys (static `from`s).
                     let slots = self.report_dup_methods(methods, &listed);
-                    // `Self` in a method sig resolves to this concrete enum (parameterized by its own
-                    // type params — the `enum_type_params` table isn't inserted yet, so build the
-                    // self-ty from the in-scope `type_params`, matching `enum_self_ty`'s shape).
-                    let self_ty = Ty::Enum(
-                        key.clone(),
-                        type_params
-                            .iter()
-                            .map(|tp| Ty::Param(tp.name.clone()))
-                            .collect(),
-                    );
-                    let saved_self = self.current_self_ty.replace(self_ty.clone());
+                    // `Self` in a method sig/build resolves to the same `self_ty` installed above.
                     let sigs: Vec<(String, FnSig)> = (0..methods.len())
                         .map(|i| {
                             let sig = self.method_sig_at(methods, i, &self_ty);

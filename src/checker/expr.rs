@@ -668,7 +668,19 @@ impl Checker {
             return Some(Ty::Unknown);
         }
         match r {
-            Resolution::Builtin(b) => self.infer_builtin_call(*b, args, targs, span, expected),
+            Resolution::Builtin(b) => {
+                // An alias of a builtin is its call head with the target's pinned type args
+                // (`type L = List[int]; L()` is `List[int]()`); any args written on the alias call
+                // come after, so a second application is rejected exactly as the spelled head's.
+                // Only the alias resolve.rs actually chose supplies them — a same-named builtin
+                // fn/type keeps its own (un)pinned args.
+                let mut all = match self.alias_builtin_head(name) {
+                    Some((ab, pinned)) if ab == *b => pinned,
+                    _ => Vec::new(),
+                };
+                all.extend(targs.iter().cloned());
+                self.infer_builtin_call(*b, args, &all, span, expected)
+            }
             Resolution::StructCtor(key) => {
                 Some(self.infer_struct_ctor_call(name, key, args, targs, span, expected))
             }

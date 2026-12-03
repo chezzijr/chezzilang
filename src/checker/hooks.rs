@@ -95,13 +95,26 @@ impl Checker {
     }
 
     /// Does `ty`'s own declaration list `protocol`? The hook gate: a method is the hook of an
-    /// operator, `print` or `for` only when the type wrote the hook's protocol in its list. An
-    /// unlisted method of the hook's name is an ordinary method (never a warning, never called by
-    /// the VM). A `Ty::Param` forwards through its declared bounds. The protocol's type arguments
-    /// are not part of a hook's identity (`Iterable[int]` lists `Iterable` for the `iter` hook).
+    /// operator, `print` or `for` only when the type wrote the hook's protocol in its list, or a
+    /// protocol that embeds it. An unlisted method of the hook's name is an ordinary method (never a
+    /// warning, never called by the VM). A `Ty::Param` forwards through its declared bounds. The
+    /// protocol's type arguments are not part of a hook's identity (`Iterable[int]` lists
+    /// `Iterable` for the `iter` hook), so the parent walk ignores them.
     pub(super) fn lists_protocol(&self, ty: &Ty, protocol: &str) -> bool {
         let want = self.protocol_key(protocol);
-        let has = |listed: &[TyBound]| listed.iter().any(|b| self.protocol_key(&b.name) == want);
+        // A hook's protocol ARGUMENTS are not part of its identity, so the parent walk treats them
+        // as open. The closure is the one `protocol_provides` satisfaction uses.
+        let wildcard = vec![
+            Ty::Unknown;
+            self.protocol_shape(protocol)
+                .map_or(0, |pi| pi.type_params.len())
+        ];
+        let has = |listed: &[TyBound]| {
+            listed.iter().any(|b| {
+                self.protocol_key(&b.name) == want
+                    || self.protocol_provides(&b.name, &b.args, protocol, &wildcard)
+            })
+        };
         match ty {
             Ty::Param(name) => self.type_params.get(name).is_some_and(|bs| {
                 bs.iter()

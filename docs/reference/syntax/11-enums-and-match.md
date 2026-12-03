@@ -21,14 +21,15 @@ An enum takes a protocol list after its name and type parameters, as a struct do
 protocol with the protocol's signature and satisfy each of the protocol's parents.
 
 **Generic enums** take type parameters like generic structs; a payload may use them, and the enum's
-own type for recursive shapes. Type arguments are inferred from the constructor or written in an
+own type for recursive shapes — spell it `Self` or the enum's name with its type arguments. Type
+arguments are inferred from the constructor or written in an
 annotation, and are erased (a `Tree[int]` and a `Tree[str]` share one runtime shape). Bounds
 (`[T: Comparable]`) and several parameters (`Either[A, B]`) work.
 
 ```chezzi
 enum Tree[T]:
     Leaf
-    Node(T, Tree[T], Tree[T])
+    Node(T, Self, Self)   # `Self` is Tree[T] — same as `Tree[T], Tree[T]`
 
 fn sum(t: Tree[int]) -> int:
     match t:

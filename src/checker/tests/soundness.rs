@@ -31,10 +31,9 @@ fn self_type_rejected_outside_method() {
         "fn f(x: Self) -> int:\n    return 0\nfn main():\n    pass\nmain()\n",
         "unknown type 'Self'",
     );
-    // Struct field typed `Self` — a field is not a method sig → still unknown.
-    entry_rejects(
-        "struct P:\n    y: Self\nfn main():\n    pass\nmain()\n",
-        "unknown type 'Self'",
+    // DEC-302: a struct field typed `Self` names the enclosing struct (a recursive field).
+    entry_ok(
+        "struct P:\n    y: int\n    next: Self?\nfn main():\n    p := P(1, ?P(2, None))\n    pass\nmain()\n",
     );
     // Top-level variable annotation `Self`.
     entry_rejects(

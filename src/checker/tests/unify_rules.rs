@@ -486,9 +486,8 @@ enum F:
         }
     }
 
-    // `Self` is a type inside an inherent method body. A nested fn body resets it
-    // (`check_fn_body` sets `current_self_ty` to `None`), so `x: Self` there is `unknown type`
-    // too and the `fn f():` position is no cell.
+    // `Self` is a type inside an inherent method body. A nested fn now INHERITS it (DEC-302), so
+    // the `fn f():` position is a legal `Self`, not a type-as-value cell.
     for pos in positions.iter().filter(|p| !p.starts_with("fn f()")) {
         let indented: String = pos
             .replace('T', "Self")

@@ -79,10 +79,9 @@ impl Checker {
         };
         if !in_scope {
             self.infer_all(args);
-            // Reached when the `enclosing_type_declaring` arm above cannot see the host — notably a
-            // nested `fn` inside a method of `struct Bx[T]`, where `current_self_ty` is reset. So
-            // this message must ALSO be true for a type-declared param: it states the rule, and
-            // never claims the current body carries a witness.
+            // Reached when the `enclosing_type_declaring` arm above cannot see the host. So this
+            // message must ALSO be true for a type-declared param: it states the rule, and never
+            // claims the current body carries a witness.
             self.error(
                 span,
                 format!(

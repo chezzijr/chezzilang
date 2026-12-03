@@ -1,0 +1,136 @@
+# tests/chz/spec/dec302_test.chz — DEC-302: `Self` in a field/payload, a nested `fn`'s body,
+# an alias as a transparent call head, and `Hashable` granting its parent `Eq`'s hook.
+
+# ---- `Self` in a struct field: the enclosing type with its own type args ----
+
+struct Node[T]:
+    v: T
+    next: Self?
+    fn val(self) -> T:
+        return self.v
+
+test fn self_field_is_the_enclosing_type():
+    n: Node[int] = Node(1, ?Node(2, None))
+    assert (n.next ?? Node(0, None)).v == 2
+    f: Node[float] = Node(1.5, None)
+    assert f.val() == 1.5
+
+# A defaulted field is re-resolved while its default is checked; `Self` must still resolve there.
+
+struct D:
+    next: Self? = None
+    fn is_none(self) -> bool:
+        return self.next == None
+
+test fn self_field_with_a_default():
+    assert D().is_none()
+
+# ---- `Self` in an enum payload ----
+
+enum Lst[T]:
+    Nil
+    Cons(T, Self)
+
+fn llen(l: Lst[int]) -> int:
+    match l:
+        Lst.Nil: return 0
+        Lst.Cons(_, t): return 1 + llen(t)
+
+test fn self_payload_is_the_enclosing_enum():
+    l: Lst[int] = Lst.Cons(1, Lst.Cons(2, Lst.Nil))
+    assert llen(l) == 2
+
+# ---- a nested `fn` in a method resolves `Self` in its BODY, not just its signature ----
+
+struct S:
+    x: int
+    fn mk(n: int) -> S:
+        return S(n)
+    fn via_static(n: int) -> int:
+        fn helper(n: int) -> Self: return Self.mk(n)
+        return helper(n).x
+    fn via_ctor(n: int) -> int:
+        fn helper(n: int) -> Self: return Self(n)
+        return helper(n).x
+    fn unannotated(n: int) -> int:
+        fn make(): Self(n)
+        return make().x
+
+test fn nested_fn_resolves_self_in_its_body():
+    assert S.via_static(4) == 4
+    assert S.via_ctor(5) == 5
+    assert S.unannotated(6) == 6
+
+# ---- a type alias is a transparent call head: `M()` is `int()` ----
+
+type M = int
+type B = bool
+type S2 = str
+type LI = List[int]
+type MS = Map[str, int]
+
+test fn alias_is_a_call_head():
+    assert M() == 0
+    assert B() == false
+    assert S2() == ""
+    xs: List[int] = LI()
+    xs.push(3)
+    assert xs == [3], "L() is List[int](), not List[Unknown]()"
+    m: Map[str, int] = MS()
+    m["x"] = 1
+    assert m["x"] == 1
+
+# A builtin TYPE name aliased is a call head too (the alias shadows the builtin in type position).
+# A builtin FN is a value and keeps its call (`keyword_binder_grid` T17 pins `type print = int`).
+type Bytes = Set[int]
+
+test fn a_type_alias_shadows_the_builtin_type_as_a_call_head():
+    xs: Bytes = Bytes()
+    xs.insert(7)
+    assert 7 in xs, "`Bytes()` is `Set[int]()`, not the builtin `bytes()`"
+
+# ---- listing `Hashable` grants its parent `Eq`'s hook ----
+
+import Comparable, Hashable from std.cmp
+
+struct K(Hashable):
+    id: int
+    fn hash(self) -> int:
+        return self.id % 7
+    fn eq(self, other: Self) -> bool:
+        return self.id % 7 == other.id % 7
+
+test fn hashable_listing_grants_the_eq_hook():
+    a := K(1)
+    b := K(8)
+    assert a == b, "the declared `eq` drives `==` through the Hashable -> Eq parent chain"
+    assert (a != b) == false
+    assert (a == K(2)) == false
+
+test fn hashable_eq_is_the_map_and_set_key_equality():
+    m: Map[K, str] = {K(1): "x"}
+    assert m[K(8)] == "x", "a lookup key equal by `eq` hits the stored key"
+    s: Set[K] = {K(1)}
+    assert s.contains(K(8))
+    assert (K(8) in s)
+
+struct SP(Hashable):
+    id: int
+    fn hash(self) -> int:
+        return self.id
+
+test fn hashable_without_eq_stays_structural():
+    assert SP(1) == SP(1)
+    assert (SP(1) == SP(2)) == false
+
+# `Comparable` embeds `Eq` too, so the same parent chain turns a declared `eq` on.
+
+struct C(Comparable):
+    id: int
+    fn compare(self, other: Self) -> int:
+        return self.id - other.id
+    fn eq(self, other: Self) -> bool:
+        return true
+
+test fn comparable_listing_grants_the_eq_hook():
+    assert C(1) == C(2), "Comparable -> Eq grants the declared `eq`"

@@ -193,6 +193,10 @@ impl Checker {
                         return;
                     }
                     let mut sig = self.fn_sig(decl, decl.name_span, None);
+                    // A nested `fn` in a method resolves `Self` to the enclosing type in its body
+                    // too (`Self(...)`), not just its annotation (`-> Self` already reads the live
+                    // `current_self_ty` in `fn_sig`). A nested fn in a free fn has `None` here.
+                    let enclosing_self = self.current_self_ty.clone();
                     // TICKET-139 (W14-2) — a nested fn's own name is certain to hold that one fn (a
                     // keyword call through it is legal). Its two declares below are a same-scope
                     // re-declaration, which `declare` marks as a write; undo that mark unless the
@@ -222,7 +226,7 @@ impl Checker {
                     if !kw_was_written {
                         self.kw_written.remove(&kw_key);
                     }
-                    self.check_fn_body(decl, None, sig);
+                    self.check_fn_body(decl, enclosing_self, sig);
                     return;
                 }
                 // Top-level fn: checked against its hoisted global sig.
@@ -280,7 +284,13 @@ impl Checker {
                 for field in fields {
                     if let Some(def) = &field.default {
                         self.check_default_scope(def, field.name_span);
+                        // DEC-302: this pass re-resolves the field annotation. `Self` is legal in
+                        // it, so install the declaration's binding for that read only — a
+                        // `Self(...)` in the default EXPRESSION stays an unknown name (a default is
+                        // no method body).
+                        let saved_field_self = self.current_self_ty.replace(self_ty.clone());
                         let expected = self.resolve_type_at(&field.ty, def.span, TypePos::Field);
+                        self.current_self_ty = saved_field_self;
                         // Same seeding, same gate, same reasons as the parameter default above.
                         let fseed = ty_concrete_but(&expected, &|n| self.rigid_param(n, &[]))
                             || self.generic_fn_value_sig(def).is_none();
