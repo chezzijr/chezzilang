@@ -104,8 +104,9 @@ collection holds no cursor position); iterate it with `for`, or call `.iter()` f
 
 - No `as` operator (`as` in the grammar is only import aliasing).
 - No value-level conversion protocol. `From[S]` and `TryFrom[S]` are **bound-only** (below):
-  `c: From[int]` as an annotation is rejected, since a value cannot invoke a static ctor. `Into[T]`
-  and `TryInto[T]` are not bounds yet: `[S: Into[float]]` is *type Rat does not satisfy Into*.
+  `c: From[int]` as an annotation is rejected, since a value cannot invoke a static ctor.
+  `Into[T]` and `TryInto[T]` are bounds too: `[S: Into[float]]` / `[S: TryInto[float]]` select by
+  the target, and the type lists the target it provides (`struct Rat(Into[float])`).
 - `cast[T](val: Any) -> T?` (a checked downcast off `Any`) is **deferred**: it needs runtime type tags,
   because generics are erased ([`roadmap.md`](../../design/roadmap.md)).
 
@@ -140,14 +141,14 @@ satisfy it.
 
 **Several `from`s: overloads.** A struct or enum may declare one static `from` per source type,
 as Rust's several `impl From<S>`, and one static `try_from` per source type, as several
-`impl TryFrom<S>`. The module that declares them imports the protocol that keys them (as Rust's
-`use std::convert::From` brings `From` into scope); a caller needs no import. The argument's type
-picks the overload:
+`impl TryFrom<S>`. The declaration LISTS the protocol per source (`struct Rat(From[int],
+From[str]):`), and the name must be imported to write it; a caller needs no import. The argument's
+type picks the overload:
 
 ```chezzi
 import From from std.convert
 
-struct Rat:
+struct Rat(From[int], From[str]):
     n: int
     d: int
     fn from(x: int) -> Rat:
@@ -184,13 +185,13 @@ b := Rat.from("ab")    # the str overload: Rat(2, 3)
   `int?` and `int!str`; a protocol overlaps a concrete type that satisfies it (`Shape` and `Sq`), and
   two protocols always overlap. The error names the fitted value: *conflicting from for int:
   from(x: int) at 3:8*.
-- A repeated method name overloads when a parameterized protocol the declaring module declares or
-  imports keys it ([protocols](../syntax/09-protocols.md#a-parameterized-protocol-keys-overloads)):
+- A repeated method name overloads when the declaration LISTS a parameterized protocol that keys it
+  ([protocols](../syntax/09-protocols.md#a-parameterized-protocol-keys-overloads)):
   `From[S]`'s `from` and `TryFrom[S]`'s `try_from` by the parameter, `Into[T]`'s `into` and
   `TryInto[T]`'s `try_into` by the return, a user `Parse[S]`'s `parse(x: S)` the same way. With no
-  such protocol in scope (`from` overloads without `import From from std.convert`), any other
-  repeated method name, an instance `from(self, …)` declared twice and a static `into(x: …)`
-  declared twice are *method '…' is already defined*.
+  such protocol in the list (`from` overloads without `From[int]`/`From[str]`), any other repeated
+  method name, an instance `from(self, …)` declared twice and a static `into(x: …)` declared twice
+  are *method '…' is already defined*.
 - A trace, `<fn …>` and every message call an overload `from`.
 - A free `S` in `[S, T: From[S]]` is not inferred from an overloaded type: pin it.
 - A bound is met by the declared signature, exactly (Rust `impl From<i32>`): `from(x: int)` meets
@@ -217,13 +218,14 @@ b := Rat.from("ab")    # the str overload: Rat(2, 3)
 **`into`: a conversion on the source.** A struct or enum converts ITSELF with an instance
 `fn into(self) -> T` (Rust `impl Into<T> for Rat`), one per target type, and with
 `fn try_into(self) -> T!` (Rust `impl TryInto<T>`) when the conversion can fail. The protocols
-`Into[T]` and `TryInto[T]` in `std.convert` give the shape, and the declaring module imports them. A
-call on an overload set names the target:
+`Into[T]` and `TryInto[T]` in `std.convert` give the shape; the declaration lists each target it
+provides (`struct Rat(Into[float], Into[str], TryInto[int]):`). A call on an overload set names the
+target:
 
 ```chezzi
 import Into, TryInto from std.convert
 
-struct Rat:
+struct Rat(Into[float], Into[str], TryInto[int]):
     n: int
     d: int
     fn into(self) -> float:
@@ -233,7 +235,7 @@ struct Rat:
     fn try_into(self) -> int!:
         if self.d != 1:
             return !"{self.n}/{self.d} is not an int"
-        return self.n
+        return ?self.n
 
 r := Rat(1, 2)
 x := r.into[float]()       # 0.5
