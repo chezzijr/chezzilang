@@ -6,7 +6,9 @@ use super::compare::CmpThen;
 use super::shared_methods::RwCall;
 use super::*;
 use crate::base::hooks::Hook;
-use crate::base::method_table::{Intrinsic, MethodEntry, MethodId, MethodRow, NativeArm};
+use crate::base::method_table::{
+    FieldFallback, Intrinsic, MethodEntry, MethodId, MethodRow, NativeArm,
+};
 
 impl Vm {
     /// Arity check for a call that enters a compiled PROTO, accepting `min_arity..=arity`.
@@ -412,7 +414,7 @@ impl Vm {
         }
         match self.method_entry(recv, method) {
             MethodEntry::Proto { proto, home } => {
-                self.enter_method(proto as ProtoId, home, recv, args, ic, span)
+                self.enter_method(proto as ProtoId, home, recv, args, ic, span, true)
             }
             // A fn-typed field: `recv.f(args)` where `f` holds a function value (the checker
             // verified `f: fn(...) -> ...`), invoked as a value (no `self` bound).
@@ -431,6 +433,44 @@ impl Vm {
                 }
                 self.push(v);
                 Ok(())
+            }
+            // A field of a type-erased declaration (`v: T`): invoke it when it holds a function
+            // value, otherwise use the entry the name had before the field (a method, a default,
+            // an intrinsic). A data field never shadows one.
+            MethodEntry::FieldOr { index, then } => {
+                let fval = if let Obj::Struct { fields, .. } = self.heap.get(recv.as_gcref()) {
+                    fields.get(index as usize)
+                } else {
+                    None
+                };
+                match fval {
+                    Some(fval) if self.callable(fval).is_some() => {
+                        let v = self.invoke_value(fval, args, span)?;
+                        if self.paused() {
+                            return Ok(()); // B1/D3: the function-field call parked on `recv` or yielded.
+                        }
+                        self.push(v);
+                        Ok(())
+                    }
+                    _ => match then {
+                        FieldFallback::Proto { proto, home } => self.enter_method(
+                            proto as ProtoId,
+                            home,
+                            recv,
+                            args,
+                            ic,
+                            span,
+                            // The row's answer depends on the FIELD VALUE, not the layout `tid`,
+                            // so the IC (keyed by tid) must not cache it.
+                            false,
+                        ),
+                        FieldFallback::Native(arm) => self.native_method(arm, recv, args, span),
+                        FieldFallback::Intrinsic(which) => {
+                            self.intrinsic_method(which, recv, method, args, span)
+                        }
+                        FieldFallback::Miss => Err(self.method_miss(recv, method, &args, span)),
+                    },
+                }
             }
             MethodEntry::Native(arm) => self.native_method(arm, recv, args, span),
             MethodEntry::Intrinsic(which) => self.intrinsic_method(which, recv, method, args, span),
@@ -486,6 +526,7 @@ impl Vm {
     /// Run a compiled method body on `recv`: a generator method allocates rather than running (else
     /// its `Op::Yield` would poison the host run); any other body is installed as a frame in place
     /// for the running `run_until`. A struct receiver fills the site's IC first.
+    #[allow(clippy::too_many_arguments)] // the call's parts + the IC site + whether it may cache
     fn enter_method(
         &mut self,
         proto: ProtoId,
@@ -494,6 +535,7 @@ impl Vm {
         args: Vec<Value>,
         ic: u32,
         span: Span,
+        cache_ic: bool,
     ) -> Result<(), RuntimeError> {
         self.check_proto_arity(proto, args.len() + 1, span)?;
         let home = self.module_obj(home_idx as usize);
@@ -508,7 +550,8 @@ impl Vm {
         // Fill the next free way so the next call at this site hits the fast path (a registered
         // layout `tid` only). When all ways are occupied AND this `tid` is new, latch `sticky` so
         // the site stops probing the (full) ways — a megamorphic site never thrashes.
-        if let Some(h) = recv.as_obj()
+        if cache_ic
+            && let Some(h) = recv.as_obj()
             && let Obj::Struct { tid, .. } = self.heap.get(h)
             && *tid != TID_NONE
         {

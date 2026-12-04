@@ -369,6 +369,7 @@ impl Checker {
     ) -> Ty {
         let tps = info.type_params.clone();
         let field_tys: Vec<Ty> = info.fields.iter().map(|(_, t)| t.clone()).collect();
+        let _ = self.refuse_private_named_fields(key);
         let Some(bound) =
             self.bind_call(info.field_slots.as_deref(), name, args, targs.len(), span)
         else {
@@ -480,6 +481,7 @@ impl Checker {
             | Resolution::NativeStatic(_)
             | Resolution::VariantFn { .. }
             | Resolution::WitnessStatic(_)
+            | Resolution::ProtocolMember { .. }
             | Resolution::Module(_)
             | Resolution::Member
             | Resolution::PatBinding

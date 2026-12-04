@@ -10,7 +10,7 @@ fn recorded(src: &str) -> Vec<String> {
     crate::desugar::run_standalone(&mut module).expect("desugar");
     let graph = crate::resolver::standalone_graph(&module.stmts);
     let (_, tables) = crate::checker::resolve_compile_tables(&graph);
-    let (.., rs, _, _, _, _, _, _) = tables;
+    let (_, _, _, _, _, _, rs, _, _, _, _, _, _, _) = tables;
     rs.values().map(|r| format!("{r:?}")).collect()
 }
 

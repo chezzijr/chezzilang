@@ -218,7 +218,17 @@ impl Checker {
         // method, which is no item), and its readers report it.
         if let Some((th, _)) = self.peel_type_path(obj) {
             if th.kind == TypeHeadKind::Protocol {
-                return None;
+                // UFCS: `P.m(a, b)` names a protocol member; the first argument is its receiver.
+                // The recorded protocol is the DEFAULT's owner so the compiler can find the shared
+                // proto; a requirement keeps `th.key` (the compiler dispatches it by name).
+                return self.protocol_method_sig(&th.key, name).map(|_| {
+                    let owner = self.protocol_default_owner(&th.key, name);
+                    Resolution::ProtocolMember {
+                        protocol: owner.clone().unwrap_or_else(|| th.key.clone()),
+                        method: name.to_string(),
+                        is_default: owner.is_some(),
+                    }
+                });
             }
             if th.native_handle {
                 // A native type's static method (`List.from_iter`) is a member of the path.
@@ -271,6 +281,33 @@ impl Checker {
             return Some(Resolution::StructCtor(key));
         }
         None
+    }
+
+    /// Record that a CALL of a protocol DEFAULT lowers to the shared default proto
+    /// (`MakeFuncIn` + `Call`), not the witness's same-named member.
+    pub(super) fn record_protocol_default_call(
+        &mut self,
+        call_id: crate::ast::NodeId,
+        protocol: &str,
+        method: &str,
+        span: Span,
+    ) {
+        if self
+            .resolutions
+            .contains_key(&(self.graph_module_idx, call_id.0))
+        {
+            // A bracket reading owns the call node; a protocol default takes no type arguments.
+            return;
+        }
+        self.commit_resolution(
+            call_id,
+            Resolution::ProtocolMember {
+                protocol: protocol.to_string(),
+                method: method.to_string(),
+                is_default: true,
+            },
+            span,
+        );
     }
 
     /// Record a pattern head (`PatBinding`, `PatStruct`, a pattern `Variant`). A pattern is no

@@ -256,6 +256,15 @@ impl Compiler {
                     Resolution::Decode(desc) => {
                         self.compile_decode_fn_value(fc, obj, &desc, expr.span)?
                     }
+                    // A protocol method is only callable (`P.m(receiver, …)`); the checker rejects
+                    // a value read, so this is a checker/backend disagreement.
+                    Resolution::ProtocolMember { .. } => {
+                        return Err(CompileError {
+                            message: "internal: a protocol method path reached the value lowering"
+                                .to_string(),
+                            span: expr.span,
+                        });
+                    }
                     // `Fn`: the head of a value turbofish `m.f[int]`, a member of the module.
                     Resolution::Member
                     | Resolution::ModuleMember { .. }
@@ -644,6 +653,7 @@ impl Compiler {
             | other @ Resolution::MethodFn { .. }
             | other @ Resolution::NativeStatic(_)
             | other @ Resolution::WitnessStatic(_)
+            | other @ Resolution::ProtocolMember { .. }
             | other @ Resolution::ModuleMember { .. }
             | other @ Resolution::Member
             | other @ Resolution::PatBinding

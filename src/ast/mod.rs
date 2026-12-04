@@ -2268,6 +2268,12 @@ pub fn renumber_expr(e: &mut Expr) {
     ids_in_expr(e, &mut |id, _, w| *id = NodeId::fresh_block(w));
 }
 
+/// Mark every node of `body` as compiler-synthesized ([`NodeId::SYNTH`]). The compiler answers a
+/// SYNTH node's name from its shape, so a body no checker walked still lowers.
+pub fn mark_synth(body: &mut Block) {
+    ids_in_block(body, &mut |id, _, _| *id = NodeId::SYNTH);
+}
+
 /// [`renumber_expr`] for a pattern.
 pub fn renumber_pattern(p: &mut Pattern) {
     ids_in_pattern(p, &mut |id, _, w| *id = NodeId::fresh_block(w));

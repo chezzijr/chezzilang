@@ -110,6 +110,8 @@ impl Checker {
                     defaulted_fields: Vec::new(),
                     field_slots: None,
                     listed,
+                    module_idx: self.graph_module_idx,
+                    private_methods: Default::default(),
                 };
                 sig.struct_defs.insert(name.clone(), info.clone());
                 sig.types.insert(name.clone());
@@ -479,6 +481,8 @@ impl Checker {
                         defaulted_fields: Vec::new(),
                         field_slots: None,
                         listed,
+                        module_idx: self.graph_module_idx,
+                        private_methods: Default::default(),
                     },
                 ));
             }
@@ -646,6 +650,7 @@ impl Checker {
             methods: std::sync::Arc::new(sigs.required),
             defaults: std::sync::Arc::new(sigs.defaults),
             embeds,
+            is_std: true,
         })
     }
 
@@ -690,6 +695,7 @@ impl Checker {
                     methods: std::sync::Arc::default(),
                     defaults: std::sync::Arc::default(),
                     embeds: Vec::new(),
+                    is_std: true,
                 };
                 self.protocols.insert(d.name.clone(), info);
             }

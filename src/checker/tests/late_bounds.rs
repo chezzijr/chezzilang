@@ -134,7 +134,7 @@ fn std_internal_names_are_hidden_from_user_modules() {
     }
     for (module, name) in &members {
         let errs = check_entry(&format!("import {name} from {module}\n"));
-        let miss = format!("has no member '{name}'");
+        let miss = format!("'{name}' is private to module '{module}'");
         assert!(
             errs.iter().any(|e| e.message.contains(&miss)),
             "import {name} from {module}: expected {miss:?}, got: {errs:?}"
@@ -151,11 +151,11 @@ fn std_internal_names_are_hidden_from_user_modules() {
     // its value with an empty kept set, so a call from a live heap would lose a capture's write.
     entry_rejects(
         "import std.concurrency.executor\nexecutor._run_job(fn(_) -> int: 1, 5, 5)\n",
-        "module 'executor' has no member '_run_job'",
+        "'_run_job' is private to module 'std.concurrency.executor'",
     );
     entry_rejects(
         "import _run_job from std.concurrency.executor\n",
-        "has no member '_run_job'",
+        "'_run_job' is private to module 'std.concurrency.executor'",
     );
     let want_methods: std::collections::BTreeSet<(String, String, String)> = [
         ("std.cancel", "Token", "_mark"),
@@ -203,7 +203,7 @@ fn std_internal_names_are_hidden_from_user_modules() {
     );
     let task = "import Executor from std.concurrency.executor\nimport std.cancel\nfn f(_: cancel.Token) -> int: return 1\nex := Executor.new(1)\nt := ex.submit(f)\n";
     let bcast = "import Broadcast from std.concurrency.broadcast\nb := Broadcast[int].new(2)\nrx := b.subscribe()\n";
-    for (setup, recv, ty, name) in [
+    for (setup, recv, _ty, name) in [
         (task, "t", "Task[int]", "_ch"),
         (task, "t", "Task[int]", "_out"),
         (task, "t", "Task[int]", "_state"),
@@ -229,8 +229,8 @@ fn std_internal_names_are_hidden_from_user_modules() {
         assert!(
             errs.iter().any(|e| e
                 .message
-                .contains(&format!("type {ty} has no field '{name}'"))),
-            "{recv}.{name}: expected `has no field`, got: {errs:?}"
+                .contains(&format!("'{name}' is private to module"))),
+            "{recv}.{name}: expected `is private to module`, got: {errs:?}"
         );
         assert!(
             !errs
@@ -242,12 +242,12 @@ fn std_internal_names_are_hidden_from_user_modules() {
     // A write is sealed too; a public method is not.
     entry_rejects(
         &format!("{task}t._ch = Channel[int!](1)\n"),
-        "has no field '_ch'",
+        "'_ch' is private to module",
     );
     entry_ok(&format!("{task}print(t.get())\nprint(t.done())\n"));
     entry_rejects(
         "import std.cancel\nt := cancel.manual()\nt._mark()\n",
-        "type Token has no method '_mark'",
+        "'_mark' is private to module 'std.cancel'",
     );
     entry_ok("import std.cancel\nt := cancel.manual()\nt.cancel()\nassert t.cancelled()\n");
     // TICKET-288: a `Receiver`'s `_` methods are hidden as `Token._mark` is; `recv` stays public.
@@ -256,7 +256,7 @@ fn std_internal_names_are_hidden_from_user_modules() {
             &format!(
                 "import Broadcast from std.concurrency.broadcast\nb := Broadcast[int].new(2)\nrx := b.subscribe()\n{call}\n"
             ),
-            &format!("type Receiver[int] has no method '{name}'"),
+            &format!("'{name}' is private to module 'std.concurrency.broadcast'"),
         );
     }
     entry_ok(
@@ -266,7 +266,7 @@ fn std_internal_names_are_hidden_from_user_modules() {
         "struct S:\n    n: int\n    fn _helper(self) -> int:\n        return self.n\nprint(S(1)._helper())\n",
     );
     entry_ok("import pmap from std.concurrency.pmap\nprint(pmap([1], fn(x: int) -> int: x))\n");
-    // The seal is for std only: a USER module's `_` member and `_` type stay importable.
+    // The seal is for EVERY module: a user module's `_` member and `_` type are private too.
     let errs = check_files(&[
         (
             "lib.chz",
@@ -277,7 +277,13 @@ fn std_internal_names_are_hidden_from_user_modules() {
             "import _secret, _Hid from lib\nimport lib\nprint(_secret(), lib._secret(), _Hid(2).n)\n",
         ),
     ]);
-    assert!(errs.is_empty(), "a user module's `_` names: {errs:?}");
+    assert!(
+        errs.iter()
+            .filter(|e| e.message.contains("is private to module 'lib'"))
+            .count()
+            >= 3,
+        "a user module's `_` names stay private: {errs:?}"
+    );
     // A native `_` method is no field either, and witnesses no user protocol.
     entry_rejects(
         "import RwShared from std.concurrency\nr := RwShared([1])\nf := r._len\n",
@@ -294,7 +300,7 @@ fn std_internal_names_are_hidden_from_user_modules() {
     );
     assert!(
         errs.iter()
-            .any(|e| e.message.contains("has no method '_worker'")),
+            .any(|e| e.message.contains("'_worker' is private to module")),
         "{errs:?}"
     );
     assert!(
@@ -568,18 +574,23 @@ fn an_atomic_payload_with_a_non_hook_eq_is_legal() {
         };
         for eq in [
             "    fn eq(a: int, b: int) -> bool:\n        return true\n",
-            "    fn eq(self, o: P) -> bool:\n        return true\n",
             "    fn eq(self, other: P) -> int:\n        return 1\n",
         ] {
             entry_ok(&format!(
                 "import Atomic from std.concurrency\n{owner}{eq}a := Atomic({mk})\nprint(a.load() == {mk})\n"
             ));
         }
-        // The hook itself is still refused.
+        // The hook itself is refused — listed or not (an exact-shape `eq` is free).
         entry_rejects(
             &format!(
-                "import Atomic from std.concurrency\nimport Eq from std.cmp\n{owner2}    fn eq(self, other: P) -> bool:\n        return true\na := Atomic({mk})\nprint(a.load() == {mk})\n",
-                owner2 = owner.replacen(":", "(Eq):", 1)
+                "import Atomic from std.concurrency\nimport Eq from std.cmp\n{}    fn eq(self, other: P) -> bool:\n        return true\na := Atomic({mk})\nprint(a.load() == {mk})\n",
+                owner.replacen(":", "(Eq):", 1)
+            ),
+            "payload defines its own 'eq'",
+        );
+        entry_rejects(
+            &format!(
+                "import Atomic from std.concurrency\n{owner}    fn eq(self, o: P) -> bool:\n        return true\na := Atomic({mk})\nprint(a.load() == {mk})\n"
             ),
             "payload defines its own 'eq'",
         );
@@ -758,7 +769,6 @@ fn an_atomic_payload_parameter_must_carry_structural_eq() {
     // and through the bound, for a struct and for an enum.
     for eq in [
         "fn eq(a: P, b: P) -> bool:\n        return true",
-        "fn eq(self, o: P) -> bool:\n        return true",
         "fn eq(self, other: P) -> int:\n        return 1",
     ] {
         for (decl, val) in [
@@ -770,6 +780,13 @@ fn an_atomic_payload_parameter_must_carry_structural_eq() {
             ));
         }
     }
+    // An UNLISTED exact-shape `eq` is the hook too, so it breaks the structural bound.
+    entry_rejects(
+        &format!(
+            "import Atomic, StructuralEq from std.concurrency\nstruct P:\n    n: int\n    fn eq(self, o: P) -> bool:\n        return true\nfn mk[T: StructuralEq]{MK}x := mk(P(1))\n"
+        ),
+        "does not satisfy StructuralEq",
+    );
     // Must still fail: the direct spelling of a hooked payload.
     entry_rejects(
         &format!("import Atomic from std.concurrency\n{HOOKED}a := Atomic(P(1))\n"),

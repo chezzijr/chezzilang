@@ -98,8 +98,9 @@ its std module: `Add`, `Sub`, `Mul`, `Div`, `Mod`, `Neg`, `BitAnd`, `BitOr`, `Bi
   `<`→`compare`, `for`→`Iterator`, `[]`→`Index`, `[a..b]`→`Slice`) are built into the compiler.
 - The syntax a protocol backs (an operator, indexing, `for`, `in`, `T.from(...)`, interpolation, map
   keys, `!` and `recover:`) needs no import. Only a bound or a value type that names the protocol
-  does, and so does declaring overloads it keys (two `from`s need `import From from std.convert`);
-  calling them needs none.
+  does, and so does declaring overloads it keys: the declaration lists the protocol per key
+  (`struct Rat(From[int], From[str])`, which needs `import From from std.convert` to spell the
+  name); calling them needs none.
 - `From[S]` (`fn from(x: S) -> Self`, a static method, Rust's `From`) is bound-only
   (`[T: From[str]]`; a value annotation is rejected) and callable through the bound (§7a).
 - `PathLike` (`fn as_path(self) -> bytes`) is the path input of the std filesystem surface:
@@ -172,6 +173,25 @@ import Point as Pt from core.geo # rename (user types only; FFI widths can't be 
 c0 := geo.Counter.zero()         # qualified type as a STATIC-method receiver
 col := geo.Color.first()         # enum static via the qualified type (variant still wins on a clash)
 ```
+
+**A `_` name is module-private in every module, not just std.** It covers a value, `fn`, type,
+alias, protocol, method and struct field. The declaring module keeps access; another module reaches
+it neither by import nor by qualification, and reports `'_helper' is private to module 'lib'`:
+
+```chezzi
+# lib.chz
+fn _helper() -> int:
+    return 1
+fn use_helper() -> int:      # the declaring module sees it
+    return _helper()
+
+# main.chz
+import lib
+print(lib.use_helper())      # ok
+print(lib._helper())         # error: '_helper' is private to module 'lib'
+```
+
+Everything else stays exported by default; there is no `pub`.
 
 A module-qualified generic fn takes the member turbofish and the expected-type hint, so a return-only
 type param is reachable through `M.f`:

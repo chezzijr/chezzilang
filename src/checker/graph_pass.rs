@@ -180,6 +180,7 @@ impl Checker {
                 c.json_module = Some(lm.id.clone());
             }
         }
+        c.module_labels = graph.modules.iter().map(|m| m.label()).collect();
         c.range_key = crate::resolver::prelude_struct_key(graph, crate::resolver::RANGE_STRUCT);
         // ROOT REDESIGN — module-scoped IDENTITY KEYS: scan every non-native module's struct/enum/alias
         // names and key EACH one `<module-key>::Name` (via the shared `resolver::module_keys`, the SAME
@@ -388,7 +389,7 @@ impl Checker {
                 if !lm.imports.is_empty() {
                     c.begin_module(None);
                 }
-                sig.seal_std_internals();
+                sig.seal_private();
                 c.module_sigs.insert(lm.id.clone(), sig);
                 continue;
             }
@@ -517,9 +518,7 @@ impl Checker {
                     );
                 }
             }
-            if lm.is_std() {
-                sig.seal_std_internals();
-            }
+            sig.seal_private();
             c.module_sigs.insert(lm.id.clone(), sig);
         }
         c.check_provider_cycles();
@@ -614,7 +613,7 @@ pub(super) fn std_type_owners() -> &'static HashMap<String, Vec<String>> {
                     continue;
                 }
                 if let Some(name) = declared_type_name(&s.kind)
-                    && !is_std_internal_name(name)
+                    && !is_module_private(name)
                 {
                     type_owners
                         .entry(name.to_string())

@@ -20,10 +20,11 @@ The core language is implemented through M24 and still evolves:
 - scalars, `List`/`Map`/`Set`/`tuple`, generic structs and enums;
 - `T!E` / `T?` with `?`, `!e`, `?x`; `None` is a keyword; only an optional `T?` parameter takes a
   plain `T`;
-- generics with nominal protocols (a type lists what it conforms to), user `==` through `Eq`,
-  static protocol requirements through witness passing;
+- generics with nominal protocols (a type lists what it conforms to), user `==` and display through
+  an unlisted exact-shape `eq`/`str` hook, static protocol requirements through witness passing,
+  UFCS `Protocol.method(value, …)`, and a field-wise derived `hash`/`compare` for a listed struct;
 - exhaustive `match` with guards, closures and higher-order functions;
-- modules, including Python full paths (`a.b.X`);
+- modules, including Python full paths (`a.b.X`) and `_` names private to their module;
 - GC, interpolation, `defer`, `recover:`, `Iterator[T]`, slicing and indexing protocols, ranges
   as values.
 

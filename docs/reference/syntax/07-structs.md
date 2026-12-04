@@ -50,7 +50,8 @@ Sub, Mul, Div)*): list the parts, and the struct then meets the bundle (§9). A 
 `where` bound is a condition of the instantiation, not a miss: `struct Box[T](Comparable):` with
 `fn compare(self, other: Box[T]) -> int where T: Comparable` is accepted. Satisfaction is NOMINAL: a struct or enum satisfies a protocol only when its declaration
 lists it. Every struct and enum is free `Eq` and `Stringable` with nothing listed (structural `==`,
-default display); it lists one only to write its own hook.
+default display); an unlisted `eq(self, other: Self) -> bool` or `str(self) -> str` is already the
+hook, and listing changes no behaviour.
 
 **Struct instances are REFERENCE values (Python's object model, not Go's).** `q := p` binds the same
 instance, so a write through either name is visible through both, and a callee can mutate a struct
@@ -92,8 +93,10 @@ protocol with no type parameters that it satisfies with no declaration behind it
 is `"5"`, `P(1).eq(P(1))` is `true`. A built-in satisfies only the std protocols its `native struct`
 declaration lists; it never meets a user protocol. Each intrinsic method is only as wide as its
 protocol's grant: `hash()` and `compare()` exist only on a type that lists `Hashable`/`Comparable`
-(or a built-in whose declaration lists them). A field of the same name shadows it (`p.str()` on a
-`str: int` field is "is a field"). Like a native method it has no proto, so `P.str` is not a value: *'str' is an intrinsic
+(or a built-in whose declaration lists them; a struct that lists one with no method derives it from
+its fields). A data field of the same name does not shadow it: `p.str` on a `str: int` field reads
+the field and `p.str()` still reaches the intrinsic. A fn-typed field shadows the call (`p.str()`
+invokes the stored value). Like a native method it has no proto, so `P.str` is not a value: *'str' is an intrinsic
 method of 'P' -- an intrinsic method is not a value*; wrap it (`fn(x): x.str()`).
 
 A struct is snapshotted only as a `Map`/`Set` **key** or a `Set` **element** (see [Hashing](10-protocol-hooks.md#hashing-hashable)). A `spawn:`/`parallel:` boundary copies nothing: a task gets the struct by handle (M3.4, §11b).
@@ -165,9 +168,10 @@ q := Path(b"/a/b")                 # sets the field
 may not share a name (a declaration-time error), so `Color.Red` is always the variant.
 
 A type declares each method name once (`method 'show' is already defined`). The one exception is a
-method a parameterized protocol keys, when the declaring module declares or imports that protocol
+method a parameterized protocol keys, when the declaration lists that protocol
 ([`09-protocols.md`](09-protocols.md#a-parameterized-protocol-keys-overloads)): a static `from`
-(after `import From from std.convert`), one per source type, picked by the argument's type
+(after `import From from std.convert`, with `From[int]`/`From[str]` in the type's list), one per
+source type, picked by the argument's type
 (`Rat.from(3)`, `Rat.from("1/3")`) or by a `[S]` naming the source (`Rat.from[str]("1/3")`). A conversion that can fail is a static
 `try_from(x: S) -> Self!`, overloaded the same way. A type converts itself with an instance
 `into(self) -> T`, one per target type and picked by the call's `[T]` (`r.into[float]()`) or its

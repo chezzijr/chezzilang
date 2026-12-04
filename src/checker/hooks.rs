@@ -241,9 +241,11 @@ impl Checker {
         hook: Hook,
     ) -> Result<(FnSig, HashMap<String, Ty>), HookMiss> {
         let (protocol, method) = (hook.protocol(), hook.method());
-        // A method is the hook only when the type lists the hook's protocol. An unlisted method
-        // of a hook's name is an ordinary method: no error, no warning, never called by the VM.
-        if !self.lists_protocol(ty, protocol) {
+        // Eq and Stringable are FREE grants: a type is `Eq`/`Stringable` with nothing listed, so an
+        // exact-shape `eq`/`str` method is the hook without a listing. Every other hook needs its
+        // protocol on the declaration. An unlisted method of another hook's name stays ordinary.
+        let free_hook = matches!(hook, Hook::Eq | Hook::Str);
+        if !free_hook && !self.lists_protocol(ty, protocol) {
             return Err(HookMiss::Absent);
         }
         if let Some(decl) = self.declaration_of(ty) {
@@ -522,6 +524,12 @@ impl Checker {
     ) -> Result<(), ReqMiss> {
         // TICKET-027: `protocol` may carry a module-qualified KEY — render the BARE name in messages.
         let protocol_display = crate::base::words::bare_display(protocol);
+        // A free Eq/Stringable hook matches the requirement's TYPES; a parameter name is
+        // surface-only (labels). The rule belongs to the protocol, so EVERY reader — the free hook,
+        // a listing (`struct P(Eq)`) and a bound — agrees; a user protocol of the same name keeps
+        // the exact-name rule.
+        let names_ignored =
+            pinfo.is_std && matches!(protocol_display.as_str(), "Eq" | "Stringable");
         let pmap: HashMap<String, Ty> = pinfo
             .type_params
             .iter()
@@ -641,7 +649,9 @@ impl Checker {
             });
             match actual_owned.as_ref() {
                 Some(actual) if self.method_matches(msig, actual, ty) => {
-                    if let Some(mm) = param_name_mismatch(msig, actual) {
+                    // A free Eq/Stringable hook matches the requirement's TYPES; a parameter name
+                    // is surface-only (labels), so `fn eq(self, o: P)` is the hook of `Eq.eq`.
+                    if !names_ignored && let Some(mm) = param_name_mismatch(msig, actual) {
                         return Err(ReqMiss::Shape(format!(
                             "type {ty} does not satisfy {protocol_display} ({})",
                             name_mismatch_text(&protocol_display, mname, mm)

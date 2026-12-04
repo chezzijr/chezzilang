@@ -401,8 +401,38 @@ pub enum MethodEntry {
     },
     /// A fn-typed field of a struct, at this index, called as a value.
     Field(u32),
+    /// A field of a type-erased declaration (`v: T`): it holds a function value for some
+    /// instantiation, so the call reads the field and invokes it when callable. `then` is the
+    /// entry the name had before the field (a same-named method, an inherited default, an
+    /// intrinsic, or `Miss`): a non-callable field never shadows it.
+    FieldOr {
+        index: u32,
+        then: FieldFallback,
+    },
     Native(NativeArm),
     Intrinsic(Intrinsic),
+}
+
+/// The entry a [`MethodEntry::FieldOr`] runs when the field does not hold a callable value.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum FieldFallback {
+    Miss,
+    Proto { proto: u32, home: u32 },
+    Native(NativeArm),
+    Intrinsic(Intrinsic),
+}
+
+impl FieldFallback {
+    /// The fallback equivalent of the entry a name already had. A field entry never nests.
+    fn of(e: MethodEntry) -> Self {
+        match e {
+            MethodEntry::Miss => FieldFallback::Miss,
+            MethodEntry::Proto { proto, home } => FieldFallback::Proto { proto, home },
+            MethodEntry::Native(arm) => FieldFallback::Native(arm),
+            MethodEntry::Intrinsic(which) => FieldFallback::Intrinsic(which),
+            MethodEntry::Field(_) | MethodEntry::FieldOr { .. } => FieldFallback::Miss,
+        }
+    }
 }
 
 /// The dense (row, method id) table of one program. Rows are [`MethodRow::ALL`], then one per
@@ -514,19 +544,15 @@ impl MethodTable {
         for id in 0..width {
             entries[module * width + id] = MethodEntry::Intrinsic(Intrinsic::ModuleMember);
         }
-        // Each struct: its fn fields, then its methods. A method may override an inherited default
-        // (`Error.origin`); the checker's member rule (`Checker::check_default_members`) admits only
-        // a method with the default's signature there, so the overwrite answers as it is typed.
+        // Each struct: its methods (own or inherited) first, then its fields. A field read as a
+        // value is not in this table; a CALL of its name reads the field and invokes it when it
+        // holds a function, so a callable field shadows a method/default of the name, while a data
+        // field falls back to it. A definitely-fn field needs no fallback.
         for (tid, key) in program.struct_names.iter().enumerate() {
             let Some(def) = program.structs.get(&**key) else {
                 continue;
             };
             let row = fixed + tid;
-            for (i, f) in def.fields.iter().enumerate() {
-                if let Some(id) = names.get(f) {
-                    entries[row * width + id.0 as usize] = MethodEntry::Field(i as u32);
-                }
-            }
             for (m, &proto) in &def.methods {
                 if let Some(id) = names.get(m) {
                     let home = program
@@ -539,6 +565,20 @@ impl MethodTable {
                         home,
                     };
                 }
+            }
+            for (i, f) in def.fields.iter().enumerate() {
+                let Some(id) = names.get(f) else {
+                    continue;
+                };
+                let slot = row * width + id.0 as usize;
+                entries[slot] = if def.fn_fields.contains(f) {
+                    MethodEntry::Field(i as u32)
+                } else {
+                    MethodEntry::FieldOr {
+                        index: i as u32,
+                        then: FieldFallback::of(entries[slot]),
+                    }
+                };
             }
         }
         // Each enum: its methods.

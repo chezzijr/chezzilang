@@ -29,6 +29,7 @@ use std::collections::HashSet;
 mod assign;
 mod call;
 mod capture;
+mod derive;
 mod expr;
 mod fn_body;
 mod loops;
@@ -107,12 +108,13 @@ pub fn compile_graph(graph: &ModuleGraph) -> Result<Program, CompileError> {
     // witness params and what fills each witness at each call site. The compiler CONSUMES it — it
     // never re-derives which protocols carry a static requirement (that resolves through
     // imports/aliases/embeds, which is checker work).
-    let (kw, wt, ct, ns, rc, conflicts, rs, nf, wr, ht, hc, fw, lp) = tables;
+    let (kw, wt, ct, ns, rc, conflicts, rs, nf, wr, ht, hc, fw, lp, dv) = tables;
     reject_table_conflicts(conflicts)?;
     c.hook_table = ht;
     c.hook_calls = hc;
     c.field_widths = fw;
     c.listed_protocols = lp;
+    c.derived = dv;
     c.fall_off = nf;
     c.call_plans = kw;
     c.witnesses = wt;
@@ -167,6 +169,23 @@ pub fn compile_graph(graph: &ModuleGraph) -> Result<Program, CompileError> {
             idx == entry_idx,
             graph.spelled_members.as_ref(),
         )?;
+    }
+    // A protocol default is reachable from a module compiled BEFORE it (UFCS, a protocol-typed
+    // receiver's default). The shared proto exists only now, so register its provider entry under
+    // the unspellable name the checker's `ProtocolMember` resolution carries.
+    let default_providers: Vec<(String, ProtoId)> = c
+        .protocol_defaults
+        .iter()
+        .map(|((protocol, method), &pid)| {
+            (
+                crate::base::provider_name::protocol_default_provider(protocol, method),
+                pid,
+            )
+        })
+        .collect();
+    for (name, pid) in default_providers {
+        let home = c.program.proto_home.get(&pid).copied().unwrap_or_default();
+        c.provider_defs.insert(name, (pid, home));
     }
     // A default the type did not write joins its method map, pointing at the shared proto. Own
     // methods were inserted in Pass 2, so `entry` keeps an override.
@@ -309,6 +328,8 @@ struct Compiler {
     field_widths: crate::checker::FieldWidthTable,
     /// The protocol keys each declared type lists. See [`ListedProtocolTable`].
     listed_protocols: crate::checker::ListedProtocolTable,
+    /// The derived `hash`/`compare` bodies to synthesize, from the checker's decision.
+    derived: crate::checker::DerivedTable,
     /// A bodied protocol default, compiled ONCE, keyed `(protocol runtime key, method name)`. Each
     /// listing type's method-table row points at this shared proto (no per-type bytecode copy).
     protocol_defaults: HashMap<(String, String), ProtoId>,
@@ -599,6 +620,7 @@ impl Compiler {
                 name.to_string(),
                 StructDef {
                     fields: fields.iter().map(|f| f.to_string()).collect(),
+                    fn_fields: Default::default(),
                     methods: HashMap::new(),
                     module_idx: 0,
                     tid,
@@ -617,6 +639,7 @@ impl Compiler {
             hook_calls: crate::checker::HookCallTable::new(),
             field_widths: crate::checker::FieldWidthTable::new(),
             listed_protocols: crate::checker::ListedProtocolTable::new(),
+            derived: crate::checker::DerivedTable::new(),
             protocol_defaults: HashMap::new(),
             pending_inheritance: Vec::new(),
             hook_sets: HashMap::new(),
@@ -770,6 +793,11 @@ impl Compiler {
                         key.clone(),
                         StructDef {
                             fields: fields.iter().map(|f| f.name.clone()).collect(),
+                            fn_fields: fields
+                                .iter()
+                                .filter(|f| matches!(f.ty, Type::Func { .. }))
+                                .map(|f| f.name.clone())
+                                .collect(),
                             methods: HashMap::new(),
                             // ROOT REDESIGN — set the DECLARING module here (pass 1) so it is correct
                             // even for a struct with no methods (pass 2 only filled it inside the
@@ -960,6 +988,16 @@ impl Compiler {
                 }
                 // Its inherited defaults join the row after Pass 2.5, when they are compiled.
                 let listed = self.listed_protocols.get(&key).cloned().unwrap_or_default();
+                // The field-wise methods the checker decided (never one the user wrote).
+                let field_names: Vec<String> = fields.iter().map(|f| f.name.clone()).collect();
+                for method in self.derived.get(&key).cloned().unwrap_or_default() {
+                    let decl = derive::synthesize(method, &field_names)?;
+                    let mname = self.method_name(module_idx, &decl);
+                    self.pending_witnesses = Vec::new();
+                    let pid = self.compile_fn(&decl, false)?;
+                    let def = self.program.structs.get_mut(&key).expect("hoisted");
+                    def.methods.insert(mname, pid);
+                }
                 if !listed.is_empty() {
                     self.pending_inheritance.push(PendingInherit {
                         slot: InheritSlot::Struct(key.clone()),

@@ -1396,6 +1396,16 @@ pub enum Resolution {
     PatBinding,
     /// A struct pattern head, by the struct's runtime key.
     PatStruct(String),
+    /// A protocol method reached through the protocol's NAME (UFCS `Eq.eq(a, b)`,
+    /// `Error.origin(e)`), or a protocol-typed receiver's DEFAULT. `protocol` is the DEFAULT's
+    /// owner when the member is inherited from an embed, so `protocol_defaults` keys it.
+    /// `is_default` picks the lowering: `MakeFuncIn` + `Call` for a bodied default, `CallMethod`
+    /// (dispatch on the receiver) for a requirement.
+    ProtocolMember {
+        protocol: String,
+        method: String,
+        is_default: bool,
+    },
     /// A `json.decode[T]` call: the descriptor of the target the checker resolved
     /// (`Op::JsonDecode`).
     Decode(crate::base::json_desc::TypeDescriptor<ArgFill>),

@@ -65,8 +65,12 @@ A method is the hook an operator calls (`iter` / `next` for `for`, `str` for `pr
 `slice` / `set_index` for `x[k]`, `contains` for `in`, `eq` for `==`, `hash`, `compare`, the arithmetic
 methods) exactly when the type **lists** the hook's protocol (`struct P(Stringable):`,
 `struct V(Add):`, `enum E(Eq):`) and writes the method with the builtin protocol's requirement:
-`self` first, the protocol's parameter names, its parameter and return types, no type parameters of
-its own. An unlisted method of a hook's name is an ordinary method.
+`self` first, the protocol's parameter and return types, no type parameters of its own — with ONE
+exception. **`Eq` and `Stringable` are free**: every struct/enum has them, so an
+`eq(self, other: Self) -> bool` or `str(self) -> str` with those exact parameter TYPES is the hook
+without a listing. For those two, parameter NAMES are not checked (labels are surface-only), so
+`fn eq(self, o: P)` and `fn eq(self, other: P)` are the same hook. Listing either protocol for the
+hook changes no behaviour. An unlisted method of any OTHER hook's name is an ordinary method.
 
 - A method with a hook's name that does not satisfy the requirement is an ordinary method. The
   operator acts as if there were no hook (default display, structural `==`, the usual "cannot iterate
@@ -76,8 +80,14 @@ its own. An unlisted method of a hook's name is an ordinary method.
   Any other parameter named `self` is an error.
 
 There is no near-miss warning: an unlisted (or wrongly-shaped) method of a hook's name is simply an
-ordinary method, and the operator behaves as if the type had no such method. A listed protocol whose
-method is missing or has the wrong signature is a declaration error instead.
+ordinary method, and the operator behaves as if the type had no such method — except the free `Eq`
+and `Stringable` hooks above. A listed protocol whose method is missing or has the wrong signature
+is a declaration error instead.
+
+**A conditional hook whose `where` bound fails the instantiation.** `==` and an explicit
+`Stringable` slot reject it (`Box[Q]`'s `eq` requires `Q: Comparable`). A bare `print` /
+interpolation has no check-time decider for `str`, so a conditional `str` whose bound fails faults at
+run time; put the bound on the type parameter or write an unconditional `str`.
 
 ### Display: `Stringable`
 
@@ -169,11 +179,16 @@ depth` (`recover:` catches it). An acyclic nest deeper than 10 000 levels faults
 The prebuilt **`Hashable`** protocol (`hash(self) -> int`, and it embeds `Eq`) governs `map` keys and
 `set` elements.
 
-- `int`/`str`/`bool`/`bytes` satisfy it. A struct or enum satisfies it by listing `Hashable` and
-  writing `hash(self) -> int`. `Hashable` embeds `Eq`, so listing it also grants the `Eq` hook: a
-  written `eq(self, other: Self) -> bool` is the equality `==` and a `Map`/`Set` key use; with no
-  `eq`, equality stays structural. No struct or enum is a key on its own, not even an empty struct.
-  `float` is rejected (NaN).
+- `int`/`str`/`bool`/`bytes` satisfy it. A struct satisfies it by listing `Hashable`; if it writes no
+  `hash(self) -> int`, one is DERIVED from its fields (every field must be `Hashable`, and a failing
+  field is an error at that field). An enum still writes `hash` itself (the derive covers structs).
+  `Hashable` embeds `Eq`, so listing it also grants the `Eq` hook: a written
+  `eq(self, other: Self) -> bool` is the equality `==` and a `Map`/`Set` key use; with no
+  `eq`, equality stays structural. A custom `eq` needs a custom `hash` (the derived field-wise hash
+  would disagree with it), so writing one without the other is an error. No struct or enum is a key
+  on its own, not even an empty struct. `float` is rejected (NaN).
+- The derived hash xors the field hashes (addition would fault on i64 overflow), so it never
+  faults on a value and equal values hash equal. Collisions are allowed; `eq` confirms each probe.
 - A tuple is `Hashable` when every element type is: `{(1, 2): "a"}` and `{("a", true)}` work. A
   rejection names the element (`element List[int] is not Hashable`).
 - `T?` is not a key; declare an enum with `hash` and `eq`. A wrapper type takes none of `T`'s

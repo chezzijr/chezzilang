@@ -718,6 +718,12 @@ struct StructInfo {
     /// The protocols the declaration lists (`struct Sq(Shape):`), each keyed and its args resolved
     /// in the declaring scope, in list order. A listed protocol lists every protocol it embeds.
     listed: Vec<TyBound>,
+    /// The graph index of the module that DECLARED this struct: a `_` field or method is private to
+    /// it ([`Checker::hides_field`], [`Checker::member_hidden`]).
+    module_idx: usize,
+    /// The `_` methods this struct declared, moved out of `methods` by [`ModuleSig::seal_private`].
+    /// Kept only so a miss on an importer can say "private" rather than "no method".
+    private_methods: std::collections::HashSet<String>,
 }
 
 /// A protocol's required method signatures, in declaration order. `Self` appears as `Ty::Param("Self")`
@@ -742,6 +748,9 @@ struct ProtocolInfo {
     /// a type-param bound (name + optional `[args]`). The builtin `Arithmetic` bundle is built with
     /// this same field (`embeds: [Add, Sub, Mul, Div]`, no own methods) — uniform machinery.
     embeds: Vec<TyBound>,
+    /// True for a protocol a std module declares (the seeded shape). A user protocol of a builtin's
+    /// name (`protocol Hashable:`) shadows it with `false`, so a derive never fires on the shadow.
+    is_std: bool,
 }
 
 /// One protocol DEFAULT: its resolved signature. The BODY lives in the declaration's AST (the one
@@ -795,6 +804,10 @@ struct ModuleSig {
     /// `ProtocolInfo` record (unlike a struct/enum, spread over several maps), so this wraps it
     /// rather than re-listing its fields.
     protocol_defs: HashMap<String, ProtocolSigInfo>,
+    /// The `_` top-level names this module declared, removed from the maps above by
+    /// [`ModuleSig::seal_private`]. Kept only so an importer's miss can say "private to module 'm'"
+    /// instead of "has no member".
+    private_names: std::collections::HashSet<String>,
 }
 
 /// What an importer may know about one exported module slot (TICKET-196). A new fact about an
@@ -818,19 +831,30 @@ impl MemberSig {
     }
 }
 
-/// The one spelling rule for a name internal to std (TICKET-243): a `_` name a std module
-/// declares. `Checker::std_internal_hidden` reads it for native methods and
-/// `ModuleSig::seal_std_internals` for a std module's export record.
-pub(crate) fn is_std_internal_name(name: &str) -> bool {
+/// The one spelling rule for a module-private name: a `_` name, in every module (std or user).
+/// `Checker::std_internal_hidden` reads it for native methods and [`ModuleSig::seal_private`] for
+/// a module's export record. A reader in the DECLARING module keeps access
+/// (`Checker::hides_field`/`member_hidden` compare [`StructInfo::module_idx`]).
+pub(crate) fn is_module_private(name: &str) -> bool {
     name.starts_with('_')
 }
 
 impl ModuleSig {
-    /// Remove every std-internal name from this (std) module's export record: a member, a type,
-    /// and a method of an exported struct or enum. Runs at publication, after the module's own
-    /// bodies are checked, so an importer never sees the name and no reader site needs a check.
-    fn seal_std_internals(&mut self) {
-        let k = |n: &String| !is_std_internal_name(n);
+    /// Remove every module-private name from this module's export record: a member, a type, a
+    /// method of an exported struct or enum. Runs at publication, after the module's own bodies are
+    /// checked, so an importer never sees the name and no reader site needs a check. The names are
+    /// kept in [`Self::private_names`] / [`StructInfo::private_methods`] for the importer's
+    /// diagnostic.
+    fn seal_private(&mut self) {
+        let k = |n: &String| !is_module_private(n);
+        for n in self
+            .members
+            .keys()
+            .chain(self.types.iter())
+            .filter(|n| is_module_private(n))
+        {
+            self.private_names.insert(n.clone());
+        }
         self.members.retain(|n, _| k(n));
         self.types.retain(k);
         self.struct_defs.retain(|n, _| k(n));
@@ -838,10 +862,18 @@ impl ModuleSig {
         self.type_aliases.retain(|n, _| k(n));
         self.protocol_defs.retain(|n, _| k(n));
         for d in self.struct_defs.values_mut() {
+            for n in d.methods.keys().filter(|n| is_module_private(n)) {
+                d.private_methods.insert(n.clone());
+            }
             d.methods.retain(|n, _| k(n));
+            d.overloads.slots.retain(|n, _| k(n));
         }
         for d in self.enum_defs.values_mut() {
+            for n in d.methods.keys().filter(|n| is_module_private(n)) {
+                d.private_methods.insert(n.clone());
+            }
             d.methods.retain(|n, _| k(n));
+            d.overloads.slots.retain(|n, _| k(n));
         }
     }
 
@@ -941,6 +973,10 @@ struct EnumSigInfo {
     /// The enum's own decl docstring, carried across the module boundary for an importer's hover
     /// (see [`StructInfo::doc`]). Editor-only; never read by checking/codegen.
     doc: Option<String>,
+    /// The graph index of the module that declared this enum (see [`StructInfo::module_idx`]).
+    module_idx: usize,
+    /// The `_` methods moved out of `methods` by [`ModuleSig::seal_private`] (diagnostics only).
+    private_methods: std::collections::HashSet<String>,
 }
 
 /// TICKET-238 -- the state of `errors` and `poison_reads` when a statement began, and its span.
@@ -1216,6 +1252,8 @@ struct Checker {
     field_widths: FieldWidthTable,
     /// The protocol keys each declared type lists. See [`ListedProtocolTable`].
     listed_protocols: ListedProtocolTable,
+    /// The methods a listed protocol derives from the type's fields. See [`DerivedTable`].
+    derived: DerivedTable,
     fresh_subscripts: HashSet<CarrierKey>,
     /// Which `.sum()` sites sum a `List[float]` and so need a `0.0` seed, keyed by
     /// [`carrier_key`] on the method-name token and consumed verbatim by the compiler (which cannot
@@ -1294,6 +1332,9 @@ struct Checker {
     /// `run_graph_pass`), so a recorded keyword-call permutation / witness entry is keyed under the
     /// SAME index the backends derive. `0` for a lone `check` (single synthetic module).
     graph_module_idx: usize,
+    /// The human label of each graph module, indexed like [`Self::graph_module_idx`]. Used only by
+    /// the module-privacy diagnostic ("private to module 'lib'").
+    module_labels: Vec<String>,
     /// The string-interpolation fragment CONTEXT for keyword-call keying: the whole-string span of the
     /// interpolation currently being inferred (or `Span::default()` outside interpolation) paired with
     /// [`Self::kw_frag_ord`], the fragment's 0-based index in that string. A fragment's spans are its

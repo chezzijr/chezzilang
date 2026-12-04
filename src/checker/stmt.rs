@@ -619,6 +619,7 @@ impl Checker {
                     | Resolution::MethodFn { .. }
                     | Resolution::NativeStatic(_)
                     | Resolution::WitnessStatic(_)
+                    | Resolution::ProtocolMember { .. }
                     | Resolution::ModuleMember { .. }
                     | Resolution::Module(_)
                     | Resolution::Member

@@ -1219,6 +1219,7 @@ fn vm_with_match_layout() -> Vm {
             fields: ["text", "start", "end", "groups"]
                 .map(String::from)
                 .to_vec(),
+            fn_fields: Default::default(),
             methods: Default::default(),
             module_idx: 0,
             tid: 0,

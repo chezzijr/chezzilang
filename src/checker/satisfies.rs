@@ -3,8 +3,10 @@
 //! Split out of `src/checker/proto.rs`. `super::*` is the parent module.
 
 use super::proto::Grant;
+use super::proto::HookMiss;
 use super::proto::ReqMiss;
 use super::*;
+use crate::base::hooks::Hook;
 use std::collections::{HashMap, HashSet};
 
 impl Checker {
@@ -580,6 +582,16 @@ impl Checker {
             return Some(Ok(Grant::no_intrinsic_method()));
         }
         if want == "Stringable" {
+            // The display hook is free too, so an explicit `Stringable` slot must revoke when the
+            // instantiation cannot run a CONDITIONAL `str` (the same rule as Eq's `eq`). A generic
+            // owner's rigid argument defers, as in the Eq branch above.
+            if !targs.iter().any(|t| matches!(t, Ty::Param(_)))
+                && let Err(HookMiss::Bound(why)) = self.hook_verdict(ty, Hook::Str)
+            {
+                return Some(Err(format!(
+                    "type {ty} does not satisfy Stringable ({why})"
+                )));
+            }
             return Some(Ok(Grant::no_intrinsic_method()));
         }
         // Subsumption: every `Iterator[T]` IS `Iterable[T]` (its `iter()` returns self). Listing

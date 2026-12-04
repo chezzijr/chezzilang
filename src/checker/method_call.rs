@@ -9,6 +9,85 @@ use super::*;
 use crate::base::builtin_method::RwSharedPrim;
 
 impl Checker {
+    /// UFCS `P.m(receiver, …)`: the first argument is the receiver. The protocol's own signature is
+    /// checked with `Self` read as the receiver's type (`Eq.eq(1, 2)`, `Error.origin(e)`). A STATIC
+    /// requirement has no receiver and is rejected: it needs a concrete type or a generic bound.
+    pub(super) fn infer_protocol_member_ufcs(
+        &mut self,
+        protocol: &str,
+        method: &str,
+        name_span: Span,
+        args: &[Expr],
+        targs: &[Ty],
+        span: Span,
+    ) -> Ty {
+        if !targs.is_empty() {
+            self.error(
+                span,
+                format!("a protocol method takes no type arguments (`{method}`)"),
+            );
+        }
+        let Some(sig) = self.protocol_method_sig(protocol, method) else {
+            self.infer_all(args);
+            self.error(name_span, format!("'{protocol}' has no method '{method}'"));
+            return Ty::Unknown;
+        };
+        if sig.is_static {
+            self.infer_all(args);
+            self.error(
+                span,
+                format!(
+                    "'{protocol}.{method}' is a STATIC requirement: a bare protocol name has no \
+                     type to run it on — call it on a concrete type or through a generic bound"
+                ),
+            );
+            return Ty::Unknown;
+        }
+        let Some(recv) = args.first() else {
+            self.error(
+                span,
+                format!("'{protocol}.{method}' needs a receiver as its first argument"),
+            );
+            return Ty::Unknown;
+        };
+        let recv_ty = self.infer(recv);
+        let ptps = self
+            .protocol_shape(protocol)
+            .map(|p| p.type_params.clone())
+            .unwrap_or_default();
+        let pargs = self
+            .listed_protocol_args(&recv_ty, protocol)
+            .unwrap_or_else(|| vec![Ty::Unknown; ptps.len()]);
+        let mut map: HashMap<String, Ty> = ptps.into_iter().zip(pargs).collect();
+        map.insert("Self".to_string(), recv_ty);
+        let expected: Vec<Ty> = sig
+            .params
+            .get(1..)
+            .unwrap_or(&[])
+            .iter()
+            .map(|t| subst(t, &map))
+            .collect();
+        let slots = callable_slots(
+            sig.labels.get(1..).unwrap_or(&[]),
+            expected.len(),
+            expected.len(),
+            None,
+        );
+        let rest = &args[1..];
+        let Some(bound) = self.bind_call(Some(&slots), method, rest, 0, span) else {
+            return Ty::Unknown;
+        };
+        self.check_args_subst(
+            method,
+            &expected,
+            expected.len(),
+            expected.len(),
+            &bound,
+            span,
+        );
+        subst(&sig.ret, &map)
+    }
+
     /// Type-check an instance method call `obj.method(args)`. `type_args` are the explicit
     /// member-level turbofish (`obj.method[A, B](x, y)`) — non-empty only when the parser stole a
     /// type list after the `.method`; they seed a generic method's own `[U]` params. A method-level
@@ -209,6 +288,10 @@ impl Checker {
                     None => {}
                 }
                 self.infer_all(args);
+                if let Some(owner) = self.private_module_member_owner(mname, method) {
+                    self.private_error(name_span, method, owner);
+                    return Ty::Unknown;
+                }
                 let names = self.module_member_names(mname);
                 self.error_help(
                     name_span,
@@ -230,6 +313,14 @@ impl Checker {
                 });
                 if let Some((msig, ptps)) = found {
                     self.record_hook_call(name_span, pname, method, span);
+                    // A DEFAULT of the protocol is called directly (its shared proto), not through
+                    // the witness's same-named member: a type that wrote `fn origin(self) -> str`
+                    // beside `Error.origin` must still answer the default through `e: Error`.
+                    if let Some(owner) = self.protocol_default_owner(pname, method)
+                        && let Some(id) = self.call_ctx.as_ref().map(|c| c.id)
+                    {
+                        self.record_protocol_default_call(id, &owner, method, name_span);
+                    }
                     // OBJECT SAFETY — `Self` in a parameter slot is un-dispatchable through a
                     // protocol value: it erases which witness it holds, so `a.add(b)` over two
                     // `Vecish` values could hand a `W` to `V::add`. Rejected with the remedy, not
@@ -315,6 +406,11 @@ impl Checker {
                 Ty::Unknown
             }
             Ty::Struct(sname, targs) => {
+                if let Some(owner) = self.hidden_member_owner(sname, method) {
+                    self.infer_all(args);
+                    self.private_error(name_span, method, owner);
+                    return Ty::Unknown;
+                }
                 // Substitute the struct's type arguments into the method signature, so calling
                 // `Stack[int].push(x)` checks `x` against `int`, not the parameter `T`.
                 let hover = self.hover_probe.is_some();
@@ -482,6 +578,11 @@ impl Checker {
             // Enum methods (name-resolved exactly like struct methods). Substitute the enum's type
             // arguments into the method signature, so `Box[int].get()` returns `int`, not `T`.
             Ty::Enum(ename, targs) => {
+                if let Some(owner) = self.hidden_enum_member_owner(ename, method) {
+                    self.infer_all(args);
+                    self.private_error(name_span, method, owner);
+                    return Ty::Unknown;
+                }
                 let resolved = self.enum_methods_of(ename).and_then(|ms| {
                     ms.get(method).map(|sig| {
                         let map: HashMap<String, Ty> = self

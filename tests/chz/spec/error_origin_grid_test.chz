@@ -1,11 +1,11 @@
 # tests/chz/spec/error_origin_grid_test.chz — every error records where `!x` first made it.
 #
 # `origin()` is `protocol Error`'s bodied default: a type that declares only `error()` and lists
-# `Error` still gets `origin()`, a `Location?` (Python `__traceback__`, Rust
-# `panic::Location`). A type that declares `fn origin(self) -> Location?` answers with it; its own
-# `line`/`col` fields stay its own. The first `!x` of a value stamps it (Python: the traceback starts at
-# the `raise`); a later `!e` of the same value, a `?` and a `recover:` boundary keep that stamp. A std
-# `!x` or `panic` names none.
+# `Error` still gets `origin()`, a `Location?` (Python `__traceback__`, Rust `panic::Location`). A
+# CONCRETE value declaring `fn origin(self) -> Location?` answers with it; through an `Error`
+# receiver the default answers (the raise stamp), and the type's own `line`/`col` stay its own.
+# The first `!x` of a value stamps it (Python: the traceback starts at the `raise`); a later `!e`,
+# a `?` and a `recover:` boundary keep that stamp. A std `!x` or `panic` names none.
 
 import std.cmp
 import std.json
@@ -103,7 +103,7 @@ test fn a_std_panic_names_no_origin():
         ?_: assert false, "inverted bounds must fault"
         !e: assert e.origin() == None, "origin: {e.origin()}"
 
-test fn a_declared_origin_wins():
+test fn a_declared_origin_wins_on_a_concrete_value():
     l := Located()
     match l.origin():
         None: assert false, "expected the declared origin"
@@ -112,7 +112,7 @@ test fn a_declared_origin_wins():
         return !Located()
     match f():
         ?_: assert false, "expected Err"
-        !e: assert line_of(e) == ?42, "line: {line_of(e)}"
+        !e: assert line_of(e) == ?112, "line: {line_of(e)}"
 
 test fn an_error_only_type_satisfies_error():
     e: Error = MyErr(1)

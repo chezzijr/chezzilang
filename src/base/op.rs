@@ -661,6 +661,11 @@ pub struct Proto {
 #[derive(Debug, Clone)]
 pub struct StructDef {
     pub fields: Vec<String>,
+    /// The names in [`Self::fields`] whose declared type is a function. Only these occupy a
+    /// method-table slot ([`super::method_table`]): `d.f()` calls the value, while a data field
+    /// named after an inherited protocol default leaves the default's slot alone. Set from the AST
+    /// field type in the compiler's hoist.
+    pub fn_fields: std::collections::HashSet<String>,
     pub methods: HashMap<String, ProtoId>,
     pub module_idx: usize,
     /// ROOT REDESIGN — the BARE user-facing name (`Point`), separate from the program-global IDENTITY

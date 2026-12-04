@@ -352,6 +352,8 @@ impl Checker {
                             defaulted_fields,
                             field_slots: Some(field_slots),
                             listed,
+                            module_idx: self.graph_module_idx,
+                            private_methods: Default::default(),
                         },
                     );
                 }
@@ -940,6 +942,9 @@ impl Checker {
                     );
                 }
                 None => {
+                    if self.private_qualified_name_error(&b.name, entry.span) {
+                        continue;
+                    }
                     let msg = self.unknown_protocol_msg(
                         &b.name,
                         &format!("in the protocol list of '{owner}'"),
@@ -1034,7 +1039,7 @@ impl Checker {
             return;
         }
         let key = self.bare_key(name);
-        let (listed, methods) = if is_struct {
+        let (listed, mut methods) = if is_struct {
             let Some(info) = self.structs.get(&key) else {
                 return;
             };
@@ -1097,6 +1102,81 @@ impl Checker {
                     ),
                 );
                 continue;
+            }
+            // A field-wise derive: the std `Hashable`/`Comparable`, listed with no method of its
+            // name, gets one built from the type's fields. The checker decides (every member
+            // satisfies the protocol, and no custom `eq` disagrees); the compiler writes the body.
+            let derive = if is_struct {
+                match crate::base::words::bare_display(&top.name).as_str() {
+                    "Hashable" if pinfo.is_std => Some(DerivedMethod::Hash),
+                    "Comparable" if pinfo.is_std => Some(DerivedMethod::Compare),
+                    _ => None,
+                }
+            } else {
+                None
+            };
+            if let Some(method) = derive
+                && !methods.contains_key(method.name())
+            {
+                let mut ok = true;
+                if methods.contains_key("eq") {
+                    let span = method_name_span(s, "eq").unwrap_or(entry.span);
+                    self.error(
+                        span,
+                        format!(
+                            "'{name}' lists {shown} but writes `eq`: a custom `eq` needs a custom \
+                             `{}` — the derived one would disagree with it",
+                            method.name()
+                        ),
+                    );
+                    ok = false;
+                }
+                for (label, member, span) in self.derive_members(s) {
+                    if let Err(why) = self.satisfies_args(&member, &top.name, &[]) {
+                        self.error(
+                            span,
+                            format!(
+                                "'{name}' lists {shown}, so it derives `{}` from its fields, but \
+                                 {label} is not {shown}: {why}",
+                                method.name()
+                            ),
+                        );
+                        ok = false;
+                    }
+                }
+                // Install the derived signature either way: the conformance loop below must not
+                // report a second error for the method the derive owes. A generic owner whose
+                // argument is still a rigid param is exactly the invalid case above, so build the
+                // sig from the requirement directly (no `satisfies` gate).
+                if let Some(req) = pinfo
+                    .methods
+                    .iter()
+                    .find(|(n, _)| n == method.name())
+                    .map(|(_, sig)| sig.clone())
+                {
+                    let mut map: HashMap<String, Ty> = pinfo
+                        .type_params
+                        .iter()
+                        .cloned()
+                        .zip(top.args.iter().cloned())
+                        .collect();
+                    map.insert("Self".to_string(), ty.clone());
+                    let mut sig = subst_sig(&req, &map);
+                    if let Some(recv) = sig.params.first_mut() {
+                        *recv = ty.clone();
+                    }
+                    methods.insert(method.name().to_string(), sig.clone());
+                    if is_struct {
+                        if let Some(info) = self.structs.get_mut(&key) {
+                            info.methods.insert(method.name().to_string(), sig);
+                        }
+                    } else if let Some(ms) = self.enum_methods.get_mut(&key) {
+                        ms.insert(method.name().to_string(), sig);
+                    }
+                }
+                if ok {
+                    self.derived.entry(key.clone()).or_default().push(method);
+                }
             }
             let pmap: HashMap<String, Ty> = pinfo
                 .type_params
@@ -1180,42 +1260,89 @@ impl Checker {
         self.exit_type_params(saved);
     }
 
+    /// Every member a field-wise derive must check: each struct field, or each enum payload
+    /// element, as (`label`, resolved type, source span). A bad member errors at its own line.
+    fn derive_members(&self, s: &Stmt) -> Vec<(String, Ty, Span)> {
+        match &s.kind {
+            StmtKind::Struct { name, fields, .. } => {
+                let key = self.bare_key(name);
+                let Some(info) = self.structs.get(&key) else {
+                    return Vec::new();
+                };
+                fields
+                    .iter()
+                    .zip(&info.fields)
+                    .map(|(f, (_, ty))| (format!("field '{}'", f.name), ty.clone(), f.name_span))
+                    .collect()
+            }
+            StmtKind::Enum { name, variants, .. } => {
+                let key = self.bare_key(name);
+                let mut out = Vec::new();
+                for v in variants {
+                    let Some(info) = self.variants.get(&(key.clone(), v.name.clone())) else {
+                        continue;
+                    };
+                    for (i, ty) in info.payload.iter().enumerate() {
+                        out.push((
+                            format!("variant '{}' payload {i}", v.name),
+                            ty.clone(),
+                            v.name_span,
+                        ));
+                    }
+                }
+                out
+            }
+            StmtKind::Let { .. }
+            | StmtKind::Assign { .. }
+            | StmtKind::Fn(_)
+            | StmtKind::Protocol { .. }
+            | StmtKind::TypeAlias { .. }
+            | StmtKind::If { .. }
+            | StmtKind::For { .. }
+            | StmtKind::While { .. }
+            | StmtKind::Match { .. }
+            | StmtKind::Return(_)
+            | StmtKind::Yield(_)
+            | StmtKind::Defer(_)
+            | StmtKind::Parallel { .. }
+            | StmtKind::Spawn(_)
+            | StmtKind::Wait { .. }
+            | StmtKind::Break
+            | StmtKind::Continue
+            | StmtKind::Pass
+            | StmtKind::Import(_)
+            | StmtKind::Extern { .. }
+            | StmtKind::Native(_)
+            | StmtKind::NativeStruct { .. }
+            | StmtKind::NativeEnum { .. }
+            | StmtKind::NativeType { .. }
+            | StmtKind::Assert { .. }
+            | StmtKind::Expr(_) => Vec::new(),
+        }
+    }
+
     /// The member rule (Rust: a trait's provided method): a struct or enum that LISTS a protocol
-    /// cannot hold a member named after one of that protocol's defaults ([`ProtocolInfo::defaults`])
-    /// unless it is a method with the default's signature, which then wins. A field of the name, or
-    /// a method of another signature, is a type error: the runtime's method table puts the field or
-    /// the method in the default's slot (`MethodTable::build`), so a call through the protocol,
-    /// typed by the default, would get it. Two listed protocols that default one name, with the type
-    /// writing neither, is an ambiguity error here: there is no declaration to pick one.
+    /// may declare a method named after one of that protocol's defaults. An own method of ANY
+    /// signature — even one that differs from the default — is the type's method for the `d.m()`
+    /// spelling; the default stays reachable through UFCS (`Protocol.m(d)`) or a protocol-typed
+    /// value. A FIELD of the name is not a method at all: a data field does not occupy the
+    /// method-table slot, so `d.m` is the field and `d.m()` still reaches the default. Two listed
+    /// protocols that default one name, with the type writing no method of it, is an ambiguity
+    /// error here: there is no declaration to pick one.
     fn check_default_members(&mut self, s: &Stmt) {
-        let (name, name_span, fields, methods, ty, is_struct) = match &s.kind {
+        let (name, name_span, methods, ty) = match &s.kind {
             StmtKind::Struct {
                 name,
                 name_span,
-                fields,
                 methods,
                 ..
-            } => (
-                name,
-                *name_span,
-                &fields[..],
-                methods,
-                self.struct_self_ty(name),
-                true,
-            ),
+            } => (name, *name_span, methods, self.struct_self_ty(name)),
             StmtKind::Enum {
                 name,
                 name_span,
                 methods,
                 ..
-            } => (
-                name,
-                *name_span,
-                &[][..],
-                methods,
-                self.enum_self_ty(name),
-                false,
-            ),
+            } => (name, *name_span, methods, self.enum_self_ty(name)),
             StmtKind::Let { .. }
             | StmtKind::Assign { .. }
             | StmtKind::Fn(_)
@@ -1282,41 +1409,15 @@ impl Checker {
                         .collect();
                     format!("fn {dname}(self{}) -> {}", rest.concat(), dsig.ret)
                 };
-                if let Some(f) = fields.iter().find(|f| f.name == *dname) {
-                    self.error(
-                        f.name_span,
-                        format!(
-                            "'{name}' satisfies {shown}, so it cannot have a field '{dname}': \
-                             every {shown} answers `{shown}.{dname}` (`{sig}`); rename the field"
-                        ),
-                    );
-                }
-                let Some(m) = methods.iter().find(|m| m.name == *dname) else {
-                    // A field of the name already took the member-rule error above; it also wins
-                    // the runtime slot, so it is not the inherited-defaults ambiguity.
-                    if !fields.iter().any(|f| f.name == *dname) {
-                        inherited
-                            .entry(dname.clone())
-                            .or_default()
-                            .push((shown.to_string(), sig.clone()));
-                    }
+                // An own method of the name (any signature) is the `d.m()` answer; the default is
+                // still inherited and reachable as `Protocol.m(d)`.
+                if methods.iter().any(|m| m.name == *dname) {
                     continue;
-                };
-                let key = self.bare_key(name);
-                let declared = if is_struct {
-                    self.structs.get(&key).and_then(|i| i.methods.get(dname))
-                } else {
-                    self.enum_methods.get(&key).and_then(|ms| ms.get(dname))
-                };
-                if declared.is_some_and(|actual| !self.method_matches(&dsig, actual, &ty)) {
-                    self.error(
-                        m.name_span,
-                        format!(
-                            "'{name}' satisfies {shown}, so its method '{dname}' must be \
-                             `{shown}.{dname}`: `{sig}`"
-                        ),
-                    );
                 }
+                inherited
+                    .entry(dname.clone())
+                    .or_default()
+                    .push((shown.to_string(), sig.clone()));
             }
         }
         let mut ambiguous: Vec<(String, Vec<(String, String)>)> = inherited
@@ -1572,4 +1673,38 @@ fn bound_text(b: &TyBound) -> String {
     }
     let args: Vec<String> = b.args.iter().map(|a| a.to_string()).collect();
     format!("{name}[{}]", args.join(", "))
+}
+
+/// The source span of a struct/enum method's NAME token, for a diagnostic about that method.
+fn method_name_span(s: &Stmt, name: &str) -> Option<Span> {
+    let methods = match &s.kind {
+        StmtKind::Struct { methods, .. } | StmtKind::Enum { methods, .. } => methods,
+        StmtKind::Let { .. }
+        | StmtKind::Assign { .. }
+        | StmtKind::Fn(_)
+        | StmtKind::Protocol { .. }
+        | StmtKind::TypeAlias { .. }
+        | StmtKind::If { .. }
+        | StmtKind::For { .. }
+        | StmtKind::While { .. }
+        | StmtKind::Match { .. }
+        | StmtKind::Return(_)
+        | StmtKind::Yield(_)
+        | StmtKind::Defer(_)
+        | StmtKind::Parallel { .. }
+        | StmtKind::Spawn(_)
+        | StmtKind::Wait { .. }
+        | StmtKind::Break
+        | StmtKind::Continue
+        | StmtKind::Pass
+        | StmtKind::Import(_)
+        | StmtKind::Extern { .. }
+        | StmtKind::Native(_)
+        | StmtKind::NativeStruct { .. }
+        | StmtKind::NativeEnum { .. }
+        | StmtKind::NativeType { .. }
+        | StmtKind::Assert { .. }
+        | StmtKind::Expr(_) => return None,
+    };
+    methods.iter().find(|m| m.name == name).map(|m| m.name_span)
 }

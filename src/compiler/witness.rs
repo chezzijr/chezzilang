@@ -464,6 +464,7 @@ impl Compiler {
             | Resolution::NativeStatic(_)
             | Resolution::VariantFn { .. }
             | Resolution::WitnessStatic(_)
+            | Resolution::ProtocolMember { .. }
             | Resolution::Module(_)
             | Resolution::Member
             | Resolution::PatBinding

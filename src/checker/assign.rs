@@ -284,6 +284,10 @@ impl Checker {
                                 self.check_assign_value(&ty, op, &val_ty, value, target.span);
                             }
                             None => {
+                                if let Some(owner) = self.hidden_field_owner(sname, name) {
+                                    self.private_error(target.span, name, owner);
+                                    return;
+                                }
                                 let names = self.field_names(sname);
                                 self.error_help(
                                     *name_span,

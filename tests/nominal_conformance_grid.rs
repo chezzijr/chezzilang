@@ -152,7 +152,7 @@ fn user_protocol_is_satisfied_only_when_listed() {
 }
 
 #[test]
-fn stringable_is_free_but_the_hook_needs_the_list() {
+fn stringable_hook_needs_no_listing() {
     let mut bad = Vec::new();
     let import = "import Stringable from std.string\n";
     for kind in OWNERS {
@@ -160,8 +160,8 @@ fn stringable_is_free_but_the_hook_needs_the_list() {
             let list = listed.then_some("Stringable");
             let decl = owner(kind, list, STRINGABLE_METHOD);
             let tag = format!("stringable_{kind}_listed{listed}");
-            // Every struct/enum is Stringable with nothing listed; it lists only to write its
-            // own display hook.
+            // Every struct/enum is Stringable with nothing listed; an exact-shape `str` is the
+            // display hook whether or not the type also lists the protocol.
             run_cell(
                 &mut bad,
                 &format!("{tag}_bound"),
@@ -174,16 +174,11 @@ fn stringable_is_free_but_the_hook_needs_the_list() {
                 &value_use(import, &decl, "Stringable", value(kind)),
                 Want::Ok(""),
             );
-            let want = if listed {
-                "HOOK\n"
-            } else {
-                default_display(kind)
-            };
             run_cell(
                 &mut bad,
                 &format!("{tag}_print"),
                 &hook_use(import, &decl, &bindings(kind), "print(x)\n"),
-                Want::Ok(want),
+                Want::Ok("HOOK\n"),
             );
         }
     }
@@ -191,7 +186,7 @@ fn stringable_is_free_but_the_hook_needs_the_list() {
 }
 
 #[test]
-fn eq_is_free_but_the_eq_hook_needs_the_list() {
+fn eq_hook_needs_no_listing() {
     let mut bad = Vec::new();
     let import = "import Eq from std.cmp\n";
     for kind in OWNERS {
@@ -211,14 +206,13 @@ fn eq_is_free_but_the_eq_hook_needs_the_list() {
                 &value_use(import, &decl, "Eq", value(kind)),
                 Want::Ok(""),
             );
-            // `x` and `y` carry different fields, so structural `==` is false; the listed hook
-            // prints and answers true.
-            let want = if listed { "EQHOOK\ntrue\n" } else { "false\n" };
+            // `x` and `y` carry different fields, so structural `==` is false; an exact-shape `eq`
+            // is the hook with nothing listed, prints and answers true.
             run_cell(
                 &mut bad,
                 &format!("{tag}_eq"),
                 &hook_use(import, &decl, &bindings(kind), "print(x == y)\n"),
-                Want::Ok(want),
+                Want::Ok("EQHOOK\ntrue\n"),
             );
         }
     }

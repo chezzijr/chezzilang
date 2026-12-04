@@ -170,8 +170,9 @@ const ACCEPT: &[(&str, &str)] = &[
         "f := fn(x: int) -> int: x\nprint([f].index_of(f), [f, f].dedup().len())",
         "0 1",
     ),
-    // A field named like an intrinsic method stays a field.
+    // A field named like an intrinsic method stays a field; the call still reaches the method.
     ("struct F:\n    str: int\nprint(F(3).str)", "3"),
+    ("struct F:\n    str: int\nprint(F(3).str())", "F(str=3)"),
     // Function values compare by identity everywhere.
     ("f := fn(x: int) -> int: x\ng := f\nprint(f == g)", "true"),
     ("f := fn(x: int) -> int: x\nprint([f].contains(f))", "true"),
@@ -236,11 +237,6 @@ const REJECT: &[(&str, &str)] = &[
     // The miss help reads the one method set.
     ("print((5).strr())", "help: did you mean 'str'?"),
     ("print(P(1).eqq(P(1)))", "help: did you mean 'eq'?"),
-    // A field named like an intrinsic method shadows it.
-    (
-        "struct F:\n    str: int\nprint(F(3).str())",
-        "'str' is a field -- read it without parentheses",
-    ),
     // An intrinsic method is only as wide as its protocol's grant.
     (
         "struct H:\n    x: int\nprint(H(1).hash())",

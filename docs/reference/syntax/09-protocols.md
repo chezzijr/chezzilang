@@ -9,16 +9,30 @@ signature is the conforming type. Another module uses a protocol after
 `import Drawable from shapes` or as the qualified `shapes.Drawable`.
 
 A method with a body is a default, as Rust's `trait` provided method. Only a type that **lists** the
-protocol inherits it, and only when it does not write that method itself. An override must keep the
-protocol's signature; another signature is an error at the type's declaration. A default is checked
+protocol inherits it, and only for a name the type does not itself declare as a method. A method of
+another signature is ordinary: `d.m()` calls it, while the default stays reachable through UFCS
+(`Protocol.m(d)`) or a protocol-typed value (`e: Error = d; e.origin()`). A DATA field named after a
+default is not a method: `d.m` reads the field and `d.m()` still reaches the default. A callable
+(fn-typed) field of the name shadows the default: `d.m()` calls the field. A default is checked
 once as a method of the protocol, with `Self` bound to the protocol and no fields, so it may call the
-protocol's required methods and other defaults. A field named after a default on a listing type is an
-error, and two listed protocols that both default one name are an ambiguity error until the type
-writes that method. A default is not a hook: it changes `==`, `<`, `print` or `for` only through the
-protocol that owns it.
+protocol's required methods and other defaults. Two listed protocols that both default one name are
+an ambiguity error until the type writes that method. A default is not a hook: it changes `==`, `<`,
+`print` or `for` only through the protocol that owns it.
+
+**UFCS: `Protocol.method(value, …)`.** A protocol member is callable through the protocol's name,
+with the receiver as the first argument: `Shape.area(sq)`, `Error.origin(e)`, `Eq.eq(1, 2)`. A
+bodied default runs the protocol's own body — the same body a listing type inherits — so a
+same-named method on the receiver cannot stand in for it. A requirement dispatches on the receiver
+(its own method, or the built-in row for `int`/`str`/…). A STATIC requirement has no receiver and is
+rejected here: call it on a concrete type or through a bound. A protocol-typed receiver's DEFAULT
+call (`e: Error = d; e.origin()`) takes the same route and reaches the default, not the witness's
+same-named member; its requirement calls keep dispatching through the witness.
 
 A struct or enum is free `Eq` and `Stringable` with nothing listed (its `==` is structural and its
-display is the default); it lists one only to write its own hook. Listing a protocol that builds on
+display is the default). An `eq(self, other: Self) -> bool` or `str(self) -> str` with those exact
+parameter TYPES is the hook whether or not the type lists the protocol; parameter names are not
+checked. Listing `Eq`/`Stringable` changes no behaviour. A type lists another protocol to satisfy a
+bound that names it. Listing a protocol that builds on
 another requires listing that parent too (`protocol Greeter(Named):`), except the free `Eq`/
 `Stringable`; a pure bundle (`Arithmetic`, `Collection`) is satisfied by listing its parts and is
 never listed itself. A user protocol never matches a built-in: a built-in satisfies only the std
@@ -51,7 +65,7 @@ type names it after an import (`import Add from std.ops`). Without the import th
 | `std.iter` | `Iterator`, `Iterable` |
 | `std.string` | `Stringable` |
 | `std.path` | `PathLike` |
-| `std.convert` | `From`, `TryFrom`, `Into`, `TryInto` (`Into` and `TryInto` are not bounds yet) |
+| `std.convert` | `From`, `TryFrom`, `Into`, `TryInto` |
 
 `Iterator[T]` as a value type (a generator's return type) needs `import Iterator from std.iter`, or
 the qualified `iter.Iterator[T]` after `import std.iter as iter`. The `protocol` declarations in
@@ -128,7 +142,11 @@ print(max(Point(1, 2), Point(3, 0)).x)   # works: Point is Comparable
   `List[int?]` is `type int? does not satisfy Comparable`. `print((1, 2) < (1, 3))  # true`;
   `[(2, "b"), (1, "z")].sort()` gives `[(1, "z"), (2, "b")]`; `min`/`max`, `sort_by_key` with a tuple
   key and `std.cmp` work. A tuple with a non-`Comparable` element is rejected.
-- A struct has no default ordering: write `compare`. `Map`, `Set` and `T!E` are unordered.
+- A struct satisfies `Comparable` by listing it; if it writes no `compare`, one is DERIVED
+  lexicographically from its fields (the first differing field decides, every field must be
+  `Comparable`, and a failing field is an error at that field). An enum still writes `compare`
+  itself (the derive covers structs). A custom `eq` needs a custom `compare`, so writing one
+  without the other is an error. `Map`, `Set` and `T!E` are unordered.
 - Operators on a `NaN` pair are all `false`; `sort`/`min`/`max` use the total order of bare floats.
 - `compare` alone is enough for `Comparable`: its parent `Eq` is free (structural `==`). To override
   `==`, write `eq`; listing `Comparable` (or `Hashable`) is enough, because the parent chain turns
@@ -150,9 +168,11 @@ struct Ver(Comparable):
 ### Equality: `Eq`
 
 `==` / `!=` do not use `compare` (a `compare` that ignores fields would redefine equality). The
-prebuilt **`Eq`** protocol (`eq(self, other: Self) -> bool`) owns them: a struct/enum that lists `Eq`,
-or a protocol that embeds it (`Comparable`, `Hashable`), and defines `eq` owns its `==` / `!=`.
-Without `eq`, `==` is structural (field by field), whatever the type lists.
+prebuilt **`Eq`** protocol (`eq(self, other: Self) -> bool`) owns them: a struct/enum that defines
+`eq` owns its `==` / `!=`, with or without listing `Eq` (or a protocol that embeds it, such as
+`Comparable` or `Hashable`). The parameter TYPE must be the protocol's; its NAME is not checked
+(`fn eq(self, o: P)` is the hook). Without `eq`, `==` is structural (field by field), whatever the
+type lists.
 
 **`Eq` satisfaction is exactly "`==` works on it".** Structural `==` is an automatic derive (Go gives
 structs `==`; Rust spells it `#[derive(PartialEq, Eq)]`). So `where T: Eq` accepts:
@@ -523,19 +543,20 @@ fn first(c: Container[int]) -> int:   # existential value slot
 
 #### A parameterized protocol keys overloads
 
-A type may declare one method name several times when a parameterized protocol keys it, one
-declaration per argument (Rust's several `impl Parse<S> for W`). The key is the requirement's
-parameter that names the protocol's type parameter (a static `fn parse(x: S) -> Self`: the argument
-picks), or the return of a `self`-only method that is the type parameter (`fn into(self) -> T`: the
-call's `[T]` or its annotation picks). `m[X]` names the type at the key, one declaration or several:
-`W.parse[str]("ab")` runs the `str` overload, `r.into[float]()` the `float` one. `std.convert`'s `From`, `TryFrom`, `Into` and `TryInto` are such protocols;
-any user protocol is too:
+A type may declare one method name several times when its declaration lists a parameterized protocol
+that keys it, one declaration per argument (Rust's several `impl Parse<S> for W`). The key is the
+requirement's parameter that names the protocol's type parameter (a static `fn parse(x: S) -> Self`:
+the argument picks), or the return of a `self`-only method that is the type parameter
+(`fn into(self) -> T`: the call's `[T]` or its annotation picks). `m[X]` names the type at the key,
+one declaration or several: `W.parse[str]("ab")` runs the `str` overload, `r.into[float]()` the
+`float` one. `std.convert`'s `From`, `TryFrom`, `Into` and `TryInto` are such protocols; any user
+protocol is too:
 
 ```chezzi
 protocol Parse[S]:
     fn parse(x: S) -> Self
 
-struct W:
+struct W(Parse[int], Parse[str]):
     n: int
     fn parse(x: int) -> W:
         return W(x)
@@ -546,15 +567,16 @@ a := W.parse(3)       # the int overload
 b := W.parse("ab")    # the str overload
 ```
 
-- Only a protocol the DECLARING module declares or imports keys its methods: overloading `from`
-  needs `import From from std.convert`. Without one, a repeat is *method 'parse' is already defined*,
-  as is every repeated plain method (no free overloading, as in Rust, Go and Python).
+- Only a parameterized protocol the DECLARATION LISTS keys its methods: overloading `from` needs
+  `From[int]`/`From[str]` in the struct's list (and `import From from std.convert` to spell the
+  name). Without one, a repeat is *method 'parse' is already defined*, as is every repeated plain
+  method (no free overloading, as in Rust, Go and Python).
 - The key is decided once, at the declaration, and travels with the type: a module that imports only
   `W` calls `W.parse("a")` with no import of `Parse`.
 - The receiver decides which protocols can key a method: a static `parse` is keyed only by a
   static requirement (`Parse[S]`'s `parse(x: S)`), an instance one only by an instance requirement
-  (`Emit[T]`'s `parse(self) -> T`), so both protocols in scope do not conflict. Two visible
-  protocols whose requirements of one receiver key one name differently (`parse(x: S)` and
+  (`Emit[T]`'s `parse(self) -> T`), so two listed protocols do not conflict. Two listed protocols
+  whose requirements of one receiver key one name differently (`parse(x: S)` and
   `parse(n: int, x: S)`) are *protocols Parse[S] and Pick[S] both declare 'parse' with different
   overload keys*.
 - The key may be a later parameter: `protocol Build[S]: fn build(n: int, x: S) -> Self` picks by

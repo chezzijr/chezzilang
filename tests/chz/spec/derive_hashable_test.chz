@@ -1,0 +1,44 @@
+# tests/chz/spec/derive_hashable_test.chz — a struct that LISTS `Hashable` and writes no `hash`
+# derives one from its fields: equal values hash equal, so it is a Map/Set key.
+
+import Hashable from std.cmp
+
+struct User(Hashable):
+    id: int
+    name: str
+
+struct Pair(Hashable):
+    at: (int, str)
+    n: int
+
+struct Box[T: Hashable](Hashable):
+    v: T
+
+test fn derived_hash_makes_a_map_and_set_key():
+    u := User(1, "a")
+    v := User(1, "a")
+    m := {u: "x"}
+    assert m[v] == "x"
+    assert Set.from_iter([u, v]).len() == 1
+
+test fn equal_values_hash_equal_and_differing_ones_are_distinct():
+    assert User(1, "a").hash() == User(1, "a").hash()
+    assert User(1, "a").hash() != User(2, "a").hash()
+    assert User(1, "a") == User(1, "a")
+
+test fn a_tuple_field_derives():
+    a := Pair((1, "z"), 2)
+    b := Pair((1, "z"), 2)
+    assert a.hash() == b.hash()
+    assert {a: 1}[b] == 1
+
+test fn a_generic_field_with_the_bound_derives():
+    x := Box(7)
+    y := Box(7)
+    assert x.hash() == y.hash()
+    assert {x: "ok"}[y] == "ok"
+
+test fn a_derived_hash_is_not_the_structural_identity():
+    # `==` stays structural; the hash agrees with it.
+    assert User(1, "a") == User(1, "a")
+    assert User(1, "a") != User(1, "b")

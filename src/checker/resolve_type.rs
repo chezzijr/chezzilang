@@ -669,7 +669,11 @@ impl Checker {
                         }
                     }
                     QualifiedArm::Missing => {
-                        self.error(span, format!("module '{module}' has no type '{name}'"));
+                        if let Some(owner) = self.private_module_member_of(&mid, name) {
+                            self.private_error(span, name, owner);
+                        } else {
+                            self.error(span, format!("module '{module}' has no type '{name}'"));
+                        }
                         Ty::Unknown
                     }
                 }

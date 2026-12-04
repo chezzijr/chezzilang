@@ -1,0 +1,50 @@
+# `eq` and `str` with the protocol requirement's exact parameter TYPES are the `==` and display
+# hooks without listing Eq / Stringable. Parameter NAMES are surface-only (labels): a method that
+# names its operand `o` is the hook. A wrong shape stays an ordinary method: `==` is structural,
+# display is the default. No `import Eq` / `import Stringable` appears in this file.
+
+struct P:
+    n: int
+    fn eq(self, o: P) -> bool:
+        return true
+    fn str(self) -> str:
+        return "P!"
+
+assert P(1) == P(2)
+assert "{P(1)}" == "P!"
+assert "{([P(1)])}" == "[P!]"
+
+enum E:
+    A
+    B
+    fn eq(self, x: E) -> bool:
+        return true
+    fn str(self) -> str:
+        return "E!"
+
+assert E.A == E.B
+assert "{E.A}" == "E!"
+
+struct Box[T]:
+    v: T
+    fn eq(self, o: Box[T]) -> bool:
+        return true
+    fn str(self) -> str:
+        return "box {self.v}"
+
+assert Box(1) == Box(2)
+assert "{Box(3)}" == "box 3"
+
+# A wrong arity is not the hook: `==` stays structural and display stays the default.
+struct W:
+    n: int
+    fn eq(self, other: W, extra: int) -> bool:
+        return true
+
+assert W(1) != W(2)
+assert "{W(1)}" == "W(n=1)"
+
+test fn free_eq_and_str_are_hooks_without_listing():
+    assert P(1) == P(2)
+    assert E.A == E.B
+    assert Box(1) == Box(2)

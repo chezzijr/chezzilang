@@ -98,6 +98,8 @@ impl Checker {
                                     .unwrap_or_default(),
                                 listed: self.enum_listed.get(&key).cloned().unwrap_or_default(),
                                 doc: self.name_docs.get(name).cloned(),
+                                module_idx: self.graph_module_idx,
+                                private_methods: Default::default(),
                             },
                         );
                     }

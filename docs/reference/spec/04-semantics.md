@@ -87,10 +87,10 @@ Full sink list: `syntax.md` §3.
   generic `[T: Hashable]` may build, index, or mention a `Map[T, _]`/`Set[T]` and compare `T`.
 - **Enum methods.** `fn name(self, …)` blocks after an enum's variants work like struct methods:
   generic-enum type params are in scope, an enum can define `str`/`add`/`compare` to satisfy
-  `Stringable`/`Add`/`Comparable`, and `hash` with `eq` to satisfy `Hashable` (`compare` alone is
-  enough for `Comparable`, because `Eq` is free (structural `==`); `Hashable` needs a listed `hash`
-  hook too), it can pass into protocol-bound generics, and it can overload
-  `+`/`-`/`*`/`<`.
+  `Stringable`/`Add`/`Comparable`, and a custom `hash` with `eq` to satisfy `Hashable`; a struct
+  that lists `Hashable` with no `hash` derives one from its fields (`compare` alone is enough for
+  `Comparable`, because `Eq` is free (structural `==`)), it can pass into protocol-bound generics, and it
+  can overload `+`/`-`/`*`/`<`.
 - **No `newtype`.** `newtype` is an ordinary identifier; a one-field `struct` with methods is the
   distinct-type idiom:
 

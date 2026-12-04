@@ -953,6 +953,9 @@ impl Checker {
                     }
                     continue;
                 }
+                if self.private_qualified_name_error(&b.name, span) {
+                    continue;
+                }
                 let msg = self.unknown_protocol_msg(&b.name, &format!("in bound on '{param}'"));
                 self.error(span, msg);
                 continue;

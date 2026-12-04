@@ -190,6 +190,7 @@ impl Compiler {
                 | Resolution::NativeStatic(_)
                 | Resolution::VariantFn { .. }
                 | Resolution::WitnessStatic(_)
+                | Resolution::ProtocolMember { .. }
                 | Resolution::ModuleMember { .. }
                 | Resolution::Module(_)
                 | Resolution::Member
@@ -270,6 +271,30 @@ impl Compiler {
         } = &callee.kind
             && !crate::ast::is_tuple_index(name)
         {
+            // A protocol-typed receiver's DEFAULT was recorded on the CALL node (the callee itself
+            // is an ordinary `Member`): it lowers to the shared default proto, not the witness.
+            if let Some(Resolution::ProtocolMember {
+                protocol,
+                method,
+                is_default,
+            }) = self
+                .resolutions
+                .get(&(self.current_module_idx, call_id.0))
+                .cloned()
+            {
+                return self.compile_protocol_member_call(
+                    fc,
+                    callee,
+                    &protocol,
+                    &method,
+                    is_default,
+                    Some(obj),
+                    args,
+                    named,
+                    span,
+                    call_id,
+                );
+            }
             // TICKET-180: the checker's record on the callee `Field` is the only answer to what
             // `obj.name` names; a type head is never compiled, a module or value receiver is.
             match self.resolution(callee)?.clone() {
@@ -277,6 +302,18 @@ impl Compiler {
                     let argc = self.compile_call_args(fc, call_id, callee, args, named, span)?;
                     self.emit_new_struct(fc, key, argc, span)?;
                     return Ok(());
+                }
+                // UFCS `P.m(receiver, …)`: a default is its shared proto; a requirement dispatches
+                // on the receiver (`CallMethod`).
+                Resolution::ProtocolMember {
+                    protocol,
+                    method,
+                    is_default,
+                } => {
+                    return self.compile_protocol_member_call(
+                        fc, callee, &protocol, &method, is_default, None, args, named, span,
+                        call_id,
+                    );
                 }
                 Resolution::Variant { enum_key, variant }
                 | Resolution::VariantFn {
@@ -488,6 +525,7 @@ impl Compiler {
                 | Resolution::MethodFn { .. }
                 | Resolution::NativeStatic(_)
                 | Resolution::WitnessStatic(_)
+                | Resolution::ProtocolMember { .. }
                 | Resolution::ModuleMember { .. }
                 | Resolution::Module(_)
                 | Resolution::Member
@@ -894,6 +932,68 @@ impl Compiler {
         self.provider_defs
             .insert(decode_fn_name(pid), (pid, json_idx));
         Ok(pid)
+    }
+
+    /// Lower `Protocol.m(receiver, …)`: a DEFAULT is the shared proto (`MakeFuncIn` + receiver +
+    /// args + `Call`); a requirement dispatches on the receiver (`CallMethod`). That is the whole
+    /// difference, and it is why a type's same-named member of another signature cannot intercept a
+    /// protocol-typed value's default call.
+    #[allow(clippy::too_many_arguments)]
+    fn compile_protocol_member_call(
+        &mut self,
+        fc: &mut FnComp,
+        callee: &Expr,
+        protocol: &str,
+        method: &str,
+        is_default: bool,
+        explicit_recv: Option<&Expr>,
+        args: &[Expr],
+        named: &[(String, Expr)],
+        span: Span,
+        call_id: crate::ast::NodeId,
+    ) -> Result<(), CompileError> {
+        // UFCS `P.m(receiver, …)`: the receiver is the first written argument and the checker's
+        // call plan covers `args[1..]`. A protocol-typed receiver (`e.origin()`): the receiver is
+        // the callee's head and the plan covers every written argument.
+        let (recv, rest) = match explicit_recv {
+            Some(r) => (r, args),
+            None => match args.split_first() {
+                Some((r, rest)) => (r, rest),
+                None => {
+                    return Err(CompileError {
+                        message:
+                            "internal: a protocol member call with no receiver reached the backend"
+                                .to_string(),
+                        span,
+                    });
+                }
+            },
+        };
+        if is_default {
+            // The shared default proto is compiled in Pass 2.5, after this module, so reach it
+            // through the provider table (an indirection, exactly like a default-argument provider).
+            // `register_protocol_default_providers` fills the def once the defaults exist.
+            let id = self.provider_id(&crate::base::provider_name::protocol_default_provider(
+                protocol, method,
+            ));
+            fc.emit(Op::MakeFuncIn(id), span);
+            self.compile_expr(fc, recv)?;
+            let argc = self.compile_call_args(fc, call_id, callee, rest, named, span)?;
+            fc.emit(Op::Call(argc + 1), span);
+            return Ok(());
+        }
+        self.compile_expr(fc, recv)?;
+        let argc = self.compile_call_args(fc, call_id, callee, rest, named, span)?;
+        let ic = self.next_method_ic();
+        fc.emit(
+            Op::CallMethod {
+                method: self.method_id(method),
+                argc,
+                ic,
+            },
+            span,
+        );
+        Ok(())
     }
 
     /// Push a call's arguments -- by its plan when the checker bound it, else as written -- and

@@ -42,6 +42,7 @@ impl Checker {
         };
         let targs = targs.as_slice();
         let slots = self.structs.get(&key).and_then(|i| i.field_slots.clone());
+        let _ = self.refuse_private_named_fields(&key);
         let Some(bound) = self.bind_call(slots.as_deref(), name, args, targs.len(), span) else {
             return Ty::Unknown;
         };

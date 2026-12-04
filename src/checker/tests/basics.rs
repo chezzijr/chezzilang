@@ -507,15 +507,20 @@ fn caught_error_has_no_location_accessor() {
 // member named `origin` the runtime would answer differently. A field of the name is a type error
 // (P4); a method of the name must have exactly the default's signature, and then it wins (P5).
 #[test]
-fn an_error_type_cannot_redeclare_origin() {
-    let field = "struct E(Error):\n    origin: str\n    fn error(self) -> str:\n        return \"e\"\nfn main():\n    x: Error = E(\"a\")\n    print(x.error())\n";
-    entry_rejects(field, "Error.origin");
-    let method = "struct E(Error):\n    fn error(self) -> str:\n        return \"e\"\n    fn origin(self) -> str:\n        return \"here\"\nfn main():\n    x: Error = E()\n    print(x.error())\n";
-    entry_rejects(method, "Error.origin");
+fn an_error_type_may_share_origin_with_the_default() {
+    // A data field named `origin` is a field; `d.origin()` reaches the inherited default.
+    entry_ok(
+        "struct E(Error):\n    origin: str\n    fn error(self) -> str:\n        return \"e\"\nfn main():\n    e := E(\"a\")\n    x: Error = e\n    assert e.origin == \"a\"\n    assert e.origin() == None\n    assert x.origin() == None\n    print(e.error())\n",
+    );
+    // A method of ANOTHER signature is ordinary; the default is inherited beside it.
+    entry_ok(
+        "struct E(Error):\n    fn error(self) -> str:\n        return \"e\"\n    fn origin(self) -> str:\n        return \"here\"\nfn main():\n    e := E()\n    assert e.origin() == \"here\"\n    print(e.error())\n",
+    );
     // An enum is held to the same rule.
-    let en = "enum K(Error):\n    A\n    fn error(self) -> str:\n        return \"k\"\n    fn origin(self) -> int:\n        return 1\nfn main():\n    print(K.A.error())\n";
-    entry_rejects(en, "Error.origin");
-    // The exact signature is allowed and wins.
+    entry_ok(
+        "enum K(Error):\n    A\n    fn error(self) -> str:\n        return \"k\"\n    fn origin(self) -> int:\n        return 1\nfn main():\n    assert K.A.origin() == 1\n",
+    );
+    // The exact signature is allowed too.
     entry_ok(
         "struct E(Error):\n    fn error(self) -> str:\n        return \"e\"\n    fn origin(self) -> Location?:\n        return ?Location(1, 2, \"f\")\nfn main():\n    x: Error = E()\n    print(x.origin())\n",
     );

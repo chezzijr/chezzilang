@@ -420,6 +420,10 @@ impl Checker {
                 let callee_ty = self.infer(callee);
                 self.apply_value_call(None, Some(name), callee_ty, args, named, span)
             }
+            // UFCS: `P.m(receiver, …)` names a protocol member; the first argument is the receiver.
+            Some(Resolution::ProtocolMember {
+                protocol, method, ..
+            }) => self.infer_protocol_member_ufcs(&protocol, &method, name_span, args, targs, span),
             // A call through a type path: a variant constructor or a method of the type.
             Some(
                 r @ (Resolution::Variant { .. }
@@ -696,6 +700,7 @@ impl Checker {
             | Resolution::NativeStatic(_)
             | Resolution::VariantFn { .. }
             | Resolution::WitnessStatic(_)
+            | Resolution::ProtocolMember { .. }
             | Resolution::ModuleMember { .. }
             | Resolution::Module(_)
             | Resolution::Member

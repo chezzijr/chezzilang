@@ -292,11 +292,12 @@ match e.origin():
     None: print("no origin")
 ```
 
-- **The member rule** (Rust's trait default methods): a type that lists `Error` may declare
-  `fn origin(self) -> Location?`, and then it answers with it. Any other member named `origin` is a
-  type error at the declaration: a field (`origin: str`), or a method of another signature
-  (`fn origin(self) -> str`). A type that does not list `Error` has no rule. Fields named `line`,
-  `col` or `file` are the type's own.
+- **A field does not take the default's slot.** A data field named `origin` is still a field:
+  `d.origin` reads it, and `d.origin()` reaches the `Error.origin` default. A method named `origin`
+  — with any signature — is the type's `d.origin()` answer, and the default stays reachable through
+  UFCS (`Error.origin(d)`) or a protocol-typed value (`e: Error = d; e.origin()`). A CALLABLE field
+  (`origin: fn() -> str`) shadows the default: `d.origin()` calls the field. A type that does not
+  list `Error` has no rule. Fields named `line`, `col` or `file` are the type's own.
 
 - The first stamp wins: a `?`, a later `!e` of the same value and a `recover:` keep it. A value
   made once and raised from two places names the first.

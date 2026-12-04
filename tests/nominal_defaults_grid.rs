@@ -1,10 +1,9 @@
 //! Protocol DEFAULT grid (plan Task 2).
 //!
 //! A protocol method with a body is a default. Only a type whose declaration LISTS the protocol
-//! inherits it, only when it does not write that method itself, and an override must keep the
-//! protocol's signature. This grid runs `chezzi check` on one program per cell and compares the
-//! verdict (and the error text) literally. Run-time inheritance is Task 3's grid; every cell here
-//! asks the checker only.
+//! inherits it, and a same-named method of ANY signature is the type's ordinary method. This grid
+//! runs `chezzi check` on one program per cell and compares the verdict (and the error text)
+//! literally. Run-time inheritance is Task 3's grid; every cell here asks the checker only.
 //!
 //! Before plan Task 2 a bodied method was a requirement, so every inheritance cell is
 //! `missing method`, the field cell is a missing method, and a default body is never checked.
@@ -116,7 +115,7 @@ fn a_default_is_not_inherited_without_the_list() {
 }
 
 #[test]
-fn an_override_must_keep_the_default_signature() {
+fn a_method_of_another_signature_is_ordinary() {
     let mut bad = Vec::new();
     let (_, decl) = shape_owner("struct");
     let same = format!("{SHAPE}{decl}\n    fn describe(self) -> str:\n        return \"mine\"\n");
@@ -124,27 +123,19 @@ fn an_override_must_keep_the_default_signature() {
     let wrong = format!(
         "{SHAPE}{decl}\n    fn describe(self, pad: int) -> str:\n        return \"mine\"\n"
     );
-    run_cell(
-        &mut bad,
-        "override_wrong",
-        &wrong,
-        Want::Err("its method 'describe' must be `Shape.describe`"),
-    );
+    // No "must be Shape.describe": an own method of any signature is ordinary, and the default is
+    // inherited beside it (reachable through UFCS / a protocol-typed value).
+    run_cell(&mut bad, "override_wrong", &wrong, Want::Ok);
     assert!(bad.is_empty(), "{}", bad.join("\n\n"));
 }
 
 #[test]
-fn a_field_named_after_a_default_is_rejected_only_on_a_listing_type() {
+fn a_field_named_after_a_default_is_not_a_member() {
     let mut bad = Vec::new();
     let listed = format!(
-        "{SHAPE}struct Sq(Shape):\n    describe: int\n    fn area(self) -> float:\n        return 1.0\n"
+        "{SHAPE}struct Sq(Shape):\n    describe: int\n    fn area(self) -> float:\n        return 1.0\nfn read(s: Sq) -> int:\n    return s.describe\nfn call(s: Sq) -> str:\n    return s.describe()\n"
     );
-    run_cell(
-        &mut bad,
-        "field_listed",
-        &listed,
-        Want::Err("it cannot have a field 'describe'"),
-    );
+    run_cell(&mut bad, "field_listed", &listed, Want::Ok);
     let unlisted = format!("{SHAPE}struct P:\n    describe: int\n");
     run_cell(&mut bad, "field_unlisted", &unlisted, Want::Ok);
     assert!(bad.is_empty(), "{}", bad.join("\n\n"));
@@ -162,6 +153,14 @@ fn two_listed_defaults_for_one_name_are_ambiguous_until_written() {
     );
     let written = "protocol A:\n    fn d(self) -> str:\n        return \"a\"\nprotocol B:\n    fn d(self) -> str:\n        return \"b\"\nstruct S(A, B):\n    x: int\n    fn d(self) -> str:\n        return \"s\"\n";
     run_cell(&mut bad, "two_defaults_written", written, Want::Ok);
+    // A data field of the name does not pick one of two defaults: the ambiguity stays.
+    let field = "protocol A:\n    fn d(self) -> str:\n        return \"a\"\nprotocol B:\n    fn d(self) -> str:\n        return \"b\"\nstruct S(A, B):\n    d: str\n";
+    run_cell(
+        &mut bad,
+        "two_defaults_field",
+        field,
+        Want::Err("inherits 'd' from both A and B"),
+    );
     assert!(bad.is_empty(), "{}", bad.join("\n\n"));
 }
 
@@ -198,15 +197,11 @@ fn a_parameterized_protocol_default_uses_the_listed_arguments() {
         "{BOX}struct IB(Box[int]):\n    v: int\n    fn item(self) -> int:\n        return self.v\n    fn describe(self) -> int:\n        return self.v + 1\n"
     );
     run_cell(&mut bad, "param_override", &override_ok, Want::Ok);
+    // Any other signature is an ordinary method.
     let override_wrong = format!(
         "{BOX}struct IB(Box[int]):\n    v: int\n    fn item(self) -> int:\n        return self.v\n    fn describe(self) -> str:\n        return \"x\"\n"
     );
-    run_cell(
-        &mut bad,
-        "param_override_wrong",
-        &override_wrong,
-        Want::Err("must be `Box.describe`"),
-    );
+    run_cell(&mut bad, "param_override_wrong", &override_wrong, Want::Ok);
     assert!(bad.is_empty(), "{}", bad.join("\n\n"));
 }
 

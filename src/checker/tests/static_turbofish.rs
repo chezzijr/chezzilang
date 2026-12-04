@@ -1704,7 +1704,7 @@ fn container_method_sigs_byte_match() {
 /// (generated from those decls by `src/base/build_methods.rs`) is the table every reader derives from.
 /// Three cells over every declared type:
 /// (a) the checker's harvested method table holds exactly the declared names, both directions (a std
-///     module's published sig seals its `_` names, `ModuleSig::seal_std_internals`, so the cell
+///     module's published sig seals its `_` names, `ModuleSig::seal_private`, so the cell
 ///     compares the names without a leading `_`);
 /// (b) the hover (`builtin_type_doc`) lists every declared name that does not start with `_`;
 /// (c) the types whose hover carries a `methods:` line, found by asking `builtin_type_doc` about every

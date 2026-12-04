@@ -5,6 +5,16 @@
 /// in Chezzi source, so a provider name can never collide with a user global or an import bind.
 pub const PROVIDER_PREFIX: &str = "$def$";
 
+/// Name prefix of the provider-table entry for a shared **protocol default** (`$proto$Shape.describe`):
+/// UFCS `Shape.describe(sq)` and a protocol-typed receiver's default call reach the one proto the
+/// compiler compiled in Pass 2.5, after the calling module. Also unspellable in source.
+pub const PROTOCOL_DEFAULT_PREFIX: &str = "$proto$";
+
+/// The provider-table name of protocol `protocol`'s bodied default `method`.
+pub fn protocol_default_provider(protocol: &str, method: &str) -> String {
+    format!("{PROTOCOL_DEFAULT_PREFIX}{protocol}.{method}")
+}
+
 /// Which kind of slot a provider was synthesized for. The name embeds it because `owner.param` alone
 /// is NOT injective: a struct field (`struct S: m: int = g()`, owner `S`, param `m`) and a same-named
 /// free function's parameter (`fn S(m: int = g())`, owner `S`, param `m`) produced the SAME name, and
@@ -64,7 +74,9 @@ pub const OVERLOAD_SEP: char = '$';
 /// name (`from$int`) shows its method name (`from`). Every other name passes through
 /// borrowed, so this is free on the ordinary path.
 pub fn display_fn_name(name: &str) -> std::borrow::Cow<'_, str> {
-    if name.starts_with(PROVIDER_PREFIX) {
+    if let Some(rest) = name.strip_prefix(PROTOCOL_DEFAULT_PREFIX) {
+        std::borrow::Cow::Owned(format!("<default for {rest}>"))
+    } else if name.starts_with(PROVIDER_PREFIX) {
         std::borrow::Cow::Owned(format!("<default for {}>", provider_label(name)))
     } else if let Some((base, _)) = name.split_once(OVERLOAD_SEP).filter(|(b, _)| !b.is_empty()) {
         // A name that STARTS with `$` is compiler-private (`$json.decode#3`), not an overload.

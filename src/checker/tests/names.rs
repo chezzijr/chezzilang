@@ -396,12 +396,13 @@ fn hook_param_name_grid() {
             bad.then_some("i"),
         ));
     }
-    for (p, bad) in [("o", true), ("other", false)] {
+    // `Eq` is a free hook: its parameters match by TYPE, so both names are accepted.
+    for p in ["o", "other"] {
         cells.push((
             "eq".to_string(),
             format!("    fn eq(self, {p}: V) -> bool:\n        return self.n == {p}.n\n"),
             "print(V(1) == V(1))\n".to_string(),
-            bad.then_some("o"),
+            None,
         ));
     }
     let mut wrong = Vec::new();

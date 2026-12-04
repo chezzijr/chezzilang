@@ -290,14 +290,23 @@ impl Checker {
         Some(sig)
     }
 
-    /// Does `ty`'s declaration name a member `name`: a method of the user struct or enum, a field
-    /// (which shadows an intrinsic method of the name, as it would a declared one), or a method of
-    /// the builtin's std `native struct` decl? The declared half of the method set; the intrinsic
-    /// half ([`Self::intrinsic_method`]) answers only when this is `false`.
+    /// Does `ty`'s declaration name a member `name`: a method of the user struct or enum, a
+    /// FN-TYPED field (which shadows an intrinsic method of the name, since `d.f()` calls the stored
+    /// value), or a method of the builtin's std `native struct` decl? A data field of the name is not
+    /// a member here: it does not shadow a method or an inherited default (a field read and a method
+    /// call are different spellings). The declared half of the method set; the intrinsic half
+    /// ([`Self::intrinsic_method`]) answers only when this is `false`.
     pub(super) fn declares_member(&self, ty: &Ty, name: &str) -> bool {
         let ty = ty.scalar();
         if let Some(methods) = self.nominal_method_table(ty) {
-            return methods.contains_key(name) || self.data_member_ty(ty, name).is_some();
+            // A field whose declared type is a type parameter may be a function for some
+            // instantiation. It is NOT data on every instantiation, so a generic body never falls
+            // through to an intrinsic/default on it; the call is rejected as a field (only
+            // `Ty::Func` is callable at a checked call site). The VM decides with `FieldOr`.
+            let callable_field = self
+                .data_member_ty(ty, name)
+                .is_some_and(|t| matches!(t, Ty::Func { .. } | Ty::Param(_)));
+            return methods.contains_key(name) || callable_field;
         }
         BuiltinType::of(ty)
             .and_then(|b| self.struct_shape(b.name()))
@@ -488,6 +497,7 @@ impl Checker {
                         args: Vec::new(),
                     })
                     .collect(),
+                is_std: false,
             },
         );
     }
@@ -719,6 +729,33 @@ impl Checker {
                 .unwrap_or_default();
             let map: HashMap<String, Ty> = etps.into_iter().zip(emb.args.clone()).collect();
             return Some(subst_sig(&sig, &map));
+        }
+        None
+    }
+
+    /// The protocol (own, else the first embed that has one) whose DEFAULTS include `method`.
+    /// The compiler keys a shared default proto by `(this protocol, method)`.
+    pub(super) fn protocol_default_owner(&self, pname: &str, method: &str) -> Option<String> {
+        self.protocol_default_owner_d(pname, method, &mut HashSet::new())
+    }
+
+    fn protocol_default_owner_d(
+        &self,
+        pname: &str,
+        method: &str,
+        seen: &mut HashSet<String>,
+    ) -> Option<String> {
+        if !seen.insert(pname.to_string()) {
+            return None;
+        }
+        let pinfo = self.protocol_shape(pname)?;
+        if pinfo.defaults.iter().any(|d| d.name == method) {
+            return Some(pname.to_string());
+        }
+        for emb in &pinfo.embeds {
+            if let Some(p) = self.protocol_default_owner_d(&emb.name, method, seen) {
+                return Some(p);
+            }
         }
         None
     }

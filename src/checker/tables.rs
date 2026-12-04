@@ -60,6 +60,28 @@ pub type FieldWidthTable = HashMap<String, Vec<Option<CType>>>;
 /// source (a from-imported or qualified protocol resolves here, never by re-reading the AST).
 pub type ListedProtocolTable = HashMap<String, Vec<String>>;
 
+/// A method a protocol listing derives from the fields: `Hashable.hash` or `Comparable.compare`.
+/// The checker validates the derive (every field satisfies the protocol, no custom `eq` without it)
+/// and records it here; the compiler synthesizes the body. One owner: the checker decides, the
+/// compiler only writes the method it names.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum DerivedMethod {
+    Hash,
+    Compare,
+}
+
+impl DerivedMethod {
+    pub fn name(self) -> &'static str {
+        match self {
+            DerivedMethod::Hash => "hash",
+            DerivedMethod::Compare => "compare",
+        }
+    }
+}
+
+/// Each type's derived methods, keyed like [`ListedProtocolTable`], in list order.
+pub type DerivedTable = HashMap<String, Vec<DerivedMethod>>;
+
 /// Every checker-to-compiler side table [`resolve_call_tables`] returns, in this order.
 pub type CallTables = (
     CallPlanTable,
@@ -75,6 +97,7 @@ pub type CallTables = (
     HookCallTable,
     FieldWidthTable,
     ListedProtocolTable,
+    DerivedTable,
 );
 
 /// W7-49 — side-table keys asked to hold two different decisions, as `(span, message)`. Empty for

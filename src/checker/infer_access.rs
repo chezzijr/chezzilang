@@ -23,10 +23,10 @@ impl Checker {
         })
     }
 
-    /// True when `field` of the std struct `info` is a std internal and the current module is not
-    /// std. The one test `struct_field_ty` and `field_names` read.
+    /// True when `field` of `info` is module-private and the current module is not the declaring
+    /// one. The one test `struct_field_ty` and `field_names` read.
     pub(super) fn hides_field(&self, info: &StructInfo, field: &str) -> bool {
-        info.origin == StructOrigin::Builtin && self.std_internal_hidden(field)
+        is_module_private(field) && info.module_idx != self.graph_module_idx
     }
 
     pub(super) fn infer_field(&mut self, e: &Expr, obj: &Expr, name: &str, name_span: Span) -> Ty {
@@ -108,6 +108,7 @@ impl Checker {
                 Resolution::Variant { .. }
                 | Resolution::VariantFn { .. }
                 | Resolution::MethodFn { .. }
+                | Resolution::ProtocolMember { .. }
                 | Resolution::NativeStatic(_),
             )
             | None => {
@@ -139,6 +140,14 @@ impl Checker {
             Ty::Struct(sname, targs) => {
                 if let Some(ty) = self.struct_field_ty(sname, targs, name) {
                     return ty;
+                }
+                if let Some(owner) = self.hidden_field_owner(sname, name) {
+                    self.private_error(name_span, name, owner);
+                    return Ty::Unknown;
+                }
+                if let Some(owner) = self.hidden_member_owner(sname, name) {
+                    self.private_error(name_span, name, owner);
+                    return Ty::Unknown;
                 }
                 if let Some(info) = self.struct_shape(sname) {
                     // A METHOD is not a field, and a BOUND method is not a value (Rust E0615
@@ -218,6 +227,10 @@ impl Checker {
                 match member {
                     Some(Some(ty)) => ty,
                     _ => {
+                        if let Some(owner) = self.private_module_member_owner(mname, name) {
+                            self.private_error(name_span, name, owner);
+                            return Ty::Unknown;
+                        }
                         if let Some(m) = self.head_name(obj)
                             && let Some(read) = self.qualified_type_read(&m, name)
                         {

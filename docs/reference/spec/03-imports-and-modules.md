@@ -83,6 +83,12 @@ q := Point(3, 4)                     # bare construction
 import Point as Pt from core.geo     # rename on import (user types only)
 ```
 
+**A `_` name is module-private in every module.** A value, `fn`, type, alias, protocol, method or
+struct field whose name begins with `_` is reachable only inside the module that declares it. The
+declaring module keeps full access; an importer gets `'_helper' is private to module 'lib'` for
+both the qualified (`lib._helper`) and the `from`-import spelling. Every other name stays exported
+by default (no `pub`).
+
 - A bare use of a type whose module was imported whole (`import geo`) but not named-imported is a
   **check-time error** (`unknown type 'Point'; import it from geo`).
 - Two modules MAY declare the same type name with no collision.

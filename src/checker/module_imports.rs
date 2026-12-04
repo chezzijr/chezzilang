@@ -7,9 +7,108 @@ use super::*;
 use crate::resolver::GlobalSource;
 
 impl Checker {
-    /// A std-internal name (`is_std_internal_name`) read from a module that is not std.
+    /// A module-private name (`is_module_private`) read from a module that is not std. Native
+    /// methods have no declaring-module field, so this std-only spelling gate still answers for
+    /// them; a user struct's `_` field/method is answered by its `StructInfo::module_idx` instead.
     pub(super) fn std_internal_hidden(&self, name: &str) -> bool {
-        crate::checker::is_std_internal_name(name) && !self.current_module_is_stdlib
+        crate::checker::is_module_private(name) && !self.current_module_is_stdlib
+    }
+
+    /// The label of graph module `idx`, for the module-privacy diagnostic.
+    pub(super) fn module_label_at(&self, idx: usize) -> String {
+        self.module_labels
+            .get(idx)
+            .cloned()
+            .or_else(|| self.current_module_label.clone())
+            .unwrap_or_default()
+    }
+
+    /// Report `name` as private to the module whose graph index is `owner`.
+    pub(super) fn private_error(&mut self, span: Span, name: &str, owner: usize) {
+        let label = self.module_label_at(owner);
+        self.error(span, format!("'{name}' is private to module '{label}'"));
+    }
+
+    /// The declaring module's graph index when `field` of struct `sname` is module-private and this
+    /// module may not read it; `None` when it is visible or no such field exists.
+    pub(super) fn hidden_field_owner(&self, sname: &str, field: &str) -> Option<usize> {
+        let info = self.struct_shape(sname)?;
+        (self.hides_field(info, field) && info.fields.iter().any(|(f, _)| f == field))
+            .then_some(info.module_idx)
+    }
+
+    /// Report each NAMED constructor argument that names a module-private field of `key`; `true`
+    /// when one was reported (the caller stops binding). A private field is not writable by name
+    /// from another module, exactly like a field assignment.
+    pub(super) fn refuse_private_named_fields(&mut self, key: &str) -> bool {
+        let named: Vec<(String, Span)> = match &self.call_ctx {
+            Some(c) => c.named.iter().map(|(n, v)| (n.clone(), v.span)).collect(),
+            None => return false,
+        };
+        let mut any = false;
+        for (name, at) in named {
+            if let Some(owner) = self.hidden_field_owner(key, &name) {
+                self.private_error(at, &name, owner);
+                any = true;
+            }
+        }
+        any
+    }
+
+    /// The declaring module's graph index when `name` of struct `sname` is a module-private method
+    /// (or a private field read as a method) the current module may not reach.
+    pub(super) fn hidden_member_owner(&self, sname: &str, name: &str) -> Option<usize> {
+        let info = self.struct_shape(sname)?;
+        let declared = info.methods.contains_key(name) || info.private_methods.contains(name);
+        (declared && is_module_private(name) && info.module_idx != self.graph_module_idx)
+            .then_some(info.module_idx)
+    }
+
+    /// The enum twin of [`Self::hidden_member_owner`].
+    pub(super) fn hidden_enum_member_owner(&self, ekey: &str, name: &str) -> Option<usize> {
+        let info = self.owning_enum_def(ekey)?;
+        let declared = info.methods.contains_key(name) || info.private_methods.contains(name);
+        (declared && is_module_private(name) && info.module_idx != self.graph_module_idx)
+            .then_some(info.module_idx)
+    }
+
+    /// The declaring module's graph index when `name` is a private top-level name of the module
+    /// imported as `mname`; `None` when the module has no such private name.
+    pub(super) fn private_module_member_owner(&self, mname: &str, name: &str) -> Option<usize> {
+        let mid = self.imported_modules.get(mname)?;
+        self.private_module_member_of(mid, name)
+    }
+
+    /// [`Self::private_module_member_owner`] for a module id the caller already holds.
+    pub(super) fn private_module_member_of(
+        &self,
+        mid: &crate::base::module_id::ModuleId,
+        name: &str,
+    ) -> Option<usize> {
+        let sig = self.module_sigs.get(mid)?;
+        sig.private_names.contains(name).then(|| {
+            self.module_idx_of
+                .get(mid)
+                .copied()
+                .unwrap_or(self.graph_module_idx)
+        })
+    }
+
+    /// Report `name` as module-private when it is a QUALIFIED spelling (`lib._X`) of a sealed name
+    /// in an imported module. `true` when it reported. For the sites that hold only the written
+    /// name (a bound, a protocol-list entry), not the module id.
+    pub(super) fn private_qualified_name_error(&mut self, name: &str, span: Span) -> bool {
+        let Some((module, member)) = name.rsplit_once('.') else {
+            return false;
+        };
+        let Some(mid) = self.imported_modules.get(module) else {
+            return false;
+        };
+        let Some(owner) = self.private_module_member_of(mid, member) else {
+            return false;
+        };
+        self.private_error(span, member, owner);
+        true
     }
 
     pub(super) fn error(&mut self, span: Span, message: impl Into<String>) {
@@ -617,6 +716,9 @@ impl Checker {
                         .and_then(|&home| self.graph_binds.get(home))
                         .is_some_and(|home| crate::resolver::home_holds(home, member));
                     let no_member = |this: &mut Self| {
+                        if let Some(owner) = this.private_module_member_of(&imp.target, member) {
+                            return this.private_error(*name_span, member, owner);
+                        }
                         let candidates = Self::sig_member_names(&sig);
                         this.error_help(
                             *name_span,

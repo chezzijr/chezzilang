@@ -697,8 +697,9 @@ fn eq_failures() -> Vec<String> {
     };
     for (row, src, want) in [
         // A user protocol that declares its own `eq` dispatches `a.eq(b)` to the declared
-        // method. `==` on a type whose `eq` misnames the operand is structural.
-        ("user_protocol_eq_misnamed", user("o"), "true false\nEND\n"),
+        // method. `==` reaches the same method: an `Eq` hook matches by parameter TYPES, so the
+        // operand's name (`o`) does not matter.
+        ("user_protocol_eq_misnamed", user("o"), "true true\nEND\n"),
         // The same method with the operand named `other` is also the `Eq` hook.
         ("user_protocol_eq_named", user("other"), "true true\nEND\n"),
         // A conditional method is the hook for every instantiation the checker admits.
@@ -721,17 +722,35 @@ fn eq_failures() -> Vec<String> {
         ("struct", "struct P:\n    v: int", "P(1)", "P(2)"),
         ("enum", "enum P:\n    A(int)", "P.A(1)", "P.A(2)"),
     ] {
-        for (shape, sig, hook) in [
-            ("conforming", "fn eq(self, other: P) -> bool", true),
-            ("static", "fn eq(a: P, b: P) -> bool", false),
-            ("misnamed", "fn eq(self, o: P) -> bool", false),
-            ("generic", "fn eq[U](self, other: U) -> bool", false),
+        for (shape, sig, hook, listed) in [
+            ("conforming", "fn eq(self, other: P) -> bool", true, true),
+            // A listing is optional: the exact-shape method is the hook without `(Eq)`.
+            (
+                "conforming_unlisted",
+                "fn eq(self, other: P) -> bool",
+                true,
+                false,
+            ),
+            ("static", "fn eq(a: P, b: P) -> bool", false, false),
+            // The parameter NAME is a label: an `Eq` method matches the requirement's types.
+            (
+                "misnamed_unlisted",
+                "fn eq(self, o: P) -> bool",
+                true,
+                false,
+            ),
+            ("wrongtype", "fn eq(self, o: int) -> bool", false, false),
+            ("generic", "fn eq[U](self, other: U) -> bool", false, false),
         ] {
-            // The `eq` is a HOOK only when the type lists `Eq`; the other shapes leave it an
-            // ordinary method and stay structurally equal.
-            let list = if hook { "(Eq)" } else { "" };
+            // `eq` is the hook when its parameter TYPES match `Eq.eq` (a listing is optional); the
+            // other shapes leave it an ordinary method and stay structurally equal.
+            let list = if listed { "(Eq)" } else { "" };
             let head = decl.replacen(':', &format!("{list}:"), 1);
-            let eq_import = if hook { "import Eq from std.cmp\n" } else { "" };
+            let eq_import = if listed {
+                "import Eq from std.cmp\n"
+            } else {
+                ""
+            };
             let src = format!(
                 "import Atomic, StructuralEq from std.concurrency\n{eq_import}{head}\n    {sig}:\n        return true\nfn mk[T: StructuralEq](v: T) -> Atomic[T]:\n    return Atomic(v)\na := mk({one})\nprint(a.load() == {two}, a.cas({two}, {two}))\n"
             );
