@@ -79,6 +79,29 @@ Not provided: handlers/formatters, hierarchical (named) loggers, structured key/
 `drop(xs, n)` · `any(xs, pred) -> bool` · `all(xs, pred) -> bool` · `find(xs, pred) -> T?` ·
 `flatten(xss) -> List[T]`.
 
+Eager helpers return a new `List` unless noted, input order preserved:
+- `flat_map(xs, f) -> List[U]`: apply `f` to each element and concatenate the returned lists one level
+  deep (`flatten(map(...))` in one pass).
+- `sorted(xs) -> List[T]`: a new ascending list, stable; input untouched. `T` is `Comparable`, so
+  builtins, tuples/lists of them, and `Comparable` structs/enums work; `T?` does not. The order is
+  exactly `List.sort`'s.
+- `partition(xs, pred) -> (List[T], List[T])`: `(matching, rest)`, each in input order. The matching
+  list is first, unlike more-itertools' lazy `partition` (non-matching first).
+- `group_by(xs, key) -> List[(K, List[T])]`: the **whole** list grouped in **first-seen key order**;
+  a key that returns later joins its first group. `K` must be `Hashable`.
+- `chunk_by(xs, key) -> List[(K, List[T])]`: **consecutive** runs with an equal key only; `K` needs
+  `Eq`. `chunk_by([1,1,2,1], fn(x): x)` → `[(1,[1,1]),(2,[2]),(1,[1])]`.
+- `zip_longest(xs, ys) -> List[(A?, B?)]`: zip to the longer length, padding the short side with
+  `None`. If `A` is itself optional the wrappers nest, so a real `None` element is `?None` and a pad
+  is plain `None`; use `zip` for non-optional elements.
+- `combinations(xs, r)` / `permutations(xs, r) -> List[List[T]]`: `r == 0` → `[[]]`, `r < 0` or
+  `r > len` → `[]`; otherwise CPython `itertools` order. Each chosen element costs one VM frame, so
+  an `r` near the engine's 10 000 call-depth cap faults.
+- `product(xs, ys) -> List[(A, B)]`: the first list is the outer loop; two arguments only.
+- `tee(xs) -> (Iterator[T], Iterator[T])`: two independent cursors over a **List** (not a `List`
+  result). Chezzi generators are not clonable, so materialize another iterator first
+  (`List.from_iter(it)`).
+
 - `reduce` needs a **non-empty** list: with no seed there is no accumulator, so an empty list faults
   `reduce: empty list with no initial value` (recoverable, catchable by `recover:`). Use
   `fold(xs, init, f)` if the list can be empty.
@@ -94,6 +117,11 @@ their source only as the consumer pulls, so an infinite source under `islice` te
 - `imap(it, f) -> Iterator[U]` / `ifilter(it, pred) -> Iterator[T]`: the **lazy** siblings of the eager
   `map`/`filter` (Chezzi overloads no function by argument type; only a type's method a parameterized protocol keys,
   such as `from`, may repeat).
+- `scan(xs, init, f) -> Iterator[A]`: yield `init`, then the running fold after each element; there are
+  `len(xs) + 1` values (Python `accumulate(..., initial=init)`).
+- `pairwise(xs) -> Iterator[(T, T)]`: consecutive pairs; fewer than two elements yields nothing.
+- `take_while(it, pred)` / `drop_while(it, pred) -> Iterator[T]`: pull while `pred` holds / skip that
+  prefix then yield the rest. Both accept any iterable through `[S: Iterable[T], T]`.
 
 `islice`/`imap`/`ifilter` accept **any iterable** (a list, set, str, user `next()` struct, a `.iter()`
 cursor, or another generator) through the `[S: Iterable[T], T]` bound.

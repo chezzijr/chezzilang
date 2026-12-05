@@ -1,0 +1,129 @@
+# tests/chz/stdlib/iter_test.chz — the eager and lazy std.iter gaps.
+#
+# Deterministic goldens: eager helpers return `List[T]` and keep input order; the lazy helpers are
+# generators and terminate when their source does. Ancestors: Python `itertools`, more-itertools,
+# Rust `Iterator`/`slice`.
+
+import Iterator from std.iter
+import std.iter as iter
+
+test fn zip_longest_pads_the_short_side_with_none():
+    assert iter.zip_longest([1, 2, 3], ["a"]) == [(?1, ?"a"), (?2, None), (?3, None)]
+    assert iter.zip_longest([], []) == []
+    assert iter.zip_longest([], ["a"]) == [(None, ?"a")]
+    assert iter.zip_longest([1], []) == [(?1, None)]
+    # An optional element nests: a real None is ?None, the pad is plain None.
+    opt: List[int?] = [?1, None]
+    r := iter.zip_longest(opt, ["x"])
+    assert r[1].1 == None
+    match r[1].0:
+        ?inner:
+            match inner:
+                None: pass
+                ?v: assert false, "a real None must not collapse into the pad: {v}"
+        None: assert false, "a real None must be wrapped as ?None"
+
+test fn group_by_whole_list_in_first_seen_key_order():
+    g := iter.group_by([1, 2, 3, 4, 5], fn(x): x % 2)
+    assert g == [(1, [1, 3, 5]), (0, [2, 4])]
+    # A key that comes back later joins its first group, unlike chunk_by.
+    g2 := iter.group_by([1, 2, 1], fn(x): x)
+    assert g2 == [(1, [1, 1]), (2, [2])]
+    empty: List[int] = []
+    assert iter.group_by(empty, fn(x): x) == []
+
+test fn chunk_by_consecutive_runs_only():
+    c := iter.chunk_by([1, 1, 2, 2, 1], fn(x): x)
+    assert c == [(1, [1, 1]), (2, [2, 2]), (1, [1])]
+    empty: List[int] = []
+    assert iter.chunk_by(empty, fn(x): x) == []
+    reals := iter.chunk_by(["aa", "ab", "ba"], fn(s): s[0])
+    assert reals == [("a", ["aa", "ab"]), ("b", ["ba"])]
+
+test fn pairwise_pairs_neighbours():
+    assert List.from_iter(iter.pairwise([1, 2, 3])) == [(1, 2), (2, 3)]
+    assert List.from_iter(iter.pairwise([])) == []
+    assert List.from_iter(iter.pairwise([7])) == []
+
+test fn combinations_follow_cpython_order_and_edges():
+    assert iter.combinations([1, 2, 3], 2) == [[1, 2], [1, 3], [2, 3]]
+    assert iter.combinations([1, 2, 3], 0) == [[]]
+    assert iter.combinations([1, 2, 3], 3) == [[1, 2, 3]]
+    assert iter.combinations([1, 2, 3], 4) == []
+    assert iter.combinations([1, 2, 3], -1) == []
+    assert iter.combinations([], 0) == [[]]
+    assert iter.combinations([], 1) == []
+
+test fn combinations_prunes_branches_that_cannot_reach_r():
+    # r near len: without the `remaining < needed` break this walks every prefix (2^n) and a
+    # leave-one-out call over 26 elements takes >30s; with it there are exactly 26 results.
+    xs := List.from_iter(0..26)
+    got := iter.combinations(xs, 25)
+    assert got.len() == 26, "{got.len()}"
+    assert got[0].len() == 25
+    assert got[0] == List.from_iter(0..25)
+
+test fn permutations_follow_cpython_order_and_edges():
+    assert iter.permutations([1, 2, 3], 2) == [[1, 2], [1, 3], [2, 1], [2, 3], [3, 1], [3, 2]]
+    assert iter.permutations([1, 2], 0) == [[]]
+    assert iter.permutations([1, 2], 2) == [[1, 2], [2, 1]]
+    assert iter.permutations([1, 2], 3) == []
+    assert iter.permutations([1, 2], -1) == []
+
+test fn product_outer_loop_is_the_first_list():
+    assert iter.product([1, 2], ["a", "b"]) == [(1, "a"), (1, "b"), (2, "a"), (2, "b")]
+    assert iter.product([], [1]) == []
+    assert iter.product([1], []) == []
+
+test fn scan_yields_the_seed_then_each_running_fold():
+    assert List.from_iter(iter.scan([1, 2, 3], 0, fn(a, b): a + b)) == [0, 1, 3, 6]
+    empty: List[int] = []
+    assert List.from_iter(iter.scan(empty, 9, fn(a, b): a + b)) == [9]
+    assert List.from_iter(iter.scan(["a", "b"], "", fn(a, b): a + b)) == ["", "a", "ab"]
+
+test fn sorted_returns_a_new_sorted_list():
+    xs := [3, 1, 2]
+    ys := iter.sorted(xs)
+    assert ys == [1, 2, 3]
+    assert xs == [3, 1, 2], "sorted must not mutate its input"
+    empty: List[int] = []
+    assert iter.sorted(empty) == []
+    assert iter.sorted(["b", "a"]) == ["a", "b"]
+    assert iter.sorted([(2, "b"), (1, "a")]) == [(1, "a"), (2, "b")]
+
+test fn partition_keeps_order_and_puts_matches_first():
+    yes, no := iter.partition([1, 2, 3, 4, 5], fn(x): x % 2 == 0)
+    assert yes == [2, 4]
+    assert no == [1, 3, 5]
+    empty: List[int] = []
+    a, b := iter.partition(empty, fn(x): true)
+    assert a == []
+    assert b == []
+
+test fn flat_map_concatenates_the_returned_lists():
+    assert iter.flat_map([1, 2, 3], fn(x): [x, x * 10]) == [1, 10, 2, 20, 3, 30]
+    empty: List[int] = []
+    assert iter.flat_map(empty, fn(x): [x]) == []
+    assert iter.flat_map(["ab", "c"], fn(s): List.from_iter(s)) == ["a", "b", "c"]
+
+test fn tee_cursors_are_independent():
+    a, b := iter.tee([1, 2, 3])
+    match a.next():
+        ?x: assert x == 1, "{x}"
+        None: assert false, "tee cursor is empty"
+    # Pulling from `a` must not advance `b`.
+    assert List.from_iter(b) == [1, 2, 3]
+    assert List.from_iter(a) == [2, 3]
+
+test fn take_while_prefixes_a_lazy_source():
+    assert List.from_iter(iter.take_while([1, 2, 3, 1], fn(x): x < 3)) == [1, 2]
+    empty: List[int] = []
+    assert List.from_iter(iter.take_while(empty, fn(x): x < 3)) == []
+    # An infinite source terminates as soon as the predicate fails.
+    assert List.from_iter(iter.take_while(iter.count(0), fn(x): x < 4)) == [0, 1, 2, 3]
+
+test fn drop_while_skips_a_lazy_prefix():
+    assert List.from_iter(iter.drop_while([1, 2, 3, 1], fn(x): x < 3)) == [3, 1]
+    empty: List[int] = []
+    assert List.from_iter(iter.drop_while(empty, fn(x): x < 3)) == []
+    assert List.from_iter(iter.islice(iter.drop_while(iter.count(0), fn(x): x < 4), 3)) == [4, 5, 6]
