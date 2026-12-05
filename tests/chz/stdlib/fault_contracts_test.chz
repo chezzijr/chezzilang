@@ -30,7 +30,7 @@ import std.os
 import Atomic, AtomicInt from std.concurrency
 
 test fn range_faults():
-    r1 := recover: List.from_iter(Range(0, 5, 0))
+    r1 := recover: List.from_iter((0..5).by(0))
     match r1:
         ?_: assert false, "step 0 must fault"
         !e: assert e.error() == "Range() step cannot be zero"

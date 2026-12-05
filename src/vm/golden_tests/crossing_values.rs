@@ -1457,8 +1457,8 @@ fn main():
     print(total)
     print([i for i in 0..3])
     print([i for i in 0..10 if i % 2 == 0])
-    print(List.from_iter(0..10)[Range(None, None, 2)])
-    print(List.from_iter(0..10)[Range(1, 8, 3)])
+    print(List.from_iter(0..10)[(..).by(2)])
+    print(List.from_iter(0..10)[(1..8).by(3)])
     print(List.from_iter(0..5).reversed())
     match 3:
         1..5: print(\"in\")
@@ -1481,7 +1481,7 @@ main()
 #[test]
 fn a_range_bound_to_a_name_is_a_value() {
     let out = vm_outcome(
-        "fn main():\n    print(\"before\")\n    x := 0..3\n    print(x)\n    print(x == Range(0, 3))\nmain()\n",
+        "fn main():\n    print(\"before\")\n    x := 0..3\n    print(x)\n    print(x == 0..3)\nmain()\n",
     )
     .expect("a range is a value");
     assert_eq!(out, "before\n0..3\ntrue\n");

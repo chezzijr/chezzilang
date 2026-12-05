@@ -508,15 +508,15 @@ fn range_pattern_ok() {
 }
 
 #[test]
-fn range_three_arg_typechecks() {
-    // `Range(a, b, step)` of ints type-checks and iterates; the removed `range()` call is a parse error.
+fn range_step_typechecks() {
+    // `(a..b).by(step)` of ints type-checks and iterates; the removed `range()` call is a parse error.
     ok(
-        "fn main():\n    a: List[int] = List.from_iter(Range(0, 10, 2))\n    print(a.len())\nmain()\n",
+        "fn main():\n    a: List[int] = List.from_iter((0..10).by(2))\n    print(a.len())\nmain()\n",
     );
     ok(
-        "fn main():\n    a: List[int] = List.from_iter(Range(10, 0, -1))\n    print(a.len())\nmain()\n",
+        "fn main():\n    a: List[int] = List.from_iter((10..0).by(-1))\n    print(a.len())\nmain()\n",
     );
-    ok("fn main():\n    for i in Range(0, 10, 2):\n        print(i)\nmain()\n");
+    ok("fn main():\n    for i in (0..10).by(2):\n        print(i)\nmain()\n");
 }
 
 #[test]
@@ -829,7 +829,7 @@ fn slice_of_list_types_as_list() {
     // Optional bounds / step still type as the same container type.
     ok("xs := [1, 2, 3, 4]\nys: List[int] = xs[1..]\n");
     ok("xs := [1, 2, 3, 4]\nys: List[int] = xs[..3]\n");
-    ok("xs := [1, 2, 3, 4]\nys: List[int] = xs[Range(None, None, 2)]\n");
+    ok("xs := [1, 2, 3, 4]\nys: List[int] = xs[(..).by(2)]\n");
     rejects(
         "xs := [1, 2, 3, 4]\nys: str = xs[1..3]\n",
         "cannot assign List[int] to variable of type str",
@@ -855,7 +855,7 @@ fn slice_bounds_must_be_int() {
         "xs := [1, 2, 3]\nys := xs[0..\"b\"]\n",
         "range bound must be int, found str",
     );
-    // `Range(a, b, step)` takes ints and `None`: a str step is an argument type error.
+    // The raw constructor takes ints and `None`: a str step is an argument type error.
     rejects(
         "xs := [1, 2, 3]\nys := xs[Range(None, None, \"c\")]\n",
         "Range",
@@ -905,7 +905,7 @@ fn struct_slice_ok() {
     // Open bounds and a stepped range all route through the same protocol method.
     ok(&format!("{BUF}b := Buf([1, 2, 3])\nc: Buf = b[..]\n"));
     ok(&format!(
-        "{BUF}b := Buf([1, 2, 3])\nc: Buf = b[Range(None, None, -1)]\n"
+        "{BUF}b := Buf([1, 2, 3])\nc: Buf = b[(..).by(-1)]\n"
     ));
     // A range VALUE slices the same way, and so does the old three-parameter shape NOT.
     ok(&format!(

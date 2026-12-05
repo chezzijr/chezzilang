@@ -31,7 +31,7 @@ fn main():
 
     # ba[a:b:c] -> a NEW bytearray (mutable copy): reverse, step.
     print(ba.reversed())
-    print(ba[Range(None, None, 2)])
+    print(ba[(..).by(2)])
 
     # for x in ba -> int: sum the bytes.
     total := 0

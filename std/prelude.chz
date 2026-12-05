@@ -356,18 +356,25 @@ struct RecvError(Error):
     fn error(self) -> str:
         return "receiving on a closed channel"
 
-# `Range` — a range of ints as a VALUE (TICKET-253). `a..b`, `a..=b`, `..b`, `a..` and `..` build one; so
-# does `Range(a, b)` / `Range(a, b, step)` (the constructor is the only place for a step; a negative step
-# counts down), and the short `Range(a)` (= `a..`) and `Range()` (= `..`): `start`/`end` default to `None`.
+# `Range` — a range of ints as a VALUE (TICKET-253). `a..b`, `a..=b`, `..b`, `a..` and `..` build one;
+# `.by(step)` sets a step (a negative step counts down). The raw constructor `Range(a, b, step,
+# inclusive)` stays as an escape hatch; `start`/`end` default to `None`.
 # It is an ordinary struct: `iter` makes it `Iterable[int]` (NOT an `Iterator`: one value
 # iterates any number of times), `contains` makes it `Contains[int]`, `hash` + structural `==` make it a
-# map key, `str` is the source form. A slice takes a `Range`: `xs[a..b]`, `xs[Range(0, 10, 2)]`.
+# map key, `str` is the source form. A slice takes a `Range`: `xs[a..b]`, `xs[(a..b).by(2)]`.
 # These parts also satisfy the `Collection[int]` bundle (`Sized + Iterable[int] + Contains[int]`).
 struct Range(Sized, Iterable[int], Contains[int], Hashable, Eq, Stringable):
     start: int? = None
     end: int? = None
     step: int = 1
     inclusive: bool = false
+
+    # Set the step, keeping the bounds and the inclusive flag: `(0..10).by(2)`. A negative step
+    # counts down. Step 0 faults here, at construction, not later in `iter`.
+    fn by(self, step: int) -> Range:
+        if step == 0:
+            panic("Range() step cannot be zero")
+        return Range(self.start, self.end, step, self.inclusive)
 
     # True when `cur` is inside the end bound `e` for this direction.
     fn _in(self, cur: int, e: int) -> bool:

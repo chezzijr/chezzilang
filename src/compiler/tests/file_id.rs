@@ -72,7 +72,7 @@ const LAZY_ROWS: &[&str] = &[
 const RANGE_ROWS: &[&str] = &[
     "r := 0..3\nprint(r.len())\n",
     "xs := [1, 2, 3]\nprint(xs[0..2])\n",
-    "print(Range(0, 3).len())\n",
+    "print((0..3).len())\n",
     "print(\"{(0..3).len()}\")\n",
 ];
 

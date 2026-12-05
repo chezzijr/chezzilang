@@ -136,10 +136,7 @@ fn slice_list_and_str_parity() {
     // Open bounds + step + reverse.
     assert_golden_out("print([1, 2, 3, 4, 5][2..])\n", "[3, 4, 5]\n");
     assert_golden_out("print([1, 2, 3, 4, 5][..2])\n", "[1, 2]\n");
-    assert_golden_out(
-        "print([1, 2, 3, 4, 5][Range(None, None, 2)])\n",
-        "[1, 3, 5]\n",
-    );
+    assert_golden_out("print([1, 2, 3, 4, 5][(..).by(2)])\n", "[1, 3, 5]\n");
     assert_golden_out("print([1, 2, 3, 4, 5].reversed())\n", "[5, 4, 3, 2, 1]\n");
     assert_golden_out("print(\"hello\".reversed())\n", "olleh\n");
     // Multibyte UTF-8 must round-trip through char-stepping (SSO/heap boundary).
@@ -1021,7 +1018,7 @@ fn vm_bytes_repr_and_map_key() {
 
 #[test]
 fn vm_bytes_slice_step_parity() {
-    let src = "print(b\"\\x00\\x01\\x02\\x03\\x04\"[Range(1, 4, 2)])\nprint(b\"abc\"[1..])\n";
+    let src = "print(b\"\\x00\\x01\\x02\\x03\\x04\"[(1..4).by(2)])\nprint(b\"abc\"[1..])\n";
     assert_golden_out(src, "b'\\x01\\x03'\nb'bc'\n");
 }
 

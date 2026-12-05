@@ -261,8 +261,8 @@ impl Emitter {
         }
     }
 
-    /// `(base)[(start)..(end)]`, or `(base)[Range(start, end, step)]` when a step is present (`None` for
-    /// an omitted bound). The Python emitter writes the same slice as `start:end:step`.
+    /// `(base)[(start)..(end)]`, or `(base)[((start)..(end)).by((step))]` when a step is present (`..`
+    /// for an omitted bound). The Python emitter writes the same slice as `start:end:step`.
     fn slice(
         &mut self,
         base: &Expr,
@@ -282,15 +282,13 @@ impl Emitter {
             None => this.out.push_str(none),
         };
         if let Some(st) = step {
-            self.out.push_str("Range(");
-            bound(self, start, "None");
-            self.out.push_str(", ");
-            bound(self, end, "None");
-            self.out.push_str(", ");
             self.out.push('(');
+            bound(self, start, "");
+            self.out.push_str("..");
+            bound(self, end, "");
+            self.out.push_str(").by((");
             self.expr(st);
-            self.out.push(')');
-            self.out.push(')');
+            self.out.push_str("))");
         } else {
             bound(self, start, "");
             self.out.push_str("..");

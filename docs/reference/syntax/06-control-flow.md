@@ -13,11 +13,11 @@ for i in 0..10:        # range: 0..10 is 0 through 9 (end-exclusive, ascending o
 for i in 0..=10:       # inclusive: 0 through 10
 
 r := 0..3              # a value: bind it, pass it, return it, store it, send it across a spawn
-print(r)               # 0..3       — display is the source form (`0..=3`, `..3`, `3..`, `Range(0, 10, 3)`)
+print(r)               # 0..3       — display is the source form (`0..=3`, `..3`, `3..`; a stepped range prints `Range(0, 10, 3)`)
 print(3 in r, r.len()) # false 3    — `Contains[int]`; `len` needs a start and an end
 print(List.from_iter(r), Set.from_iter(r)) # [0, 1, 2] {0, 1, 2}  — `Iterable[int]` (NOT an `Iterator`: iterate it twice)
-print(r == Range(0, 3))  # true      — Eq and Hashable on the four fields; a `Range` is a map key
-for i in Range(10, 0, -1):   # 10, 9, 8, … , 1
+print(r == 0..3)       # true      — Eq and Hashable on the four fields; a `Range` is a map key
+for i in (10..0).by(-1):   # 10, 9, 8, … , 1
     print(i)
 
 for item in items:     # iterate a list
@@ -48,13 +48,12 @@ A range is a value of type `Range` (the struct of `std/prelude.chz`, in scope in
 | Form | Meaning |
 |---|---|
 | `a..b` `a..=b` `..b` `a..` `..` | the literal forms; `..` binds below `\|` and above `==`/`in` |
-| `Range(a, b)` `Range(a, b, step)` `Range(a)` `Range()` | the constructor, the only place for a step. A negative step counts down (`Range(3, 0, -1)` yields 3, 2, 1); a step of 0 faults. `Range(a)` is `a..` and `Range()` is `..` |
+| `.by(step)` | sets the step, keeping the bounds and the inclusive flag: `(0..10).by(2)`. A negative step counts down (`(3..0).by(-1)` yields 3, 2, 1); a step of 0 faults at construction |
 
 - Readable fields: `start: int? = None`, `end: int? = None`, `step: int = 1`,
   `inclusive: bool = false`.
-- The constructor takes plain ints for `start`/`end` because both default to `None` and are `int?`:
-  §3's optional-parameter rule wraps them (`Range(0, 6, 2)`). Those defaults are what make the short
-  `Range(a)` / `Range()` forms possible.
+- The raw constructor `Range(a, b, step = 1, inclusive = false)` still builds a range, and is the
+  escape hatch when a value is not a literal. `Range(a)` is `a..` and `Range()` is `..`.
 - `for i in 5..:` runs until a `break` (at the top of `int` it faults with `integer overflow in Add`).
   `3 in 5..` and `xs[5..]` work. `List.from_iter(5..)` runs until memory ends.
 - A range with no start (`..5`, `..`) cannot be iterated: `a range with no start cannot be iterated`,
@@ -257,13 +256,13 @@ print(xs[2..])         # [30, 0]       — open end (defaults to len)
 print(xs[..2])         # [10, 99]      — open start (defaults to 0)
 print(xs[..])          # full copy
 print(xs[0..=2])       # [10, 99, 30]  — inclusive end
-print(xs[Range(0, 4, 2)])   # [10, 30]  — a step goes through the constructor
+print(xs[(0..4).by(2)])     # [10, 30]  — .by adds a step
 print(xs.reversed())   # [0, 30, 99, 10]  — a NEW list
 print(xs[-2..])        # [30, 0]       — negative bounds count from the end
 ```
 
 Slicing takes a `Range` value: `xs[a..b]`, `xs[a..]`, `xs[..b]`, `xs[..]`, or any `Range` (`xs[r]`,
-`xs[Range(a, b, step)]`). One function resolves it against a length, for `List`, `str`, `bytes`,
+`xs[(a..b).by(step)]`). One function resolves it against a length, for `List`, `str`, `bytes`,
 `bytearray` and `ConcurrentList`:
 
 1. A missing start is `0` and a missing end is `len` (for a negative step: `len - 1` and "before

@@ -10,7 +10,7 @@ test fn ascii_index_and_slice():
     assert s[-1] == "f"
     assert s[1..3] == "bc"
     assert s.reversed() == "fedcba"
-    assert s[Range(None, None, 2)] == "ace"
+    assert s[(..).by(2)] == "ace"
 
 test fn non_ascii_index_is_by_codepoint_not_byte():
     assert "héllo"[1] == "é"

@@ -401,7 +401,7 @@ fn neighbour_cells(out: &mut Vec<Cell>) {
     ));
     out.push(main_only(
         "slice",
-        "xs := [1, 2, 3, 4]\nprint(xs[1..3], xs[Range(None, None, 2)])",
+        "xs := [1, 2, 3, 4]\nprint(xs[1..3], xs[(..).by(2)])",
         prints("[2, 3] [1, 3]"),
     ));
     out.push(main_only(

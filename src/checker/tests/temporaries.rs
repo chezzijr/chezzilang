@@ -201,7 +201,7 @@ const T254_SHAPES: &[T254Shape] = &[
             ),
             t254_row(
                 "slice_step",
-                "g[Range(0, 3, 2)]",
+                "g[(0..3).by(2)]",
                 "[9]",
                 T254_COPY_TEXT,
                 "List",

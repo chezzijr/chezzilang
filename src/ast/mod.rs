@@ -1264,7 +1264,7 @@ pub enum ExprKind {
         ops: Vec<BinaryOp>,
     },
     /// A range VALUE of the prelude struct `Range` (TICKET-253): `a..b`, `a..=b` (`inclusive`), `..b`,
-    /// `a..` and `..` (an omitted bound is `None`). The literal has no step; `Range(a, b, step)` does.
+    /// `a..` and `..` (an omitted bound is `None`). The literal has no step; `.by(step)` sets one.
     Range {
         start: Option<Box<Expr>>,
         end: Option<Box<Expr>>,

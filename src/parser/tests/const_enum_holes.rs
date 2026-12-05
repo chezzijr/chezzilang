@@ -921,7 +921,7 @@ fn open_and_inclusive_range_forms_parse() {
     parse_ok("f(2.., 3)\nxs[2..]\nfor i in 5..:\n    pass\n");
 }
 
-/// TICKET-253 -- a range has two bounds; the step lives in `Range(a, b, step)`.
+/// TICKET-253 -- a range has two bounds; the step lives in `.by(step)`.
 #[test]
 fn a_range_with_a_third_bound_or_no_inclusive_end_is_a_parse_error() {
     let third = parse_err("a..b..c\n");
