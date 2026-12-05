@@ -148,7 +148,10 @@ test fn a_guard_wait_holds_the_only_handle_of_its_box():
         spawn:
             _ := busy(1)
             out.set(must(ch.recv()).read(same))
-    assert out.get() == [0, 1]
+    # The two receivers race, so either sees the other's update: `[0]` (read first) or `[0, 1]`.
+    # Both are correct; the test pins that the only handle stayed rooted, not the arrival order.
+    got := out.get()
+    assert got == [0] or got == [0, 1], "out was {got}"
 
 test fn main_send_in_place_on_a_fresh_handle_delivers_its_list():
     ch := Channel[List[int]](0)
