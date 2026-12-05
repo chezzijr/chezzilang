@@ -1,0 +1,254 @@
+# std.binary — byte-string search, split/join, transform and hex helpers. Pure Chezzi over the
+# builtin `bytes`/`bytearray` primitives (indexing, slicing, `len`, `+`, `extend`).
+#
+# WHY: `bytes` had only `decode`/`len`/index/slice/`+`/`in`/`copy`/`push`/`extend`. Protocol and
+# file work needs the `str`-shaped helpers over bytes without a lossy `str` round trip. This module
+# is the byte twin of `std.string`, with the binary-carrier rule (docs/design/stdlib-gaps.md §1):
+# every result is `bytes`; a text view is an explicit `decode()`/`decode_lossy()`.
+#
+# NOT named `std.bytes`: a module named `bytes` would collide with the builtin type in
+# `bytes.find(...)` (the std precedent is `std.string`, not `std.str`).
+#
+# `find`/`rfind` return `int?` (the carrier), NOT the `-1` sentinel: the `-1`-as-index hazard is
+# documented for `str.index_of`, and a new API does not repeat it. `split`/`replace` take an empty
+# separator/pattern rule as Python: `split` faults on an empty separator, `replace` with an empty
+# `old` interleaves `new` between every byte and at both ends.
+#
+# All functions are pure CPU (no I/O). The implementation is the obvious byte scan; `bytearray`
+# builds the results, then `bytes.from_iter` freezes them.
+
+# ASCII hex digits, indexed by a nibble.
+_HEX: const str = "0123456789abcdef"
+
+# The ASCII blank class `strip` uses by default (Python `bytes.strip()`).
+_BLANK: const bytes = b" \t\n\r\x0b\x0c"
+
+# --- search -------------------------------------------------------------------------------------
+
+# The first index at which `needle` occurs in `b`, or `None`. The empty needle is at 0.
+fn find(b: bytes, needle: bytes) -> int?:
+    i := _find_from(b, needle, 0)
+    if i < 0:
+        return None
+    return ?i
+
+# The LAST index at which `needle` occurs in `b`, or `None`. The empty needle is at `b.len()`.
+fn rfind(b: bytes, needle: bytes) -> int?:
+    i := _rfind_from(b, needle, b.len())
+    if i < 0:
+        return None
+    return ?i
+
+# Does `b` start with `prefix`? The empty prefix is always true.
+fn starts_with(b: bytes, prefix: bytes) -> bool:
+    m := prefix.len()
+    if m > b.len():
+        return false
+    return b[0..m] == prefix
+
+# Does `b` end with `suffix`? The empty suffix is always true.
+fn ends_with(b: bytes, suffix: bytes) -> bool:
+    m := suffix.len()
+    if m > b.len():
+        return false
+    return b[b.len() - m..b.len()] == suffix
+
+# --- split / join -------------------------------------------------------------------------------
+
+# Split `b` on every non-overlapping `sep`, keeping empty fields (`b"a,,b"` -> `[b"a", b"", b"b"]`).
+# An empty `sep` faults (Python `ValueError`), like `str.split`.
+fn split(b: bytes, sep: bytes) -> List[bytes]:
+    if sep.len() == 0:
+        panic("split: sep must not be empty")
+    out: List[bytes] = []
+    start := 0
+    i := _find_from(b, sep, 0)
+    while i >= 0:
+        out.push(b[start..i])
+        start = i + sep.len()
+        i = _find_from(b, sep, start)
+    out.push(b[start..b.len()])
+    return out
+
+# Split from the RIGHT on every non-overlapping `sep` (Python `bytes.rsplit`). An empty `sep` faults.
+fn rsplit(b: bytes, sep: bytes) -> List[bytes]:
+    if sep.len() == 0:
+        panic("rsplit: sep must not be empty")
+    pieces: List[bytes] = []
+    end := b.len()
+    i := _rfind_from(b, sep, end)
+    while i >= 0:
+        pieces.push(b[i + sep.len()..end])
+        end = i
+        i = _rfind_from(b, sep, end)
+    pieces.push(b[0..end])
+    out: List[bytes] = []
+    j := pieces.len() - 1
+    while j >= 0:
+        out.push(pieces[j])
+        j -= 1
+    return out
+
+# `(b[..i], b[i..])`, clamped (a negative `i` counts from the end, as indexing does).
+fn split_at(b: bytes, i: int) -> (bytes, bytes):
+    n := b.len()
+    k := i
+    if k < 0:
+        k = n + k
+        if k < 0:
+            k = 0
+    if k > n:
+        k = n
+    return (b[0..k], b[k..n])
+
+# Join `parts` with `sep` between each pair. `[]` -> `b""`.
+fn join(parts: List[bytes], sep: bytes) -> bytes:
+    out := bytearray()
+    first := true
+    for p in parts:
+        if not first:
+            out.extend(sep)
+        out.extend(p)
+        first = false
+    return bytes.from_iter(out)
+
+# --- transform ----------------------------------------------------------------------------------
+
+# Replace every non-overlapping `old` with `new`, left to right. An empty `old` interleaves `new`
+# between every byte and at both ends (Python `bytes.replace`).
+fn replace(b: bytes, old: bytes, new: bytes) -> bytes:
+    out := bytearray()
+    if old.len() == 0:
+        for x in b:
+            out.extend(new)
+            out.push(x)
+        out.extend(new)
+        return bytes.from_iter(out)
+    start := 0
+    i := _find_from(b, old, 0)
+    while i >= 0:
+        out.extend(b[start..i])
+        out.extend(new)
+        start = i + old.len()
+        i = _find_from(b, old, start)
+    out.extend(b[start..b.len()])
+    return bytes.from_iter(out)
+
+# Strip the bytes in `chars` from both ends (ASCII blanks by default).
+fn strip(b: bytes, chars: bytes = _BLANK) -> bytes:
+    n := b.len()
+    lo := 0
+    while lo < n and _has_byte(chars, b[lo]):
+        lo += 1
+    hi := n
+    while hi > lo and _has_byte(chars, b[hi - 1]):
+        hi -= 1
+    return b[lo..hi]
+
+# Strip `chars` from the left only.
+fn lstrip(b: bytes, chars: bytes = _BLANK) -> bytes:
+    n := b.len()
+    lo := 0
+    while lo < n and _has_byte(chars, b[lo]):
+        lo += 1
+    return b[lo..n]
+
+# Strip `chars` from the right only.
+fn rstrip(b: bytes, chars: bytes = _BLANK) -> bytes:
+    hi := b.len()
+    while hi > 0 and _has_byte(chars, b[hi - 1]):
+        hi -= 1
+    return b[0..hi]
+
+# Remove `prefix` from the front if present, else return `b` unchanged.
+fn strip_prefix(b: bytes, prefix: bytes) -> bytes:
+    if starts_with(b, prefix):
+        return b[prefix.len()..b.len()]
+    return b
+
+# Remove `suffix` from the end if present, else return `b` unchanged.
+fn strip_suffix(b: bytes, suffix: bytes) -> bytes:
+    if ends_with(b, suffix):
+        return b[0..b.len() - suffix.len()]
+    return b
+
+# --- hex ----------------------------------------------------------------------------------------
+
+# Lowercase hex of every byte (`b"\x00\xff"` -> `"00ff"`).
+fn hex(b: bytes) -> str:
+    parts: List[str] = []
+    for x in b:
+        parts.push(_HEX[x >> 4] + _HEX[x & 15])
+    return "".join(parts)
+
+# Parse a hex `str` into bytes. Odd length or a non-hex digit is a clean `!e`.
+fn from_hex(s: str) -> bytes!:
+    n := s.len()
+    if n % 2 != 0:
+        return !"from_hex: odd length {n}"
+    out := bytearray()
+    i := 0
+    while i < n:
+        match _hex_nibble(s[i..i + 1]):
+            ?h:
+                match _hex_nibble(s[i + 1..i + 2]):
+                    ?l: out.push(h * 16 + l)
+                    None: return !"from_hex: invalid hex digit at index {i + 1}"
+            None: return !"from_hex: invalid hex digit at index {i}"
+        i += 2
+    return ?bytes.from_iter(out)
+
+# --- private helpers ----------------------------------------------------------------------------
+
+fn _find_from(b: bytes, needle: bytes, start: int) -> int:
+    n := b.len()
+    m := needle.len()
+    s := start
+    if s < 0:
+        s = 0
+    if m == 0:
+        if s <= n:
+            return s
+        return -1
+    if s + m > n:
+        return -1
+    i := s
+    while i + m <= n:
+        if b[i..i + m] == needle:
+            return i
+        i += 1
+    return -1
+
+fn _rfind_from(b: bytes, needle: bytes, end: int) -> int:
+    n := b.len()
+    m := needle.len()
+    e := end
+    if e > n:
+        e = n
+    if e < 0:
+        e = 0
+    if m == 0:
+        return e
+    if m > e:
+        return -1
+    i := e - m
+    while i >= 0:
+        if b[i..i + m] == needle:
+            return i
+        i -= 1
+    return -1
+
+fn _has_byte(chars: bytes, x: int) -> bool:
+    for c in chars:
+        if c == x:
+            return true
+    return false
+
+fn _hex_nibble(c: str) -> int?:
+    if c >= "0" and c <= "9":
+        return ?(ord(c) - 48)
+    if c >= "a" and c <= "f":
+        return ?(ord(c) - 87)
+    if c >= "A" and c <= "F":
+        return ?(ord(c) - 55)
+    return None

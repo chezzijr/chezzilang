@@ -1,0 +1,105 @@
+# tests/chz/stdlib/binary_test.chz — std.binary byte helpers.
+#
+# Deterministic goldens: `find`/`rfind` use the `int?` carrier (no -1 sentinel), split/replace follow
+# Python's `bytes` rules, and `hex`/`from_hex` round-trip a non-UTF-8 payload.
+
+import std.binary as bin
+
+test fn find_and_rfind_carry_or_none():
+    match bin.find(b"abcabd", b"abd"):
+        ?i: assert i == 3, "{i}"
+        None: assert false, "find must locate abd"
+    match bin.find(b"abc", b"z"):
+        None: pass
+        ?i: assert false, "a missing needle must be None, got {i}"
+    match bin.find(b"\xff\x00\xff", b"\x00"):
+        ?i: assert i == 1, "{i}"
+        None: assert false
+    match bin.rfind(b"abcabd", b"ab"):
+        ?i: assert i == 3, "{i}"
+        None: assert false
+    match bin.find(b"abc", b""):
+        ?i: assert i == 0, "the empty needle is at 0"
+        None: assert false
+    match bin.rfind(b"abc", b""):
+        ?i: assert i == 3, "the empty needle is at len"
+        None: assert false
+
+test fn starts_and_ends_with():
+    assert bin.starts_with(b"abc", b"ab")
+    assert not bin.starts_with(b"abc", b"bc")
+    assert bin.starts_with(b"abc", b"")
+    assert bin.starts_with(b"abc", b"abc")
+    assert bin.ends_with(b"abc", b"bc")
+    assert not bin.ends_with(b"abc", b"ab")
+    assert bin.ends_with(b"abc", b"")
+    assert bin.ends_with(b"abc", b"abc")
+    assert not bin.ends_with(b"ab", b"abc")
+
+test fn split_and_rsplit_keep_empty_fields():
+    assert bin.split(b"a,,b", b",") == [b"a", b"", b"b"]
+    assert bin.split(b"a,b,", b",") == [b"a", b"b", b""]
+    assert bin.split(b"abc", b",") == [b"abc"]
+    assert bin.split(b"", b",") == [b""]
+    assert bin.split(b"aaa", b"aa") == [b"", b"a"]
+    assert bin.rsplit(b"aaa", b"aa") == [b"a", b""]
+    assert bin.rsplit(b"a,b,", b",") == [b"a", b"b", b""]
+    assert bin.rsplit(b"abc", b",") == [b"abc"]
+
+test fn split_on_an_empty_separator_faults():
+    r := recover: bin.split(b"abc", b"")
+    match r:
+        !e: assert e.error().contains("sep must not be empty"), e.error()
+        ?_: assert false, "an empty separator must fault"
+
+test fn split_at_clamps():
+    assert bin.split_at(b"abcd", 2) == (b"ab", b"cd")
+    assert bin.split_at(b"abcd", -1) == (b"abc", b"d")
+    assert bin.split_at(b"abcd", -99) == (b"", b"abcd")
+    assert bin.split_at(b"abcd", 99) == (b"abcd", b"")
+    assert bin.split_at(b"", 0) == (b"", b"")
+
+test fn join_parts():
+    assert bin.join([], b",") == b""
+    assert bin.join([b"a"], b",") == b"a"
+    assert bin.join([b"a", b"b", b"c"], b"-") == b"a-b-c"
+    assert bin.join([b"", b""], b",") == b","
+
+test fn replace_handles_empty_and_nonempty_old():
+    assert bin.replace(b"a,b,c", b",", b"-") == b"a-b-c"
+    assert bin.replace(b"abc", b"x", b"y") == b"abc"
+    assert bin.replace(b"ab", b"", b"-") == b"-a-b-"
+    assert bin.replace(b"", b"", b"-") == b"-"
+    assert bin.replace(b"aaa", b"aa", b"x") == b"xa"
+    assert bin.replace(b"\xff\x00", b"\x00", b"A") == b"\xffA"
+
+test fn strip_and_prefix_suffix():
+    assert bin.strip(b"  hi \n") == b"hi"
+    assert bin.lstrip(b"  hi \n") == b"hi \n"
+    assert bin.rstrip(b"  hi \n") == b"  hi"
+    assert bin.strip(b"xxhiyy", b"xy") == b"hi"
+    assert bin.strip(b"", b"x") == b""
+    assert bin.strip(b"xxx", b"x") == b""
+    assert bin.strip_prefix(b"abc", b"ab") == b"c"
+    assert bin.strip_prefix(b"abc", b"zz") == b"abc"
+    assert bin.strip_suffix(b"abc", b"bc") == b"a"
+    assert bin.strip_suffix(b"abc", b"zz") == b"abc"
+
+test fn hex_round_trips_binary():
+    assert bin.hex(b"") == ""
+    assert bin.hex(b"\x00\xff") == "00ff"
+    assert bin.hex(b"abc") == "616263"
+    match bin.from_hex("00ff"):
+        ?b: assert b == b"\x00\xff"
+        !e: assert false, e.error()
+    match bin.from_hex(bin.hex(b"\xff\x00PNG")):
+        ?b: assert b == b"\xff\x00PNG"
+        !e: assert false, e.error()
+
+test fn from_hex_rejects_bad_input():
+    match bin.from_hex("0"):
+        ?_: assert false, "an odd length must error"
+        !e: assert e.error().contains("odd length"), e.error()
+    match bin.from_hex("0g"):
+        ?_: assert false, "a non-hex digit must error"
+        !e: assert e.error().contains("invalid hex digit"), e.error()
