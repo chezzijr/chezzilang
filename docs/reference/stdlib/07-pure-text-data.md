@@ -26,6 +26,56 @@ The case fns are guaranteed for ASCII; full-Unicode case mapping follows Rust (e
 differ from Python. `split_whitespace`'s blank class is the native `trim`'s, which matches Python's
 `str.split()` blank class exactly.
 
+More free functions (no receiver-method alias):
+- `partition(s, sep) -> (str, str, str)` / `rpartition`: split at the first / last `sep` into
+  `(before, sep, after)`. A missing `sep` gives `(s, "", "")` for `partition` and `("", "", s)` for
+  `rpartition`; an empty `sep` faults.
+- `center(s, width, fill = " ") -> str`: pad to `width` using CPython's split; the odd pad goes left
+  only when both the gap and `width` are odd (`"abc".center(6, "-")` → `"-abc--"`,
+  `"abcd".center(7, "-")` → `"--abcd-"`). A `width` at or below `len` returns `s`. `fill` must be
+  exactly one codepoint (otherwise a fault).
+- `zfill(s, width) -> str`: left-pad with `0`; a leading `+`/`-` stays in front (`"-42".zfill(5)` →
+  `"-0042"`), but a space is not a sign (`" 42".zfill(5)` → `"00 42"`).
+- `is_alpha` / `is_digit` / `is_space` / `is_alnum` (whole string, all false for `""`): `is_alpha`
+  is true when every codepoint has distinct upper/lower forms (ASCII and accented Latin yes, uncased
+  scripts such as CJK no); `is_digit` is ASCII `0`-`9`; `is_space` is the native `trim` class (which
+  includes `U+00A0`); `is_alnum` is alpha or digit. The first two differ from CPython's full Unicode
+  classes; use them where ASCII is the contract (as `to_int` already is).
+- `casefold(s) -> str`: caseless-comparison form, approximated as `upper().lower()`. It matches
+  Python on ASCII and the common full folds (`"Straße"` → `"strasse"`, `ﬁ` → `"fi"`), but it is not
+  a complete fold (`"ẞ"` → `"ß"` here, `"ss"` in Python).
+- `expandtabs(s, tabsize = 8) -> str`: expand `\t` to the next multiple of `tabsize`; `\n`/`\r`
+  reset the column; `tabsize <= 0` removes tabs.
+- `lstrip(s, chars: str? = None) -> str` / `rstrip`: strip whitespace (or any codepoints in `chars`)
+  from one edge only. `None` (the default) means whitespace; an explicit `""` strips nothing, and a
+  non-empty string is a character set. The both-ends form remains the native `s.trim()`.
+
+`removeprefix`/`removesuffix` are not added: `strip_prefix`/`strip_suffix` already own that job.
+
+### `std.binary` — byte-string helpers
+Pure Chezzi over the builtin `bytes`/`bytearray` primitives. `import std.binary` (or `as bin`). This is
+the byte twin of `std.string`; every result is `bytes` (the binary-carrier rule,
+[`stdlib-gaps.md`](../../design/stdlib-gaps.md#1-the-binary-carrier-standard-normative)), so a text
+view is an explicit `.decode()` / `.decode_lossy()`. It is **not** named `std.bytes`: a module named
+`bytes` would collide with the builtin type in `bytes.find(...)` (the std precedent is `std.string`).
+
+| fn | signature | semantics |
+| --- | --- | --- |
+| `find` / `rfind` | `(b: bytes, needle: bytes) -> int?` | First / last index, or `None`. The empty needle is at `0` / `b.len()`. A **carrier**, not the `-1` sentinel (that hazard is documented for `str.index_of`). |
+| `starts_with` / `ends_with` | `(b: bytes, x: bytes) -> bool` | Prefix/suffix test; the empty pattern is always true. |
+| `split` / `rsplit` | `(b: bytes, sep: bytes) -> List[bytes]` | Split on every non-overlapping `sep`, keeping empty fields (`b"a,,b"` → `[b"a", b"", b"b"]`). An empty `sep` faults, as `str.split` does. `rsplit(b"aaa", b"aa")` → `[b"a", b""]`. |
+| `split_at` | `(b: bytes, i: int) -> (bytes, bytes)` | `(b[..i], b[i..])`, clamped; a negative `i` counts from the end. |
+| `join` | `(parts: List[bytes], sep: bytes) -> bytes` | Join with `sep`; `[]` → `b""`. |
+| `replace` | `(b: bytes, old: bytes, new: bytes) -> bytes` | Every non-overlapping `old`. An empty `old` interleaves `new` between every byte and at both ends. |
+| `strip` / `lstrip` / `rstrip` | `(b: bytes, chars: bytes = b" \t\n\r\v\f") -> bytes` | Strip the given byte set from both ends / left / right. |
+| `strip_prefix` / `strip_suffix` | `(b: bytes, p: bytes) -> bytes` | Remove the prefix/suffix if present. |
+| `hex` | `(b: bytes) -> str` | Lowercase hex (`b"\x00\xff"` → `"00ff"`). |
+| `from_hex` | `(s: str) -> bytes!` | Parse hex; an odd length or a non-hex digit is a clean `!e`. |
+
+All functions are pure CPU (no I/O) and run inline. A built-up buffer is a `bytearray`; freeze it with
+`bytes.from_iter(ba)` before passing it to an API. There is no `to_int`/varint/struct pack helper yet;
+those stay in the gap list.
+
 ### `std.csv` — RFC 4180 CSV read/write (pure Chezzi)
 `parse(text: str) -> List[List[str]]` · `format(rows: List[List[str]]) -> str`. String scanning over
 the core `str` primitives; no native seam.

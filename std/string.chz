@@ -231,3 +231,149 @@ fn split_whitespace(s: str) -> List[str]:
     if cur.len() > 0:
         out.push(cur)
     return out
+
+# Split at the FIRST `sep` into `(before, sep, after)` (Python `str.partition`). When `sep` is
+# absent the result is `(s, "", "")`; the separator is returned in its actual spelling. An empty
+# `sep` faults (Python `ValueError`). `rpartition` matches at the LAST `sep` and returns
+# `("", "", s)` when absent.
+fn partition(s: str, sep: str) -> (str, str, str):
+    if sep.len() == 0:
+        panic("partition: sep must not be empty")
+    i := find(s, sep, 0)
+    if i < 0:
+        return (s, "", "")
+    return (s[0..i], sep, s[i + sep.len()..s.len()])
+
+# Split at the LAST `sep` into `(before, sep, after)` (Python `str.rpartition`). A missing `sep`
+# gives `("", "", s)`; the empty `sep` faults.
+fn rpartition(s: str, sep: str) -> (str, str, str):
+    if sep.len() == 0:
+        panic("rpartition: sep must not be empty")
+    n := s.len()
+    m := sep.len()
+    i := n - m
+    while i >= 0:
+        if s[i..i + m] == sep:
+            return (s[0..i], sep, s[i + m..n])
+        i -= 1
+    return ("", "", s)
+
+# Center `s` in exactly `width` codepoints, padding with `fill` (Python `str.center`), using
+# CPython's split `left = gap//2 + (gap & width & 1)` so the odd pad goes left only when both the
+# gap and `width` are odd (`"abc".center(6, "-")` → `"-abc--"`, `"abcd".center(7, "-")` →
+# `"--abcd-"`). `width` at or below `s.len()` returns `s` unchanged. `fill` must be exactly one
+# codepoint (Python's rule); anything else faults `center: fill must be exactly one character`.
+fn center(s: str, width: int, fill: str = " ") -> str:
+    if fill.len() != 1:
+        panic("center: fill must be exactly one character")
+    n := s.len()
+    if width <= n:
+        return s
+    gap := width - n
+    # CPython's exact split: left = gap//2 + (gap & width & 1).
+    left := gap / 2 + (gap & width & 1)
+    return fill.repeat(left) + s + fill.repeat(gap - left)
+
+# Left-pad `s` with ASCII `0` to `width` codepoints. A leading `+`/`-` sign stays in front
+# (Python `str.zfill`): `"-42".zfill(5)` → `"-0042"`, `"+42".zfill(5)` → `"+0042"`, while
+# `" 42".zfill(5)` → `"00 42"` (a space is not a sign). `width` at or below `s.len()` returns `s`.
+fn zfill(s: str, width: int) -> str:
+    n := s.len()
+    if width <= n:
+        return s
+    need := width - n
+    if n > 0 and (s[0] == "-" or s[0] == "+"):
+        return s[0..1] + "0".repeat(need) + s[1..n]
+    return "0".repeat(need) + s
+
+# Predicates on a WHOLE string, all false for the empty string (Python `str.isalpha`/`isdigit`/
+# `isspace`/`isalnum`). `is_digit` accepts ASCII `0`-`9` only (Chezzi's `to_int` is ASCII-only
+# too); `is_space` uses the native `trim` blank class; `is_alpha` is true for a cased codepoint
+# (`upper != lower`), so accented Latin letters count but uncased scripts (e.g. CJK) do not.
+# `is_alnum` is `is_alpha` or `is_digit`.
+fn is_alpha(s: str) -> bool:
+    if s.len() == 0:
+        return false
+    for c in s:
+        if c.upper() == c.lower():
+            return false
+    return true
+
+fn is_digit(s: str) -> bool:
+    if s.len() == 0:
+        return false
+    for c in s:
+        if c < "0" or c > "9":
+            return false
+    return true
+
+fn is_space(s: str) -> bool:
+    if s.len() == 0:
+        return false
+    for c in s:
+        if c.trim() != "":
+            return false
+    return true
+
+fn is_alnum(s: str) -> bool:
+    if s.len() == 0:
+        return false
+    for c in s:
+        if c.upper() == c.lower() and (c < "0" or c > "9"):
+            return false
+    return true
+
+# Case folding for caseless comparison (Python `str.casefold`), approximated as Rust
+# `to_uppercase` then `to_lowercase`. This expands the common full folds (`"Straße"` → `"strasse"`,
+# the `ﬁ` ligature → `"fi"`, dotted `İ` → `"i"` + combining dot) and is exactly Python's answer for
+# ASCII. It is NOT a complete fold: a codepoint already uppercase-special (e.g. `ẞ`) lowercases to
+# `ß` here where Python folds it to `ss`. Use `lower` when you only need simple lowercasing.
+fn casefold(s: str) -> str:
+    return s.upper().lower()
+
+# Expand `\t` to the next multiple of `tabsize` columns (Python `str.expandtabs`). A newline or
+# carriage return resets the column to 0. `tabsize <= 0` removes tabs without adding spaces
+# (`"a\tb".expandtabs(0)` → `"ab"`), as CPython does.
+fn expandtabs(s: str, tabsize: int = 8) -> str:
+    out := ""
+    col := 0
+    for c in s:
+        if c == "\t":
+            if tabsize > 0:
+                n := tabsize - (col % tabsize)
+                out = out + " ".repeat(n)
+                col += n
+        elif c == "\n" or c == "\r":
+            out = out + c
+            col = 0
+        else:
+            out = out + c
+            col += 1
+    return out
+
+# Strip whitespace (or any codepoints in `chars`) from the LEFT, Python `str.lstrip`'s two forms:
+# the default `None` strips whitespace (the native `trim` class); a string strips that character set,
+# and an explicit `""` removes nothing. The both-ends whitespace form is the native `s.trim()`.
+fn lstrip(s: str, chars: str? = None) -> str:
+    i := 0
+    while i < s.len():
+        if not _strip_char_in(chars, s[i..i + 1]):
+            break
+        i += 1
+    return s[i..s.len()]
+
+# Strip whitespace (or any codepoints in `chars`) from the RIGHT; see `lstrip`.
+fn rstrip(s: str, chars: str? = None) -> str:
+    i := s.len()
+    while i > 0:
+        if not _strip_char_in(chars, s[i - 1..i]):
+            break
+        i -= 1
+    return s[0..i]
+
+# Shared edge test for `lstrip`/`rstrip`: `None` is the whitespace form, a string is a chars set
+# (so `""` matches no codepoint and strips nothing).
+fn _strip_char_in(chars: str?, c: str) -> bool:
+    match chars:
+        None: return c.trim() == ""
+        ?set: return set.contains(c)
