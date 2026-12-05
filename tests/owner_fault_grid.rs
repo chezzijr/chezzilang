@@ -187,14 +187,14 @@ fn rows() -> Vec<Row> {
         },
         Row {
             spec: "Socket",
-            body: "    print(show(peer.read(10, DL)))",
+            body: "    print(show(peer.read(10, ?DL)))",
             prelude: SOCK_PRELUDE,
             self_ends: true,
             ..R
         },
         Row {
             spec: "Socket",
-            body: "    print(show(ln.accept(DL)))",
+            body: "    print(show(ln.accept(?DL)))",
             prelude: SOCK_PRELUDE,
             self_ends: true,
             ..R

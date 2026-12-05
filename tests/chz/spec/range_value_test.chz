@@ -25,12 +25,12 @@ test fn a_plain_index_stays_strict():
 test fn a_negative_step_slices_like_cpython():
     xs := [10, 20, 30]
     assert xs[Range(None, None, -1)] == xs.reversed()
-    assert xs[Range(2, 0, -1)] == [30, 20]
-    assert xs[Range(2, 0, -1, inclusive=true)] == [30, 20, 10]
-    assert xs[Range(0, 3, 2)] == [10, 30]
+    assert xs[Range(?2, ?0, -1)] == [30, 20]
+    assert xs[Range(?2, ?0, -1, inclusive=true)] == [30, 20, 10]
+    assert xs[Range(?0, ?3, 2)] == [10, 30]
 
 test fn a_zero_step_faults_at_construction():
-    r := recover: Range(0, 3, 0)
+    r := recover: Range(?0, ?3, 0)
     match r:
         ?_: assert false, "step 0 must fault"
         !e: assert e.error() == "Range() step cannot be zero"
@@ -61,7 +61,7 @@ test fn len_needs_both_bounds():
         !e: assert e.error() == "len() needs a range with a start and an end"
     assert (2..5).len() == 3
     assert (2..=5).len() == 4
-    assert Range(0, 10, 3).len() == 4
+    assert Range(?0, ?10, 3).len() == 4
 
 test fn len_and_iteration_agree_at_the_i64_edges():
     MIN := (-9223372036854775807 - 1)
@@ -69,14 +69,14 @@ test fn len_and_iteration_agree_at_the_i64_edges():
     HALF := 4611686018427387904
     # CPython 3.14.7, each cell: `list(range(...))` and `len(range(...))`.
     cells: List[(Range, List[int])] = [
-        (Range(MIN, 0, MAX), [MIN, -1]),
-        (Range(MAX, MIN, 0 - MAX), [MAX, 0, 0 - MAX]),
-        (Range(0 - 5000000000000000000, 5000000000000000000, 5000000000000000000),
+        (Range(?MIN, ?0, MAX), [MIN, -1]),
+        (Range(?MAX, ?MIN, 0 - MAX), [MAX, 0, 0 - MAX]),
+        (Range(?(0 - 5000000000000000000), ?5000000000000000000, 5000000000000000000),
             [0 - 5000000000000000000, 0]),
-        (Range(MIN, MAX, MAX), [MIN, -1, MAX - 1]),
-        (Range(MIN, MAX, HALF), [MIN, 0 - HALF, 0, HALF]),
-        (Range(0 - HALF, HALF, HALF + 1), [0 - HALF, 1]),
-        (Range(10, 0, MIN), [10]),
+        (Range(?MIN, ?MAX, MAX), [MIN, -1, MAX - 1]),
+        (Range(?MIN, ?MAX, HALF), [MIN, 0 - HALF, 0, HALF]),
+        (Range(?(0 - HALF), ?HALF, HALF + 1), [0 - HALF, 1]),
+        (Range(?10, ?0, MIN), [10]),
     ]
     for r, want in cells:
         got := List.from_iter(r)
@@ -86,7 +86,7 @@ test fn len_and_iteration_agree_at_the_i64_edges():
 test fn a_count_beyond_i64_faults_instead_of_wrapping():
     MIN := (-9223372036854775807 - 1)
     MAX := 9223372036854775807
-    out := recover: Range(MIN, MAX, 1).len()
+    out := recover: Range(?MIN, ?MAX, 1).len()
     match out:
         ?n: assert false, "the count wraps to {n}"
         !e: assert e.error().contains("integer overflow"), e.error()
@@ -97,15 +97,15 @@ test fn contains_tests_the_bounds_and_the_alignment_of_a_step():
     assert 3 in ..5
     assert not (5 in ..5)
     assert 5 in ..=5
-    assert 6 in Range(0, 10, 3)
-    assert not (5 in Range(0, 10, 3))
+    assert 6 in Range(?0, ?10, 3)
+    assert not (5 in Range(?0, ?10, 3))
 
 test fn equality_hash_and_a_range_as_a_map_key():
     assert (0..3) == (0..3)
-    assert Range(5, None) == 5..
-    assert Range(None, 5) == ..5
-    assert Range(0, 3, inclusive=true) == 0..=3
-    assert Range(0, 3).inclusive == false
+    assert Range(?5, None) == 5..
+    assert Range(None, ?5) == ..5
+    assert Range(?0, ?3, inclusive=true) == 0..=3
+    assert Range(?0, ?3).inclusive == false
     m := {0..3: "a", 5..: "b"}
     assert m[0..3] == "a"
     assert m[5..] == "b"
@@ -115,7 +115,7 @@ test fn display_is_the_source_form():
     assert "{0..=3}" == "0..=3"
     assert "{..3}" == "..3"
     assert "{3..}" == "3.."
-    assert "{Range(0, 10, 3)}" == "Range(0, 10, 3)"
+    assert "{Range(?0, ?10, 3)}" == "Range(0, 10, 3)"
 
 test fn a_range_value_iterates_more_than_once():
     r := 2..5
@@ -144,7 +144,7 @@ test fn the_start_runs_before_the_end_in_every_position():
 
 test fn a_range_ends_at_the_top_of_int_without_a_fault():
     assert List.from_iter(9223372036854775806..=9223372036854775807) == [9223372036854775806, 9223372036854775807]
-    assert List.from_iter(Range(9223372036854775806, 9223372036854775807)) == [9223372036854775806]
+    assert List.from_iter(Range(?9223372036854775806, ?9223372036854775807)) == [9223372036854775806]
     n := 0
     for _i in 9223372036854775806..=9223372036854775807:
         n += 1
@@ -174,156 +174,156 @@ test fn contains_tests_the_bounds_before_the_step_alignment():
     # CPython gives False for the top of int in this range, with no overflow.
     top := 9223372036854775807
     bottom := -9223372036854775808
-    assert not (top in Range(-1, 5, 2))
-    assert not (bottom in Range(-1, 5, 2))
-    assert 3 in Range(-1, 5, 2)
-    assert not (4 in Range(-1, 5, 2))
-    assert not (top in Range(5, -1, -2))
+    assert not (top in Range(?-1, ?5, 2))
+    assert not (bottom in Range(?-1, ?5, 2))
+    assert 3 in Range(?-1, ?5, 2)
+    assert not (4 in Range(?-1, ?5, 2))
+    assert not (top in Range(?5, ?-1, -2))
 
 test fn contains_never_overflows_for_an_item_inside_the_bounds():
-    assert (9223372036854775807 in Range((-1), None, 2)) == true
-    assert ((-9223372036854775807 - 1) in Range((-1), None, 2)) == false
-    assert (9223372036854775806 in Range((-1), None, 2)) == false
-    assert ((-9223372036854775807) in Range((-1), None, 2)) == false
-    assert (0 in Range((-1), None, 2)) == false
-    assert ((-1) in Range((-1), None, 2)) == true
-    assert (9223372036854775807 in Range((-9223372036854775807 - 1), None, 3)) == true
-    assert ((-9223372036854775807 - 1) in Range((-9223372036854775807 - 1), None, 3)) == true
-    assert (9223372036854775806 in Range((-9223372036854775807 - 1), None, 3)) == false
-    assert ((-9223372036854775807) in Range((-9223372036854775807 - 1), None, 3)) == false
-    assert (0 in Range((-9223372036854775807 - 1), None, 3)) == false
-    assert ((-1) in Range((-9223372036854775807 - 1), None, 3)) == false
-    assert (9223372036854775807 in Range((-1), 9223372036854775807, 2, true)) == true
-    assert ((-9223372036854775807 - 1) in Range((-1), 9223372036854775807, 2, true)) == false
-    assert (9223372036854775806 in Range((-1), 9223372036854775807, 2, true)) == false
-    assert ((-9223372036854775807) in Range((-1), 9223372036854775807, 2, true)) == false
-    assert (0 in Range((-1), 9223372036854775807, 2, true)) == false
-    assert ((-1) in Range((-1), 9223372036854775807, 2, true)) == true
-    assert (9223372036854775807 in Range((-9223372036854775807 - 1), 9223372036854775807, 2)) == false
-    assert ((-9223372036854775807 - 1) in Range((-9223372036854775807 - 1), 9223372036854775807, 2)) == true
-    assert (9223372036854775806 in Range((-9223372036854775807 - 1), 9223372036854775807, 2)) == true
-    assert ((-9223372036854775807) in Range((-9223372036854775807 - 1), 9223372036854775807, 2)) == false
-    assert (0 in Range((-9223372036854775807 - 1), 9223372036854775807, 2)) == true
-    assert ((-1) in Range((-9223372036854775807 - 1), 9223372036854775807, 2)) == false
-    assert (9223372036854775807 in Range((-9223372036854775807 - 1), 9223372036854775807, 2, true)) == false
-    assert ((-9223372036854775807 - 1) in Range((-9223372036854775807 - 1), 9223372036854775807, 2, true)) == true
-    assert (9223372036854775806 in Range((-9223372036854775807 - 1), 9223372036854775807, 2, true)) == true
-    assert ((-9223372036854775807) in Range((-9223372036854775807 - 1), 9223372036854775807, 2, true)) == false
-    assert (0 in Range((-9223372036854775807 - 1), 9223372036854775807, 2, true)) == true
-    assert ((-1) in Range((-9223372036854775807 - 1), 9223372036854775807, 2, true)) == false
-    assert (9223372036854775807 in Range(0, None, -2)) == false
-    assert ((-9223372036854775807 - 1) in Range(0, None, -2)) == true
-    assert (9223372036854775806 in Range(0, None, -2)) == false
-    assert ((-9223372036854775807) in Range(0, None, -2)) == false
-    assert (0 in Range(0, None, -2)) == true
-    assert ((-1) in Range(0, None, -2)) == false
-    assert (9223372036854775807 in Range(9223372036854775807, None, -3)) == true
-    assert ((-9223372036854775807 - 1) in Range(9223372036854775807, None, -3)) == true
-    assert (9223372036854775806 in Range(9223372036854775807, None, -3)) == false
-    assert ((-9223372036854775807) in Range(9223372036854775807, None, -3)) == false
-    assert (0 in Range(9223372036854775807, None, -3)) == false
-    assert ((-1) in Range(9223372036854775807, None, -3)) == false
-    assert (9223372036854775807 in Range(9223372036854775807, (-9223372036854775807 - 1), -2, true)) == true
-    assert ((-9223372036854775807 - 1) in Range(9223372036854775807, (-9223372036854775807 - 1), -2, true)) == false
-    assert (9223372036854775806 in Range(9223372036854775807, (-9223372036854775807 - 1), -2, true)) == false
-    assert ((-9223372036854775807) in Range(9223372036854775807, (-9223372036854775807 - 1), -2, true)) == true
-    assert (0 in Range(9223372036854775807, (-9223372036854775807 - 1), -2, true)) == false
-    assert ((-1) in Range(9223372036854775807, (-9223372036854775807 - 1), -2, true)) == true
-    assert (9223372036854775807 in Range(1, None, 1)) == true
-    assert ((-9223372036854775807 - 1) in Range(1, None, 1)) == false
-    assert (9223372036854775806 in Range(1, None, 1)) == true
-    assert ((-9223372036854775807) in Range(1, None, 1)) == false
-    assert (0 in Range(1, None, 1)) == false
-    assert ((-1) in Range(1, None, 1)) == false
+    assert (9223372036854775807 in Range(?((-1)), None, 2)) == true
+    assert ((-9223372036854775807 - 1) in Range(?((-1)), None, 2)) == false
+    assert (9223372036854775806 in Range(?((-1)), None, 2)) == false
+    assert ((-9223372036854775807) in Range(?((-1)), None, 2)) == false
+    assert (0 in Range(?((-1)), None, 2)) == false
+    assert ((-1) in Range(?((-1)), None, 2)) == true
+    assert (9223372036854775807 in Range(?((-9223372036854775807 - 1)), None, 3)) == true
+    assert ((-9223372036854775807 - 1) in Range(?((-9223372036854775807 - 1)), None, 3)) == true
+    assert (9223372036854775806 in Range(?((-9223372036854775807 - 1)), None, 3)) == false
+    assert ((-9223372036854775807) in Range(?((-9223372036854775807 - 1)), None, 3)) == false
+    assert (0 in Range(?((-9223372036854775807 - 1)), None, 3)) == false
+    assert ((-1) in Range(?((-9223372036854775807 - 1)), None, 3)) == false
+    assert (9223372036854775807 in Range(?((-1)), ?9223372036854775807, 2, true)) == true
+    assert ((-9223372036854775807 - 1) in Range(?((-1)), ?9223372036854775807, 2, true)) == false
+    assert (9223372036854775806 in Range(?((-1)), ?9223372036854775807, 2, true)) == false
+    assert ((-9223372036854775807) in Range(?((-1)), ?9223372036854775807, 2, true)) == false
+    assert (0 in Range(?((-1)), ?9223372036854775807, 2, true)) == false
+    assert ((-1) in Range(?((-1)), ?9223372036854775807, 2, true)) == true
+    assert (9223372036854775807 in Range(?((-9223372036854775807 - 1)), ?9223372036854775807, 2)) == false
+    assert ((-9223372036854775807 - 1) in Range(?((-9223372036854775807 - 1)), ?9223372036854775807, 2)) == true
+    assert (9223372036854775806 in Range(?((-9223372036854775807 - 1)), ?9223372036854775807, 2)) == true
+    assert ((-9223372036854775807) in Range(?((-9223372036854775807 - 1)), ?9223372036854775807, 2)) == false
+    assert (0 in Range(?((-9223372036854775807 - 1)), ?9223372036854775807, 2)) == true
+    assert ((-1) in Range(?((-9223372036854775807 - 1)), ?9223372036854775807, 2)) == false
+    assert (9223372036854775807 in Range(?((-9223372036854775807 - 1)), ?9223372036854775807, 2, true)) == false
+    assert ((-9223372036854775807 - 1) in Range(?((-9223372036854775807 - 1)), ?9223372036854775807, 2, true)) == true
+    assert (9223372036854775806 in Range(?((-9223372036854775807 - 1)), ?9223372036854775807, 2, true)) == true
+    assert ((-9223372036854775807) in Range(?((-9223372036854775807 - 1)), ?9223372036854775807, 2, true)) == false
+    assert (0 in Range(?((-9223372036854775807 - 1)), ?9223372036854775807, 2, true)) == true
+    assert ((-1) in Range(?((-9223372036854775807 - 1)), ?9223372036854775807, 2, true)) == false
+    assert (9223372036854775807 in Range(?0, None, -2)) == false
+    assert ((-9223372036854775807 - 1) in Range(?0, None, -2)) == true
+    assert (9223372036854775806 in Range(?0, None, -2)) == false
+    assert ((-9223372036854775807) in Range(?0, None, -2)) == false
+    assert (0 in Range(?0, None, -2)) == true
+    assert ((-1) in Range(?0, None, -2)) == false
+    assert (9223372036854775807 in Range(?9223372036854775807, None, -3)) == true
+    assert ((-9223372036854775807 - 1) in Range(?9223372036854775807, None, -3)) == true
+    assert (9223372036854775806 in Range(?9223372036854775807, None, -3)) == false
+    assert ((-9223372036854775807) in Range(?9223372036854775807, None, -3)) == false
+    assert (0 in Range(?9223372036854775807, None, -3)) == false
+    assert ((-1) in Range(?9223372036854775807, None, -3)) == false
+    assert (9223372036854775807 in Range(?9223372036854775807, ?((-9223372036854775807 - 1)), -2, true)) == true
+    assert ((-9223372036854775807 - 1) in Range(?9223372036854775807, ?((-9223372036854775807 - 1)), -2, true)) == false
+    assert (9223372036854775806 in Range(?9223372036854775807, ?((-9223372036854775807 - 1)), -2, true)) == false
+    assert ((-9223372036854775807) in Range(?9223372036854775807, ?((-9223372036854775807 - 1)), -2, true)) == true
+    assert (0 in Range(?9223372036854775807, ?((-9223372036854775807 - 1)), -2, true)) == false
+    assert ((-1) in Range(?9223372036854775807, ?((-9223372036854775807 - 1)), -2, true)) == true
+    assert (9223372036854775807 in Range(?1, None, 1)) == true
+    assert ((-9223372036854775807 - 1) in Range(?1, None, 1)) == false
+    assert (9223372036854775806 in Range(?1, None, 1)) == true
+    assert ((-9223372036854775807) in Range(?1, None, 1)) == false
+    assert (0 in Range(?1, None, 1)) == false
+    assert ((-1) in Range(?1, None, 1)) == false
 
 test fn contains_with_a_step_as_wide_as_int_never_overflows():
-    assert (9223372036854775807 in Range((-1), None, 4611686018427387904)) == true
-    assert ((-9223372036854775807 - 1) in Range((-1), None, 4611686018427387904)) == false
-    assert (0 in Range((-1), None, 4611686018427387904)) == false
-    assert (4611686018427387903 in Range((-1), None, 4611686018427387904)) == true
-    assert (4611686018427387905 in Range((-1), None, 4611686018427387904)) == false
-    assert ((-4611686018427387905) in Range((-1), None, 4611686018427387904)) == false
-    assert (9223372036854775805 in Range((-1), None, 4611686018427387904)) == false
-    assert ((-9223372036854775807) in Range((-1), None, 4611686018427387904)) == false
-    assert ((-1) in Range((-1), None, 4611686018427387904)) == true
-    assert (1 in Range((-1), None, 4611686018427387904)) == false
-    assert (9223372036854775807 in Range(1, None, 4611686018427387904)) == false
-    assert ((-9223372036854775807 - 1) in Range(1, None, 4611686018427387904)) == false
-    assert (0 in Range(1, None, 4611686018427387904)) == false
-    assert (4611686018427387903 in Range(1, None, 4611686018427387904)) == false
-    assert (4611686018427387905 in Range(1, None, 4611686018427387904)) == true
-    assert ((-4611686018427387905) in Range(1, None, 4611686018427387904)) == false
-    assert (9223372036854775805 in Range(1, None, 4611686018427387904)) == false
-    assert ((-9223372036854775807) in Range(1, None, 4611686018427387904)) == false
-    assert ((-1) in Range(1, None, 4611686018427387904)) == false
-    assert (1 in Range(1, None, 4611686018427387904)) == true
-    assert (9223372036854775807 in Range((-3), None, 9223372036854775807)) == false
-    assert ((-9223372036854775807 - 1) in Range((-3), None, 9223372036854775807)) == false
-    assert (0 in Range((-3), None, 9223372036854775807)) == false
-    assert (4611686018427387903 in Range((-3), None, 9223372036854775807)) == false
-    assert (4611686018427387905 in Range((-3), None, 9223372036854775807)) == false
-    assert ((-4611686018427387905) in Range((-3), None, 9223372036854775807)) == false
-    assert (9223372036854775805 in Range((-3), None, 9223372036854775807)) == false
-    assert ((-9223372036854775807) in Range((-3), None, 9223372036854775807)) == false
-    assert ((-1) in Range((-3), None, 9223372036854775807)) == false
-    assert (1 in Range((-3), None, 9223372036854775807)) == false
-    assert (9223372036854775807 in Range(3, None, 9223372036854775807)) == false
-    assert ((-9223372036854775807 - 1) in Range(3, None, 9223372036854775807)) == false
-    assert (0 in Range(3, None, 9223372036854775807)) == false
-    assert (4611686018427387903 in Range(3, None, 9223372036854775807)) == false
-    assert (4611686018427387905 in Range(3, None, 9223372036854775807)) == false
-    assert ((-4611686018427387905) in Range(3, None, 9223372036854775807)) == false
-    assert (9223372036854775805 in Range(3, None, 9223372036854775807)) == false
-    assert ((-9223372036854775807) in Range(3, None, 9223372036854775807)) == false
-    assert ((-1) in Range(3, None, 9223372036854775807)) == false
-    assert (1 in Range(3, None, 9223372036854775807)) == false
-    assert (9223372036854775807 in Range(9223372036854775807, None, (-4611686018427387904))) == true
-    assert ((-9223372036854775807 - 1) in Range(9223372036854775807, None, (-4611686018427387904))) == false
-    assert (0 in Range(9223372036854775807, None, (-4611686018427387904))) == false
-    assert (4611686018427387903 in Range(9223372036854775807, None, (-4611686018427387904))) == true
-    assert (4611686018427387905 in Range(9223372036854775807, None, (-4611686018427387904))) == false
-    assert ((-4611686018427387905) in Range(9223372036854775807, None, (-4611686018427387904))) == true
-    assert (9223372036854775805 in Range(9223372036854775807, None, (-4611686018427387904))) == false
-    assert ((-9223372036854775807) in Range(9223372036854775807, None, (-4611686018427387904))) == false
-    assert ((-1) in Range(9223372036854775807, None, (-4611686018427387904))) == true
-    assert (1 in Range(9223372036854775807, None, (-4611686018427387904))) == false
-    assert (9223372036854775807 in Range((-1), None, (-9223372036854775807 - 1))) == false
-    assert ((-9223372036854775807 - 1) in Range((-1), None, (-9223372036854775807 - 1))) == false
-    assert (0 in Range((-1), None, (-9223372036854775807 - 1))) == false
-    assert (4611686018427387903 in Range((-1), None, (-9223372036854775807 - 1))) == false
-    assert (4611686018427387905 in Range((-1), None, (-9223372036854775807 - 1))) == false
-    assert ((-4611686018427387905) in Range((-1), None, (-9223372036854775807 - 1))) == false
-    assert (9223372036854775805 in Range((-1), None, (-9223372036854775807 - 1))) == false
-    assert ((-9223372036854775807) in Range((-1), None, (-9223372036854775807 - 1))) == false
-    assert ((-1) in Range((-1), None, (-9223372036854775807 - 1))) == true
-    assert (1 in Range((-1), None, (-9223372036854775807 - 1))) == false
-    assert (9223372036854775807 in Range(0, None, (-9223372036854775807 - 1))) == false
-    assert ((-9223372036854775807 - 1) in Range(0, None, (-9223372036854775807 - 1))) == true
-    assert (0 in Range(0, None, (-9223372036854775807 - 1))) == true
-    assert (4611686018427387903 in Range(0, None, (-9223372036854775807 - 1))) == false
-    assert (4611686018427387905 in Range(0, None, (-9223372036854775807 - 1))) == false
-    assert ((-4611686018427387905) in Range(0, None, (-9223372036854775807 - 1))) == false
-    assert (9223372036854775805 in Range(0, None, (-9223372036854775807 - 1))) == false
-    assert ((-9223372036854775807) in Range(0, None, (-9223372036854775807 - 1))) == false
-    assert ((-1) in Range(0, None, (-9223372036854775807 - 1))) == false
-    assert (1 in Range(0, None, (-9223372036854775807 - 1))) == false
-    assert (9223372036854775807 in Range(9223372036854775807, None, (-9223372036854775807 - 1))) == true
-    assert ((-9223372036854775807 - 1) in Range(9223372036854775807, None, (-9223372036854775807 - 1))) == false
-    assert (0 in Range(9223372036854775807, None, (-9223372036854775807 - 1))) == false
-    assert (4611686018427387903 in Range(9223372036854775807, None, (-9223372036854775807 - 1))) == false
-    assert (4611686018427387905 in Range(9223372036854775807, None, (-9223372036854775807 - 1))) == false
-    assert ((-4611686018427387905) in Range(9223372036854775807, None, (-9223372036854775807 - 1))) == false
-    assert (9223372036854775805 in Range(9223372036854775807, None, (-9223372036854775807 - 1))) == false
-    assert ((-9223372036854775807) in Range(9223372036854775807, None, (-9223372036854775807 - 1))) == false
-    assert ((-1) in Range(9223372036854775807, None, (-9223372036854775807 - 1))) == true
-    assert (1 in Range(9223372036854775807, None, (-9223372036854775807 - 1))) == false
-    assert (9223372036854775807 in Range(9223372036854775807, None, (-9223372036854775807))) == true
-    assert ((-9223372036854775807 - 1) in Range(9223372036854775807, None, (-9223372036854775807))) == false
-    assert (0 in Range(9223372036854775807, None, (-9223372036854775807))) == true
-    assert (4611686018427387903 in Range(9223372036854775807, None, (-9223372036854775807))) == false
-    assert (4611686018427387905 in Range(9223372036854775807, None, (-9223372036854775807))) == false
-    assert ((-4611686018427387905) in Range(9223372036854775807, None, (-9223372036854775807))) == false
-    assert (9223372036854775805 in Range(9223372036854775807, None, (-9223372036854775807))) == false
-    assert ((-9223372036854775807) in Range(9223372036854775807, None, (-9223372036854775807))) == true
-    assert ((-1) in Range(9223372036854775807, None, (-9223372036854775807))) == false
-    assert (1 in Range(9223372036854775807, None, (-9223372036854775807))) == false
+    assert (9223372036854775807 in Range(?((-1)), None, 4611686018427387904)) == true
+    assert ((-9223372036854775807 - 1) in Range(?((-1)), None, 4611686018427387904)) == false
+    assert (0 in Range(?((-1)), None, 4611686018427387904)) == false
+    assert (4611686018427387903 in Range(?((-1)), None, 4611686018427387904)) == true
+    assert (4611686018427387905 in Range(?((-1)), None, 4611686018427387904)) == false
+    assert ((-4611686018427387905) in Range(?((-1)), None, 4611686018427387904)) == false
+    assert (9223372036854775805 in Range(?((-1)), None, 4611686018427387904)) == false
+    assert ((-9223372036854775807) in Range(?((-1)), None, 4611686018427387904)) == false
+    assert ((-1) in Range(?((-1)), None, 4611686018427387904)) == true
+    assert (1 in Range(?((-1)), None, 4611686018427387904)) == false
+    assert (9223372036854775807 in Range(?1, None, 4611686018427387904)) == false
+    assert ((-9223372036854775807 - 1) in Range(?1, None, 4611686018427387904)) == false
+    assert (0 in Range(?1, None, 4611686018427387904)) == false
+    assert (4611686018427387903 in Range(?1, None, 4611686018427387904)) == false
+    assert (4611686018427387905 in Range(?1, None, 4611686018427387904)) == true
+    assert ((-4611686018427387905) in Range(?1, None, 4611686018427387904)) == false
+    assert (9223372036854775805 in Range(?1, None, 4611686018427387904)) == false
+    assert ((-9223372036854775807) in Range(?1, None, 4611686018427387904)) == false
+    assert ((-1) in Range(?1, None, 4611686018427387904)) == false
+    assert (1 in Range(?1, None, 4611686018427387904)) == true
+    assert (9223372036854775807 in Range(?((-3)), None, 9223372036854775807)) == false
+    assert ((-9223372036854775807 - 1) in Range(?((-3)), None, 9223372036854775807)) == false
+    assert (0 in Range(?((-3)), None, 9223372036854775807)) == false
+    assert (4611686018427387903 in Range(?((-3)), None, 9223372036854775807)) == false
+    assert (4611686018427387905 in Range(?((-3)), None, 9223372036854775807)) == false
+    assert ((-4611686018427387905) in Range(?((-3)), None, 9223372036854775807)) == false
+    assert (9223372036854775805 in Range(?((-3)), None, 9223372036854775807)) == false
+    assert ((-9223372036854775807) in Range(?((-3)), None, 9223372036854775807)) == false
+    assert ((-1) in Range(?((-3)), None, 9223372036854775807)) == false
+    assert (1 in Range(?((-3)), None, 9223372036854775807)) == false
+    assert (9223372036854775807 in Range(?3, None, 9223372036854775807)) == false
+    assert ((-9223372036854775807 - 1) in Range(?3, None, 9223372036854775807)) == false
+    assert (0 in Range(?3, None, 9223372036854775807)) == false
+    assert (4611686018427387903 in Range(?3, None, 9223372036854775807)) == false
+    assert (4611686018427387905 in Range(?3, None, 9223372036854775807)) == false
+    assert ((-4611686018427387905) in Range(?3, None, 9223372036854775807)) == false
+    assert (9223372036854775805 in Range(?3, None, 9223372036854775807)) == false
+    assert ((-9223372036854775807) in Range(?3, None, 9223372036854775807)) == false
+    assert ((-1) in Range(?3, None, 9223372036854775807)) == false
+    assert (1 in Range(?3, None, 9223372036854775807)) == false
+    assert (9223372036854775807 in Range(?9223372036854775807, None, (-4611686018427387904))) == true
+    assert ((-9223372036854775807 - 1) in Range(?9223372036854775807, None, (-4611686018427387904))) == false
+    assert (0 in Range(?9223372036854775807, None, (-4611686018427387904))) == false
+    assert (4611686018427387903 in Range(?9223372036854775807, None, (-4611686018427387904))) == true
+    assert (4611686018427387905 in Range(?9223372036854775807, None, (-4611686018427387904))) == false
+    assert ((-4611686018427387905) in Range(?9223372036854775807, None, (-4611686018427387904))) == true
+    assert (9223372036854775805 in Range(?9223372036854775807, None, (-4611686018427387904))) == false
+    assert ((-9223372036854775807) in Range(?9223372036854775807, None, (-4611686018427387904))) == false
+    assert ((-1) in Range(?9223372036854775807, None, (-4611686018427387904))) == true
+    assert (1 in Range(?9223372036854775807, None, (-4611686018427387904))) == false
+    assert (9223372036854775807 in Range(?((-1)), None, (-9223372036854775807 - 1))) == false
+    assert ((-9223372036854775807 - 1) in Range(?((-1)), None, (-9223372036854775807 - 1))) == false
+    assert (0 in Range(?((-1)), None, (-9223372036854775807 - 1))) == false
+    assert (4611686018427387903 in Range(?((-1)), None, (-9223372036854775807 - 1))) == false
+    assert (4611686018427387905 in Range(?((-1)), None, (-9223372036854775807 - 1))) == false
+    assert ((-4611686018427387905) in Range(?((-1)), None, (-9223372036854775807 - 1))) == false
+    assert (9223372036854775805 in Range(?((-1)), None, (-9223372036854775807 - 1))) == false
+    assert ((-9223372036854775807) in Range(?((-1)), None, (-9223372036854775807 - 1))) == false
+    assert ((-1) in Range(?((-1)), None, (-9223372036854775807 - 1))) == true
+    assert (1 in Range(?((-1)), None, (-9223372036854775807 - 1))) == false
+    assert (9223372036854775807 in Range(?0, None, (-9223372036854775807 - 1))) == false
+    assert ((-9223372036854775807 - 1) in Range(?0, None, (-9223372036854775807 - 1))) == true
+    assert (0 in Range(?0, None, (-9223372036854775807 - 1))) == true
+    assert (4611686018427387903 in Range(?0, None, (-9223372036854775807 - 1))) == false
+    assert (4611686018427387905 in Range(?0, None, (-9223372036854775807 - 1))) == false
+    assert ((-4611686018427387905) in Range(?0, None, (-9223372036854775807 - 1))) == false
+    assert (9223372036854775805 in Range(?0, None, (-9223372036854775807 - 1))) == false
+    assert ((-9223372036854775807) in Range(?0, None, (-9223372036854775807 - 1))) == false
+    assert ((-1) in Range(?0, None, (-9223372036854775807 - 1))) == false
+    assert (1 in Range(?0, None, (-9223372036854775807 - 1))) == false
+    assert (9223372036854775807 in Range(?9223372036854775807, None, (-9223372036854775807 - 1))) == true
+    assert ((-9223372036854775807 - 1) in Range(?9223372036854775807, None, (-9223372036854775807 - 1))) == false
+    assert (0 in Range(?9223372036854775807, None, (-9223372036854775807 - 1))) == false
+    assert (4611686018427387903 in Range(?9223372036854775807, None, (-9223372036854775807 - 1))) == false
+    assert (4611686018427387905 in Range(?9223372036854775807, None, (-9223372036854775807 - 1))) == false
+    assert ((-4611686018427387905) in Range(?9223372036854775807, None, (-9223372036854775807 - 1))) == false
+    assert (9223372036854775805 in Range(?9223372036854775807, None, (-9223372036854775807 - 1))) == false
+    assert ((-9223372036854775807) in Range(?9223372036854775807, None, (-9223372036854775807 - 1))) == false
+    assert ((-1) in Range(?9223372036854775807, None, (-9223372036854775807 - 1))) == true
+    assert (1 in Range(?9223372036854775807, None, (-9223372036854775807 - 1))) == false
+    assert (9223372036854775807 in Range(?9223372036854775807, None, (-9223372036854775807))) == true
+    assert ((-9223372036854775807 - 1) in Range(?9223372036854775807, None, (-9223372036854775807))) == false
+    assert (0 in Range(?9223372036854775807, None, (-9223372036854775807))) == true
+    assert (4611686018427387903 in Range(?9223372036854775807, None, (-9223372036854775807))) == false
+    assert (4611686018427387905 in Range(?9223372036854775807, None, (-9223372036854775807))) == false
+    assert ((-4611686018427387905) in Range(?9223372036854775807, None, (-9223372036854775807))) == false
+    assert (9223372036854775805 in Range(?9223372036854775807, None, (-9223372036854775807))) == false
+    assert ((-9223372036854775807) in Range(?9223372036854775807, None, (-9223372036854775807))) == true
+    assert ((-1) in Range(?9223372036854775807, None, (-9223372036854775807))) == false
+    assert (1 in Range(?9223372036854775807, None, (-9223372036854775807))) == false

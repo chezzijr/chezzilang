@@ -307,8 +307,7 @@ fn g(z: int? = None):
     g()
 "#,
         [
-            P(r#"8
-none"#),
+            R(r#"argument 1 of 'g': expected int?"#),
             P(r#"8
 none"#),
             P(r#"6
@@ -976,7 +975,11 @@ fn f():
     ws: str? = ?"s"
     g({V})
 "#,
-        [P(r#"7"#), P(r#"7"#), P(r#"5"#)],
+        [
+            R(r#"argument 1 of 'g': expected int?"#),
+            P(r#"7"#),
+            P(r#"5"#),
+        ],
     ),
     row(
         "cells/elif",

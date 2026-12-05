@@ -48,10 +48,9 @@ impl Checker {
         };
         let args: &[Expr] = &bound;
         let field_tys: Vec<Ty> = fields.iter().map(|(_, t)| t.clone()).collect();
-        let first_optional = super::args::first_defaulted(slots.as_deref(), field_tys.len());
         if tps.is_empty() {
             // Struct ctor float fields are coerced per-field by the `NewStruct` site.
-            self.check_args_opt(name, &field_tys, first_optional, args, span);
+            self.check_args_opt(name, &field_tys, args, span);
             return Ty::strukt(key);
         }
         // Generic struct: type arguments come from explicit call-site args (`S[int](…)`)
@@ -59,8 +58,7 @@ impl Checker {
         // contain the struct's `Ty::Param`s) against the argument types.
         let mut sub = self.seed_targs(name, &tps, targs, span);
         let (owned, seed) = self.slot_seed(&sub, hint, &Ty::Struct(key.clone(), param_shape(&tps)));
-        let (arg_tys, passes) =
-            self.infer_generic_arg_tys(args, &field_tys, &owned, &seed, &tps, first_optional);
+        let (arg_tys, passes) = self.infer_generic_arg_tys(args, &field_tys, &owned, &seed, &tps);
         self.check_ctor_arity(name, &tps, &fields, &defaulted, targs, args, span);
         for (decl, actual) in field_tys.iter().zip(&arg_tys) {
             self.unify_arg(decl, actual, &mut sub);
@@ -89,16 +87,7 @@ impl Checker {
         // TICKET-238 -- the same loop-back a generic call runs: a closure argument's body solves a
         // type param on this statement (`M(1, fn(x): x * 2)` is `M[int, int]`).
         self.recover_return_only_params(
-            name,
-            &field_tys,
-            &arg_tys,
-            &passes,
-            args,
-            &field_tys,
-            &tps,
-            first_optional,
-            &mut sub,
-            span,
+            name, &field_tys, &arg_tys, &passes, args, &field_tys, &tps, &mut sub, span,
         );
         let targs = tps
             .iter()
@@ -344,7 +333,6 @@ impl Checker {
                 // The harvest strips `self` and the receiver is prepended just above, so the
                 // declaration's own minimum shifts by one to match `params`.
                 sig.min_params.saturating_add(1),
-                sig.first_optional(),
                 name_span,
                 span,
                 hint,

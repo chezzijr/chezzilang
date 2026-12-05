@@ -10,10 +10,10 @@
 # `src/native/request.rs`, dispatched via `native_members("std.request")`). The backends compile
 # NOTHING for a `native fn`/`native struct` — the front-end reads ONLY the signature.
 #
-# `get`/`get_bytes`/`post`/`request` take an optional `timeout_ms: int? = None`: a positive value is
-# the limit for that call; `None`, `0` and a negative value keep the agent's default limits. Like
-# every native default, the call site (or, through a fn value, the callee) fills `None` from this
-# decl. The verb wrappers (put/patch/delete/head) are plain.
+# `get`/`get_bytes`/`post`/`request` take `timeout_ms: int = 0`: a positive value is the limit for
+# that call; `0` and a negative value keep the agent's default limits (so the default is plain, with
+# no `?` at the call site). Like every native default, the call site (or, through a fn value, the
+# callee) fills `0` from this decl. The verb wrappers (put/patch/delete/head) are plain.
 #
 # This decl is `Response`'s one layout: the build reads its field names in order
 # (`NATIVE_STRUCT_LAYOUTS`) for the runtime; `native/request.rs` response_ret names each field
@@ -24,10 +24,10 @@ native struct Response:
     body: str
     headers: Map[str, str]
 
-native fn get(url: str, timeout_ms: int? = None) -> Response!
-native fn get_bytes(url: str, timeout_ms: int? = None) -> bytes!
-native fn post(url: str, body: str, timeout_ms: int? = None) -> Response!
-native fn request(method: str, url: str, body: str, headers: Map[str, str], timeout_ms: int? = None) -> Response!
+native fn get(url: str, timeout_ms: int = 0) -> Response!
+native fn get_bytes(url: str, timeout_ms: int = 0) -> bytes!
+native fn post(url: str, body: str, timeout_ms: int = 0) -> Response!
+native fn request(method: str, url: str, body: str, headers: Map[str, str], timeout_ms: int = 0) -> Response!
 native fn put(url: str, body: str) -> Response!
 native fn patch(url: str, body: str) -> Response!
 native fn delete(url: str) -> Response!

@@ -10,7 +10,7 @@
 //! Axes: wait arm (recv / send) × malformation (wrong arg count, wrong method, a non-call, a
 //! non-Channel receiver); call target (bare name, literal, `1 + 2`, method value, ctor, dotted ctor,
 //! native ctor, unknown name, call, lambda call, method call, static method, first-class builtin)
-//! × {spawn, defer}; range (`..5`, `Range(None, 5)`, a var holding `..5`) × (`for`, comprehension,
+//! × {spawn, defer}; range (`..5`, `Range(None, ?5)`, a var holding `..5`) × (`for`, comprehension,
 //! `.len()`, `.iter()`).
 
 use std::path::PathBuf;
@@ -242,7 +242,7 @@ const NO_BOUND: &str = "len() needs a range with a start and an end";
 #[test]
 fn range_missing_bound_cells_are_run_faults() {
     let mut failures = Vec::new();
-    for (form_cell, form) in [("lit", "..5"), ("ctor", "Range(None, 5)"), ("var", "r")] {
+    for (form_cell, form) in [("lit", "..5"), ("ctor", "Range(None, ?5)"), ("var", "r")] {
         let uses: [(&str, String, &str); 4] = [
             ("for", format!("for i in {form}:\n    print(i)\n"), NO_START),
             ("comp", format!("print([i for i in {form}])\n"), NO_START),

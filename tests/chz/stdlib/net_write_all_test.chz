@@ -33,11 +33,11 @@ fn write_all_case(op: str, timeout_ms: int) -> str!:
             if op == "write" and timeout_ms == 0:
                 r = count_text(c.write(big))
             elif op == "write":
-                r = count_text(c.write(big, timeout_ms))
+                r = count_text(c.write(big, ?timeout_ms))
             elif timeout_ms == 0:
                 r = count_text(c.write_bytes(big.encode()))
             else:
-                r = count_text(c.write_bytes(big.encode(), timeout_ms))
+                r = count_text(c.write_bytes(big.encode(), ?timeout_ms))
             c.close()
             out.send(r)
         spawn:
@@ -52,7 +52,7 @@ fn after_a_timed_out_write() -> str!:
     stuck_peer := ln.accept()?
     c := net.connect(ln.addr()?)?
     peer := ln.accept()?
-    first := count_text(stuck.write("x".repeat(16777216), 200))
+    first := count_text(stuck.write("x".repeat(16777216), ?200))
     second := count_text(c.write("hello"))
     c.close()
     got := peer.read(5) ?? "read failed"

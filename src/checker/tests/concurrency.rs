@@ -1343,14 +1343,14 @@ fn user_struct_named_ref_is_legal() {
 fn socket_read_with_timeout_type_checks() {
     // `read(n)` and `read(n, timeout_ms)` both type-check (the trailing int is optional).
     entry_ok(
-        "import Socket from std.net\nfn use_sock(s: Socket) -> str!:\n    a := s.read(64)?\n    b := s.read(64, 100)?\n    return ?(a + b)\nfn main():\n    print(1)\nmain()\n",
+        "import Socket from std.net\nfn use_sock(s: Socket) -> str!:\n    a := s.read(64)?\n    b := s.read(64, ?100)?\n    return ?(a + b)\nfn main():\n    print(1)\nmain()\n",
     );
 }
 
 #[test]
 fn socket_write_with_timeout_type_checks() {
     entry_ok(
-        "import Socket from std.net\nfn use_sock(s: Socket) -> int!:\n    a := s.write(\"x\")?\n    b := s.write(\"x\", 100)?\n    return ?(a + b)\nfn main():\n    print(1)\nmain()\n",
+        "import Socket from std.net\nfn use_sock(s: Socket) -> int!:\n    a := s.write(\"x\")?\n    b := s.write(\"x\", ?100)?\n    return ?(a + b)\nfn main():\n    print(1)\nmain()\n",
     );
 }
 
@@ -1358,7 +1358,7 @@ fn socket_write_with_timeout_type_checks() {
 fn listener_accept_with_timeout_type_checks() {
     // `accept()` and `accept(timeout_ms)` both type-check.
     entry_ok(
-        "import Listener from std.net\nfn use_listener(l: Listener) -> int!:\n    l.accept()?\n    l.accept(100)?\n    return ?0\nfn main():\n    print(1)\nmain()\n",
+        "import Listener from std.net\nfn use_listener(l: Listener) -> int!:\n    l.accept()?\n    l.accept(?100)?\n    return ?0\nfn main():\n    print(1)\nmain()\n",
     );
 }
 

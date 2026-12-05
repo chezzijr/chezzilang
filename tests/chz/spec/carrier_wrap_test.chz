@@ -1,7 +1,7 @@
 # TICKET-227 (D2) and the no-implicit-wrap rule: `?x` builds a present/success value and `!e` an
-# error value at every typed slot; a plain value never wraps on its own, except an argument to an
-# OPTIONAL parameter (it has a default, and its type is `T?`). Each written value equals its
-# `?v`/`!e` spelling. Gated by `chz_suite_passes` (`tests/chz_suite.rs`).
+# error value at every typed slot; a plain value never wraps on its own, at a defaulted optional
+# parameter or field included. Each written value equals its `?v`/`!e` spelling. Gated by
+# `chz_suite_passes` (`tests/chz_suite.rs`).
 struct Box:
     n: int?
 
@@ -47,22 +47,20 @@ test fn a_field_assign_takes_a_written_value():
     b.n = ?5
     assert b.n == ?5
 
-test fn an_optional_param_takes_a_plain_value():
+test fn an_optional_param_takes_a_written_value():
     assert add(1) == 1
-    assert add(1, 5) == 6
-    assert add(1, t=5) == 6
     assert add(1, ?5) == 6
+    assert add(1, t=?5) == 6
     h := add
-    assert h(1, 5) == 6
+    assert h(1, ?5) == 6
 
-test fn an_optional_field_takes_a_plain_value():
+test fn an_optional_field_takes_a_written_value():
     assert Opts("a").limit == None
-    assert Opts("a", 3).limit == ?3
-    assert Opts("a", limit=3).limit == ?3
+    assert Opts("a", ?3).limit == ?3
+    assert Opts("a", limit=?3).limit == ?3
 
-test fn a_generic_optional_param_infers_from_a_plain_value():
+test fn a_generic_optional_param_takes_a_written_value():
     y: int? = None
-    assert pick(5) == "present"
     assert pick(?5) == "present"
     assert pick(y) == "absent"
     assert pick() == "absent"

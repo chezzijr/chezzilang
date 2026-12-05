@@ -88,8 +88,6 @@ impl Inner {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Wrapper {
     Plain,
-    /// A plain operand at an optional `T? = None` param: the one slot that still wraps.
-    ImplicitOpt,
     ExplicitOpt,
     Result,
     NestedOpt,
@@ -109,9 +107,8 @@ enum Wrapper {
     ChannelSend,
 }
 use Wrapper::*;
-const WRAPPERS: [Wrapper; 19] = [
+const WRAPPERS: [Wrapper; 18] = [
     Plain,
-    ImplicitOpt,
     ExplicitOpt,
     Result,
     NestedOpt,
@@ -148,13 +145,6 @@ impl Wrapper {
     fn decls(self) -> &'static str {
         match self {
             Plain | Submit | SubmitResult | SubmitTask => "",
-            ImplicitOpt => {
-                "fn w_@S(r: Channel[str], tag: str, d: int, x: @T? = None):
-    match x:
-        ?v: poke_@S(r, tag, d, v)
-        None: r.send(tag + \" none\")
-"
-            }
             ExplicitOpt => {
                 "fn w_@S(r: Channel[str], tag: str, d: int, x: @T?):
     match x:
@@ -252,7 +242,6 @@ fn w_call(r: Channel[str], tag: str, d: int, x: List[List[List[int]]]? = ?mk_l()
     fn cross(self) -> &'static str {
         match self {
             Plain => "spawn poke_@S(r, \"@G\", @D, @I)",
-            ImplicitOpt => "spawn w_@S(r, \"@G\", @D, @I)",
             ExplicitOpt | Result => "spawn w_@S(r, \"@G\", @D, ?@I)",
             NestedOpt => "spawn w_@S(r, \"@G\", @D, ??@I)",
             StructField => "spawn w_@S(r, \"@G\", @D, Box_@S(@I))",
@@ -848,7 +837,7 @@ fn main():
         spawn w2(r, "c comp-named 0", [xc for _i in 0..2], 0)
         spawn w2(r, "d alias-twice 1", [xd, xd], 1)
         spawn wopt(r, "e named-opt", opt)
-        spawn wopt(r, "f wrap-named", xf)
+        spawn wopt(r, "f wrap-named", ?xf)
         spawn wmap(r, "g map-mixed a", {"a": xg, "b": []}, "a")
         spawn wmap(r, "h map-mixed b", {"a": xh, "b": []}, "b")
         spawn wtup(r, "i tuple 0", (xi, []), 0)

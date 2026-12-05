@@ -175,12 +175,12 @@ impl Form {
             Form::NoStart => "..5",
             Form::NoEnd => "2..",
             Form::Full => "..",
-            Form::CtorTwo => "Range(2, 5)",
-            Form::CtorNoEnd => "Range(2, None)",
-            Form::CtorNoStart => "Range(None, 5)",
-            Form::CtorInclusive => "Range(2, 5, inclusive=true)",
-            Form::CtorStep => "Range(0, 10, 3)",
-            Form::CtorDown => "Range(3, 0, -1)",
+            Form::CtorTwo => "Range(?2, ?5)",
+            Form::CtorNoEnd => "Range(?2, None)",
+            Form::CtorNoStart => "Range(None, ?5)",
+            Form::CtorInclusive => "Range(?2, ?5, inclusive=true)",
+            Form::CtorStep => "Range(?0, ?10, 3)",
+            Form::CtorDown => "Range(?3, ?0, -1)",
             Form::Empty => "3..1",
             Form::FromCalls => "lo()..hi()",
             Form::InclusiveFromCalls => "lo()..=hi()",
@@ -328,7 +328,7 @@ impl Use {
                 "    ch := Channel[Range](1)\n    ch.send(r)\n    return \"{ch.recv()}\"\n"
             }
             Use::Eq => {
-                "    same := Range(r.start, r.end, r.step, r.inclusive) == r\n    other := r == Range(7, 8)\n    return \"{[same, other]}\"\n"
+                "    same := Range(r.start, r.end, r.step, r.inclusive) == r\n    other := r == Range(?7, ?8)\n    return \"{[same, other]}\"\n"
             }
             Use::Display => "    return \"{r}\"\n",
             Use::SliceList => "    xs := [10, 20, 30, 40, 50]\n    return \"{xs[r]}\"\n",
@@ -653,7 +653,7 @@ fn a_literal_and_a_value_with_no_start_are_both_run_faults() {
 fn a_zero_step_faults_at_construction() {
     let f = write(
         "zero_step.chz",
-        "r := recover: Range(0, 3, 0)\nmatch r:\n    ?v:\n        print(\"built {v}\")\n    !e:\n        print(e.error())\n",
+        "r := recover: Range(?0, ?3, 0)\nmatch r:\n    ?v:\n        print(\"built {v}\")\n    !e:\n        print(e.error())\n",
     );
     let (ok, text) = chezzi(&["run"], &f, None);
     assert!(ok && text.contains("Range() step cannot be zero"), "{text}");
@@ -675,12 +675,12 @@ fn slice_rows() -> Vec<(&'static str, Model)> {
         ("1..", m(Some(1), None, 1, false)),
         ("Range(None, None, -1)", m(None, None, -1, false)),
         (
-            "Range(2, 0, -1, inclusive=true)",
+            "Range(?2, ?0, -1, inclusive=true)",
             m(Some(2), Some(0), -1, true),
         ),
-        ("Range(0, 3, 2)", m(Some(0), Some(3), 2, false)),
+        ("Range(?0, ?3, 2)", m(Some(0), Some(3), 2, false)),
         (
-            "Range(0, -10, 1, inclusive=true)",
+            "Range(?0, ?-10, 1, inclusive=true)",
             m(Some(0), Some(-10), 1, true),
         ),
         (

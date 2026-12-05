@@ -248,7 +248,7 @@ fn rows() -> Vec<Row> {
             Some(("{r}.str()", "AtomicInt(9)")),
         ),
         ("Socket", Some(("{r}.write(\"x\")", "1")), None),
-        ("Listener", Some(("{r}.accept(0)", "!timeout")), None),
+        ("Listener", Some(("{r}.accept(?0)", "!timeout")), None),
         ("Writer", Some(("{r}.write(\"\")", "0")), None),
         ("Reader", Some(("{r}.read_line()", "line1")), None),
         ("module", Some(("{r}.sqrt(4.0)", "2.0")), None),

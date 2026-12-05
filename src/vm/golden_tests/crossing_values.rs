@@ -1515,11 +1515,11 @@ fn client() -> int!:
     payload := bytes.from_iter([0, 255, 128, 10])
     n := sock.write_bytes(payload)?
     print(\"WROTE:{{n}}\")
-    got := sock.read_bytes(16, 5000)?
+    got := sock.read_bytes(16, ?5000)?
     print(\"LEN:{{got.len()}}\")
     for x in got:
         print(x)
-    eof := sock.read_bytes(16, 5000)?
+    eof := sock.read_bytes(16, ?5000)?
     print(\"EOF:{{eof.len()}}\")
     sock.close()
     return ?0
@@ -1568,13 +1568,13 @@ import std.net
 
 fn client() -> int!:
     sock := net.connect(\"{addr}\")?
-    match sock.read(64, 5000):
+    match sock.read(64, ?5000):
         ?s: print(\"GOT:[\" + s + \"]\")
         !e: print(\"ERR\")
-    match sock.read(64, 5000):
+    match sock.read(64, ?5000):
         ?s: print(\"GOT2:[\" + s + \"]\")
         !e: print(\"ERR2\")
-    b := sock.read_bytes(64, 5000)?
+    b := sock.read_bytes(64, ?5000)?
     print(\"BYTES:{{b.len()}}\")
     for x in b:
         print(x)

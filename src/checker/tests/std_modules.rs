@@ -523,23 +523,19 @@ fn process_fn_sigs_exact() {
 fn request_fn_sigs_exact() {
     let sig = native_module_sig_via_graph("request");
     let resp = || Ty::Struct("Response".to_string(), vec![]);
-    // (name, params, ret, min_params). get/post/request are optional-tail (min = len-1).
+    // (name, params, ret, min_params). get/post/request have a defaulted `timeout_ms: int = 0`
+    // (min = len-1).
     let expected: Vec<(&str, Vec<Ty>, Ty, usize)> = vec![
-        (
-            "get",
-            vec![Ty::Str, Ty::option(Ty::Int)],
-            Ty::result(resp()),
-            1,
-        ),
+        ("get", vec![Ty::Str, Ty::Int], Ty::result(resp()), 1),
         (
             "get_bytes",
-            vec![Ty::Str, Ty::option(Ty::Int)],
+            vec![Ty::Str, Ty::Int],
             Ty::result(Ty::Bytes),
             1,
         ),
         (
             "post",
-            vec![Ty::Str, Ty::Str, Ty::option(Ty::Int)],
+            vec![Ty::Str, Ty::Str, Ty::Int],
             Ty::result(resp()),
             2,
         ),
@@ -550,7 +546,7 @@ fn request_fn_sigs_exact() {
                 Ty::Str,
                 Ty::Str,
                 Ty::Map(Box::new(Ty::Str), Box::new(Ty::Str)),
-                Ty::option(Ty::Int),
+                Ty::Int,
             ],
             Ty::result(resp()),
             4,
@@ -1344,7 +1340,7 @@ fn concurrency_harvested_method_sigs_shape() {
 /// `Ty::Unknown` receiver param.
 #[test]
 fn native_method_harvest_strips_self() {
-    // net.Socket.read(self, n: int, timeout_ms: int = 0) — self stripped ⇒ params == [int, int].
+    // net.Socket.read(self, n: int, timeout_ms: int? = None) — self stripped ⇒ params == [int, int?].
     let net = native_module_sig_via_graph("net");
     let read = net
         .struct_defs

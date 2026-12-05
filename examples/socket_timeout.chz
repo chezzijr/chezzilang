@@ -18,7 +18,7 @@ import std.time
 
 # Demo 1: accept(timeout_ms) with NO client connecting → the accept times out.
 fn accept_demo(listener: net.Listener):
-    match listener.accept(100):
+    match listener.accept(?100):
         ?_: print("accept: unexpectedly accepted")
         !e: print("accept: " + e.error())
     listener.close()
@@ -33,7 +33,7 @@ fn read_server(listener: net.Listener) -> int!:
 
 fn read_client(addr: str) -> int!:
     sock := net.connect(addr)?
-    match sock.read(64, 100):
+    match sock.read(64, ?100):
         ?s: print("read: unexpectedly got " + s)
         !e: print("read: " + e.error())
     sock.close()

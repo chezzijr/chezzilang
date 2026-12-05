@@ -38,13 +38,13 @@ fn read_with(c: net.Socket, form: str) -> str:
     if form == "none":
         return txt(c.read(2, None))
     if form == "zero":
-        return txt(c.read(2, 0))
+        return txt(c.read(2, ?0))
     if form == "fifty":
-        return txt(c.read(2, 50))
+        return txt(c.read(2, ?50))
     if form == "neg":
-        return txt(c.read(2, -5))
+        return txt(c.read(2, ?-5))
     if form == "name_zero":
-        return txt(c.read(n=2, timeout_ms=0))
+        return txt(c.read(n=2, timeout_ms=?0))
     return txt(c.read(2, timeout_ms=None))
 
 fn read_bytes_with(c: net.Socket, form: str) -> str:
@@ -53,13 +53,13 @@ fn read_bytes_with(c: net.Socket, form: str) -> str:
     if form == "none":
         return btxt(c.read_bytes(2, None))
     if form == "zero":
-        return btxt(c.read_bytes(2, 0))
+        return btxt(c.read_bytes(2, ?0))
     if form == "fifty":
-        return btxt(c.read_bytes(2, 50))
+        return btxt(c.read_bytes(2, ?50))
     if form == "neg":
-        return btxt(c.read_bytes(2, -5))
+        return btxt(c.read_bytes(2, ?-5))
     if form == "name_zero":
-        return btxt(c.read_bytes(timeout_ms=0, n=2))
+        return btxt(c.read_bytes(timeout_ms=?0, n=2))
     return btxt(c.read_bytes(2, timeout_ms=None))
 
 fn read_case(op: str, form: str) -> str!:
@@ -99,13 +99,13 @@ fn write_with(c: net.Socket, form: str, big: str) -> str:
     if form == "none":
         return ntxt(c.write(big, None))
     if form == "zero":
-        return ntxt(c.write(big, 0))
+        return ntxt(c.write(big, ?0))
     if form == "fifty":
-        return ntxt(c.write(big, 50))
+        return ntxt(c.write(big, ?50))
     if form == "neg":
-        return ntxt(c.write(big, -5))
+        return ntxt(c.write(big, ?-5))
     if form == "name_zero":
-        return ntxt(c.write(data=big, timeout_ms=0))
+        return ntxt(c.write(data=big, timeout_ms=?0))
     return ntxt(c.write(big, timeout_ms=None))
 
 fn write_bytes_with(c: net.Socket, form: str, big: bytes) -> str:
@@ -114,13 +114,13 @@ fn write_bytes_with(c: net.Socket, form: str, big: bytes) -> str:
     if form == "none":
         return ntxt(c.write_bytes(big, None))
     if form == "zero":
-        return ntxt(c.write_bytes(big, 0))
+        return ntxt(c.write_bytes(big, ?0))
     if form == "fifty":
-        return ntxt(c.write_bytes(big, 50))
+        return ntxt(c.write_bytes(big, ?50))
     if form == "neg":
-        return ntxt(c.write_bytes(big, -5))
+        return ntxt(c.write_bytes(big, ?-5))
     if form == "name_zero":
-        return ntxt(c.write_bytes(timeout_ms=0, data=big))
+        return ntxt(c.write_bytes(timeout_ms=?0, data=big))
     return ntxt(c.write_bytes(big, timeout_ms=None))
 
 # The payload is larger than the kernel buffers; for a waiting form the peer starts draining after
@@ -158,13 +158,13 @@ fn accept_with(ln: net.Listener, form: str) -> net.Socket!:
     if form == "none":
         return ln.accept(None)
     if form == "zero":
-        return ln.accept(0)
+        return ln.accept(?0)
     if form == "fifty":
-        return ln.accept(50)
+        return ln.accept(?50)
     if form == "neg":
-        return ln.accept(-5)
+        return ln.accept(?-5)
     if form == "name_zero":
-        return ln.accept(timeout_ms=0)
+        return ln.accept(timeout_ms=?0)
     return ln.accept(timeout_ms=None)
 
 fn accept_case(form: str) -> str!:
@@ -186,19 +186,15 @@ fn accept_case(form: str) -> str!:
     return ?out.recv()?
 
 fn get_with(url: str, form: str) -> request.Response!:
-    if form == "omitted":
+    if form == "omitted" or form == "none" or form == "name_none":
         return request.get(url)
-    if form == "none":
-        return request.get(url, None)
     if form == "zero":
         return request.get(url, 0)
     if form == "fifty":
         return request.get(url, 50)
     if form == "neg":
         return request.get(url, -5)
-    if form == "name_zero":
-        return request.get(url=url, timeout_ms=0)
-    return request.get(url, timeout_ms=None)
+    return request.get(url=url, timeout_ms=0)
 
 # A one-shot local HTTP server that answers after 300 ms; under a 50 ms limit it never answers.
 fn get_case(form: str) -> str!:

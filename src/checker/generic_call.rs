@@ -455,14 +455,8 @@ impl Checker {
             self.seed_targs(name, &sig.type_params, targs, span);
         let (hint, hint_ret) = self.hint_shape(hint, &sig.ret);
         let (owned, seed) = self.slot_seed(&subst_map, hint, hint_ret);
-        let (mut arg_tys, passes) = self.infer_generic_arg_tys(
-            args,
-            &sig.params,
-            &owned,
-            &seed,
-            &sig.type_params,
-            sig.first_optional(),
-        );
+        let (mut arg_tys, passes) =
+            self.infer_generic_arg_tys(args, &sig.params, &owned, &seed, &sig.type_params);
         // Bare generic-fn args this pass could not pin YET — re-pinned once everything else has had
         // its turn (see the second pass below).
         let mut deferred_fn_args: Vec<usize> = Vec::new();
@@ -618,7 +612,6 @@ impl Checker {
             args,
             &sig.params,
             &sig.type_params,
-            sig.first_optional(),
             &mut subst_map,
             span,
         );
@@ -739,10 +732,6 @@ impl Checker {
         // receiver slot. `usize::MAX` for a caller with no signature to hand over (a synthesized
         // builtin sig), which collapses to the exact-arity check below.
         min_params: usize,
-        // The optional-parameter boundary, an ARGUMENT index (the receiver excluded): from here on
-        // a slot with a default takes a plain `T`. Not `min_params - 1`: a variadic pack or a
-        // witness set inflates the arity minimum but never removes a slot's own default.
-        first_optional: usize,
         key_span: Span,
         span: Span,
         // The enclosing `let`/annotation's expected type, same role as on the free-fn path: it pins
@@ -782,8 +771,7 @@ impl Checker {
         let mut mmap: HashMap<String, Ty> = self.seed_targs(method, mtps, targs, span);
         // This path has no return hint to pre-seed from: the slots come from the type args only.
         let (owned, seed) = self.slot_seed(&mmap, None, &Ty::Nil);
-        let (mut arg_tys, passes) =
-            self.infer_generic_arg_tys(args, dec_args, &owned, &seed, mtps, first_optional);
+        let (mut arg_tys, passes) = self.infer_generic_arg_tys(args, dec_args, &owned, &seed, mtps);
         // Every other param in the instantiated signature is the CALLER's (a receiver arg `Box[B]`
         // inside `fn go[A, B]`), rigid here: pin it to itself so neither an argument nor the hint
         // can bind it (`r: (A, A) = b.pair(a)` must not turn the caller's `B` into `A`).
@@ -944,16 +932,7 @@ impl Checker {
         // unbound param-position param to `Unknown`. `expected` = arg slots (sans receiver); `params` =
         // the full list incl receiver for the param-position degrade.
         self.recover_return_only_params(
-            method,
-            expected,
-            &arg_tys,
-            &passes,
-            args,
-            params,
-            mtps,
-            first_optional,
-            &mut mmap,
-            span,
+            method, expected, &arg_tys, &passes, args, params, mtps, &mut mmap, span,
         );
         // M24 Task 5 — half two of the static-witness contract for a MEMBER-declared type param,
         // recorded LAST for the same reason the free-fn path does it last (`recover_return_only_params`
@@ -1046,9 +1025,6 @@ impl Checker {
         args: &[Expr],
         all_params: &[Ty],
         tps: &[TyParam],
-        // The optional-parameter boundary, an ARGUMENT index (`arg_decls`/`args` are receiver-free
-        // on the method path): from here on a slot with a default takes a plain `T`.
-        first_optional: usize,
         map: &mut HashMap<String, Ty>,
         span: Span,
     ) {
@@ -1074,8 +1050,7 @@ impl Checker {
             } else {
                 actual.clone()
             };
-            let refined =
-                self.check_generic_arg(name, &want, &fallback, arg, *pass, i >= first_optional, i);
+            let refined = self.check_generic_arg(name, &want, &fallback, arg, *pass, i);
             // SOUNDNESS: when the closure's expected return is ALREADY concrete (a return-only `[U]`
             // pinned by a sibling value arg or an explicit slot), enforce it explicitly here against the
             // REFINED return — rejecting a genuinely wrong body while ACCEPTING a nested-generic-call

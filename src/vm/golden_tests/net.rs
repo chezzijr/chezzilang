@@ -22,7 +22,7 @@ fn server(listener: net.Listener) -> int!:
 
 fn client(addr: str):
     sock := net.connect(addr)?
-    match sock.read(64, 100):
+    match sock.read(64, ?100):
         ?s: print(\"GOT:\" + s)
         !e: print(\"ERR:\" + e.error())
     sock.close()
@@ -261,7 +261,7 @@ fn client() -> int!:
     acc := \"\"
     seen := 0
     while true:
-        match sock.read(8, 0):
+        match sock.read(8, ?0):
             ?s:
                 if s == \"\":
                     break
@@ -328,7 +328,7 @@ fn net_read_timeout_bounds_the_in_callback_demote_path() {
 import std.net
 
 fn grab(s: net.Socket) -> str:
-    match s.read(8, 200):
+    match s.read(8, ?200):
         ?v: return \"GOT:\" + v
         !e: return \"ERR:\" + e.error()
 
@@ -634,7 +634,7 @@ fn serve(server: net.Listener) -> int!:
 
 fn drain(sock: net.Socket, seen: Shared[int], bad: Shared[int]) -> int!:
     while seen.get() < 300 and bad.get() == 0:
-        match sock.read(3, 0):
+        match sock.read(3, ?0):
             ?s:
                 got := s.chars().len()
                 if got > 0:
@@ -719,7 +719,7 @@ import std.net
 
 fn client() -> int!:
     sock := net.connect(\"{addr}\")?
-    match sock.read(64, 400):
+    match sock.read(64, ?400):
         ?s: print(\"GOT:\" + s)
         !e: print(\"ERR:\" + e.error())
     sock.close()
@@ -776,7 +776,7 @@ fn client(addr: str):
     total := 0
     i := 0
     while i < 200:
-        match sock.write(payload, 300):
+        match sock.write(payload, ?300):
             ?n: total = total + n
             !e:
                 print(\"ERR:\" + e.error())
@@ -836,10 +836,10 @@ import std.net
 
 fn client() -> int!:
     sock := net.connect(\"{addr}\")?
-    match sock.read(8, 200):
+    match sock.read(8, ?200):
         ?s: print(\"A-OK:\" + s)
         !e: print(\"A:\" + e.error())
-    match sock.read(8, 200):
+    match sock.read(8, ?200):
         ?s: print(\"B-OK:\" + s)
         !e: print(\"B:\" + e.error())
     sock.close()
@@ -883,7 +883,7 @@ fn accept_timeout_returns_err() {
 import std.net
 
 fn server(listener: net.Listener):
-    match listener.accept(100):
+    match listener.accept(?100):
         ?_: print(\"ACCEPTED\")
         !e: print(\"ERR:\" + e.error())
     listener.close()
