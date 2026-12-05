@@ -2,7 +2,9 @@
 
 Open limitations found while writing real programs: missing surface and deferred scope. Live BUG rows
 are in [`gaps.md`](gaps.md). Closed entries are in git. Speculative
-tracks are in [`roadmap.md`](../design/roadmap.md); perf numbers are in [`benchmarks.md`](benchmarks.md).
+tracks are in [`roadmap.md`](../design/roadmap.md); the stdlib gap list and the binary-carrier
+standard are in [`stdlib-gaps.md`](../design/stdlib-gaps.md); perf numbers are in
+[`benchmarks.md`](benchmarks.md).
 
 Legend: 🔴 blocks apps · 🟡 friction · ⚪ latent (unreachable) · 🟢 works.
 

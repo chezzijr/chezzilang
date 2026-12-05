@@ -376,6 +376,9 @@ bench than predicted. Ranked levers are in [`docs/design/roadmap.md`](docs/desig
   [`docs/design/killable-subprocess.md`](docs/design/killable-subprocess.md).
 - **Bug discovery:** a cargo-fuzz parser target, Miri and sanitizers, proptest, metamorphic tests.
   Plan: [`docs/contributing/bug-discovery.md`](docs/contributing/bug-discovery.md).
+- **Stdlib gaps:** the binary-carrier standard and the open surface list (sync primitives, data
+  structures, compression, servers, serialization) are in
+  [`docs/design/stdlib-gaps.md`](docs/design/stdlib-gaps.md), with suggested batches.
 - **FFI:** the remaining surface is `str` struct fields, stored or cross-thread callbacks,
   pointer-deref builtins and a Rust userdata handle.
 - Design and ergonomics backlog: [`docs/contributing/backlog.md`](docs/contributing/backlog.md).
