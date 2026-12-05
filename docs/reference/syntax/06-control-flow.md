@@ -53,7 +53,8 @@ A range is a value of type `Range` (the struct of `std/prelude.chz`, in scope in
 - Readable fields: `start: int? = None`, `end: int? = None`, `step: int = 1`,
   `inclusive: bool = false`.
 - The raw constructor `Range(a, b, step = 1, inclusive = false)` still builds a range, and is the
-  escape hatch when a value is not a literal. `Range(a)` is `a..` and `Range()` is `..`.
+  escape hatch when a value is not a literal. A bound is `int?`: `Range(?a)` is `a..` and `Range()`
+  is `..` (a plain `a` at the `int?` slot is rejected, like everywhere else).
 - `for i in 5..:` runs until a `break` (at the top of `int` it faults with `integer overflow in Add`).
   `3 in 5..` and `xs[5..]` work. `List.from_iter(5..)` runs until memory ends.
 - A range with no start (`..5`, `..`) cannot be iterated: `a range with no start cannot be iterated`,
