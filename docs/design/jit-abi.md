@@ -526,14 +526,11 @@ must still charge the depth at the same point, so the infinite-recursion fault i
 
 ## 10. The parity gate and growth
 
-**Implementation status (Tasks 4–5, 2026-12-06).** `chezzi-vm` has an optional `jit` feature
-(off the default build) implementing one pure-int proto shape in `src/vm/jit.rs`; anything outside
-it is refused. Two switches: the compile-time feature, and `CHEZZI_JIT=0` at run time (the gate needs
-both engines from one binary; a test that needs the interpreter clears `Vm::jit_enabled`).
-`cargo test -p chezzi-vm --features jit --lib jit::tests` proves `fib` parity, the non-int bail and
-the defer trampoline, and asserts the compiled path ran (`jit_runs > 0`). The parity gate is
-`tests/jit_parity.rs`; it is compiled out without the feature, so plain `cargo test` never runs it —
-the gate command is `cargo test --features jit --test jit_parity`.
+**Implementation status (Tasks 4–5, 2026-12-06).** `chezzi-vm`'s optional `jit` feature (off the
+default build) lowers one pure-int proto shape; anything outside it is refused. The compile-time
+feature and `CHEZZI_JIT=0` are the two switches (a test clears `Vm::jit_enabled`). `jit::tests`
+proves `fib` parity, the bail and the defer trampoline, and that compiled code ran; plain
+`cargo test` compiles the gate out (`cargo test --features jit --test jit_parity`).
 
 A **parity cell** is a Chezzi program (a `tests/chz/**/*_test.chz` test or a golden) that reaches the
 opcode and whose output is deterministic under the suite's own rule. `tests/jit_parity.rs`
