@@ -171,7 +171,7 @@ fn main():
   `read_bytes(n: int, timeout_ms: int? = None) -> bytes!` · `write_bytes(b: bytes, timeout_ms: int? = None) -> int!` ·
   `close() -> None`. `timeout_ms` (Python `settimeout`, Rust `set_read_timeout`): `None` (the
   default) waits, `0` polls once, `n > 0` waits at most n ms and then gives `!"timeout"`; a negative
-  value polls once, as `0`. It goes by position or by name (`s.read(10, timeout_ms=50)`).
+  value polls once, as `0`. It goes by position or by name (`s.read(10, timeout_ms=?50)`).
   `read` is a **`str`-only seam**: it decodes, and it never decodes lossily (no U+FFFD, ever):
   - `n` bounds the NEW bytes taken off the socket. If the previous read ended mid-codepoint, its ≤3-byte
     tail is carried on the socket and prepended here, so `read(n)` can return **up to `n + 3` bytes**,

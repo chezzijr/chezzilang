@@ -13,10 +13,9 @@ exhaustiveness treat them like a user enum. Any module can import the variants o
 - `None` as a type means "returns nothing". A `None!E` fn (also written `!E`) succeeds by a bare
   `return` or by falling off the end.
 - A plain `T` at a typed slot (binding, assignment, argument, field, element, return, yield, default)
-  is rejected; code writes `?x`. The one exception is an argument to an optional `T?` parameter (a
-  parameter with a default), which wraps one layer (`syntax.md` §3). Prefix `!e` builds an error
-  value (`return !e`; `e` must satisfy `Error`) and prefix `?x` a present/success value of the
-  expected carrier.
+  is rejected; code writes `?x`. There is no exception, not even for an argument to a parameter with
+  a default (`syntax.md` §3). Prefix `!e` builds an error value (`return !e`; `e` must satisfy
+  `Error`) and prefix `?x` a present/success value of the expected carrier.
 - A value that is already a carrier is never re-wrapped, there is no int→float step, and a slot that
   mentions an unpinned type parameter does not wrap.
 

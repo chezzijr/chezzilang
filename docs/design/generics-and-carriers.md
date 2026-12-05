@@ -107,25 +107,22 @@ expected.
   block body with no `->` returns `None`. An inline expression body (`fn dbl(x: int): x * 2`) takes
   its expression's type, as a lambda does (Kotlin's rule). A generator writes `-> Iterator[T]`.
 
-### D3. No implicit wrap; only an optional `T?` parameter takes a plain `T`
+### D3. No implicit wrap
 
-**Supersedes "implicit wrap at every typed slot" (2026-11-27, plan `2026-11-27-no-implicit-wrap`).**
+**Supersedes "implicit wrap at every typed slot" (2026-11-27, plan `2026-11-27-no-implicit-wrap`)
+and its optional-parameter exception (2026-12-06, plan `2026-12-05-no-optional-wrap-stdlib`).**
 The earlier D3 wrapped a plain `T` into `T?` / `T!E` at every typed slot, as Zig and Swift do. That
 produced a family of edge cases (generic slots, joins, `+=`, `int??`, closures), and Rust has none
 because it has no implicit wrap. Reversed: code writes the carrier value.
 
 - `?x` is a present / success value; the expected type picks the carrier (`int?` or `int!E`). `None`
   is absent; `!e` is an error value. A carrier is never re-wrapped (`x: int?? = ?5` is an error).
-- A plain `T` at any other `T?` / `T!E` slot is an error, and the message names the fix: `return 5`
+- A plain `T` at any `T?` / `T!E` slot is an error, and the message names the fix: `return 5`
   at `-> int?` is *expected return type int?, found int — write ?x (a plain value is never wrapped on
-  its own)*; at `T??` the fix is `??x`.
-- The one exception is an argument to an **optional parameter**: a parameter with a default whose type
-  is `T?`. TypeScript's `x?: T = ...` works the same way. It covers a free function, a method, a
-  static method, a struct field with a default, an inferred fn value (`h := f`) and a generic
-  parameter (`pick[T](x: T? = None)`: `pick(5)` sets `T = int` and wraps; `pick(y)` with `y: int?`
-  and `pick(?5)` match directly). A written fn type does not carry the default (`g: fn(int, int?)
-  -> int = f` rejects `g(1, 5)`; write `?5`). Only `T?` wraps: a defaulted `T!E` / `T??` parameter
-  and a required `int?` take no plain value.
+  its own)*; at `T??` the fix is `??x`. There is no exception: a parameter or field with a default
+  takes the plain value only in its default, and a supplied argument writes `?x` (a method, a static
+  method, a struct field with a default, an inferred fn value (`h := f`), and a generic parameter
+  (`pick[T](x: T? = None)`: `pick(?5)` sets `T = int`; `pick(5)` is an error).
 - Join: siblings (the branches of an `if` / `match` value, the sides of `??`, the elements of a
   collection literal) must share one type. A carrier beside a plain `T` is an error that names the fix
   (`[w, 3]` with `w: int?`: *write ?x for the plain int*), and the literal `None` no longer joins a

@@ -18,8 +18,8 @@ Finished work is in git (`git log`) and in this month's dated log.
 The core language is implemented through M24 and still evolves:
 
 - scalars, `List`/`Map`/`Set`/`tuple`, generic structs and enums;
-- `T!E` / `T?` with `?`, `!e`, `?x`; `None` is a keyword; only an optional `T?` parameter takes a
-  plain `T`;
+- `T!E` / `T?` with `?`, `!e`, `?x`; `None` is a keyword; a plain `T` is never wrapped, at any
+  slot (an optional parameter included); ranges take a step with `.by(n)`;
 - generics with nominal protocols (a type lists what it conforms to), user `==` and display through
   an unlisted exact-shape `eq`/`str` hook, static protocol requirements through witness passing,
   UFCS `Protocol.method(value, …)`, and a field-wise derived `hash`/`compare` for a listed struct;

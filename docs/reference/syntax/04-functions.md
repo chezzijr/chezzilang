@@ -299,7 +299,7 @@ Rules:
   `missing required argument 'a'`, ...).
 - A native callee (a `native fn`, a native method, a native static method) binds like a user fn,
   by the parameter names of its decl in `std/*.chz`: `s.insert(v=3)`, `chr(n=65)`,
-  `Set.from_iter(xs=[1])`, `sock.read(10, timeout_ms=5)`. An omitted default is filled from the decl,
+  `Set.from_iter(xs=[1])`, `sock.read(10, timeout_ms=?5)`. An omitted default is filled from the decl,
   at the call site. `s.insert(x=3)` is `unknown named argument 'x' (its parameters are: v)`. A builtin
   with no decl (`Set[int](..)`, `Channel[T](..)`) and an `extern` take no named arguments:
   `'Set' takes no named arguments; pass its arguments positionally`. `print` takes `sep=` (default
@@ -308,14 +308,13 @@ Rules:
   Its decl is `native fn print(...args: Any, sep: str = " ", end: str = "\n") -> None`.
 - A static method (no `self`) takes defaults; `S.mk()` fills them.
 - Closures and enum variant constructors take no defaults (enum methods do).
-- **An optional `T?` parameter is the one implicit wrap.** A parameter with a default whose type is
-  `T?` takes a plain `T` and wraps it one layer: `fn f(n: int, t: int? = None)` then `f(1, 5)` /
-  `f(1, t=5)` pass `?5`, and `x: int? = ?5` still takes `f(1, 7)`. An inferred fn value keeps the
-  default (`h := f` then `h(1, 5)`); a written fn type does not (`g: fn(int, int?) -> int = f` then
-  `g(1, 5)` is rejected; write `g(1, ?5)`). A required `int?` parameter does not wrap
-  (`fn g(x: int?)` then `g(5)` is rejected; write `g(?5)`), and neither does a defaulted `T!E` or
-  `T??`. A generic optional parameter infers `T` from a plain argument (`pick(5)`). This is the only
-  slot that wraps a plain value (§3, "No implicit wrap").
+- **A default never wraps a supplied argument.** `fn f(n: int, t: int? = None)` omits `t` or takes
+  a written carrier: `f(1)`, `f(1, ?5)` and `f(1, t=?5)`; `f(1, 5)` is an error
+  (`argument 2 of 'f': expected int?, found int — write ?x`). The same holds for a method, a static
+  method, a struct field with a default, an inferred fn value (`h := f` then `h(1, 5)` is rejected)
+  and a generic parameter (`pick[T](x: T? = None)`: `pick(?5)` sets `T = int`; `pick(5)` is an
+  error). A required `int?`, a defaulted `T!E` and a defaulted `T??` take no plain value either.
+  There is no implicit wrap anywhere (§3).
 
 **Where a default is compiled.** A non-literal default is compiled once, as a hidden zero-arg function
 in the declaring module; an omitting call calls it. A self-contained literal (`= 1`, `= -1`, `= 1 + 2`,

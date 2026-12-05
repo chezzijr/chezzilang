@@ -54,12 +54,11 @@ rs: List[int!str] = [?1, !"disk", ?3]   # [1, !disk, 3]
   argument, a field, a collection / set / map / tuple element, a conversion or box ctor element, a
   comprehension element, `return`, `yield`, an inline or closure body, and a parameter or field
   default. The message names the fix `?x` (`??x` at a `T??` slot).
-  - The one exception is an argument to an **optional parameter**: a parameter with a default whose
-    type is `T?` takes a plain `T` and wraps one layer (TypeScript's `x?: T`). A required `int?`, a
-    defaulted `T!E` and a defaulted `T??` do not.
+  - A default does not change it: a supplied argument to a parameter or field with a default writes
+    `?x` too (`f(1, 5)` at `fn f(n: int, t: int? = None)` is an error).
   - A branch of an `if`/`match` value is a typed slot too: a plain branch beside a carrier branch is
-    an error (`x: int? = if c: 5 else: None` needs `?5`). At an optional parameter the hint reaches
-    the branches, so `f(1, if c: 5 else: None)` wraps the `5`.
+    an error (`x: int? = if c: 5 else: None` needs `?5`). An argument writes the carrier as well
+    (`f(1, if c: ?5 else: None)`).
   - A value already at the slot's carrier is not re-wrapped (`x: int?? = ?5` is an error; write
     `??5`, `?None` or `None`).
   - No int→float step (`fn f() -> float?: return 1` is an error).

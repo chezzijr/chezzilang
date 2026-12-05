@@ -407,33 +407,18 @@ fn f() -> int?:
 A bare `return` (or falling off the end) in a `None!E` fn still succeeds: that is control flow, not
 a wrap.
 
-**The one exception: an optional parameter.** An argument to a parameter that has a default and whose
-type is `T?` takes a plain `T`, which wraps one layer. This is TypeScript's `x?: T`; it is the only
-slot that wraps.
-
-- It works for a free function, a method, a static method, a struct field with a default, an
-  inferred fn value and a generic parameter: `fn f(n: int, t: int? = None)` then `f(1, 5)` and
-  `f(1, t=5)` pass `?5`; `h := f` then `h(1, 5)` keeps the default. A written fn TYPE
-  (`g: fn(int, int?) -> int = f`) does not carry the default fact, so `g(1, 5)` is rejected;
-  write `g(1, ?5)`.
-- The default makes the parameter optional; the argument need not be omitted, and the default need
-  not be `None` (`x: int? = ?5` still takes `f(7)`). A required `int?` parameter does not wrap:
-  `fn g(x: int?)` then `g(5)` is an error, write `g(?5)`.
-- Only `T?` wraps. A defaulted `T!E` (`fn f(x: int!str = !"e")` then `f(5)`) and a defaulted `T??`
-  take no plain value.
-- A generic optional parameter infers: a plain argument of a known type sets `T` and wraps
-  (`fn pick[T](x: T? = None)` then `pick(5)`: `T = int`, present); a carrier argument matches `T?`
-  itself (`pick(y)` with `y: int?`, `pick(?5)`); `None` or leaving it out is absent. An argument
-  whose type is not known yet is rejected (`pick([])`) with ``cannot infer type parameter `T` of
-  argument 1 of 'pick': name it explicitly, e.g. `List[int]` ``; name the type at the turbofish
-  (`pick[List[int]]([])`) or annotate the argument.
-- An `if` / `match` value at an optional slot takes the hint: `f(1, if c: 5 else: None)` wraps the
-  `5` branch.
+**A default does not change the rule.** A parameter or field with a default is still a typed slot:
+`fn f(n: int, t: int? = None)` takes `f(1)`, `f(1, ?5)` and `f(1, t=?5)`, but `f(1, 5)` is an error
+(`argument 2 of 'f': expected int?, found int`). The same holds for a method, a static method, a
+struct field, an inferred fn value (`h := f` then `h(1, 5)` is rejected) and a generic parameter
+(`pick[T](x: T? = None)`: `pick(?5)` sets `T = int`; `pick(5)` is an error). An argument whose type
+is not known yet is still a cannot-infer (`pick([])`), so name the type at the turbofish
+(`pick[List[int]]([])`) or annotate the argument.
 
 **Every other typed slot rejects a plain value.** That is a typed binding, an assignment target
 (variable, field, index, tuple unpack), a required argument, a field, a collection / set / map /
 tuple element, a conversion or box ctor element, a comprehension element, `return`, `yield`, an
-inline or closure body, and a parameter or field default that is not an optional `T?`.
+inline or closure body, and a parameter or field default.
 
 - The message names the fix `?x`; at a `T??` slot it names `??x`.
 - `None` and `!e` stay explicit, and a value already at the slot's carrier is never re-wrapped:
@@ -478,7 +463,7 @@ carrier beside a plain `T` is an error that names the fix:
   and `[[None], [7]]`.
 - `xs += [7]` on a `List[int?]` never wraps (write `xs += [?7]`).
 - A required generic argument never wraps: `put(b, 7)` with `fn put[T](b: Box[T], x: T)` and
-  `b: Box[int?]` is rejected. (An optional `T?` parameter is the exception above.)
+  `b: Box[int?]` is rejected.
 - A set element is never a carrier, and an open `!e` is not inferred this way.
 - `z := None` with no value beside it and no annotation is an error (see "Inference" in §10).
 
