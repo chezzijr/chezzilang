@@ -119,22 +119,22 @@ nothing in the language kills it. Bound it with `timeout N …` in the command l
 
 | Function | Returns |
 |---|---|
-| `cmd(line: str) -> str!` | Run `sh -c <line>` and capture stdout; `!stderr` on non-zero exit (on failure stdout is discarded; use `run` for the full result). |
-| `run(line: str) -> ProcResult!` | Run `sh -c <line>` and return `struct ProcResult { stdout: str, stderr: str, code: int }`. A non-zero exit is a normal `?ProcResult` with `code != 0` (both streams kept); **only a spawn failure** (no such program, permission denied) is `!e`. A signal-killed process reports `code = -1`. |
+| `cmd(line: str) -> str!` | Run `sh -c <line>` and capture stdout; `!stderr` on non-zero exit (on failure stdout is discarded; use `run` for the full result). Stdout must be valid UTF-8: a non-UTF-8 stream is a clean `!e` naming `run`, never a mangled string. |
+| `run(line: str) -> ProcResult!` | Run `sh -c <line>` and return `struct ProcResult { stdout: bytes, stderr: bytes, code: int }`. A non-zero exit is a normal `?ProcResult` with `code != 0` (both streams kept); **only a spawn failure** (no such program, permission denied) is `!e`. A signal-killed process reports `code = -1`. |
 | `run_args(prog: str, args: List[str]) -> ProcResult!` | Run `prog` directly with `args` as the argv vector, **NO shell**, so metacharacters in `args` (`$(...)`, `;`, `&&`, …) pass literally and are **injection-safe**. Same `?v`/`!e` contract as `run`. |
-| `run_bytes(line: str) -> bytes!` / `run_args_bytes(prog: str, args: List[str]) -> bytes!` | Return the child's stdout **byte-exactly**. |
+| `run_bytes(line: str) -> bytes!` / `run_args_bytes(prog: str, args: List[str]) -> bytes!` | Return the child's stdout **byte-exactly**, on success only. |
 
-**Text vs binary: the `str` forms are a LOSSY VIEW, the bytes twins are exact.** `ProcResult`'s fields
-(and `cmd`'s return) are `str`, so `cmd`/`run`/`run_args` decode the child's output as UTF-8 *lossily*
-(an undecodable byte becomes `U+FFFD`). Use `run_bytes`/`run_args_bytes` for binary output. Their
-`?v`/`!e` split is **`cmd`'s, not `run`'s**: `bytes!` has no status channel, so **any failed child is
-`!e`**: a non-zero exit (message = the child's stderr, or `command exited with status N` if it wrote
-none) as well as a spawn failure. `?bytes` therefore means "the command succeeded and these are its
-bytes" (the rule `request.get_bytes` uses for a non-2xx). A command that exits non-zero **and** has
-meaningful stdout (`grep`, `diff`) belongs on `run`/`run_args`, which carry `code` + both streams (or
-use `run_bytes("cmd; exit 0")`). The text call does not fail on bad UTF-8, because a finished child
-has no carry: an error would destroy the captured stdout, stderr and exit code. The bytes path carries
-**stdout only**; neither form gives byte-exact stderr.
+**Text vs binary: `ProcResult` is byte-exact; text is an explicit decode.** Both streams are `bytes`
+(the binary-carrier standard, [`stdlib-gaps.md`](../../design/stdlib-gaps.md#1-the-binary-carrier-standard-normative)).
+Write `r.stdout.decode()` (strict, `str!`) or `r.stdout.decode_lossy()` (display only); the same for
+`stderr`. `cmd` is the text convenience and decodes **strictly**: a non-UTF-8 stdout is `!e` naming
+`run`, because `cmd` has no place to put both the text and the exact bytes. The
+`run_bytes`/`run_args_bytes` twins carry **stdout only** and have no status channel, so their
+`?v`/`!e` split is **`cmd`'s, not `run`'s**: **any failed child is `!e`** (message = the child's
+stderr, or `command exited with status N` if it wrote none) as well as a spawn failure. `?bytes`
+therefore means "the command succeeded and these are its bytes" (the rule `request.get_bytes` uses for
+a non-2xx). A command that exits non-zero **and** has meaningful stdout (`grep`, `diff`) belongs on
+`run`/`run_args`, which carry `code` + both byte streams.
 
 All five are blocking subprocess I/O (offloaded). `std.process` **owns** `ProcResult`: read its fields
 (`.stdout`/`.stderr`/`.code`) off a returned value with no import, but to name or construct the type
@@ -145,8 +145,7 @@ or `process.ProcResult(...)`; or `import ProcResult from std.process`). A user `
 **Security:** `cmd`/`run` hand `line` to the shell. Never interpolate untrusted input into it
 (shell injection); use `run_args`.
 
-**Not yet:** stdin piping, output streaming, per-process env/cwd overrides, a bytes-carrying structured
-result (binary stdout *plus* stderr *plus* the code in one value).
+**Not yet:** stdin piping, output streaming, per-process env/cwd overrides.
 
 ### `std.rand`
 Pseudo-random scalars (SplitMix64 PRNG). `seed(n: int) -> None` (reseed deterministically) ·

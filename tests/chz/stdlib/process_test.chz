@@ -1,11 +1,9 @@
-# tests/chz/stdlib/process_test.chz — std.process output decoding (W6-4).
+# tests/chz/stdlib/process_test.chz — std.process text vs bytes (the binary-carrier standard).
 #
-# `ProcResult`'s fields (and `cmd`'s return) are `str`, so the text seam decodes the child's output
-# LOSSILY — deliberately, and pinned here: a finished child has no carry (unlike `Socket.read`), so
-# an error-ing `run` would DESTROY the captured stdout/stderr/code, which is the very data loss B1's
-# non-destructive rule forbids. The byte-exact hatch is additive: `run_bytes` / `run_args_bytes`, and
-# those DO an error on a failed child (the ratified R1 bytes-twin contract — `request.get_bytes` Errs on a
-# non-2xx precisely so a failure cannot pose as a successful empty download).
+# `ProcResult.stdout`/`.stderr` are `bytes`, so `run`/`run_args` are byte-exact and decode nothing.
+# Text is `.decode()` (strict, `str!`) or `.decode_lossy()` (display only). `cmd` is the text
+# convenience and decodes strictly: non-UTF-8 stdout is `!e` naming `run`, never a mangled string.
+# `run_bytes` / `run_args_bytes` stay as the no-status-channel convenience: any failed child is `!e`.
 # The undecodable byte is SYNTHESIZED with `io.write_bytes` — `printf '\377'` is shell/locale dependent.
 # Temp paths carry the pid (the suite runs concurrently with other `cargo test` / `chezzi test` runs)
 # and are SINGLE-QUOTED into any shell line (TMPDIR may contain a space/glob).
@@ -41,8 +39,7 @@ test fn run_args_bytes_is_byte_exact():
 
 test fn bytes_twins_err_on_a_non_zero_exit():
     # The bytes twins carry NO status channel, so a failed child MUST be `!e` — else a failure is
-    # byte-indistinguishable from a successful command that printed nothing (`request.get_bytes`
-    # Errs on a non-2xx for exactly this reason; `cmd`, the other status-channel-less form, Errs too).
+    # byte-indistinguishable from a successful command that printed nothing.
     match pr.run_bytes("printf out; exit 3"):
         ?_: assert false, "a non-zero exit must be Err on the bytes twin"
         !e: assert e.error().contains("status 3"), e.error()
@@ -56,34 +53,57 @@ test fn bytes_twins_err_on_a_spawn_failure():
         ?_: assert false, "a spawn failure must be Err"
         !e: assert e.error().contains("failed to run command"), e.error()
 
-test fn text_seam_is_a_documented_lossy_view_never_a_loss():
-    # The text seam still returns success — the exit code and the decodable stream survive; only the
-    # undecodable byte is rendered as U+FFFD, with `run_bytes` beside it for the exact bytes.
-    p := bad_bytes_file("text_view")
+test fn run_streams_are_byte_exact():
+    # The structured result ships both streams as bytes; nothing is decoded.
+    p := bad_bytes_file("run_exact")
     defer fs.remove_file(p)
     match pr.run("cat '" + p + "'; exit 1"):
         ?r:
-            assert r.code == 1, "the exit code must survive an undecodable stream"
-            assert r.stdout.encode() == b"A\xef\xbf\xbdB", "{r.stdout.encode()}"
-        !e: assert false, "the text seam must not destroy the capture: " + e.error()
-    # Same shape when it is stderr that cannot decode.
+            assert r.code == 1, "the exit code must survive a binary stream"
+            assert r.stdout == b"A\xffB", "stdout must be byte-exact"
+            assert r.stderr == b"", "stderr must be byte-exact"
+        !e: assert false, "run must not decode: " + e.error()
     match pr.run("cat '" + p + "' 1>&2; exit 1"):
         ?r:
             assert r.code == 1
-            assert r.stderr.encode() == b"A\xef\xbf\xbdB", "{r.stderr.encode()}"
-        !e: assert false, "the text seam must not destroy the capture: " + e.error()
+            assert r.stderr == b"A\xffB", "stderr must be byte-exact"
+        !e: assert false, "run must not decode: " + e.error()
+
+test fn decode_is_strict_and_decode_lossy_is_display_only():
+    p := bad_bytes_file("decode")
+    defer fs.remove_file(p)
+    match pr.run("cat '" + p + "'"):
+        ?r:
+            match r.stdout.decode():
+                ?_: assert false, "invalid UTF-8 must not decode"
+                !e: assert e.error().contains("invalid UTF-8"), e.error()
+            assert r.stdout.decode_lossy().encode() == b"A\xef\xbf\xbdB", r.stdout.decode_lossy()
+        !e: assert false, e.error()
+
+test fn cmd_refuses_non_utf8_and_points_at_run():
+    p := bad_bytes_file("cmd")
+    defer fs.remove_file(p)
+    match pr.cmd("cat '" + p + "'"):
+        ?_: assert false, "cmd must not return a mangled string"
+        !e:
+            assert e.error().contains("not valid UTF-8"), e.error()
+            assert e.error().contains("run"), e.error()
 
 test fn text_results_unchanged():
-    # Control: the ordinary decodable path is untouched.
+    # Control: the ordinary decodable path is untouched; text is an explicit decode.
     match pr.run("printf hi"):
         ?r:
-            assert r.stdout == "hi"
-            assert r.stderr == ""
             assert r.code == 0
+            match r.stdout.decode():
+                ?s: assert s == "hi", s
+                !e: assert false, e.error()
+            match r.stderr.decode():
+                ?s: assert s == "", s
+                !e: assert false, e.error()
         !e: assert false, e.error()
     match pr.run("exit 3"):
         ?r: assert r.code == 3, "a non-zero exit stays Ok with the code"
         !e: assert false, e.error()
     match pr.cmd("printf hi"):
-        ?s: assert s == "hi"
+        ?s: assert s == "hi", s
         !e: assert false, e.error()

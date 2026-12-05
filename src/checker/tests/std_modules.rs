@@ -24,14 +24,14 @@ fn native_process_cmd_arg_must_be_str() {
 #[test]
 fn native_process_run_returns_result_proc_result() {
     entry_ok(
-        "import std.process\nfn main():\n    match process.run(\"echo hi\"):\n        ?r:\n            o: str = r.stdout\n            e: str = r.stderr\n            c: int = r.code\n            print(o + e + \"{c}\")\n        !msg: print(msg)\n",
+        "import std.process\nfn main():\n    match process.run(\"echo hi\"):\n        ?r:\n            o: bytes = r.stdout\n            e: bytes = r.stderr\n            c: int = r.code\n            print(o.decode_lossy() + e.decode_lossy() + \"{c}\")\n        !msg: print(msg)\n",
     );
 }
 
 #[test]
 fn native_process_run_args_takes_prog_and_list_str() {
     entry_ok(
-        "import std.process\nfn main():\n    match process.run_args(\"echo\", [\"a\", \"b\"]):\n        ?r: print(r.stdout + \"{r.code}\")\n        !msg: print(msg)\n",
+        "import std.process\nfn main():\n    match process.run_args(\"echo\", [\"a\", \"b\"]):\n        ?r: print(r.stdout.decode_lossy() + \"{r.code}\")\n        !msg: print(msg)\n",
     );
 }
 
@@ -508,8 +508,8 @@ fn process_fn_sigs_exact() {
     assert_eq!(
         mi.fields,
         vec![
-            ("stdout".to_string(), Ty::Str),
-            ("stderr".to_string(), Ty::Str),
+            ("stdout".to_string(), Ty::Bytes),
+            ("stderr".to_string(), Ty::Bytes),
             ("code".to_string(), Ty::Int),
         ]
     );
@@ -577,7 +577,7 @@ fn request_fn_sigs_exact() {
         ri.fields,
         vec![
             ("status".to_string(), Ty::Int),
-            ("body".to_string(), Ty::Str),
+            ("body".to_string(), Ty::Bytes),
             (
                 "headers".to_string(),
                 Ty::Map(Box::new(Ty::Str), Box::new(Ty::Str))
@@ -608,8 +608,8 @@ fn request_optional_timeout_arg_typechecks() {
 #[test]
 fn procresult_chz_harvests_its_layout() {
     let expected: Vec<(String, Ty)> = vec![
-        ("stdout".into(), Ty::Str),
-        ("stderr".into(), Ty::Str),
+        ("stdout".into(), Ty::Bytes),
+        ("stderr".into(), Ty::Bytes),
         ("code".into(), Ty::Int),
     ];
     let mut c = Checker::new();
@@ -662,7 +662,7 @@ fn a_harvested_native_struct_reads_without_its_import() {
 fn response_chz_harvests_its_layout() {
     let expected: Vec<(String, Ty)> = vec![
         ("status".into(), Ty::Int),
-        ("body".into(), Ty::Str),
+        ("body".into(), Ty::Bytes),
         (
             "headers".into(),
             Ty::Map(Box::new(Ty::Str), Box::new(Ty::Str)),
@@ -984,7 +984,7 @@ fn net_sig_from_file_not_native_module_sig() {
 #[test]
 fn native_request_get_returns_response_with_typed_fields() {
     entry_ok(
-        "import std.request\nfn main():\n    match request.get(\"http://x\"):\n        ?resp:\n            st: int = resp.status\n            body: str = resp.body\n            h: Map[str, str] = resp.headers\n            print(body + \"{st}\" + h[\"k\"])\n        !e: print(e)\n",
+        "import std.request\nfn main():\n    match request.get(\"http://x\"):\n        ?resp:\n            st: int = resp.status\n            body: bytes = resp.body\n            h: Map[str, str] = resp.headers\n            print(body.decode_lossy() + \"{st}\" + h[\"k\"])\n        !e: print(e)\n",
     );
 }
 
@@ -1068,14 +1068,14 @@ fn import_licenses_bare_match() {
 #[test]
 fn import_licenses_bare_response() {
     entry_ok(
-        "import std.request\nfn main():\n    r: request.Response = request.Response(200, \"ok\", {})\n    print(r.body)\n",
+        "import std.request\nfn main():\n    r: request.Response = request.Response(200, b\"ok\", {})\n    print(r.body)\n",
     );
 }
 
 #[test]
 fn import_licenses_bare_procresult() {
     entry_ok(
-        "import std.process\nfn main():\n    p: process.ProcResult = process.ProcResult(\"o\", \"e\", 0)\n    print(p.stdout)\n",
+        "import std.process\nfn main():\n    p: process.ProcResult = process.ProcResult(b\"o\", b\"e\", 0)\n    print(p.stdout)\n",
     );
 }
 
@@ -1090,7 +1090,7 @@ fn from_import_licenses_bare_match() {
 #[test]
 fn from_import_licenses_bare_response() {
     entry_ok(
-        "import Response from std.request\nfn main():\n    r: Response = Response(200, \"ok\", {})\n    print(r.body)\n",
+        "import Response from std.request\nfn main():\n    r: Response = Response(200, b\"ok\", {})\n    print(r.body)\n",
     );
 }
 

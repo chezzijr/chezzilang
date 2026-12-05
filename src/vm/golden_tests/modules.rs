@@ -404,7 +404,7 @@ fn regex_match_file_backed_runs() {
 #[test]
 fn synthetic_struct_from_import_ctor_parity() {
     let out = golden_entry(
-        "import Response from std.request\nr := Response(200, \"ok\", {\"k\": \"v\"})\nprint(\"{r.status}\" + r.body + r.headers[\"k\"])\n",
+        "import Response from std.request\nr := Response(200, b\"ok\", {\"k\": \"v\"})\nprint(\"{r.status}\" + r.body.decode_lossy() + r.headers[\"k\"])\n",
     );
     assert_eq!(out, "200okv\n");
 }
@@ -412,7 +412,7 @@ fn synthetic_struct_from_import_ctor_parity() {
 #[test]
 fn synthetic_procresult_qualified_ctor_parity() {
     let out = golden_entry(
-        "import std.process\np := process.ProcResult(\"out\", \"err\", 7)\nprint(p.stdout + p.stderr + \"{p.code}\")\n",
+        "import std.process\np := process.ProcResult(b\"out\", b\"err\", 7)\nprint(p.stdout.decode_lossy() + p.stderr.decode_lossy() + \"{p.code}\")\n",
     );
     assert_eq!(out, "outerr7\n");
 }
@@ -433,11 +433,11 @@ fn process_request_file_backed_runs() {
                    import ProcResult from std.process\n\
                    import Response from std.request\n\
                    fn describe_proc(p: ProcResult) -> str:\n\
-                   \x20   return p.stdout + \"|\" + p.stderr + \"|\" + \"{p.code}\"\n\
+                   \x20   return p.stdout.decode_lossy() + \"|\" + p.stderr.decode_lossy() + \"|\" + \"{p.code}\"\n\
                    fn describe_resp(r: Response) -> str:\n\
-                   \x20   return \"{r.status}\" + \"|\" + r.body + \"|\" + r.headers[\"k\"]\n\
-                   pr: ProcResult = process.ProcResult(\"out\", \"err\", 7)\n\
-                   rp: Response = request.Response(200, \"body\", {\"k\": \"v\"})\n\
+                   \x20   return \"{r.status}\" + \"|\" + r.body.decode_lossy() + \"|\" + r.headers[\"k\"]\n\
+                   pr: ProcResult = process.ProcResult(b\"out\", b\"err\", 7)\n\
+                   rp: Response = request.Response(200, b\"body\", {\"k\": \"v\"})\n\
                    print(describe_proc(pr))\n\
                    print(describe_resp(rp))\n";
     let t = TmpDir::new();
@@ -985,7 +985,7 @@ fn request_get_parity_against_local_server() {
     });
 
     let src = format!(
-        "import std.request\nmatch request.get(\"http://{addr}/\"):\n    ?resp:\n        print(\"{{resp.status}}\")\n        print(resp.body)\n        print(resp.headers[\"x-test\"])\n    !e: print(e)\n"
+        "import std.request\nmatch request.get(\"http://{addr}/\"):\n    ?resp:\n        print(\"{{resp.status}}\")\n        print(resp.body.decode_lossy())\n        print(resp.headers[\"x-test\"])\n    !e: print(e)\n"
     );
     let out = golden_entry(&src);
     server.join().unwrap();

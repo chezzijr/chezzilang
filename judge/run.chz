@@ -110,22 +110,24 @@ fn judge_case(chezzi: str, timeout_s: int, sol: str, infile: str, expfile: str, 
     cmd := "timeout {timeout_s} {chezzi} run {sol} < {infile} > {gotfile}"
     match process.run(cmd):
         ?r:
+            err := r.stderr.decode_lossy()
             if r.code == 124:
                 return Verdict("TIME", "killed after {timeout_s}s")
-            if r.stderr.contains("panicked at"):
-                return Verdict("PANIC", first_line(r.stderr))
+            if err.contains("panicked at"):
+                return Verdict("PANIC", first_line(err))
             if r.code != 0:
-                return Verdict("FAULT", "exit {r.code}: {first_line(r.stderr)}")
+                return Verdict("FAULT", "exit {r.code}: {first_line(err)}")
         !e:
             return Verdict("SPAWN", e.error())
     if checker != "":
         match process.run("{checker} {infile} {gotfile} {expfile}"):
             ?c:
+                err := c.stderr.decode_lossy()
                 if c.code == 0:
                     return Verdict("PASS", "")
                 if c.code == 3:
-                    return Verdict("CHECK", first_line(c.stderr))
-                return Verdict("WRONG", first_line(c.stderr))
+                    return Verdict("CHECK", first_line(err))
+                return Verdict("WRONG", first_line(err))
             !e:
                 return Verdict("SPAWN", e.error())
     got := io.read_file(gotfile) ?? ""
@@ -146,7 +148,7 @@ fn sh_ok(cmd: str) -> bool:
         ?r:
             if r.code != 0:
                 print("command failed (exit {r.code}): {cmd}")
-                print(r.stderr)
+                print(r.stderr.decode_lossy())
             return r.code == 0
         !e:
             print("cannot run: {cmd} ({e})")

@@ -814,7 +814,7 @@ mod tests {
                 end: 1,
                 groups: vec![],
             }),
-            request::response_ret(200, String::new(), vec![]),
+            request::response_ret(200, Vec::new(), vec![]),
             process::proc_result_ret(status),
         ];
         let mut covered = vec!["FileInfo".to_string()];

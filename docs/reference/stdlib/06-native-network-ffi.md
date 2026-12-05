@@ -4,9 +4,11 @@
 `delete(url)` · `head(url)` ·
 `request(method, url, body, headers: Map[str, str], timeout_ms: int? = None) -> Response!` (method in UPPERCASE).
 
-Results use `struct Response { status: int, body: str, headers: Map[str, str] }` (header names
-lowercased). A ≥400 status is **not** an error: the code is in `Response.status`; only
-transport/DNS/TLS failures become `!e`. Blocking (offloaded) and
+Results use `struct Response { status: int, body: bytes, headers: Map[str, str] }` (header names
+lowercased). `body` is **raw bytes** (the binary-carrier standard, [`stdlib-gaps.md`](../../design/stdlib-gaps.md#1-the-binary-carrier-standard-normative)):
+a text body is `r.body.decode()` (strict, `str!`) or `r.body.decode_lossy()` (display only). A ≥400
+status is **not** an error: the code is in `Response.status`; only transport/DNS/TLS failures become
+`!e`. Blocking (offloaded) and
 [uninterruptible while in flight](04-native-core.md#blocking-calls-cannot-be-interrupted).
 
 - **Timeout.** A positive `timeout_ms` sets a **per-request total deadline** that overrides the
@@ -51,10 +53,11 @@ transport/DNS/TLS failures become `!e`. Blocking (offloaded) and
   its own retry, and only the failed hop is re-sent: `POST /r` answered `303` to `/a`, then `GET /a`
   dropped on the reused connection, re-sends `GET /a` alone. The `!e` message keeps the first URL as its
   prefix.
-- **Binary download:** `get_bytes` fetches the body as raw `bytes` (byte-exact, no UTF-8 decode), so an
-  image/zip/pdf survives where `get`'s `Response.body: str` would mangle it. It is GET-only and
+- **Binary download:** `get_bytes` is the "download or fail on non-2xx" convenience: it fetches the
+  body as raw `bytes` (byte-exact, no UTF-8 decode), so an image/zip/pdf survives. It is GET-only and
   body-only: a non-2xx status is an `!e` (a 404/500 error page cannot pose as a successful download),
-  and headers are dropped. It caps a download at 64MB (a larger body is an `!e`).
+  and headers are dropped. It is **not** a second body carrier: `get(...).body` is the same bytes
+  plus the status and headers. A download is capped at 64 MB (a larger body is an `!e`).
 
 **Module-owned struct types.** `Match`, `Response` and `ProcResult` belong to `std.regex`,
 `std.request` and `std.process`; they are **not** reserved program-global names. Field access on a

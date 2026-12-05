@@ -19,9 +19,12 @@
 # (`NATIVE_STRUCT_LAYOUTS`) for the runtime; `native/request.rs` response_ret names each field
 # (`native_layout_is_the_std_decl` checks the set), and the checker harvests their types.
 
+# The body is RAW BYTES (the binary-carrier standard, docs/design/stdlib-gaps.md §1). A text body is
+# `body.decode()` (strict, `str!`) or `body.decode_lossy()` (display only). `get_bytes` stays as the
+# "download or fail on non-2xx" convenience; it is not a second body carrier.
 native struct Response:
     status: int
-    body: str
+    body: bytes
     headers: Map[str, str]
 
 native fn get(url: str, timeout_ms: int? = None) -> Response!

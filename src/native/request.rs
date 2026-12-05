@@ -2,14 +2,16 @@
 //! runtime — fits the single-threaded engine). `get`/`post` return a `Result[Response]`; a non-2xx
 //! status is **not** an error (it comes back as a normal `Response` carrying the status), only
 //! transport/DNS/TLS failures lower to `Err`. `Response` is the synthetic struct
-//! `{ status: int, body: str, headers: map[str, str] }` (header names are lowercased by the `http`
+//! `{ status: int, body: bytes, headers: map[str, str] }` (header names are lowercased by the `http`
 //! crate; each value is read as raw bytes and decoded latin-1, byte -> code point, which never
-//! fails — a UTF-8 `café` reads back `cafÃ©`, as CPython's `urllib` does, W14-30b).
+//! fails — a UTF-8 `café` reads back `cafÃ©`, as CPython's `urllib` does, W14-30b). `body` is RAW
+//! BYTES: the binary-carrier standard (`docs/design/stdlib-gaps.md` §1) makes `bytes` the carrier and
+//! text an explicit `body.decode()` / `body.decode_lossy()`.
 //!
-//! `get_bytes(url, timeout_ms?)` is the binary-download sibling: it returns `Result[bytes]` (the body
-//! read byte-exact via `into_reader`, no UTF-8 decode), GET-only + body-only, and — since
-//! it has no status channel — a non-2xx status becomes `Err` (a 404 error page can't pose as a
-//! successful download). See `io.read_bytes`, the file twin this mirrors.
+//! `get_bytes(url, timeout_ms?)` is the "download or fail on non-2xx" convenience: it returns
+//! `Result[bytes]` (the body read byte-exact), GET-only + body-only. Since it has no status channel,
+//! a non-2xx status becomes `Err` (a 404 error page can't pose as a successful download). It is not a
+//! second body carrier; `get(...).body` is the same bytes with status and headers.
 //!
 //! Surface: `get(url, timeout_ms?)` / `post(url, body, timeout_ms?)`, the verb wrappers
 //! `put(url, body)` / `patch(url, body)` / `delete(url)` / `head(url)`, and the general
@@ -42,14 +44,10 @@ use ureq::unversioned::resolver::DefaultResolver;
 use ureq::unversioned::transport::{Connector, DefaultConnector};
 use ureq::{Agent, AsSendBody, Body};
 
-/// Cap on a `get_bytes` download. Mirrors `io::read_bytes`' `MAX_READ_FILE_BYTES` — the text path is
-/// already capped (`MAX_TEXT_BYTES`), so the binary path needs its own guard or a
-/// hostile/huge download would OOM the engine.
+/// Cap on one response body (`get`'s `Response.body` and `get_bytes`). Mirrors
+/// `io::read_bytes`' `MAX_READ_FILE_BYTES`; a hostile/huge download must not OOM the engine.
 // ponytail: 64MB cap mirrors io.read_bytes; make configurable only if a real download needs more.
 const MAX_DOWNLOAD_BYTES: u64 = 64 * 1024 * 1024;
-
-/// Cap on the text path's body (ureq 2's `into_string` limit, kept so the limit does not move).
-const MAX_TEXT_BYTES: u64 = 10 * 1024 * 1024;
 
 thread_local! {
     /// A process-lifetime agent with connect/send/response-head timeouts. The language is
@@ -331,12 +329,16 @@ fn transport_msg(url: &str, e: &ureq::Error) -> String {
 }
 
 /// Build the `Response` struct value from its parts, its fields named as `std/request.chz` declares.
-pub(super) fn response_ret(status: i64, body: String, headers: Vec<(String, String)>) -> NativeRet {
+pub(super) fn response_ret(
+    status: i64,
+    body: Vec<u8>,
+    headers: Vec<(String, String)>,
+) -> NativeRet {
     NativeRet::Struct {
         name: "Response".into(),
         fields: vec![
             ("status".into(), NativeRet::Int(status)),
-            ("body".into(), NativeRet::Str(body)),
+            ("body".into(), NativeRet::Bytes(body)),
             (
                 "headers".into(),
                 NativeRet::Map(
@@ -352,9 +354,10 @@ pub(super) fn response_ret(status: i64, body: String, headers: Vec<(String, Stri
 
 /// Read status, headers (sorted + deduped for determinism and to honor the map unique-key
 /// invariant; a header sent more than once is joined with `, `, as Python `requests` does, W14-30;
-/// each value is decoded latin-1, W14-30b), and body out of a `Response<Body>`, then build a
-/// `Result[Response]`. Headers must be read before `into_body` consumes the response. A body-read
-/// failure (truncated/aborted stream) becomes `Err` rather than a misleading empty-body success.
+/// each value is decoded latin-1, W14-30b), and the body as RAW BYTES out of a `Response<Body>`, then
+/// build a `Result[Response]`. Headers must be read before `into_body` consumes the response. A
+/// body-read failure (truncated/aborted stream) becomes `Err` rather than a misleading empty-body
+/// success.
 fn lower_response(resp: Response<Body>) -> NativeRet {
     let status = resp.status().as_u16() as i64;
     let mut names: Vec<String> = resp
@@ -381,16 +384,13 @@ fn lower_response(resp: Response<Body>) -> NativeRet {
     match resp
         .into_body()
         .into_reader()
-        .take(MAX_TEXT_BYTES + 1)
+        .take(MAX_DOWNLOAD_BYTES + 1)
         .read_to_end(&mut buf)
     {
-        Ok(_) if buf.len() as u64 > MAX_TEXT_BYTES => {
-            NativeRet::Err("failed to read response body: response too big for into_string".into())
-        }
-        Ok(_) => {
-            let body = String::from_utf8_lossy(&buf).into_owned();
-            NativeRet::Ok(Box::new(response_ret(status, body, headers)))
-        }
+        Ok(_) if buf.len() as u64 > MAX_DOWNLOAD_BYTES => NativeRet::Err(format!(
+            "failed to read response body: response exceeds the {MAX_DOWNLOAD_BYTES}-byte limit"
+        )),
+        Ok(_) => NativeRet::Ok(Box::new(response_ret(status, buf, headers))),
         Err(e) => NativeRet::Err(format!("failed to read response body: {e}")),
     }
 }
@@ -592,11 +592,11 @@ mod tests {
     fn response_ret_builds_struct_with_header_map() {
         let ret = NativeRet::Ok(Box::new(response_ret(
             201,
-            "hi".into(),
+            b"hi".to_vec(),
             vec![("x-test".into(), "yes".into())],
         )));
         assert_eq!(field(&ret, "status"), &NativeRet::Int(201));
-        assert_eq!(field(&ret, "body"), &NativeRet::Str("hi".into()));
+        assert_eq!(field(&ret, "body"), &NativeRet::Bytes(b"hi".to_vec()));
         match field(&ret, "headers") {
             NativeRet::Map(entries) => {
                 assert_eq!(
@@ -638,7 +638,7 @@ mod tests {
         let ret = do_get(&url, Some(Duration::from_secs(5)));
         handle.join().unwrap();
         assert_eq!(field(&ret, "status"), &NativeRet::Int(200));
-        assert_eq!(field(&ret, "body"), &NativeRet::Str("hello".into()));
+        assert_eq!(field(&ret, "body"), &NativeRet::Bytes(b"hello".to_vec()));
     }
 
     #[test]
@@ -648,7 +648,7 @@ mod tests {
         handle.join().unwrap();
 
         assert_eq!(field(&ret, "status"), &NativeRet::Int(200));
-        assert_eq!(field(&ret, "body"), &NativeRet::Str("hello".into()));
+        assert_eq!(field(&ret, "body"), &NativeRet::Bytes(b"hello".to_vec()));
         match field(&ret, "headers") {
             NativeRet::Map(entries) => {
                 // ureq lowercases header names.
@@ -789,21 +789,16 @@ mod tests {
     }
 
     #[test]
-    fn into_string_corrupts_but_get_bytes_is_exact() {
-        // TEXT path: the body comes back as a str that lost the non-UTF-8 bytes to U+FFFD.
+    fn get_response_body_is_the_same_exact_bytes_as_get_bytes() {
+        // Both paths hand back the raw bytes; `get` additionally keeps status and headers.
         let (url, handle) = serve_once_bytes(BINARY_PAYLOAD);
-        let text = do_get(&url, None);
+        let resp = do_get(&url, None);
         handle.join().unwrap();
-        let NativeRet::Str(s) = field(&text, "body") else {
-            panic!("expected Str body");
-        };
-        assert_ne!(
-            s.as_bytes(),
-            BINARY_PAYLOAD,
-            "into_string was expected to corrupt the non-UTF-8 body"
+        assert_eq!(
+            field(&resp, "body"),
+            &NativeRet::Bytes(BINARY_PAYLOAD.to_vec())
         );
 
-        // BYTES path: exact.
         let (url2, handle2) = serve_once_bytes(BINARY_PAYLOAD);
         let bytes = do_get_bytes(&url2, None);
         handle2.join().unwrap();
@@ -1069,7 +1064,7 @@ mod tests {
         let ret = do_get(&url, None);
         handle.join().unwrap();
         assert_eq!(field(&ret, "status"), &NativeRet::Int(404));
-        assert_eq!(field(&ret, "body"), &NativeRet::Str("no".into()));
+        assert_eq!(field(&ret, "body"), &NativeRet::Bytes(b"no".to_vec()));
     }
 
     #[test]
@@ -1131,7 +1126,7 @@ mod tests {
         let ret = do_get(&url, None);
         handle.join().unwrap();
         assert_eq!(field(&ret, "status"), &NativeRet::Int(200));
-        assert_eq!(field(&ret, "body"), &NativeRet::Str("done".into()));
+        assert_eq!(field(&ret, "body"), &NativeRet::Bytes(b"done".to_vec()));
     }
 
     /// Reads one request; returns its request line, `None` on EOF.
@@ -1262,7 +1257,7 @@ mod tests {
         let (url, log) = serve_drop_second_request(redirect_root_to_a);
         let ret = do_get(&url, None);
         assert!(matches!(ret, NativeRet::Ok(_)), "got {ret:?}");
-        assert_eq!(field(&ret, "body"), &NativeRet::Str("ok".into()));
+        assert_eq!(field(&ret, "body"), &NativeRet::Bytes(b"ok".to_vec()));
         assert_eq!(logged(&log), ["GET /", "GET /a", "GET /a"]);
     }
 
@@ -1666,7 +1661,7 @@ mod tests {
         let (url, handle) = serve_redirect_chain(10);
         let ret = do_get(&url, None);
         handle.join().unwrap();
-        assert_eq!(field(&ret, "body"), &NativeRet::Str("done".into()));
+        assert_eq!(field(&ret, "body"), &NativeRet::Bytes(b"done".to_vec()));
         let (url, handle) = serve_redirect_chain(11);
         let ret = do_get(&url, None);
         handle.join().unwrap();
@@ -1683,7 +1678,7 @@ mod tests {
         let ret = do_get(&url, None);
         handle.join().unwrap();
         assert_eq!(field(&ret, "status"), &NativeRet::Int(302));
-        assert_eq!(field(&ret, "body"), &NativeRet::Str("no".into()));
+        assert_eq!(field(&ret, "body"), &NativeRet::Bytes(b"no".to_vec()));
     }
 
     #[test]
