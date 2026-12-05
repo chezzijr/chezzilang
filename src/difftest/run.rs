@@ -137,6 +137,9 @@ pub struct Config {
     pub chezzi_bin: PathBuf,
     pub python: String,
     pub timeout: Duration,
+    /// Extra environment variables for the **Chezzi** child only (not Python). The JIT parity gate
+    /// uses this to set `CHEZZI_JIT=0` and run the interpreter from a `--features jit` binary.
+    pub env: Vec<(String, String)>,
 }
 
 impl Config {
@@ -145,8 +148,16 @@ impl Config {
             chezzi_bin: chezzi_bin.into(),
             python: std::env::var("CHEZZI_DIFFTEST_PYTHON").unwrap_or_else(|_| "python3".into()),
             timeout: Duration::from_secs(10),
+            env: Vec::new(),
         }
     }
+}
+
+/// The Chezzi child command, carrying [`Config::env`].
+fn chezzi_cmd(cfg: &Config) -> Command {
+    let mut cmd = Command::new(&cfg.chezzi_bin);
+    cmd.envs(cfg.env.iter().map(|(k, v)| (k, v)));
+    cmd
 }
 
 /// Render, run, and diff a program. Returns the classified outcome plus the two source
@@ -182,10 +193,7 @@ pub fn run_sources(cfg: &Config, chz_src: &str, py_src: &str, prog: Option<&Prog
         return Outcome::HarnessError(format!("could not write {}: {e}", py_path.display()));
     }
 
-    let chz = match run_one(
-        Command::new(&cfg.chezzi_bin).arg("run").arg(&chz_path),
-        cfg.timeout,
-    ) {
+    let chz = match run_one(chezzi_cmd(cfg).arg("run").arg(&chz_path), cfg.timeout) {
         Ok(c) => c,
         Err(RunErr::TimedOut) => {
             // F3: don't give up yet. `generate.rs` bounds every loop by construction
@@ -205,10 +213,7 @@ pub fn run_sources(cfg: &Config, chz_src: &str, py_src: &str, prog: Option<&Prog
                     // again. This only runs on the already-timed-out path, so it costs nothing
                     // on the normal (non-hanging) run.
                     let retry_timeout = cfg.timeout * 3;
-                    let retry = run_one(
-                        Command::new(&cfg.chezzi_bin).arg("run").arg(&chz_path),
-                        retry_timeout,
-                    );
+                    let retry = run_one(chezzi_cmd(cfg).arg("run").arg(&chz_path), retry_timeout);
                     hang_retry_outcome(retry, py, prog, retry_timeout)
                 }
                 // Python failed too, or itself timed out: outside the shared subset, not a

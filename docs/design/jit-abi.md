@@ -530,7 +530,7 @@ must still charge the depth at the same point, so the infinite-recursion fault i
 (off the default build) implementing one pure-int proto shape in `src/vm/jit.rs`; anything outside
 it is refused. The feature is the switch; a test that needs the interpreter clears
 `Vm::jit_enabled`. `cargo test -p chezzi-vm --features jit --lib jit::tests` proves `fib` parity,
-the non-int bail and the defer trampoline. This is a spike, not the parity gate (Task 5).
+the non-int bail and the defer trampoline. The parity gate is `tests/jit_parity.rs`; `CHEZZI_JIT=0` runs the interpreter.
 
 A **parity cell** is a Chezzi program (a `tests/chz/**/*_test.chz` test or a golden) that reaches the
 opcode and whose output is deterministic under the suite's own rule. `tests/jit_parity.rs`

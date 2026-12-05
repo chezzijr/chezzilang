@@ -152,6 +152,14 @@ impl Vm {
         }
         let quicken = vec![Q_COLD; acc as usize];
         let module_objs = Arc::new(super::module_table::ModuleTable::new(program.modules.len()));
+        // The feature is the compile-time switch; `CHEZZI_JIT=0` is the one runtime override, for
+        // the parity harness and a user who wants the interpreter on a feature build. Unset (or
+        // any other value) keeps the JIT on.
+        #[cfg(feature = "jit")]
+        let jit_enabled = match std::env::var("CHEZZI_JIT") {
+            Ok(v) => v != "0" && !v.is_empty(),
+            Err(_) => true,
+        };
         Vm {
             program,
             heap,
@@ -167,7 +175,7 @@ impl Vm {
             field_ic,
             method_ic,
             #[cfg(feature = "jit")]
-            jit_enabled: true,
+            jit_enabled,
             #[cfg(feature = "jit")]
             jit: None,
             #[cfg(feature = "jit")]

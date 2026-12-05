@@ -1,0 +1,210 @@
+#![cfg(feature = "jit")]
+#![allow(clippy::wildcard_enum_match_arm)]
+//! DEC-301 Task 5 — the JIT parity gate.
+//!
+//! Runs the interpreter and the JIT on the same inputs and compares **raw bytes** (stdout,
+//! stderr, exit code). The JIT may become the default engine only when this gate is green at the
+//! default worker count and at `CHEZZI_THREADS=2`.
+//!
+//! Two engines, one binary: a `--features jit` build starts with the JIT on, and `CHEZZI_JIT=0`
+//! runs the interpreter (the one runtime override in `src/vm/exec.rs`). The CPython differential
+//! engine is pulled in by `#[path]`, exactly as `tests/difftest.rs` does, so the generated corpus
+//! is the same one the semantic oracle uses.
+
+#[path = "support/chz_dirs.rs"]
+mod chz_dirs;
+#[path = "../src/difftest/mod.rs"]
+mod difftest;
+
+use difftest::generate::gen_program;
+use difftest::run::{Capture, RunErr, run_one};
+use difftest::{Features, emit_chezzi};
+use std::path::PathBuf;
+use std::process::{Command, Output};
+use std::time::Duration;
+
+const RUN_TIMEOUT: Duration = Duration::from_secs(60);
+
+fn chezzi() -> &'static str {
+    env!("CARGO_BIN_EXE_chezzi")
+}
+
+fn root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+}
+
+/// The clean child environment: no inherited test stress switches.
+fn base_cmd(interpreter: bool, threads: Option<&str>) -> Command {
+    let mut cmd = Command::new(chezzi());
+    // `env_remove` first: the parent `cargo test` process may carry one of these.
+    cmd.env_remove("CHEZZI_THREADS");
+    cmd.env_remove("CHEZZI_JIT");
+    cmd.env_remove("CHEZZI_GC_STRESS");
+    cmd.env_remove("CHEZZI_SCHED_SEED");
+    if interpreter {
+        cmd.env("CHEZZI_JIT", "0");
+    }
+    if let Some(n) = threads {
+        cmd.env("CHEZZI_THREADS", n);
+    }
+    cmd
+}
+
+fn run_cli(args: &[&str], interpreter: bool, threads: Option<&str>) -> Output {
+    let mut cmd = base_cmd(interpreter, threads);
+    chz_dirs::set_build_mode(&mut cmd);
+    cmd.args(args).output().expect("spawn chezzi")
+}
+
+fn tail(out: &Output) -> String {
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let mut lines: Vec<&str> = stdout.lines().rev().take(30).collect();
+    lines.reverse();
+    format!(
+        "exit: {:?}\n--- stdout (tail) ---\n{}\n--- stderr ---\n{}",
+        out.status.code(),
+        lines.join("\n"),
+        stderr
+    )
+}
+
+fn summary(out: &Output) -> String {
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    stdout
+        .lines()
+        .find(|l| l.contains("test(s):"))
+        .unwrap_or("<no summary line>")
+        .to_string()
+}
+
+/// `chezzi test tests/chz` on both engines at one worker count. The suite's own assertions are the
+/// oracle; the summary line must also agree, so a test that is silently skipped on one engine fails.
+fn assert_suite(threads: Option<&str>) {
+    let suite = root().join("tests/chz");
+    let suite = suite.to_str().expect("utf-8 path");
+    let args = ["test", "--timeout=120000", suite];
+    let interp = run_cli(&args, true, threads);
+    let jit = run_cli(&args, false, threads);
+    assert!(
+        interp.status.success(),
+        "interpreter suite failed at threads={threads:?}\n{}",
+        tail(&interp)
+    );
+    assert!(
+        jit.status.success(),
+        "JIT suite failed at threads={threads:?}\n{}",
+        tail(&jit)
+    );
+    assert_eq!(
+        summary(&interp),
+        summary(&jit),
+        "suite summary differs at threads={threads:?}\ninterpreter: {}\nJIT: {}",
+        summary(&interp),
+        summary(&jit)
+    );
+}
+
+#[test]
+fn the_chz_suite_matches_at_the_default_worker_count() {
+    assert_suite(None);
+}
+
+#[test]
+fn the_chz_suite_matches_at_two_workers() {
+    assert_suite(Some("2"));
+}
+
+/// One generated program on both engines, raw bytes.
+fn assert_seed(seed: u64, threads: Option<&str>, tag: &str) {
+    let program = gen_program(seed, Features::full());
+    let src = emit_chezzi::emit(&program);
+    let dir = std::env::temp_dir().join("chezzi-jit-parity");
+    std::fs::create_dir_all(&dir).expect("create temp dir");
+    let path = dir.join(format!("seed_{seed}_{tag}.chz"));
+    std::fs::write(&path, src.as_bytes()).expect("write generated program");
+
+    let capture = |interpreter: bool| -> Capture {
+        let mut cmd = base_cmd(interpreter, threads);
+        cmd.arg("run").arg(&path);
+        match run_one(&mut cmd, RUN_TIMEOUT) {
+            Ok(c) => c,
+            Err(RunErr::TimedOut) => panic!("seed {seed} timed out (threads={threads:?})"),
+            Err(RunErr::CouldNotRun(e)) => panic!("seed {seed} could not run: {e}"),
+        }
+    };
+    let interp = capture(true);
+    let jit = capture(false);
+    assert_eq!(
+        interp.stdout,
+        jit.stdout,
+        "seed {seed} stdout differs (threads={threads:?})\n--- interpreter ---\n{}\n--- jit ---\n{}",
+        String::from_utf8_lossy(&interp.stdout),
+        String::from_utf8_lossy(&jit.stdout)
+    );
+    assert_eq!(
+        interp.stderr, jit.stderr,
+        "seed {seed} stderr differs (threads={threads:?})"
+    );
+    assert_eq!(
+        interp.code, jit.code,
+        "seed {seed} exit code differs (threads={threads:?})"
+    );
+}
+
+#[test]
+fn the_cpython_corpus_matches_on_both_engines() {
+    for seed in 0..120 {
+        assert_seed(seed, None, "default");
+    }
+}
+
+#[test]
+fn the_cpython_corpus_matches_at_two_workers() {
+    for seed in 0..60 {
+        assert_seed(seed, Some("2"), "t2");
+    }
+}
+
+/// The three hot integer benches are the next codegen targets (Task 6); compare their raw output
+/// on both engines too, so the first growing step has a baseline.
+#[test]
+fn the_hot_benches_match_on_both_engines() {
+    for name in ["fib", "loop", "primes"] {
+        let path = root().join(format!("benches/chz/{name}.chz"));
+        let path = path.to_str().expect("utf-8 path");
+        let interp = base_cmd(true, None)
+            .arg("run")
+            .arg(path)
+            .output()
+            .expect("spawn chezzi run");
+        let jit = base_cmd(false, None)
+            .arg("run")
+            .arg(path)
+            .output()
+            .expect("spawn chezzi run");
+        assert!(
+            interp.status.success(),
+            "bench {name} (interpreter) failed\n{}",
+            tail(&interp)
+        );
+        assert!(
+            jit.status.success(),
+            "bench {name} (JIT) failed\n{}",
+            tail(&jit)
+        );
+        assert_eq!(
+            interp.stdout, jit.stdout,
+            "bench {name} stdout differs between engines"
+        );
+        assert_eq!(
+            interp.stderr, jit.stderr,
+            "bench {name} stderr differs between engines"
+        );
+        assert_eq!(
+            interp.status.code(),
+            jit.status.code(),
+            "bench {name} exit code differs"
+        );
+    }
+}

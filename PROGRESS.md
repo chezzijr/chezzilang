@@ -353,10 +353,11 @@ output, or that holds at one worker count only, is a bug.
   the longest stop-the-world pause is bounded at 100 ms until concurrent mark
   (`heap_stats_report_stw_pause`, design: [`docs/design/go-shared-heap.md`](docs/design/go-shared-heap.md)).
 - **Next:** the JIT entry rule holds (DEC-301; W25 met and ABI revision 1 frozen 2026-12-05). The
-  Cranelift spike is in (Task 4, behind `chezzi-vm`'s `jit` feature, off by default); Task 5 is the
-  feature-gated parity gate on `tests/chz` and the CPython corpus at the default worker count and
-  `CHEZZI_THREADS=2`. String concat and `split` builder remain. Register VM and generational GC have
-  low return: GC is at most about 11% of runtime.
+  Cranelift spike (Task 4) and the parity gate (Task 5, `tests/jit_parity.rs`) are in; the JIT is
+  still not the default. Task 6 grows opcode coverage in benchmark order (`loop`, `fib`, `primes`
+  first), starting with mutable locals and a loop back-edge safepoint. String concat and `split`
+  builder remain. Register VM and generational GC have low return: GC is at most about 11% of
+  runtime.
 
 To do a perf task:
 

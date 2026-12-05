@@ -70,6 +70,8 @@ UPDATE_EDITOR_ASSETS=1 cargo test --test editor_tmlanguage    # regenerate the V
 cargo build --features jit         # adds cranelift-* to chezzi-vm behind the `jit` feature
 cargo run --features jit -- run fib.chz   # compile eligible protos; anything else falls back
 cargo test -p chezzi-vm --features jit --lib jit::tests  # fib parity, non-int bail, defer trampoline
+cargo test --features jit --test jit_parity  # both engines on tests/chz + the CPython corpus, default and T=2
+# ^ `CHEZZI_JIT=0` runs the interpreter on a feature build; the debug suite reads CHEZZI_TEST_DEBUG_BINARY=1
 ```
 
 > Flags go **before** the file path; anything after the file is passed to the program.
