@@ -66,12 +66,13 @@ cargo install --path . --features lsp --bin chezzi-lsp        # editor LSP serve
 cargo build --features lsp --bin chezzi-lsp                    # …or build in place → target/debug/chezzi-lsp (off the default build)
 UPDATE_EDITOR_ASSETS=1 cargo test --test editor_tmlanguage    # regenerate the VSCode TextMate grammar (single-sourced from the lexer)
 
-# Optional Cranelift JIT (DEC-301 Task 4 spike; off the default build and the default engine).
+# Optional Cranelift JIT (DEC-301 Tasks 4-5; off the default build and the default engine).
 cargo build --features jit         # adds cranelift-* to chezzi-vm behind the `jit` feature
 cargo run --features jit -- run fib.chz   # compile eligible protos; anything else falls back
 cargo test -p chezzi-vm --features jit --lib jit::tests  # fib parity, non-int bail, defer trampoline
 cargo test --features jit --test jit_parity  # both engines on tests/chz + the CPython corpus, default and T=2
-# ^ `CHEZZI_JIT=0` runs the interpreter on a feature build; the debug suite reads CHEZZI_TEST_DEBUG_BINARY=1
+# ^ `CHEZZI_JIT=0` runs the interpreter on a feature build. Plain `cargo test` compiles the gate out,
+#   so only the command above runs it. The debug suite reads CHEZZI_TEST_DEBUG_BINARY=1.
 ```
 
 > Flags go **before** the file path; anything after the file is passed to the program.

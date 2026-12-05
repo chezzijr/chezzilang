@@ -1,4 +1,6 @@
 #![cfg(feature = "jit")]
+// The `#[path]`-included `src/difftest` tests carry wildcard arms; the lib's
+// `cfg_attr(test, allow(...))` does not reach an integration crate. `tests/difftest.rs` does the same.
 #![allow(clippy::wildcard_enum_match_arm)]
 //! DEC-301 Task 5 — the JIT parity gate.
 //!
@@ -40,7 +42,9 @@ fn base_cmd(interpreter: bool, threads: Option<&str>) -> Command {
     cmd.env_remove("CHEZZI_THREADS");
     cmd.env_remove("CHEZZI_JIT");
     cmd.env_remove("CHEZZI_GC_STRESS");
-    cmd.env_remove("CHEZZI_SCHED_SEED");
+    // One seed for both engines: the suite's concurrent tests pick their interleaving from it, so a
+    // seed-dependent difference is a real finding rather than a scheduling accident.
+    cmd.env("CHEZZI_SCHED_SEED", "1");
     if interpreter {
         cmd.env("CHEZZI_JIT", "0");
     }
@@ -69,21 +73,35 @@ fn tail(out: &Output) -> String {
     )
 }
 
-fn summary(out: &Output) -> String {
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    stdout
-        .lines()
-        .find(|l| l.contains("test(s):"))
-        .unwrap_or("<no summary line>")
-        .to_string()
+/// The first line that differs between two reports, so a suite failure names one test instead of
+/// pasting two full reports.
+fn first_difference(a: &[u8], b: &[u8]) -> String {
+    let a_lines: Vec<&[u8]> = a.split(|&c| c == b'\n').collect();
+    let b_lines: Vec<&[u8]> = b.split(|&c| c == b'\n').collect();
+    for i in 0..a_lines.len().max(b_lines.len()) {
+        let (x, y) = (
+            a_lines.get(i).copied().unwrap_or(b""),
+            b_lines.get(i).copied().unwrap_or(b""),
+        );
+        if x != y {
+            return format!(
+                "first differing line {}:\n  interpreter: {:?}\n  JIT:         {:?}",
+                i + 1,
+                String::from_utf8_lossy(x),
+                String::from_utf8_lossy(y)
+            );
+        }
+    }
+    "no differing line (the byte streams differ past the last line)".to_string()
 }
 
-/// `chezzi test tests/chz` on both engines at one worker count. The suite's own assertions are the
-/// oracle; the summary line must also agree, so a test that is silently skipped on one engine fails.
+/// `chezzi test tests/chz` on both engines at one worker count. The report bytes are compared in
+/// full (`--show-output` includes what each passing test printed), so a divergence in output a test
+/// prints but does not assert also fails the gate. Both sides must also exit 0.
 fn assert_suite(threads: Option<&str>) {
     let suite = root().join("tests/chz");
     let suite = suite.to_str().expect("utf-8 path");
-    let args = ["test", "--timeout=120000", suite];
+    let args = ["test", "--timeout=120000", "--show-output", suite];
     let interp = run_cli(&args, true, threads);
     let jit = run_cli(&args, false, threads);
     assert!(
@@ -96,12 +114,15 @@ fn assert_suite(threads: Option<&str>) {
         "JIT suite failed at threads={threads:?}\n{}",
         tail(&jit)
     );
-    assert_eq!(
-        summary(&interp),
-        summary(&jit),
-        "suite summary differs at threads={threads:?}\ninterpreter: {}\nJIT: {}",
-        summary(&interp),
-        summary(&jit)
+    assert!(
+        interp.stdout == jit.stdout,
+        "suite stdout differs at threads={threads:?}\n{}",
+        first_difference(&interp.stdout, &jit.stdout)
+    );
+    assert!(
+        interp.stderr == jit.stderr,
+        "suite stderr differs at threads={threads:?}\n{}",
+        first_difference(&interp.stderr, &jit.stderr)
     );
 }
 
@@ -135,6 +156,14 @@ fn assert_seed(seed: u64, threads: Option<&str>, tag: &str) {
     };
     let interp = capture(true);
     let jit = capture(false);
+    // The arm proves nothing if the oracle itself never ran the program: an emitter regression that
+    // makes both engines reject the source would otherwise "match" on the same compile error.
+    assert_eq!(
+        interp.code,
+        Some(0),
+        "seed {seed} did not exit 0 on the interpreter (threads={threads:?})\n--- stderr ---\n{}",
+        String::from_utf8_lossy(&interp.stderr)
+    );
     assert_eq!(
         interp.stdout,
         jit.stdout,

@@ -145,9 +145,12 @@ The bounded W25 sweep and the ABI freeze are done (DEC-301). The interpreter rem
 record until the JIT is byte-identical. The Cranelift spike (Task 4) is implemented behind
 `chezzi-vm`'s optional `jit` feature (owner approved 2026-12-05): it compiles one pure-int proto
 shape (locals, `ConstInt`, `Add`/`Sub`/`Mul`/`Lt`, `AsBool`, a forward conditional jump,
-`GetGlobalSlot`, `Call`, `Return`) and bails to the interpreter for anything else. The feature is
-off the default build; the feature itself is the switch (`cargo run --features jit -- run ...`).
-`fib` is byte-identical; the next step is the feature-gated parity gate (Task 5).
+`GetGlobalSlot`, `Call`, `Return`) and bails to the interpreter for anything else. The parity gate
+(Task 5, `tests/jit_parity.rs`) runs both engines over `tests/chz` and the CPython corpus at the
+default worker count and `CHEZZI_THREADS=2`; `CHEZZI_JIT=0` runs the interpreter on a feature build.
+The feature is off the default build (`cargo run --features jit -- run ...`); `fib` is
+byte-identical. The next step is Task 6: grow opcode coverage in benchmark order (`loop`, `fib`,
+`primes` first).
 
 Bug-hunt waves 16 to 23 (JIT sweeps #1 to #8) were not clean. Their findings traced to a few
 families (names, blocking, declarations, identity) where one fact had several deciders kept in sync

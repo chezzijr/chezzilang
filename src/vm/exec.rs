@@ -157,7 +157,7 @@ impl Vm {
         // any other value) keeps the JIT on.
         #[cfg(feature = "jit")]
         let jit_enabled = match std::env::var("CHEZZI_JIT") {
-            Ok(v) => v != "0" && !v.is_empty(),
+            Ok(v) => v != "0",
             Err(_) => true,
         };
         Vm {
