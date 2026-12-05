@@ -35,6 +35,7 @@ Start with the [syntax reference](reference/syntax/01-lexical-and-literals.md). 
 | File | Status |
 |---|---|
 | [roadmap.md](design/roadmap.md) | Open ideas, not scheduled |
+| [jit-abi.md](design/jit-abi.md) | Frozen: the JIT ABI (DEC-301), revision 1 |
 | [concurrency-open.md](design/concurrency-open.md) | Open concurrency items |
 | [concurrency-runtime.md](design/concurrency-runtime.md) | Scheduler and runtime internals |
 | [killable-subprocess.md](design/killable-subprocess.md) | Proposal (M25), not implemented |

@@ -65,6 +65,11 @@ cargo install --path . --features lsp --bin chezzi-lsp        # editor LSP serve
 #   editors keep serving stale diagnostics/highlighting until you reinstall (it's the auto-extend seam).
 cargo build --features lsp --bin chezzi-lsp                    # …or build in place → target/debug/chezzi-lsp (off the default build)
 UPDATE_EDITOR_ASSETS=1 cargo test --test editor_tmlanguage    # regenerate the VSCode TextMate grammar (single-sourced from the lexer)
+
+# Optional Cranelift JIT (DEC-301 Task 4 spike; off the default build and the default engine).
+cargo build --features jit         # adds cranelift-* to chezzi-vm behind the `jit` feature
+cargo run --features jit -- run fib.chz   # compile eligible protos; anything else falls back
+cargo test -p chezzi-vm --features jit --lib jit::tests  # fib parity, non-int bail, defer trampoline
 ```
 
 > Flags go **before** the file path; anything after the file is passed to the program.

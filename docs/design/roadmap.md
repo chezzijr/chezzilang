@@ -120,7 +120,7 @@ counts, a measurement on `benches/run.chz`, and the delta recorded in `benchmark
 
 | lever | notes |
 |---|---|
-| **Cranelift method-JIT** | the only path to match or beat CPython 3.14 on compute. Counter-triggered; JIT the hot protos. The gate is the **ABI** freeze, not a language freeze: opcode set, `Value`/`Obj` layout, calling convention and GC safepoints (DEC-301). Adaptive quickening (M19) already landed |
+| **Cranelift method-JIT** | the only path to match or beat CPython 3.14 on compute. Counter-triggered; JIT the hot protos. The gate is the **ABI** freeze, not a language freeze: opcode set, `Value`/`Obj` layout, calling convention and GC safepoints (DEC-301), frozen 2026-12-05 in [`jit-abi.md`](jit-abi.md) (revision 1). The Task 4 spike (2026-12-05) is in `src/vm/jit.rs` behind `chezzi-vm`'s `jit` feature; the interpreter is still the engine of record. Adaptive quickening (M19) already landed |
 | **Register VM** | fewer ops, less stack traffic; a VM rewrite. Low ROI: dispatch is near the match floor |
 | **Generational / incremental GC** | the GC is stop-the-world full-heap (`next_gc = 2×live`). Cuts pause and rescan cost on allocation-heavy scripts. Low ROI: GC moves no bench |
 

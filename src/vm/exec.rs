@@ -166,6 +166,12 @@ impl Vm {
             fn_values: Arc::default(),
             field_ic,
             method_ic,
+            #[cfg(feature = "jit")]
+            jit_enabled: true,
+            #[cfg(feature = "jit")]
+            jit: None,
+            #[cfg(feature = "jit")]
+            jit_runs: Arc::default(),
             quicken,
             quicken_base,
             cur_base: 0,

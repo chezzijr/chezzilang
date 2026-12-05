@@ -49,6 +49,9 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-std", "syn
 # Build the LSP server: `cargo build --features lsp --bin chezzi-lsp`.
 lsp = ["dep:tower-lsp", "dep:tokio"]
 
+# DEC-301 Task 4 — forward the VM's optional Cranelift JIT to the CLI. Off by default.
+jit = ["chezzi-vm/jit"]
+
 # The LSP server binary is excluded from the default build — it needs the `lsp` feature's heavy async
 # deps. The editor *logic* lives in `src/editor` (dep-free) and is always built + tested.
 [[bin]]

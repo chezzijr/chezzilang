@@ -139,7 +139,15 @@ The checker has a non-fatal warning channel (`Severity::Warning`, `"severity"` i
 Test totals change with each ticket. Read the live counts from `cargo test` and
 `chezzi test tests/chz`, not from prose.
 
-## Current phase: root-cause refactor before the JIT
+## Current phase: JIT entry gate passed (ABI frozen, 2026-12-05)
+
+The bounded W25 sweep and the ABI freeze are done (DEC-301). The interpreter remains the engine of
+record until the JIT is byte-identical. The Cranelift spike (Task 4) is implemented behind
+`chezzi-vm`'s optional `jit` feature (owner approved 2026-12-05): it compiles one pure-int proto
+shape (locals, `ConstInt`, `Add`/`Sub`/`Mul`/`Lt`, `AsBool`, a forward conditional jump,
+`GetGlobalSlot`, `Call`, `Return`) and bails to the interpreter for anything else. The feature is
+off the default build; the feature itself is the switch (`cargo run --features jit -- run ...`).
+`fib` is byte-identical; the next step is the feature-gated parity gate (Task 5).
 
 Bug-hunt waves 16 to 23 (JIT sweeps #1 to #8) were not clean. Their findings traced to a few
 families (names, blocking, declarations, identity) where one fact had several deciders kept in sync
@@ -282,9 +290,9 @@ hold. The ledger does not have to be empty.
 | # | condition | status |
 |---|---|---|
 | 1 | The seeded scheduler oracle is built and re-finds reverted historical races (TICKET-167) | built; it re-finds 2 of 3 reverted races. **Accepted as enough (DEC-301):** the interpreter-vs-JIT oracle is the real gate |
-| 2 | **One bounded sweep (W25)** on the refactored core: every P0/P1 it finds is fixed, and no finding family is left open. P2/P3 go to the ledger | not started. The old "two consecutive clean sweeps" bar is retired: 8 sweeps never met it, and it described the pre-refactor code |
+| 2 | **One bounded sweep (W25)** on the refactored core: every P0/P1 it finds is fixed, and no finding family is left open. P2/P3 go to the ledger | **met (2026-12-04):** all six domains ran on `87c9a8b7`; every P0/P1 fixed (R1, GC F1, V2); no family open. The P2/P3 rows are W25-1..W25-5 and do not veto (DEC-301). The old "two consecutive clean sweeps" bar is retired: 8 sweeps never met it, and it described the pre-refactor code |
 | 3 | Every open P0/P1 ledger row is closed | met since 2026-09-28; the open rows are P2/P3 |
-| 4 | **ABI freeze:** opcode set, `Value`/`Obj` layout, calling convention, GC safepoint contract. Language surface may still grow if it adds no opcode; a new opcode ships with its JIT arm | not declared; the freeze is the first step after W25 |
+| 4 | **ABI freeze:** opcode set, `Value`/`Obj` layout, calling convention, GC safepoint contract. Language surface may still grow if it adds no opcode; a new opcode ships with its JIT arm | **declared 2026-12-05:** [`docs/design/jit-abi.md`](docs/design/jit-abi.md), ABI revision 1. A new opcode ships with its JIT arm and a parity cell |
 
 Rules for counting:
 
@@ -304,9 +312,9 @@ Rules for counting:
 ## Ledger
 
 [`docs/contributing/gaps.md`](docs/contributing/gaps.md) is a short ledger of open rows. Each row is
-re-verified on the release binary. **9 open rows** today: W8-19, W13-28, W15-4, W15-5, W15-10,
-W17-1, W23-1, W24-1, W24-2. All are P2/P3 or tracking rows. `tests/gaps_ledger_count.rs` checks
-this count.
+re-verified on the release binary. **14 open rows** today: W8-19, W13-28, W15-4, W15-5, W15-10,
+W17-1, W23-1, W24-1, W24-2, W25-1, W25-2, W25-3, W25-4, W25-5. All are P2/P3 or tracking rows.
+`tests/gaps_ledger_count.rs` checks this count.
 After each merge, re-derive it with `grep -c '^| \*\*W' docs/contributing/gaps.md`: a merge can
 produce a wrong counter with no conflict marker. Closed rows are in git: `git log -S '<row id>'`.
 
@@ -344,8 +352,11 @@ output, or that holds at one worker count only, is a bug.
   accepted 2026-10-29); `CHEZZI_GC_STRESS=1` timeouts in `tests/chz` that also occur on the base;
   the longest stop-the-world pause is bounded at 100 ms until concurrent mark
   (`heap_stats_report_stw_pause`, design: [`docs/design/go-shared-heap.md`](docs/design/go-shared-heap.md)).
-- **Next:** the JIT (Cranelift method-JIT), after the JIT entry rule holds. String concat and `split`
-  builder remain. Register VM and generational GC have low return: GC is at most about 11% of runtime.
+- **Next:** the JIT entry rule holds (DEC-301; W25 met and ABI revision 1 frozen 2026-12-05). The
+  Cranelift spike is in (Task 4, behind `chezzi-vm`'s `jit` feature, off by default); Task 5 is the
+  feature-gated parity gate on `tests/chz` and the CPython corpus at the default worker count and
+  `CHEZZI_THREADS=2`. String concat and `split` builder remain. Register VM and generational GC have
+  low return: GC is at most about 11% of runtime.
 
 To do a perf task:
 

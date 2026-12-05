@@ -429,6 +429,13 @@ impl Vm {
             let fi = self.frames.len() - 1;
             let pid = self.frames[fi].proto;
             let ip = self.frames[fi].ip;
+            // DEC-301 Task 4 — enter a compiled proto at its prologue only. A bail restores the
+            // operand stack to this frame's slots and rewinds `ip`, so interpretation below starts
+            // at op 0 with the exact state a fresh frame would have.
+            #[cfg(feature = "jit")]
+            if ip == 0 && self.jit_enabled && self.try_run_jit(pid)? {
+                continue;
+            }
             self.frames[fi].ip = ip + 1;
             // Borrow the instruction (no per-step clone — the hot path must not allocate).
             // SAFETY: `program` points into `self.program`'s immutable, never-reassigned

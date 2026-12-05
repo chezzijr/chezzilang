@@ -44,6 +44,13 @@ impl Vm {
         let heap = unsafe { self.heap.attach() };
         let mut worker = Vm::with_heap(Arc::clone(&self.program), heap);
         worker.gc_stress = self.gc_stress;
+        #[cfg(feature = "jit")]
+        {
+            // Compiled code is program-derived, so each shell compiles its own slice lazily; only
+            // the run-wide on/off switch is inherited.
+            worker.jit_enabled = self.jit_enabled;
+            worker.jit_runs = Arc::clone(&self.jit_runs);
+        }
 
         // `chezzi test --timeout` — thread the SAME absolute deadline onto the worker so a `spawn`/
         // `parallel:` task's loop trips the wall-clock cap on the M:N engine too (a fresh `Vm::new`

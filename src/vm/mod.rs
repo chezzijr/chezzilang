@@ -11,6 +11,8 @@ mod gc_door;
 pub mod heap;
 mod heap_core;
 mod heap_slab;
+#[cfg(feature = "jit")]
+mod jit;
 mod map_data;
 mod module_data;
 mod module_table;
@@ -1030,6 +1032,17 @@ pub struct Vm {
     /// never snapshotted, never swapped in [`Vm::swap_ctx`]. Same sharing argument as `field_ic` —
     /// sequential heap-less fibers / per-worker `Vm`s, each way tid-guarded so it self-verifies.
     method_ic: Vec<MethodIcSite>,
+    /// DEC-301 Task 4 — the optional Cranelift JIT (feature `jit`). The feature is the switch: a
+    /// default build has no JIT and `jit_enabled` is absent; a `--features jit` build starts with it
+    /// on. Program-derived compiled code, so it is not per-fiber state: never swapped in
+    /// [`Vm::swap_ctx`].
+    #[cfg(feature = "jit")]
+    jit_enabled: bool,
+    #[cfg(feature = "jit")]
+    jit: Option<jit::Jit>,
+    /// Successful compiled entries, shared by every shell of the run (the spike's test reads it).
+    #[cfg(feature = "jit")]
+    jit_runs: Arc<std::sync::atomic::AtomicUsize>,
     /// M19 Tier-2 — adaptive opcode quickening (PEP 659) state, one byte per program instruction,
     /// indexed by site `quicken_base[pid] + ip`. The un-fused generic binop arms (`Add..GtEq` reached
     /// by stack operands; `Eq`/`NotEq` always) specialize to an int/int fast path behind a deopt
