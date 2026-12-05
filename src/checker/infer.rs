@@ -213,7 +213,7 @@ impl Checker {
         self.infer_value_owning(e, Hint::plain(slot.clone()))
     }
 
-    /// [`Self::infer_value_in`] with the slot's whole [`Hint`] (an optional parameter's included).
+    /// [`Self::infer_value_in`] with the slot's whole [`Hint`].
     pub(super) fn infer_value_owning(&mut self, e: &Expr, hint: Hint) -> Ty {
         self.install_whole_hint(e, hint, true);
         let t = self.infer_value(e);
@@ -398,8 +398,7 @@ impl Checker {
     /// `None` from `infer_kind`, which reads `expected_hint`; an assignment passes its target type,
     /// which no hint carries (`infer` reads an lvalue as its scalar). Skipped while inferring a
     /// return (DEC-183) or in the generic-arg prepass; one report per span.
-    /// A constant at an optional parameter's carrier slot (`f(300)` on `o: int8? = None`) meets the
-    /// payload's width; one layer, as `wrap_mode` wraps one layer.
+    /// A constant at a carrier slot's own type (`o: int8?`) meets the payload's width, one layer.
     pub(super) fn const_meets_slot(&mut self, expr: &Expr, slot: Option<&Ty>) {
         use crate::ast::consteval::{Const, Fold};
         if self.inferring_ret

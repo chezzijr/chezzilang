@@ -188,7 +188,7 @@ impl Checker {
     ///
     /// TICKET-239: `owned` and `seed` are [`Checker::slot_seed`]'s answer, substituted FIRST. An
     /// argument whose slot is concrete under `owned` owns that slot (the same `infer_arg` call a
-    /// non-generic path makes, so it wraps and meets its width); an argument whose slot is the
+    /// non-generic path makes, so it meets its width); an argument whose slot is the
     /// bare parameter `seed` guesses takes the guess as a seed; any other closure is prepassed.
     /// `seed` is never substituted into a compound slot. The returned [`ArgPass`] per argument
     /// is the one record of which happened.
@@ -269,7 +269,7 @@ impl Checker {
     /// pass (the loop-back), so a return-position type param bound ONLY from a closure body (e.g. `map`'s
     /// `U`) resolves concretely instead of leaking a `Ty::Param`. The free-fn/ctor path
     /// ([`Checker::infer_generic_call`]) ignores the return (its behavior is unchanged).
-    #[allow(clippy::too_many_arguments)] // slot + first-pass type + arg + pass + optional + index
+    #[allow(clippy::too_many_arguments)] // slot + first-pass type + arg + pass + index
     pub(super) fn check_generic_arg(
         &mut self,
         name: &str,
