@@ -95,6 +95,33 @@ their read-modify-write inside **one** closure, so N tasks that each increment t
 **Not provided:** a concurrent **queue** is `Channel[T]`; an **atomic scalar** is `Atomic`. There is no
 `ConcurrentQueue`.
 
+### `std.concurrency.sync` — `Once`, `Semaphore`, `Event`, `Ticker`
+`import std.concurrency.sync` (or `as sync`), then `sync.Once[T].new(...)`, `sync.Semaphore.new(n)`,
+`sync.Event.new()`, `sync.Ticker.new(ms)`. Pure Chezzi over `Shared`, `Channel` and `time.timer`; no
+runtime support. Sharing is by handle, so a wrapper made in the parent is the same one in a spawned
+task or a pool job.
+
+| item | signature | semantics |
+| --- | --- | --- |
+| `Once[T].new` | `(f: fn() -> T) -> Once[T]` | The initializer for `get`. |
+| `Once.get` | `() -> T` | Run `f` on the first call and memoize; every later call returns the same value. `f` runs under the box's guard, so a slow initializer blocks other callers. A fault leaves the state empty, so a later `get` retries. Re-entering the same `Once` inside `f` is a fatal deadlock. |
+| `Semaphore.new` | `(n: int) -> Semaphore` | `n` permits; `n < 0` faults. `n == 0` is legal but every `acquire` blocks until a `release`. |
+| `Semaphore.acquire` / `try_acquire` / `release` | `() -> None` / `() -> bool` / `() -> None` | Take a permit (blocking), take one if free, return one. `try_acquire` never blocks. |
+| `Semaphore.with` | `[R](f: fn() -> R) -> R` | Acquire, run `f`, release on every exit (`defer`), a fault included. |
+| `Event.new` | `() -> Event` | A resettable signal. |
+| `Event.set` / `clear` / `is_set` | `() -> None` / `() -> None` / `() -> bool` | Wake every current waiter and remember the set state / clear it / read it. A waiter already woken by `set` still returns after a later `clear`. |
+| `Event.wait_until_set` | `() -> None` | Block until set or already set. Named `wait_until_set`, not `wait`: `wait` is a keyword. A `set` racing the call is not lost. |
+| `Ticker.new` | `(ms: int) -> Ticker` | A daemon that ticks every `ms`; `ms <= 0` faults. |
+| `Ticker.tick` | `() -> bool` | Block for the next tick (`true`), or `false` after `stop`. |
+| `Ticker.stop` | `() -> None` | Stop the daemon (idempotent). The tick channel is bounded at 1 and a slow reader **drops** ticks, as Go's `time.Ticker` does. Use `defer t.stop()`; without it the daemon lives until `main` ends. |
+
+**No multi-statement closures.** `Semaphore.with` takes `fn() -> R`; pass a named function or a
+single-expression closure, or call `acquire`/`defer release` yourself. `Once` takes a named `fn`.
+
+**Not provided:** `cancel.current()` (a task reading its own token) is an open item; a bare `Lock` /
+`RwLock` is not added because `Shared`/`RwShared` guard one value and a multi-value lock has no real
+consumer yet. See [`docs/design/stdlib-gaps.md`](../../design/stdlib-gaps.md) §2.
+
 ### `std.concurrency.pmap` — scoped parallel map
 `import pmap from std.concurrency.pmap` (or `import std.concurrency.pmap`). Pure Chezzi over a
 `parallel:` nursery + `Channel[T]`.

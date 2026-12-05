@@ -1,0 +1,121 @@
+# tests/chz/stdlib/sync_test.chz — std.concurrency.sync (`Once`, `Semaphore`, `Event`, `Ticker`).
+#
+# The tests are deterministic: the nursery joins before each assertion, `Once`/`Semaphore`/`Event`
+# use atomic counters, and the ticker only asserts that ticks arrive and stop ends the loop.
+# `Ticker` is a daemon, so `defer t.stop()` keeps the test's daemon group empty.
+
+import std.concurrency
+import std.concurrency.sync as sync
+
+test fn once_runs_the_initializer_once():
+    hits := concurrency.AtomicInt(0)
+    fn init() -> int:
+        _ := hits.add(1)
+        return 41
+    o := sync.Once[int].new(init)
+    parallel:
+        for _ in 0..8:
+            spawn:
+                assert o.get() == 41
+    assert hits.load() == 1, "initializer ran {hits.load()} times"
+
+test fn once_retries_after_a_fault():
+    tries := concurrency.AtomicInt(0)
+    fn init() -> int:
+        n := tries.add(1)
+        if n == 1:
+            panic("first attempt fails")
+        return 7
+    o := sync.Once[int].new(init)
+    r := recover: o.get()
+    match r:
+        !e: assert e.error().contains("first attempt fails"), e.error()
+        ?_: assert false, "the first attempt must fault"
+    assert o.get() == 7, "a fault must leave Once empty"
+    assert tries.load() == 2, "the initializer must retry once"
+
+test fn semaphore_bounds_concurrency():
+    active := concurrency.AtomicInt(0)
+    peak := concurrency.AtomicInt(0)
+    sem := sync.Semaphore.new(3)
+    started := Channel[bool]()
+    release := Channel[bool]()
+    fn work():
+        sem.acquire()
+        defer sem.release()
+        n := active.add(1)
+        while true:
+            m := peak.load()
+            if n <= m:
+                break
+            if peak.cas(m, n):
+                break
+        started.send(true)
+        _ := release.recv()
+        _ := active.sub(1)
+    parallel:
+        for _ in 0..12:
+            spawn work()
+        for _ in 0..4:
+            for _ in 0..3:
+                _ := started.recv()
+            assert active.load() == 3, "three permits must be held at once, got {active.load()}"
+            for _ in 0..3:
+                release.send(true)
+    assert peak.load() <= 3, "peak {peak.load()} > 3"
+    assert active.load() == 0, "active {active.load()}"
+
+test fn semaphore_try_acquire_and_with():
+    sem := sync.Semaphore.new(1)
+    assert sem.try_acquire(), "the first permit is free"
+    assert not sem.try_acquire(), "the second must fail"
+    sem.release()
+    got := sem.with(fn(): 7)
+    assert got == 7, "with returns f's value"
+    assert sem.try_acquire(), "with released the permit"
+    sem.release()
+
+test fn event_wakes_waiters_and_can_clear():
+    ev := sync.Event.new()
+    assert not ev.is_set()
+    woke := concurrency.AtomicInt(0)
+    fn waiter(ev: sync.Event, woke: concurrency.AtomicInt):
+        ev.wait_until_set()
+        _ := woke.add(1)
+    parallel:
+        for _ in 0..4:
+            spawn waiter(ev, woke)
+        ev.set()
+    assert ev.is_set()
+    assert woke.load() == 4, "woke {woke.load()}"
+
+    ev.clear()
+    assert not ev.is_set()
+    ready := Channel[bool]()
+    woke_ch := Channel[bool]()
+    parallel:
+        spawn:
+            ready.send(true)
+            ev.wait_until_set()
+            woke_ch.send(true)
+        _ := ready.recv()
+        assert woke_ch.try_recv() == None, "clear must keep the next wait blocked"
+        ev.set()
+        _ := woke_ch.recv()
+    assert ev.is_set(), "set must wake a wait after clear"
+
+test fn event_set_before_wait_returns_at_once():
+    ev := sync.Event.new()
+    ev.set()
+    ev.wait_until_set()
+    assert ev.is_set()
+
+test fn ticker_ticks_and_stops():
+    t := sync.Ticker.new(5)
+    defer t.stop()
+    assert t.tick(), "the first tick arrives"
+    assert t.tick(), "the second tick arrives"
+    t.stop()
+    # A tick already queued before stop may still be returned once; drain the bounded buffer.
+    _ := t.tick()
+    assert not t.tick(), "a stopped ticker gives false"

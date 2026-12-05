@@ -1,0 +1,200 @@
+# std.concurrency.sync — small synchronization primitives: `Once[T]`, `Semaphore`, `Event`, `Ticker`.
+# Pure Chezzi over the existing `Shared`, `Channel` and `time.timer`; no runtime or opcode support.
+#
+# WHY: `Shared[T]` is a mutex over ONE value, a `Channel` is a queue/hand-over, and `Broadcast` is
+# pub/sub. Three everyday shapes were still hand-built in every program:
+#   - initialize once (Go `sync.Once`, Rust `OnceLock<T>`);
+#   - cap concurrent work with a reusable permit count (Go `x/sync/semaphore`, Python
+#     `threading.Semaphore`) instead of copying `pmap_limited`'s private token bucket;
+#   - a resettable signal/flag for graceful shutdown (Python `threading.Event`), where
+#     `Channel.trip()` is one-way and `cancel.Token` is cancellation-specific.
+# `Ticker` is the periodic sibling of the one-shot `time.timer(ms)` (Go `time.Ticker`).
+#
+# SHARING: every field is a `Shared`, a `Channel` or a function value, so a task gets the wrapper by
+# handle (M3.4), as it gets any value: a `Once`/`Semaphore`/`Event`/`Ticker` created in the parent is
+# the same one in a spawned task or a pool job.
+#
+# REENTRANCY: `Once.get` runs the initializer under the box's one guard, like `Shared.update`; a slow
+# initializer blocks the other callers, and calling the same `Once.get` (or another method of the same
+# box) from inside the initializer is a fatal deadlock (no `recover:` catches it). Keep the
+# initializer short and do not re-enter the same box. `Event.set` sends only to unbounded waiter
+# channels, so it never blocks on a waiter.
+
+import std.concurrency
+import std.time
+
+# ============================================================================
+# Once[T] — run an initializer exactly once, from any task.
+# ============================================================================
+#
+# The state lives in one `Shared` box. `get` calls `update`, whose closure runs the initializer under
+# the box's guard: the first caller fills `Ready(v)`, the others see it and return the same value. A
+# fault in the initializer leaves the state `Empty` (the closure did not return), so a later `get`
+# retries. The value is shared by handle, as every value is (M3.4).
+enum _OnceState[T]:
+    Empty
+    Ready(T)
+
+fn _once_empty[T]() -> _OnceState[T]:
+    return _OnceState.Empty
+
+fn _once_get[T](s: _OnceState[T], f: fn() -> T) -> _OnceState[T]:
+    match s:
+        _OnceState.Ready(_): return s
+        _OnceState.Empty: return _OnceState.Ready(f())
+
+struct Once[T]:
+    _f: fn() -> T
+    _state: concurrency.Shared[_OnceState[T]]
+
+    # `Once[T].new(init)` (or `Once.new(init)` with the type on the binding). `init` runs on the first
+    # `get`, in the calling task, under the box guard.
+    fn new(f: fn() -> T) -> Once[T]:
+        return Once(_f=f, _state=concurrency.Shared(_once_empty[T]()))
+
+    # The initialized value. The first call runs `f`; every later call returns the same value.
+    fn get(self) -> T:
+        # Fast path: after initialization every `get` is a read, not a write-guard round trip.
+        match self._state.get():
+            _OnceState.Ready(v): return v
+            _OnceState.Empty: pass
+        self._state.update(fn(s: _OnceState[T]) -> _OnceState[T]: _once_get(s, self._f))
+        match self._state.get():
+            _OnceState.Ready(v): return v
+            _OnceState.Empty: panic("Once.get: initializer did not complete")
+
+# ============================================================================
+# Semaphore — at most `n` tasks inside the guarded section at once.
+# ============================================================================
+#
+# An unbounded `Channel[bool]` pre-seeded with `n` tokens is the semaphore (the same pattern
+# `pmap_limited` uses). `acquire` takes a token (blocks while all are out), `release` returns one, and
+# `with` releases on every exit (`defer`), a fault and an early return included. `n == 0` is legal but
+# every `acquire` blocks until a `release` from somewhere; `n < 0` faults at construction. Closing the
+# internal channel is not exposed: a `release` on a closed semaphore would fault.
+struct Semaphore:
+    _permits: Channel[bool]
+
+    fn new(n: int) -> Semaphore:
+        if n < 0:
+            panic("Semaphore.new: n must be >= 0, got {n}")
+        ch := Channel[bool]()
+        for _ in 0..n:
+            ch.send(true)
+        return Semaphore(_permits=ch)
+
+    # Take one permit. Blocks while none is free.
+    fn acquire(self):
+        _ := self._permits.recv() else: panic("Semaphore: internal channel closed")
+
+    # Take one permit if one is free. Never blocks.
+    fn try_acquire(self) -> bool:
+        match self._permits.try_recv():
+            ?_: return true
+            None: return false
+
+    # Return one permit. The count may exceed `n` if called without a matching acquire; do not.
+    fn release(self):
+        self._permits.send(true)
+
+    # Acquire, run `f`, release on every exit. `f` is `fn() -> R` (a named function value or a
+    # single-expression closure; the language has no multi-statement closure literal).
+    fn with[R](self, f: fn() -> R) -> R:
+        self.acquire()
+        defer self.release()
+        return f()
+
+# ============================================================================
+# Event — a resettable signal every task can wait on.
+# ============================================================================
+#
+# State: `flag` plus the list of waiting channels, in one `Shared`. `wait` is race-free: it subscribes
+# under the guard only when the flag is false, then rechecks the flag; a `set` between the two steps
+# either sees the waiter or leaves the flag true, so the signal is never lost. `set` drains the
+# waiter list and sends one `true` to each channel under the guard; the channels are unbounded, so the
+# send never blocks. A waiter that was already signalled still returns if a later `clear` runs
+# (`threading.Event`'s rule: set wakes the current waiters, clear only affects future ones).
+struct _EventState:
+    flag: bool
+    waiters: List[Channel[bool]]
+
+fn _event_set(s: _EventState) -> _EventState:
+    s.flag = true
+    for ch in s.waiters:
+        ch.send(true)
+    s.waiters = []
+    return s
+
+fn _event_clear(s: _EventState) -> _EventState:
+    s.flag = false
+    return s
+
+fn _event_wait(s: _EventState, ch: Channel[bool]) -> _EventState:
+    if not s.flag:
+        s.waiters.push(ch)
+    return s
+
+struct Event:
+    _st: concurrency.Shared[_EventState]
+
+    fn new() -> Event:
+        return Event(_st=concurrency.Shared(_EventState(flag=false, waiters=[])))
+
+    # Wake every current waiter and remember the set state for later waiters. Idempotent.
+    fn set(self):
+        self._st.update(_event_set)
+
+    # Clear the remembered state. A waiter already woken by `set` still returns.
+    fn clear(self):
+        self._st.update(_event_clear)
+
+    # Block until the event is set (or already is). A `set` that races the call is not lost.
+    fn wait_until_set(self):
+        ch := Channel[bool]()
+        self._st.update(fn(s: _EventState) -> _EventState: _event_wait(s, ch))
+        if self._st.get().flag:
+            return
+        _ := ch.recv() else: panic("Event: waiter channel closed")
+
+    fn is_set(self) -> bool:
+        return self._st.get().flag
+
+# ============================================================================
+# Ticker — a periodic tick, the sibling of the one-shot `time.timer(ms)`.
+# ============================================================================
+#
+# A daemon task loops: `wait:` for the next timer or a stop. The tick channel is bounded at 1 and the
+# loop uses `try_send`, so a slow reader DROPS ticks instead of growing memory or stalling the ticker
+# (Go `time.Ticker` drops ticks too). `stop` closes the stop channel: the loop wakes, closes the tick
+# channel, and returns; `tick` then returns false. The daemon lives until `stop` (or `main`'s end);
+# the idiom is `defer t.stop()`.
+struct Ticker:
+    _ticks: Channel[bool]
+    _stop: Channel[bool]
+
+    # `Ticker.new(ms)` / `time.ticker(ms)` with `ms > 0`; `ms <= 0` faults.
+    fn new(ms: int) -> Ticker:
+        if ms <= 0:
+            panic("Ticker.new: ms must be > 0, got {ms}")
+        t := Ticker(_ticks=Channel[bool](1), _stop=Channel[bool]())
+        spawn _tick_loop(ms, t._ticks, t._stop)
+        return t
+
+    # Block for the next tick: true, or false once `stop` has ended the ticker.
+    fn tick(self) -> bool:
+        match self._ticks.recv():
+            ?_: return true
+            !_: return false
+
+    # Stop the daemon. Idempotent. A tick already queued before `stop` may still be returned once.
+    fn stop(self):
+        self._stop.close()
+
+fn _tick_loop(ms: int, ticks: Channel[bool], stop: Channel[bool]):
+    while true:
+        wait:
+            _ := stop.recv():
+                ticks.close()
+                return
+            _ := time.timer(ms).recv():
+                _ := ticks.try_send(true)

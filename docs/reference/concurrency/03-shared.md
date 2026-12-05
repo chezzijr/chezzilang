@@ -4,8 +4,10 @@
 > members of `std.concurrency` (`Executor` and `Task` live in `std.concurrency.executor`): `import Shared from std.concurrency` (an alias works) binds the
 > bare name, and `import std.concurrency` gives `concurrency.Shared(0)`. A whole-module import binds no
 > bare name. `Channel` is global; `timer(ms)` is an ordinary `std.time` function
-> ([04-timer-wait.md](04-timer-wait.md)). The constructors lower to dedicated opcodes, so the import
-> costs nothing at run time.
+> ([04-timer-wait.md](04-timer-wait.md)). The small sync helpers (`Once[T]`, `Semaphore`, `Event`,
+> `Ticker`) live in `std.concurrency.sync`
+> ([08-pure-concurrency-utils.md](../stdlib/08-pure-concurrency-utils.md#stdconcurrencysync--once-semaphore-event-ticker)).
+> The constructors lower to dedicated opcodes, so the import costs nothing at run time.
 
 A task shares the parent's captured locals and arguments by handle ([§7](07-sendability.md#7-what-crosses-a-task-boundary),
 M3.4, the Go rule), so two tasks that write one value without a lock race. For mutable state that

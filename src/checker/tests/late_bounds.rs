@@ -193,6 +193,12 @@ fn std_internal_names_are_hidden_from_user_modules() {
         ("std.concurrency.broadcast", "Receiver", "_lock"),
         ("std.concurrency.broadcast", "Broadcast", "_cap"),
         ("std.concurrency.broadcast", "Broadcast", "_hub"),
+        ("std.concurrency.sync", "Once", "_f"),
+        ("std.concurrency.sync", "Once", "_state"),
+        ("std.concurrency.sync", "Semaphore", "_permits"),
+        ("std.concurrency.sync", "Event", "_st"),
+        ("std.concurrency.sync", "Ticker", "_ticks"),
+        ("std.concurrency.sync", "Ticker", "_stop"),
     ]
     .iter()
     .map(|(m, o, n)| (m.to_string(), o.to_string(), n.to_string()))
