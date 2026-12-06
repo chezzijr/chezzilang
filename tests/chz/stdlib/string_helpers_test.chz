@@ -101,9 +101,9 @@ test fn expandtabs_advances_to_the_next_stop():
 test fn lstrip_and_rstrip_strip_edges_only():
     assert text.lstrip("  ab  ") == "ab  "
     assert text.rstrip("  ab  ") == "  ab"
-    assert text.lstrip("xxabxx", "x") == "abxx"
-    assert text.rstrip("xxabxx", "x") == "xxab"
+    assert text.lstrip("xxabxx", ?"x") == "abxx"
+    assert text.rstrip("xxabxx", ?"x") == "xxab"
     # An explicitly empty chars set removes nothing (Python's `s.lstrip("")` / `s.rstrip("")`).
-    assert text.lstrip("  a", "") == "  a"
-    assert text.rstrip("   ", "") == "   "
+    assert text.lstrip("  a", ?"") == "  a"
+    assert text.rstrip("   ", ?"") == "   "
     assert text.rstrip("   ") == ""
