@@ -164,8 +164,9 @@ word, the int-only prologue/call gate is gone, and the saved direct-call argumen
 inline ints) are GC roots. Arithmetic still deopts on a non-int or boxed int. Coverage wave 1a
 landed (2026-12-06): `struct.chz` compiles with zero deopts and runs 3.5-3.6× the interpreter's speed;
 `NewStruct`/`GetField`/`SetField` call the interpreter's field cores, so the inline cache and every
-fault stay one implementation. Next: wave 1b (`list`, string interpolation) needs a method-dispatch
-milestone first (`CallMethod` and the `for`-cursor ops), then the CI gate.
+fault stay one implementation. The CI `jit` job now runs the feature clippy, the parity gate and a
+release build on every push/PR, so a red gate blocks a merge. Next: wave 1b (`list`, string
+interpolation) needs a method-dispatch milestone first (`CallMethod` and the `for`-cursor ops).
 
 Bug-hunt waves 16 to 23 (JIT sweeps #1 to #8) were not clean. Their findings traced to a few
 families (names, blocking, declarations, identity) where one fact had several deciders kept in sync
@@ -374,8 +375,9 @@ output, or that holds at one worker count only, is a bug.
   Cranelift JIT compiles the `loop`/`fib`/`primes` integer slice (Tasks 4–6); direct slot access
   landed (2026-12-06: SSA operands and native slot loads/stores) and so did the `struct` family
   (`NewStruct`/`GetField`/`SetField`, 3.5-3.6×). The parity gate is green; it is still not the default.
-  Next is wave 1b (`list`, string interpolation), which needs method dispatch (`CallMethod`) and the
-  `for`-cursor ops first, then the CI gate. String concat and `split` builder remain. Register VM and
+  The CI `jit` job runs the parity gate, so a default switch cannot land on a red gate. Next is
+  wave 1b (`list`, string interpolation), which needs method dispatch (`CallMethod`) and the
+  `for`-cursor ops first. String concat and `split` builder remain. Register VM and
   generational GC have low return: GC is at most about 11% of runtime.
 
 To do a perf task:

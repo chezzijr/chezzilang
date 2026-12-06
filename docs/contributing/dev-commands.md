@@ -75,6 +75,11 @@ cargo test --features jit --test jit_parity  # both engines on tests/chz + the C
 #   so only the command above runs it. The debug suite reads CHEZZI_TEST_DEBUG_BINARY=1.
 ```
 
+CI (`.github/workflows/ci.yml`) runs two jobs: `test` is the default-feature clippy + `cargo test` +
+conformance + release build; `jit` is the same clippy with `--features jit`, the parity gate above,
+and a `--release --features jit` build. The `jit` job runs on every push/PR; branch protection
+must require it for a red parity gate to block a merge.
+
 > Flags go **before** the file path; anything after the file is passed to the program.
 > `chezzi run` with NO file argument runs the project manifest's `[project] entrypoint` (a dotted
 > module path with an optional `:function` suffix, e.g. `"src.main:main"`): the project root is found

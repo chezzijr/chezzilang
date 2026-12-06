@@ -42,3 +42,35 @@ jobs:
 
       - name: Release build (VM is only fast optimized)
         run: cargo build --release
+
+  # The JIT is off the default build, so the job above compiles the parity gate out. This job is
+  # the one that proves a default-eligible JIT sweep is byte-identical to the interpreter: the
+  # interpreter stays the engine of record. Make this job a required status check so a red
+  # parity gate blocks a merge.
+  jit:
+    name: jit feature (clippy + parity + release)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Cache cargo registry + build
+        uses: Swatinem/rust-cache@v2
+        with:
+          # Separate from the default-feature cache: the feature set changes the artifacts.
+          key: jit
+
+      - name: Clippy with the jit feature (deny warnings)
+        run: cargo clippy --features jit --all-targets -- -D warnings
+
+      # Runs `tests/chz` and the CPython corpus on both engines, at the default worker count and
+      # at CHEZZI_THREADS=2, comparing raw stdout, stderr and exit status (tests/jit_parity.rs).
+      - name: JIT parity gate (interpreter vs JIT)
+        run: cargo test --features jit --test jit_parity
+
+      - name: Release build with the jit feature
+        run: cargo build --release --features jit
