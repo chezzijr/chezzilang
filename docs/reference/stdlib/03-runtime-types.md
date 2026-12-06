@@ -187,7 +187,7 @@ fn main():
     If the call took 1–3 bytes off the wire that did not complete a character, you get
     `!"incomplete utf-8: …"` instead, because those bytes stay on the socket; read again to finish the
     character. (`read_bytes`/`write`/`accept` never decode, so their timeouts are always `"timeout"`.)
-  - **`read(n, 0)` polls once.** Same classification: `!"timeout"` if nothing arrived,
+  - **`read(n, ?0)` polls once.** Same classification: `!"timeout"` if nothing arrived,
     `!"incomplete utf-8: …"` if the poll took a partial character. Both are "not ready yet" signals for a
     poll loop.
   - `read(0)` (or a negative / computed-zero `n`) is a **no-op** `?""`: it never touches the socket,
@@ -208,7 +208,7 @@ fn main():
     cancelling a blocked `Accept`/`Read`).
   - `write`/`write_bytes` return `?len` only after every byte is sent (Go's `Conn.Write`). If the
     socket is closed, the `timeout_ms` deadline passes, or the OS reports an error first, the call
-    returns `!e` and does not report the bytes already sent. `write(s, 0)` returns `!"timeout"`
+    returns `!e` and does not report the bytes already sent. `write(s, ?0)` returns `!"timeout"`
     unless the whole payload fits at once.
   - **Binary payloads: use `read_bytes` / `write_bytes`.** They never decode, so any payload survives
     byte-exactly. Differences from the `str` `read`: `read_bytes(n)` returns **at most `n`** bytes;

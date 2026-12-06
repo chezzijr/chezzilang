@@ -19,7 +19,7 @@ fn calc() -> int!:
 
 | type | means | values |
 |---|---|---|
-| `T?` | `T` or absent (`T?`) | `?x`, `None`; a plain `T` only at an optional `T?` parameter |
+| `T?` | `T` or absent (`T?`) | `?x`, `None` only; a plain `T` is rejected |
 | `T!E` / `T!` | `T` or an error `E` (`T!E`; `T!` = `T!Error`) | `?x`, `!e` |
 | `None` | returns nothing (an annotation only: `fn log(m: str) -> None`) | — |
 | `None!E` | nothing, or an error (also written `!E`) | `!e`; a bare `return` or falling off the end is success |

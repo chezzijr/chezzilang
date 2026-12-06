@@ -71,7 +71,7 @@ No code writes `Option`, `Result`, `Some`, `Ok` or `Err`. The table is the whole
 | error type | `int!E`, `int!` (= `int!Error`) | Zig `E!i32` |
 | nothing, or an error | `None!E`, `None!` | Zig `E!void` |
 | absent | `None` | Python `None` |
-| present / success | `?x` (the expected type picks the carrier); a plain `T` only at an optional `T?` parameter | Rust `Some`/`Ok`; TypeScript `x?: T` |
+| present / success | `?x` (the expected type picks the carrier); a plain `T` is rejected | Rust `Some`/`Ok`; TypeScript `x?: T` |
 | an error value | `!e` | Zig `error.X` |
 | return an error | `return !e` | Zig `return error.X` |
 | pass it up | `f()?` | Rust `?`, Zig `try` |

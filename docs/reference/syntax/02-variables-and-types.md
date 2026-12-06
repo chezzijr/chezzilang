@@ -413,7 +413,7 @@ a wrap.
 struct field, an inferred fn value (`h := f` then `h(1, 5)` is rejected) and a generic parameter
 (`pick[T](x: T? = None)`: `pick(?5)` sets `T = int`; `pick(5)` is an error). An argument whose type
 is not known yet is still a cannot-infer (`pick([])`), so name the type at the turbofish
-(`pick[List[int]]([])`) or annotate the argument.
+(`pick[List[int]](?[])`) or annotate the argument.
 
 **Every other typed slot rejects a plain value.** That is a typed binding, an assignment target
 (variable, field, index, tuple unpack), a required argument, a field, a collection / set / map /
