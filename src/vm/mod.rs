@@ -1043,6 +1043,10 @@ pub struct Vm {
     /// Successful compiled entries, shared by every shell of the run (the spike's test reads it).
     #[cfg(feature = "jit")]
     jit_runs: Arc<std::sync::atomic::AtomicUsize>,
+    /// Compiled entries that deopted to the interpreter, shared like `jit_runs`. A zero count is
+    /// how a test proves the compiled body itself ran, not just an outer trampoline.
+    #[cfg(feature = "jit")]
+    jit_bails: Arc<std::sync::atomic::AtomicUsize>,
     /// DEC-301 Task 6 — the loop header a `YIELD` parked this fiber at: `(frame index, ip)`. The
     /// dispatcher re-enters compiled code there when the fiber next runs (`ip == 0` is always an
     /// entry). It is only a hint: an entry needs a matching (frame index, ip), and the compiled

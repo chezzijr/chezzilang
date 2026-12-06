@@ -1,4 +1,5 @@
-//! VM: the optional Cranelift JIT (feature `jit`) — DEC-301 Task 4 spike, Task 6 coverage.
+//! VM: the optional Cranelift JIT (feature `jit`) — DEC-301 Task 4 spike, Task 6 coverage, and
+//! direct slot access (the second-gate plan's Task 1).
 //!
 //! One proto shape, grown from `fib` in benchmark order: an all-integer function whose reachable
 //! ops are locals (read, write, `+=`), `ConstInt`/`Nil`, `Add`/`Sub`/`Mul`/`Div`/`Mod`, the four
@@ -7,9 +8,12 @@
 //! `CallPrint`/`Pop`, and `Return`. It is the smallest honest slice of the ABI in
 //! [`docs/design/jit-abi.md`](../../../docs/design/jit-abi.md):
 //!
-//! - the frame's locals are the interpreter's `stack[base+i]` slots — compiled code never invents a
-//!   private local file;
-//! - every operand crossing an op boundary is on the same operand stack the GC walks;
+//! - the frame's locals are the interpreter's `stack[base+i]` slots — compiled code loads and
+//!   stores them directly through a `&mut stack[base]` it re-derives after any push that can grow
+//!   the buffer, and never invents a private local file;
+//! - every operand crossing an op boundary is on the same operand stack the GC walks: a
+//!   straight-line run keeps operands in Cranelift SSA and spills them in order at its safepoint
+//!   or before a deopt (ABI §8.3);
 //! - a call is charged to `call_depth` and polls for a collection at the same point the interpreter's
 //!   `Op::Call` does; a loop back-edge runs the interpreter's own checkpoint (deadline, cancel,
 //!   run-wide halt, GC collection, reduction budget) and leaves a pending fault for
@@ -33,7 +37,7 @@
 
 use super::*;
 use cranelift_codegen::ir::condcodes::IntCC;
-use cranelift_codegen::ir::{AbiParam, Block, InstBuilder, UserFuncName, types};
+use cranelift_codegen::ir::{AbiParam, Block, InstBuilder, MemFlagsData, UserFuncName, types};
 use cranelift_codegen::settings::{self, Configurable};
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
 use cranelift_jit::{JITBuilder, JITModule};
@@ -67,14 +71,9 @@ const PARAMS: usize = 5;
 /// A helper symbol the JIT imports. Its name is the JITBuilder key, so it is also what Cranelift
 /// prints in a disassembly.
 struct Helpers {
-    push_int: FuncId,
+    slot_base: FuncId,
     push_bits: FuncId,
-    push_bool: FuncId,
-    push_nil: FuncId,
     check_args: FuncId,
-    load_local_bits: FuncId,
-    store_local: FuncId,
-    inc_local: FuncId,
     pop_bits: FuncId,
     pop_any: FuncId,
     as_bool: FuncId,
@@ -133,36 +132,16 @@ impl Jit {
             .expect("host ISA flags");
         let mut builder = JITBuilder::with_isa(isa, default_libcall_names());
         builder.symbol(
-            "chezzi_jit_push_int",
-            host_push_int as *const () as *const u8,
+            "chezzi_jit_slot_base",
+            host_slot_base as *const () as *const u8,
         );
         builder.symbol(
             "chezzi_jit_push_bits",
             host_push_bits as *const () as *const u8,
         );
         builder.symbol(
-            "chezzi_jit_push_bool",
-            host_push_bool as *const () as *const u8,
-        );
-        builder.symbol(
-            "chezzi_jit_push_nil",
-            host_push_nil as *const () as *const u8,
-        );
-        builder.symbol(
             "chezzi_jit_check_args",
             host_check_args as *const () as *const u8,
-        );
-        builder.symbol(
-            "chezzi_jit_load_local_bits",
-            host_load_local_bits as *const () as *const u8,
-        );
-        builder.symbol(
-            "chezzi_jit_store_local",
-            host_store_local as *const () as *const u8,
-        );
-        builder.symbol(
-            "chezzi_jit_inc_local",
-            host_inc_local as *const () as *const u8,
         );
         builder.symbol(
             "chezzi_jit_pop_bits",
@@ -187,14 +166,9 @@ impl Jit {
         builder.symbol("chezzi_jit_return", host_return as *const () as *const u8);
         let mut module = JITModule::new(builder);
         let helpers = Helpers {
-            push_int: declare_helper(&mut module, "chezzi_jit_push_int", 2),
+            slot_base: declare_helper(&mut module, "chezzi_jit_slot_base", 2),
             push_bits: declare_helper(&mut module, "chezzi_jit_push_bits", 2),
-            push_bool: declare_helper(&mut module, "chezzi_jit_push_bool", 2),
-            push_nil: declare_helper(&mut module, "chezzi_jit_push_nil", 1),
             check_args: declare_helper(&mut module, "chezzi_jit_check_args", 3),
-            load_local_bits: declare_helper(&mut module, "chezzi_jit_load_local_bits", 3),
-            store_local: declare_helper(&mut module, "chezzi_jit_store_local", 4),
-            inc_local: declare_helper(&mut module, "chezzi_jit_inc_local", 4),
             pop_bits: declare_helper(&mut module, "chezzi_jit_pop_bits", 2),
             pop_any: declare_helper(&mut module, "chezzi_jit_pop_any", 2),
             as_bool: declare_helper(&mut module, "chezzi_jit_as_bool", 1),
@@ -282,10 +256,41 @@ impl Jit {
             let n_slots = proto.n_slots as i64;
             let floor = bcx.ins().iadd_imm_s(base, n_slots);
 
-            let blocks: HashMap<usize, Block> = reachable
-                .iter()
-                .map(|&ip| (ip, bcx.create_block()))
-                .collect();
+            // A *run* is a straight-line span lowered into one Cranelift block: operand values stay
+            // in SSA between ops and touch `vm.stack` only at a safepoint or before a deopt. A run
+            // starts at entry, at every jump target, and after any op that calls a helper or
+            // returns; the ops between two starts never branch.
+            let mut starts: HashSet<usize> = HashSet::new();
+            starts.insert(0);
+            for &ip in &reachable {
+                if let Op::Jump(t) | Op::JumpIfFalse(t) = &proto.code[ip] {
+                    starts.insert(*t);
+                }
+                let ends = matches!(
+                    &proto.code[ip],
+                    Op::Jump(_)
+                        | Op::JumpIfFalse(_)
+                        | Op::Return
+                        | Op::Call(_)
+                        | Op::CallPrint(_)
+                        | Op::GetGlobalSlot(_)
+                );
+                if ends && reachable.contains(&(ip + 1)) {
+                    starts.insert(ip + 1);
+                }
+            }
+            let mut starts: Vec<usize> = starts.into_iter().collect();
+            starts.sort_unstable();
+
+            // Every block carries the frame's slot base (`&mut stack[base]`) as a parameter, so a
+            // run reloads it once per incoming edge instead of once per local access. A push helper
+            // can reallocate `vm.stack`; the successor receives the re-derived pointer.
+            let mut blocks: HashMap<usize, Block> = HashMap::new();
+            for &ip in &starts {
+                let block = bcx.create_block();
+                bcx.append_block_param(block, types::I64);
+                blocks.insert(ip, block);
+            }
 
             // Task 6 — a reduction `YIELD` resumes a compiled loop at its header, so the
             // function takes a start selector: `0` is the normal prologue, `ip + 1` a backward-jump
@@ -308,12 +313,16 @@ impl Jit {
             let is_prologue = bcx.ins().icmp_imm_s(IntCC::Equal, start, 0);
             bcx.ins().brif(is_prologue, prologue, &[], dispatch, &[]);
             bcx.switch_to_block(dispatch);
+            let slot_base_fn = declare(&mut self.module, &mut bcx, self.helpers.slot_base);
+            let dispatch_call = bcx.ins().call(slot_base_fn, &[vm, base]);
+            let dispatch_base = bcx.inst_results(dispatch_call)[0];
             for &header in &headers {
                 let hit = bcx
                     .ins()
                     .icmp_imm_s(IntCC::Equal, start, (header + 1) as i64);
                 let next = bcx.create_block();
-                bcx.ins().brif(hit, blocks[&header], &[], next, &[]);
+                bcx.ins()
+                    .brif(hit, blocks[&header], &[barg(dispatch_base)], next, &[]);
                 bcx.switch_to_block(next);
             }
             // Not a header: hand the encoded ip back and let the interpreter run it.
@@ -341,427 +350,57 @@ impl Jit {
             bcx.ins()
                 .brif(bad, bail, &[barg(prologue_bail)], again, &[]);
             bcx.switch_to_block(again);
-            bcx.ins().jump(first, &[]);
+            let slot_base_fn = declare(&mut self.module, &mut bcx, self.helpers.slot_base);
+            let call = bcx.ins().call(slot_base_fn, &[vm, base]);
+            let entry_base = bcx.inst_results(call)[0];
+            bcx.ins().jump(first, &[barg(entry_base)]);
 
-            let mut ips: Vec<usize> = reachable.iter().copied().collect();
-            ips.sort_unstable();
-            for ip in ips {
-                let block = blocks[&ip];
-                bcx.switch_to_block(block);
-                let next = match &proto.code[ip] {
-                    Op::ConstInt(n) => {
-                        let push = declare(&mut self.module, &mut bcx, self.helpers.push_int);
-                        let imm = bcx.ins().iconst(types::I64, *n);
-                        let call = bcx.ins().call(push, &[vm, imm]);
-                        let status = bcx.inst_results(call)[0];
-                        let bad = bcx.ins().icmp_imm_s(IntCC::NotEqual, status, OK as i64);
-                        next_of(&blocks, ip, &mut bcx, bail, bad)
+            let mut lower = Lower {
+                module: &mut self.module,
+                bcx: &mut bcx,
+                helpers: &self.helpers,
+                vm,
+                base,
+                floor,
+                home,
+                arity: proto.arity,
+                bail,
+                blocks: &blocks,
+                slot_base: entry_base,
+                vst: Vec::new(),
+                entry_vst: Vec::new(),
+                stack_pops: Vec::new(),
+                effects: &mut effects,
+                terminated: false,
+            };
+            for &start_ip in &starts {
+                let block = blocks[&start_ip];
+                lower.bcx.switch_to_block(block);
+                lower.slot_base = lower.bcx.block_params(block)[0];
+                lower.vst.clear();
+                lower.terminated = false;
+                let mut ip = start_ip;
+                loop {
+                    lower.begin_op();
+                    lower.lower_op(&proto.code[ip], ip, proto.lines[ip])?;
+                    if lower.terminated {
+                        break;
                     }
-                    Op::GetLocal(slot) => {
-                        let load =
-                            declare(&mut self.module, &mut bcx, self.helpers.load_local_bits);
-                        let push = declare(&mut self.module, &mut bcx, self.helpers.push_bits);
-                        let slot = bcx.ins().iconst(types::I64, *slot as i64);
-                        let call = bcx.ins().call(load, &[vm, base, slot]);
-                        let bits = bcx.inst_results(call)[0];
-                        bcx.ins().call(push, &[vm, bits]);
-                        let bad = none(&mut bcx);
-                        next_of(&blocks, ip, &mut bcx, bail, bad)
+                    let next_ip = ip + 1;
+                    if !reachable.contains(&next_ip) || starts.binary_search(&next_ip).is_ok() {
+                        break;
                     }
-                    Op::BinLocalConst { slot, val, kind } => {
-                        let load =
-                            declare(&mut self.module, &mut bcx, self.helpers.load_local_bits);
-                        let slot = bcx.ins().iconst(types::I64, *slot as i64);
-                        let call = bcx.ins().call(load, &[vm, base, slot]);
-                        let bits = bcx.inst_results(call)[0];
-                        let (int, bad) = int_of(&mut bcx, bits);
-                        let rhs = bcx.ins().iconst(types::I64, *val);
-                        lower_bin(
-                            &mut self.module,
-                            &mut bcx,
-                            &self.helpers,
-                            vm,
-                            int,
-                            rhs,
-                            bad,
-                            int,
-                            rhs,
-                            false,
-                            *kind,
-                            bail,
-                            &blocks,
-                            ip,
-                        )
-                    }
-                    Op::BinLocalLocal { a, b, kind } => {
-                        let load =
-                            declare(&mut self.module, &mut bcx, self.helpers.load_local_bits);
-                        let a = bcx.ins().iconst(types::I64, *a as i64);
-                        let b = bcx.ins().iconst(types::I64, *b as i64);
-                        let la = bcx.ins().call(load, &[vm, base, a]);
-                        let lb = bcx.ins().call(load, &[vm, base, b]);
-                        let la = bcx.inst_results(la)[0];
-                        let lb = bcx.inst_results(lb)[0];
-                        let (x, bx) = int_of(&mut bcx, la);
-                        let (y, by) = int_of(&mut bcx, lb);
-                        let bad = bcx.ins().bor(bx, by);
-                        lower_bin(
-                            &mut self.module,
-                            &mut bcx,
-                            &self.helpers,
-                            vm,
-                            x,
-                            y,
-                            bad,
-                            x,
-                            y,
-                            false,
-                            *kind,
-                            bail,
-                            &blocks,
-                            ip,
-                        )
-                    }
-                    Op::Add
-                    | Op::Sub
-                    | Op::Mul
-                    | Op::Div
-                    | Op::Mod
-                    | Op::Lt
-                    | Op::LtEq
-                    | Op::Gt
-                    | Op::GtEq => {
-                        let pop = declare(&mut self.module, &mut bcx, self.helpers.pop_bits);
-                        let rb = bcx.ins().call(pop, &[vm, floor]);
-                        let lb = bcx.ins().call(pop, &[vm, floor]);
-                        let rb = bcx.inst_results(rb)[0];
-                        let lb = bcx.inst_results(lb)[0];
-                        let (r, br) = int_of(&mut bcx, rb);
-                        let (l, bl) = int_of(&mut bcx, lb);
-                        let kind = if matches!(proto.code[ip], Op::Add) {
-                            op::BinKind::Add
-                        } else if matches!(proto.code[ip], Op::Sub) {
-                            op::BinKind::Sub
-                        } else if matches!(proto.code[ip], Op::Mul) {
-                            op::BinKind::Mul
-                        } else if matches!(proto.code[ip], Op::Div) {
-                            op::BinKind::Div
-                        } else if matches!(proto.code[ip], Op::Mod) {
-                            op::BinKind::Mod
-                        } else if matches!(proto.code[ip], Op::Lt) {
-                            op::BinKind::Lt
-                        } else if matches!(proto.code[ip], Op::LtEq) {
-                            op::BinKind::LtEq
-                        } else if matches!(proto.code[ip], Op::Gt) {
-                            op::BinKind::Gt
-                        } else if matches!(proto.code[ip], Op::GtEq) {
-                            op::BinKind::GtEq
-                        } else {
-                            unreachable!("the arm's pattern admits only the stack binops")
-                        };
-                        let bad = bcx.ins().bor(bl, br);
-                        lower_bin(
-                            &mut self.module,
-                            &mut bcx,
-                            &self.helpers,
-                            vm,
-                            l,
-                            r,
-                            bad,
-                            lb,
-                            rb,
-                            true,
-                            kind,
-                            bail,
-                            &blocks,
-                            ip,
-                        )
-                    }
-                    Op::Eq => {
-                        let pop = declare(&mut self.module, &mut bcx, self.helpers.pop_bits);
-                        let rb = bcx.ins().call(pop, &[vm, floor]);
-                        let lb = bcx.ins().call(pop, &[vm, floor]);
-                        let rb = bcx.inst_results(rb)[0];
-                        let lb = bcx.inst_results(lb)[0];
-                        let (r, br) = int_of(&mut bcx, rb);
-                        let (l, bl) = int_of(&mut bcx, lb);
-                        let bad = bcx.ins().bor(bl, br);
-                        let code = bcx.ins().iconst(types::I64, (BAIL_BASE | ip as u64) as i64);
-                        let deopt = bcx.create_block();
-                        let ok = bcx.create_block();
-                        bcx.ins().brif(bad, deopt, &[], ok, &[]);
-                        bcx.switch_to_block(ok);
-                        let eq = bcx.ins().icmp(IntCC::Equal, l, r);
-                        let eq = bcx.ins().uextend(types::I64, eq);
-                        let push = declare(&mut self.module, &mut bcx, self.helpers.push_bool);
-                        let status = bcx.ins().call(push, &[vm, eq]);
-                        let status = bcx.inst_results(status)[0];
-                        let failed = bcx.ins().icmp_imm_s(IntCC::NotEqual, status, OK as i64);
-                        let Some(next) = blocks.get(&(ip + 1)).copied() else {
-                            return Err(());
-                        };
-                        bcx.ins().brif(failed, deopt, &[], next, &[]);
-                        // A deopt restores the two popped operands in order, so the interpreter
-                        // re-runs `Eq` with its exact entry stack.
-                        bcx.switch_to_block(deopt);
-                        let push = declare(&mut self.module, &mut bcx, self.helpers.push_bits);
-                        bcx.ins().call(push, &[vm, lb]);
-                        bcx.ins().call(push, &[vm, rb]);
-                        bcx.ins().jump(bail, &[barg(code)]);
-                        None
-                    }
-                    Op::SetLocal(slot) => {
-                        effects.writes_param |= *slot < proto.arity;
-                        let store = declare(&mut self.module, &mut bcx, self.helpers.store_local);
-                        let slot = bcx.ins().iconst(types::I64, *slot as i64);
-                        let call = bcx.ins().call(store, &[vm, base, slot, floor]);
-                        let status = bcx.inst_results(call)[0];
-                        let bad = bcx.ins().icmp_imm_s(IntCC::NotEqual, status, OK as i64);
-                        next_of(&blocks, ip, &mut bcx, bail, bad)
-                    }
-                    Op::IncLocal { slot, delta } => {
-                        effects.writes_param |= *slot < proto.arity;
-                        let inc = declare(&mut self.module, &mut bcx, self.helpers.inc_local);
-                        let slot = bcx.ins().iconst(types::I64, *slot as i64);
-                        let delta = bcx.ins().iconst(types::I64, *delta);
-                        let call = bcx.ins().call(inc, &[vm, base, slot, delta]);
-                        let status = bcx.inst_results(call)[0];
-                        let bad = bcx.ins().icmp_imm_s(IntCC::NotEqual, status, OK as i64);
-                        next_of(&blocks, ip, &mut bcx, bail, bad)
-                    }
-                    Op::Pop => {
-                        let pop = declare(&mut self.module, &mut bcx, self.helpers.pop_any);
-                        let call = bcx.ins().call(pop, &[vm, floor]);
-                        let status = bcx.inst_results(call)[0];
-                        let bad = bcx.ins().icmp_imm_s(IntCC::NotEqual, status, OK as i64);
-                        next_of(&blocks, ip, &mut bcx, bail, bad)
-                    }
-                    Op::True | Op::False => {
-                        let push = declare(&mut self.module, &mut bcx, self.helpers.push_bool);
-                        let b = bcx
-                            .ins()
-                            .iconst(types::I64, matches!(&proto.code[ip], Op::True) as i64);
-                        bcx.ins().call(push, &[vm, b]);
-                        let bad = none(&mut bcx);
-                        next_of(&blocks, ip, &mut bcx, bail, bad)
-                    }
-                    Op::Nil => {
-                        let push = declare(&mut self.module, &mut bcx, self.helpers.push_nil);
-                        bcx.ins().call(push, &[vm]);
-                        let bad = none(&mut bcx);
-                        next_of(&blocks, ip, &mut bcx, bail, bad)
-                    }
-                    Op::CallPrint(argc) => {
-                        effects.prints = true;
-                        let print = declare(&mut self.module, &mut bcx, self.helpers.call_print);
-                        let span = proto.lines[ip];
-                        let argc = bcx.ins().iconst(types::I64, *argc as i64);
-                        let line = bcx.ins().iconst(types::I64, span.line as i64);
-                        let col = bcx.ins().iconst(types::I64, span.col as i64);
-                        let file = bcx.ins().iconst(types::I64, span.file as i64);
-                        let call = bcx.ins().call(print, &[vm, argc, line, col, file]);
-                        let status = bcx.inst_results(call)[0];
-                        // A fault from a print hook is a captured halt; a refused argument is a
-                        // deopt at this op (the print wrote nothing).
-                        let ok = bcx.ins().icmp_imm_s(IntCC::Equal, status, OK as i64);
-                        let halt = bcx.ins().icmp_imm_s(IntCC::Equal, status, HALT as i64);
-                        let Some(next) = blocks.get(&(ip + 1)).copied() else {
-                            return Err(());
-                        };
-                        let halt_block = bcx.create_block();
-                        let bail_code =
-                            bcx.ins().iconst(types::I64, (BAIL_BASE | ip as u64) as i64);
-                        bcx.ins().brif(ok, next, &[], halt_block, &[]);
-                        bcx.switch_to_block(halt_block);
-                        let out = bcx.create_block();
-                        bcx.ins().brif(halt, out, &[], bail, &[barg(bail_code)]);
-                        bcx.switch_to_block(out);
-                        bcx.ins().return_(&[status]);
-                        None
-                    }
-                    Op::AsBool => {
-                        let as_bool = declare(&mut self.module, &mut bcx, self.helpers.as_bool);
-                        let call = bcx.ins().call(as_bool, &[vm]);
-                        let status = bcx.inst_results(call)[0];
-                        let bad = bcx.ins().icmp_imm_s(IntCC::NotEqual, status, OK as i64);
-                        next_of(&blocks, ip, &mut bcx, bail, bad)
-                    }
-                    Op::Jump(t) => {
-                        if *t <= ip {
-                            back_edge_poll(
-                                &mut self.module,
-                                &mut bcx,
-                                &self.helpers,
-                                vm,
-                                proto.lines[ip],
-                                *t,
-                                ip,
-                            );
-                        }
-                        Some(blocks[t])
-                    }
-                    Op::JumpIfFalse(t) => {
-                        let pop = declare(&mut self.module, &mut bcx, self.helpers.pop_bool);
-                        let call = bcx.ins().call(pop, &[vm]);
-                        let status = bcx.inst_results(call)[0];
-                        let not_bool =
-                            bcx.ins()
-                                .icmp_imm_s(IntCC::Equal, status, POPPED_NOT_BOOL as i64);
-                        let check = bcx.create_block();
-                        let bail_code =
-                            bcx.ins().iconst(types::I64, (BAIL_BASE | ip as u64) as i64);
-                        bcx.ins()
-                            .brif(not_bool, bail, &[barg(bail_code)], check, &[]);
-                        bcx.switch_to_block(check);
-                        let is_false =
-                            bcx.ins()
-                                .icmp_imm_s(IntCC::Equal, status, POPPED_FALSE as i64);
-                        let target = blocks[t];
-                        let fallthrough = blocks[&(ip + 1)];
-                        bcx.ins().brif(is_false, target, &[], fallthrough, &[]);
-                        None
-                    }
-                    Op::GetGlobalSlot(slot) => {
-                        let get = declare(&mut self.module, &mut bcx, self.helpers.get_global);
-                        let slot = bcx.ins().iconst(types::I64, *slot as i64);
-                        let call = bcx.ins().call(get, &[vm, home, slot]);
-                        let status = bcx.inst_results(call)[0];
-                        let bad = bcx.ins().icmp_imm_s(IntCC::NotEqual, status, OK as i64);
-                        next_of(&blocks, ip, &mut bcx, bail, bad)
-                    }
-                    Op::Call(argc) => {
-                        let call_h = declare(&mut self.module, &mut bcx, self.helpers.call);
-                        let argc = bcx.ins().iconst(types::I64, *argc as i64);
-                        let call = bcx.ins().call(call_h, &[vm, argc, floor]);
-                        let status = bcx.inst_results(call)[0];
-                        // A halt propagates as-is (the callee's frame is gone; the fault funnel
-                        // owns the stack). A refused call deopts at this `Call` op, whose
-                        // `[callee, args]` host_call left in place. `YIELD` cannot happen below
-                        // the outermost compiled frame.
-                        let ok = bcx.ins().icmp_imm_s(IntCC::Equal, status, OK as i64);
-                        let halt = bcx.ins().icmp_imm_s(IntCC::Equal, status, HALT as i64);
-                        let Some(next) = blocks.get(&(ip + 1)).copied() else {
-                            return Err(());
-                        };
-                        let defer = bcx.create_block();
-                        let bail_code =
-                            bcx.ins().iconst(types::I64, (BAIL_BASE | ip as u64) as i64);
-                        bcx.ins().brif(ok, next, &[], defer, &[]);
-                        bcx.switch_to_block(defer);
-                        let out = bcx.create_block();
-                        bcx.ins().brif(halt, out, &[], bail, &[barg(bail_code)]);
-                        bcx.switch_to_block(out);
-                        bcx.ins().return_(&[status]);
-                        None
-                    }
-                    Op::Return => {
-                        let ret = declare(&mut self.module, &mut bcx, self.helpers.ret);
-                        bcx.ins().call(ret, &[vm, floor]);
-                        let ok = bcx.ins().iconst(types::I64, OK as i64);
-                        bcx.ins().return_(&[ok]);
-                        None
-                    }
-                    // `op_supported` admitted it, so this is unreachable; making it a bail keeps
-                    // the match exhaustive without a wildcard arm.
-                    Op::ConstFloat(_)
-                    | Op::ConstStr(_)
-                    | Op::ConstBytes(_)
-                    | Op::Assert { .. }
-                    | Op::LoadBuiltin(_)
-                    | Op::DefineGlobalSlot(_)
-                    | Op::SetGlobalSlot(_)
-                    | Op::GetCaptured(_)
-                    | Op::Neg
-                    | Op::Not
-                    | Op::NotEq
-                    | Op::BitAnd
-                    | Op::BitOr
-                    | Op::BitXor
-                    | Op::Shl
-                    | Op::Shr
-                    | Op::Contains
-                    | Op::AsInt
-                    | Op::JumpIfFalseKeep(_)
-                    | Op::JumpIfTrueKeep(_)
-                    | Op::PushHandler(_)
-                    | Op::PopHandler
-                    | Op::CallMethod { .. }
-                    | Op::CallHook { .. }
-                    | Op::CallStatic { .. }
-                    | Op::CallStaticDyn { .. }
-                    | Op::CallBuiltin(..)
-                    | Op::CallNativeStatic(..)
-                    | Op::CallPrintSep { .. }
-                    | Op::Yield
-                    | Op::DeferCall(_)
-                    | Op::DeferMethod(..)
-                    | Op::EnterDeferScope
-                    | Op::LeaveDeferScope
-                    | Op::DrainHandlerDefers
-                    | Op::Drain(_)
-                    | Op::Try
-                    | Op::JsonDecode(_)
-                    | Op::JsonToValue
-                    | Op::ErrorOrigin
-                    | Op::NewList(_)
-                    | Op::NewTuple(_)
-                    | Op::NewMap(_)
-                    | Op::NewSet(_)
-                    | Op::NewStruct(..)
-                    | Op::NewCell
-                    | Op::CellLoad
-                    | Op::CellStore
-                    | Op::NewEnum { .. }
-                    | Op::MakeFunc(_)
-                    | Op::MakeFuncIn(_)
-                    | Op::MakeMethodFunc { .. }
-                    | Op::JumpIfProvided(..)
-                    | Op::MakeCffi(_)
-                    | Op::MakeClosure(..)
-                    | Op::GetField { .. }
-                    | Op::GetIndex
-                    | Op::SliceRange
-                    | Op::SetField { .. }
-                    | Op::SetIndex
-                    | Op::Dup
-                    | Op::Dup2
-                    | Op::ToStr
-                    | Op::ToStrFmt(_)
-                    | Op::BuildStr(_)
-                    | Op::ListClone
-                    | Op::ArrLen
-                    | Op::HasNextHook
-                    | Op::IsGenerator
-                    | Op::IsCursor
-                    | Op::IterableToCursor
-                    | Op::IsChannel
-                    | Op::ChanRecvOrClosed
-                    | Op::EnsureEnum(_)
-                    | Op::MatchArm { .. }
-                    | Op::MatchNoArm(_)
-                    | Op::EnterNursery
-                    | Op::JoinNursery
-                    | Op::ReclaimNursery
-                    | Op::SpawnCall(..)
-                    | Op::SpawnRecv(..)
-                    | Op::SpawnBlock(..)
-                    | Op::WaitPoll(_)
-                    | Op::NewChannel(_)
-                    | Op::NewShared
-                    | Op::NewRwShared
-                    | Op::NewAtomic
-                    | Op::NewAtomicInt => {
-                        // `op_supported` rejects these before codegen; a deopt at this op is the
-                        // safe answer if that ever drifts.
-                        let code = bcx.ins().iconst(types::I64, (BAIL_BASE | ip as u64) as i64);
-                        bcx.ins().jump(bail, &[barg(code)]);
-                        None
-                    }
-                };
-                if let Some(next) = next {
-                    bcx.ins().jump(next, &[]);
+                    ip = next_ip;
+                }
+                if !lower.terminated {
+                    lower.sync();
+                    let Some(&next_block) = blocks.get(&(ip + 1)) else {
+                        return Err(());
+                    };
+                    lower.bcx.ins().jump(next_block, &[barg(lower.slot_base)]);
                 }
             }
+            drop(lower);
 
             bcx.switch_to_block(bail);
             let code = bcx.block_params(bail)[0];
@@ -776,7 +415,7 @@ impl Jit {
     }
 }
 
-/// A block argument from a plain value (the bail block's only parameter).
+/// A block argument from a plain value (a bail code or a run's slot base).
 fn barg(v: cranelift_codegen::ir::Value) -> cranelift_codegen::ir::BlockArg {
     cranelift_codegen::ir::BlockArg::Value(v)
 }
@@ -802,21 +441,6 @@ fn declare_helper(module: &mut JITModule, name: &str, arity: usize) -> FuncId {
         .expect("declare JIT helper")
 }
 
-/// The fallthrough target (or a jump target) after an op that continues: the block for `ip + 1`.
-/// A failed op deopts to `ip` itself (the operand stack is back at its entry state).
-fn next_of(
-    blocks: &HashMap<usize, Block>,
-    ip: usize,
-    bcx: &mut FunctionBuilder<'_>,
-    bail: Block,
-    bad: cranelift_codegen::ir::Value,
-) -> Option<Block> {
-    let next = *blocks.get(&(ip + 1))?;
-    let code = bcx.ins().iconst(types::I64, (BAIL_BASE | ip as u64) as i64);
-    bcx.ins().brif(bad, bail, &[barg(code)], next, &[]);
-    None
-}
-
 /// A `false` failure flag, for an op that cannot fail.
 fn none(bcx: &mut FunctionBuilder<'_>) -> cranelift_codegen::ir::Value {
     bcx.ins().iconst(types::I8, 0)
@@ -834,97 +458,629 @@ fn ordered_cc(kind: crate::base::op::BinKind) -> Option<IntCC> {
     }
 }
 
-/// Lower one binary op over two decoded ints (fused or stack form). Ordering pushes a bool;
-/// `Add`/`Sub`/`Mul` push the checked result; `Div`/`Mod` bail on a zero divisor *before* the
-/// trapping machine instruction runs. `popped` says the two operands came off the operand stack: a
-/// deopt then pushes their raw words back, so the interpreter resumes at this very op with its exact
-/// entry stack and no side effect replays.
-#[allow(clippy::too_many_arguments)]
-fn lower_bin(
-    module: &mut JITModule,
+/// Encode an inline i64 as its `Value` word, `(n << 1) | 1` (`src/vm/value.rs`).
+fn encode_int(
     bcx: &mut FunctionBuilder<'_>,
-    helpers: &Helpers,
-    vm: cranelift_codegen::ir::Value,
-    l: cranelift_codegen::ir::Value,
-    r: cranelift_codegen::ir::Value,
-    bad0: cranelift_codegen::ir::Value,
-    lbits: cranelift_codegen::ir::Value,
-    rbits: cranelift_codegen::ir::Value,
-    popped: bool,
-    kind: crate::base::op::BinKind,
-    bail: Block,
-    blocks: &HashMap<usize, Block>,
-    ip: usize,
-) -> Option<Block> {
-    use crate::base::op::BinKind;
-    let code = bcx.ins().iconst(types::I64, (BAIL_BASE | ip as u64) as i64);
-    let deopt = bcx.create_block();
-    let next = *blocks.get(&(ip + 1))?;
+    n: cranelift_codegen::ir::Value,
+) -> cranelift_codegen::ir::Value {
+    let shifted = bcx.ins().ishl_imm_s(n, 1);
+    bcx.ins().bor_imm_s(shifted, 1)
+}
 
-    if let Some(cc) = ordered_cc(kind) {
-        let ok = bcx.create_block();
-        bcx.ins().brif(bad0, deopt, &[], ok, &[]);
-        bcx.switch_to_block(ok);
-        let push = declare(module, bcx, helpers.push_bool);
-        let cmp = bcx.ins().icmp(cc, l, r);
-        let cmp = bcx.ins().uextend(types::I64, cmp);
-        let call = bcx.ins().call(push, &[vm, cmp]);
-        let status = bcx.inst_results(call)[0];
-        let failed = bcx.ins().icmp_imm_s(IntCC::NotEqual, status, OK as i64);
-        bcx.ins().brif(failed, deopt, &[], next, &[]);
-    } else {
+/// Encode `n`, plus a "wide result" flag for a value outside the inline `±2^62` range. The
+/// interpreter boxes such a result, so the op opts out instead.
+fn encode_int_checked(
+    bcx: &mut FunctionBuilder<'_>,
+    n: cranelift_codegen::ir::Value,
+) -> (cranelift_codegen::ir::Value, cranelift_codegen::ir::Value) {
+    let below = bcx
+        .ins()
+        .icmp_imm_s(IntCC::SignedLessThan, n, Value::INT_MIN_INLINE);
+    let above = bcx
+        .ins()
+        .icmp_imm_s(IntCC::SignedGreaterThan, n, Value::INT_MAX_INLINE);
+    let bad = bcx.ins().bor(below, above);
+    (encode_int(bcx, n), bad)
+}
+
+/// Codegen state for one straight-line run. `vst` holds operands that live only in SSA; they are
+/// pushed to `vm.stack` at a safepoint or before a deopt (ABI §8.3). `slot_base` is
+/// `&mut vm.stack[base]` and is reloaded whenever a push helper may have moved the buffer.
+struct Lower<'a, 'b> {
+    module: &'a mut JITModule,
+    bcx: &'a mut FunctionBuilder<'b>,
+    helpers: &'a Helpers,
+    vm: cranelift_codegen::ir::Value,
+    base: cranelift_codegen::ir::Value,
+    floor: cranelift_codegen::ir::Value,
+    home: cranelift_codegen::ir::Value,
+    arity: usize,
+    bail: Block,
+    blocks: &'a HashMap<usize, Block>,
+    slot_base: cranelift_codegen::ir::Value,
+    vst: Vec<cranelift_codegen::ir::Value>,
+    entry_vst: Vec<cranelift_codegen::ir::Value>,
+    stack_pops: Vec<cranelift_codegen::ir::Value>,
+    effects: &'a mut Effects,
+    terminated: bool,
+}
+
+impl Lower<'_, '_> {
+    /// Re-derive `&mut vm.stack[base]`. Valid only until the next push that can grow the buffer.
+    fn derive_slot_base(&mut self) -> cranelift_codegen::ir::Value {
+        let f = declare(self.module, self.bcx, self.helpers.slot_base);
+        let call = self.bcx.ins().call(f, &[self.vm, self.base]);
+        self.bcx.inst_results(call)[0]
+    }
+
+    /// Push one raw value word onto the operand stack.
+    fn push_word(&mut self, word: cranelift_codegen::ir::Value) {
+        let f = declare(self.module, self.bcx, self.helpers.push_bits);
+        self.bcx.ins().call(f, &[self.vm, word]);
+    }
+
+    /// Materialise every pending SSA operand into `vm.stack`, then reload the slot base (a push may
+    /// reallocate the buffer).
+    fn sync(&mut self) {
+        if self.vst.is_empty() {
+            return;
+        }
+        for word in std::mem::take(&mut self.vst) {
+            self.push_word(word);
+        }
+        self.slot_base = self.derive_slot_base();
+    }
+
+    fn begin_op(&mut self) {
+        self.entry_vst.clone_from(&self.vst);
+        self.stack_pops.clear();
+    }
+
+    /// The top operand, popped from SSA or (cold) from `vm.stack`.
+    fn pop(&mut self) -> cranelift_codegen::ir::Value {
+        if let Some(word) = self.vst.pop() {
+            return word;
+        }
+        let f = declare(self.module, self.bcx, self.helpers.pop_bits);
+        let call = self.bcx.ins().call(f, &[self.vm, self.floor]);
+        let word = self.bcx.inst_results(call)[0];
+        self.stack_pops.push(word);
+        word
+    }
+
+    /// Put the op's entry operand stack back before a deopt: the values popped from `vm.stack`
+    /// (bottom to top), then the values that were still in SSA.
+    fn restore_entry(&mut self) {
+        for word in self.stack_pops.clone().iter().rev() {
+            self.push_word(*word);
+        }
+        for word in self.entry_vst.clone() {
+            self.push_word(word);
+        }
+    }
+
+    fn bail_now(&mut self, ip: usize) {
+        let code = self
+            .bcx
+            .ins()
+            .iconst(types::I64, (BAIL_BASE | ip as u64) as i64);
+        self.bcx.ins().jump(self.bail, &[barg(code)]);
+    }
+
+    /// Materialise the pending operands, then hand the interpreter the op to re-run.
+    fn plain_bail(&mut self, ip: usize) {
+        self.sync();
+        self.bail_now(ip);
+        self.terminated = true;
+    }
+
+    /// Branch to a deopt (restoring the op's entry stack) when `bad` is set, then continue.
+    fn guard(&mut self, bad: cranelift_codegen::ir::Value, ip: usize) {
+        let deopt = self.bcx.create_block();
+        let cont = self.bcx.create_block();
+        self.bcx.ins().brif(bad, deopt, &[], cont, &[]);
+        self.bcx.switch_to_block(deopt);
+        self.restore_entry();
+        self.bail_now(ip);
+        self.bcx.switch_to_block(cont);
+    }
+
+    fn load_slot(&mut self, slot: usize) -> cranelift_codegen::ir::Value {
+        self.bcx.ins().load(
+            types::I64,
+            MemFlagsData::trusted(),
+            self.slot_base,
+            (slot as i32) * 8,
+        )
+    }
+
+    fn store_slot(&mut self, slot: usize, word: cranelift_codegen::ir::Value) {
+        self.bcx.ins().store(
+            MemFlagsData::trusted(),
+            word,
+            self.slot_base,
+            (slot as i32) * 8,
+        );
+    }
+
+    fn bool_word(&mut self, b: cranelift_codegen::ir::Value) -> cranelift_codegen::ir::Value {
+        let t = self
+            .bcx
+            .ins()
+            .iconst(types::I64, Value::bool(true).to_bits() as i64);
+        let f = self
+            .bcx
+            .ins()
+            .iconst(types::I64, Value::bool(false).to_bits() as i64);
+        self.bcx.ins().select(b, t, f)
+    }
+
+    /// Lower one op inside a run. Sets `terminated` when the block is finished.
+    fn lower_op(&mut self, op: &Op, ip: usize, span: crate::lexer::Span) -> Result<(), ()> {
+        use crate::base::op::BinKind;
+
+        match op {
+            Op::ConstInt(n) => {
+                if (Value::INT_MIN_INLINE..=Value::INT_MAX_INLINE).contains(n) {
+                    let word = self
+                        .bcx
+                        .ins()
+                        .iconst(types::I64, Value::int(*n).to_bits() as i64);
+                    self.vst.push(word);
+                } else {
+                    // The interpreter boxes a wide literal; resume there before the push.
+                    self.plain_bail(ip);
+                }
+            }
+            Op::True | Op::False => {
+                let word = self.bcx.ins().iconst(
+                    types::I64,
+                    Value::bool(matches!(op, Op::True)).to_bits() as i64,
+                );
+                self.vst.push(word);
+            }
+            Op::Nil => {
+                let word = self
+                    .bcx
+                    .ins()
+                    .iconst(types::I64, Value::nil().to_bits() as i64);
+                self.vst.push(word);
+            }
+            Op::GetLocal(slot) => {
+                let word = self.load_slot(*slot);
+                self.vst.push(word);
+            }
+            Op::SetLocal(slot) => {
+                self.effects.writes_param |= *slot < self.arity;
+                let word = self.pop();
+                self.store_slot(*slot, word);
+            }
+            Op::IncLocal { slot, delta } => {
+                self.effects.writes_param |= *slot < self.arity;
+                let cur = self.load_slot(*slot);
+                let (x, not_int) = int_of(self.bcx, cur);
+                let d = self.bcx.ins().iconst(types::I64, *delta);
+                let (value, overflow) = int_bin(self.bcx, x, d, BinKind::Add);
+                let bad = self.bcx.ins().bor(not_int, overflow);
+                self.guard(bad, ip);
+                let word = encode_int(self.bcx, value);
+                self.store_slot(*slot, word);
+            }
+            Op::BinLocalConst { slot, val, kind } => {
+                let cur = self.load_slot(*slot);
+                let (x, not_int) = int_of(self.bcx, cur);
+                let r = self.bcx.ins().iconst(types::I64, *val);
+                self.lower_bin(x, r, not_int, *kind, ip)?;
+            }
+            Op::BinLocalLocal { a, b, kind } => {
+                let la = self.load_slot(*a);
+                let lb = self.load_slot(*b);
+                let (x, bx) = int_of(self.bcx, la);
+                let (y, by) = int_of(self.bcx, lb);
+                let bad = self.bcx.ins().bor(bx, by);
+                self.lower_bin(x, y, bad, *kind, ip)?;
+            }
+            Op::Add
+            | Op::Sub
+            | Op::Mul
+            | Op::Div
+            | Op::Mod
+            | Op::Lt
+            | Op::LtEq
+            | Op::Gt
+            | Op::GtEq => {
+                let kind = if matches!(op, Op::Add) {
+                    BinKind::Add
+                } else if matches!(op, Op::Sub) {
+                    BinKind::Sub
+                } else if matches!(op, Op::Mul) {
+                    BinKind::Mul
+                } else if matches!(op, Op::Div) {
+                    BinKind::Div
+                } else if matches!(op, Op::Mod) {
+                    BinKind::Mod
+                } else if matches!(op, Op::Lt) {
+                    BinKind::Lt
+                } else if matches!(op, Op::LtEq) {
+                    BinKind::LtEq
+                } else if matches!(op, Op::Gt) {
+                    BinKind::Gt
+                } else if matches!(op, Op::GtEq) {
+                    BinKind::GtEq
+                } else {
+                    unreachable!("the arm's pattern admits only the stack binops")
+                };
+                let r = self.pop();
+                let l = self.pop();
+                let (rv, br) = int_of(self.bcx, r);
+                let (lv, bl) = int_of(self.bcx, l);
+                let bad = self.bcx.ins().bor(bl, br);
+                self.lower_bin(lv, rv, bad, kind, ip)?;
+            }
+            Op::Eq => {
+                let r = self.pop();
+                let l = self.pop();
+                let (rv, br) = int_of(self.bcx, r);
+                let (lv, bl) = int_of(self.bcx, l);
+                let bad = self.bcx.ins().bor(bl, br);
+                let cmp = self.bcx.ins().icmp(IntCC::Equal, lv, rv);
+                let word = self.bool_word(cmp);
+                self.guard(bad, ip);
+                self.vst.push(word);
+            }
+            Op::AsBool => self.lower_as_bool(ip)?,
+            Op::Jump(t) => {
+                let Some(&target) = self.blocks.get(t) else {
+                    return Err(());
+                };
+                self.sync();
+                if *t <= ip {
+                    back_edge_poll(self.module, self.bcx, self.helpers, self.vm, span, *t, ip);
+                }
+                self.bcx.ins().jump(target, &[barg(self.slot_base)]);
+                self.terminated = true;
+            }
+            Op::JumpIfFalse(t) => {
+                let Some(&target) = self.blocks.get(t) else {
+                    return Err(());
+                };
+                let Some(&fallthrough) = self.blocks.get(&(ip + 1)) else {
+                    return Err(());
+                };
+                if self.vst.is_empty() {
+                    // The helper pops, and puts a non-bool back before a deopt.
+                    let f = declare(self.module, self.bcx, self.helpers.pop_bool);
+                    let call = self.bcx.ins().call(f, &[self.vm]);
+                    let status = self.bcx.inst_results(call)[0];
+                    let not_bool =
+                        self.bcx
+                            .ins()
+                            .icmp_imm_s(IntCC::Equal, status, POPPED_NOT_BOOL as i64);
+                    let deopt = self.bcx.create_block();
+                    let check = self.bcx.create_block();
+                    self.bcx.ins().brif(not_bool, deopt, &[], check, &[]);
+                    self.bcx.switch_to_block(deopt);
+                    self.bail_now(ip);
+                    self.bcx.switch_to_block(check);
+                    let is_false =
+                        self.bcx
+                            .ins()
+                            .icmp_imm_s(IntCC::Equal, status, POPPED_FALSE as i64);
+                    self.bcx.ins().brif(
+                        is_false,
+                        target,
+                        &[barg(self.slot_base)],
+                        fallthrough,
+                        &[barg(self.slot_base)],
+                    );
+                } else {
+                    let word = self.pop();
+                    let is_false = self.bcx.ins().icmp_imm_s(
+                        IntCC::Equal,
+                        word,
+                        Value::bool(false).to_bits() as i64,
+                    );
+                    let is_true = self.bcx.ins().icmp_imm_s(
+                        IntCC::Equal,
+                        word,
+                        Value::bool(true).to_bits() as i64,
+                    );
+                    let ok = self.bcx.ins().bor(is_false, is_true);
+                    // `bnot` would leave `0xFE` for "true" and still read as a failing flag.
+                    let not_bool = self.bcx.ins().icmp_imm_s(IntCC::Equal, ok, 0);
+                    self.guard(not_bool, ip);
+                    self.sync();
+                    self.bcx.ins().brif(
+                        is_false,
+                        target,
+                        &[barg(self.slot_base)],
+                        fallthrough,
+                        &[barg(self.slot_base)],
+                    );
+                }
+                self.terminated = true;
+            }
+            Op::GetGlobalSlot(slot) => {
+                // Materialise the operands below the pushed global, then read it.
+                self.sync();
+                let f = declare(self.module, self.bcx, self.helpers.get_global);
+                let slot = self.bcx.ins().iconst(types::I64, *slot as i64);
+                let call = self.bcx.ins().call(f, &[self.vm, self.home, slot]);
+                let status = self.bcx.inst_results(call)[0];
+                let bad = self
+                    .bcx
+                    .ins()
+                    .icmp_imm_s(IntCC::NotEqual, status, OK as i64);
+                let deopt = self.bcx.create_block();
+                let cont = self.bcx.create_block();
+                self.bcx.ins().brif(bad, deopt, &[], cont, &[]);
+                self.bcx.switch_to_block(deopt);
+                self.bail_now(ip);
+                self.bcx.switch_to_block(cont);
+                self.slot_base = self.derive_slot_base();
+            }
+            Op::Call(argc) => {
+                // The callee and its arguments must be on `vm.stack` for the helper to see.
+                self.sync();
+                let f = declare(self.module, self.bcx, self.helpers.call);
+                let argc = self.bcx.ins().iconst(types::I64, *argc as i64);
+                let call = self.bcx.ins().call(f, &[self.vm, argc, self.floor]);
+                let status = self.bcx.inst_results(call)[0];
+                let ok = self.bcx.ins().icmp_imm_s(IntCC::Equal, status, OK as i64);
+                let halt = self.bcx.ins().icmp_imm_s(IntCC::Equal, status, HALT as i64);
+                let Some(&next) = self.blocks.get(&(ip + 1)) else {
+                    return Err(());
+                };
+                let cont = self.bcx.create_block();
+                let defer = self.bcx.create_block();
+                self.bcx.ins().brif(ok, cont, &[], defer, &[]);
+                self.bcx.switch_to_block(defer);
+                let code = self
+                    .bcx
+                    .ins()
+                    .iconst(types::I64, (BAIL_BASE | ip as u64) as i64);
+                let out = self.bcx.create_block();
+                self.bcx
+                    .ins()
+                    .brif(halt, out, &[], self.bail, &[barg(code)]);
+                self.bcx.switch_to_block(out);
+                self.bcx.ins().return_(&[status]);
+                self.bcx.switch_to_block(cont);
+                // The call may have reallocated `vm.stack` (nil-fill, result).
+                self.slot_base = self.derive_slot_base();
+                self.bcx.ins().jump(next, &[barg(self.slot_base)]);
+                self.terminated = true;
+            }
+            Op::CallPrint(argc) => {
+                self.effects.prints = true;
+                self.sync();
+                let f = declare(self.module, self.bcx, self.helpers.call_print);
+                let argc = self.bcx.ins().iconst(types::I64, *argc as i64);
+                let line = self.bcx.ins().iconst(types::I64, span.line as i64);
+                let col = self.bcx.ins().iconst(types::I64, span.col as i64);
+                let file = self.bcx.ins().iconst(types::I64, span.file as i64);
+                let call = self.bcx.ins().call(f, &[self.vm, argc, line, col, file]);
+                let status = self.bcx.inst_results(call)[0];
+                let ok = self.bcx.ins().icmp_imm_s(IntCC::Equal, status, OK as i64);
+                let halt = self.bcx.ins().icmp_imm_s(IntCC::Equal, status, HALT as i64);
+                let Some(&next) = self.blocks.get(&(ip + 1)) else {
+                    return Err(());
+                };
+                let cont = self.bcx.create_block();
+                let defer = self.bcx.create_block();
+                self.bcx.ins().brif(ok, cont, &[], defer, &[]);
+                self.bcx.switch_to_block(defer);
+                let code = self
+                    .bcx
+                    .ins()
+                    .iconst(types::I64, (BAIL_BASE | ip as u64) as i64);
+                let out = self.bcx.create_block();
+                self.bcx
+                    .ins()
+                    .brif(halt, out, &[], self.bail, &[barg(code)]);
+                self.bcx.switch_to_block(out);
+                self.bcx.ins().return_(&[status]);
+                self.bcx.switch_to_block(cont);
+                self.slot_base = self.derive_slot_base();
+                self.bcx.ins().jump(next, &[barg(self.slot_base)]);
+                self.terminated = true;
+            }
+            Op::Return => {
+                self.sync();
+                let f = declare(self.module, self.bcx, self.helpers.ret);
+                self.bcx.ins().call(f, &[self.vm, self.floor]);
+                let ok = self.bcx.ins().iconst(types::I64, OK as i64);
+                self.bcx.ins().return_(&[ok]);
+                self.terminated = true;
+            }
+            Op::Pop => {
+                if self.vst.pop().is_none() {
+                    let f = declare(self.module, self.bcx, self.helpers.pop_any);
+                    let call = self.bcx.ins().call(f, &[self.vm, self.floor]);
+                    let status = self.bcx.inst_results(call)[0];
+                    let bad = self
+                        .bcx
+                        .ins()
+                        .icmp_imm_s(IntCC::NotEqual, status, OK as i64);
+                    self.guard(bad, ip);
+                }
+            }
+            // `op_supported` admitted it, so this is unreachable; a deopt keeps the match
+            // exhaustive without a wildcard arm.
+            Op::ConstFloat(_)
+            | Op::ConstStr(_)
+            | Op::ConstBytes(_)
+            | Op::Assert { .. }
+            | Op::LoadBuiltin(_)
+            | Op::DefineGlobalSlot(_)
+            | Op::SetGlobalSlot(_)
+            | Op::GetCaptured(_)
+            | Op::Neg
+            | Op::Not
+            | Op::NotEq
+            | Op::BitAnd
+            | Op::BitOr
+            | Op::BitXor
+            | Op::Shl
+            | Op::Shr
+            | Op::Contains
+            | Op::AsInt
+            | Op::JumpIfFalseKeep(_)
+            | Op::JumpIfTrueKeep(_)
+            | Op::PushHandler(_)
+            | Op::PopHandler
+            | Op::CallMethod { .. }
+            | Op::CallHook { .. }
+            | Op::CallStatic { .. }
+            | Op::CallStaticDyn { .. }
+            | Op::CallBuiltin(..)
+            | Op::CallNativeStatic(..)
+            | Op::CallPrintSep { .. }
+            | Op::Yield
+            | Op::DeferCall(_)
+            | Op::DeferMethod(..)
+            | Op::EnterDeferScope
+            | Op::LeaveDeferScope
+            | Op::DrainHandlerDefers
+            | Op::Drain(_)
+            | Op::Try
+            | Op::JsonDecode(_)
+            | Op::JsonToValue
+            | Op::ErrorOrigin
+            | Op::NewList(_)
+            | Op::NewTuple(_)
+            | Op::NewMap(_)
+            | Op::NewSet(_)
+            | Op::NewStruct(..)
+            | Op::NewCell
+            | Op::CellLoad
+            | Op::CellStore
+            | Op::NewEnum { .. }
+            | Op::MakeFunc(_)
+            | Op::MakeFuncIn(_)
+            | Op::MakeMethodFunc { .. }
+            | Op::JumpIfProvided(..)
+            | Op::MakeCffi(_)
+            | Op::MakeClosure(..)
+            | Op::GetField { .. }
+            | Op::GetIndex
+            | Op::SliceRange
+            | Op::SetField { .. }
+            | Op::SetIndex
+            | Op::Dup
+            | Op::Dup2
+            | Op::ToStr
+            | Op::ToStrFmt(_)
+            | Op::BuildStr(_)
+            | Op::ListClone
+            | Op::ArrLen
+            | Op::HasNextHook
+            | Op::IsGenerator
+            | Op::IsCursor
+            | Op::IterableToCursor
+            | Op::IsChannel
+            | Op::ChanRecvOrClosed
+            | Op::EnsureEnum(_)
+            | Op::MatchArm { .. }
+            | Op::MatchNoArm(_)
+            | Op::EnterNursery
+            | Op::JoinNursery
+            | Op::ReclaimNursery
+            | Op::SpawnCall(..)
+            | Op::SpawnRecv(..)
+            | Op::SpawnBlock(..)
+            | Op::WaitPoll(_)
+            | Op::NewChannel(_)
+            | Op::NewShared
+            | Op::NewRwShared
+            | Op::NewAtomic
+            | Op::NewAtomicInt => {
+                self.plain_bail(ip);
+            }
+        }
+        Ok(())
+    }
+
+    /// Lower one binary op over two decoded ints. Ordering pushes a bool; `Add`/`Sub`/`Mul`
+    /// push the checked result; `Div`/`Mod` guard a zero divisor *before* the trapping machine
+    /// instruction. A failure deopts at this op with the entry stack restored.
+    fn lower_bin(
+        &mut self,
+        l: cranelift_codegen::ir::Value,
+        r: cranelift_codegen::ir::Value,
+        bad0: cranelift_codegen::ir::Value,
+        kind: crate::base::op::BinKind,
+        ip: usize,
+    ) -> Result<(), ()> {
+        use crate::base::op::BinKind;
+        if let Some(cc) = ordered_cc(kind) {
+            let cmp = self.bcx.ins().icmp(cc, l, r);
+            let word = self.bool_word(cmp);
+            self.guard(bad0, ip);
+            self.vst.push(word);
+            return Ok(());
+        }
         match kind {
             BinKind::Div | BinKind::Mod => {
-                // `int_of` admits only inline ints (|v| ≤ 2^62), so `i64::MIN / -1` cannot occur and
-                // a zero divisor is the only input that traps the machine instruction. The guard
-                // must branch, not `select`: the latter still evaluates the `sdiv`. The quotient can
-                // still leave the inline range (`INT_MIN_INLINE / -1`), so `push_int` re-tests it.
-                let zero = bcx.ins().icmp_imm_s(IntCC::Equal, r, 0);
-                let bad = bcx.ins().bor(bad0, zero);
-                // The machine instruction traps on a zero divisor, so the guard must branch before
-                // it runs — a `select` would still evaluate the `sdiv`.
-                let ok = bcx.create_block();
-                bcx.ins().brif(bad, deopt, &[], ok, &[]);
-                bcx.switch_to_block(ok);
+                // `int_of` admits only inline ints (|v| ≤ 2^62), so `i64::MIN / -1` cannot occur
+                // and a zero divisor is the only input that traps the machine instruction. The
+                // guard must branch, not `select`: the latter still evaluates the `sdiv`. The
+                // quotient can still leave the inline range, so the result is re-tested.
+                let zero = self.bcx.ins().icmp_imm_s(IntCC::Equal, r, 0);
+                let bad = self.bcx.ins().bor(bad0, zero);
+                self.guard(bad, ip);
                 let value = if matches!(kind, BinKind::Div) {
-                    bcx.ins().sdiv(l, r)
+                    self.bcx.ins().sdiv(l, r)
                 } else {
-                    bcx.ins().srem(l, r)
+                    self.bcx.ins().srem(l, r)
                 };
-                // `push_int` re-tests the inline range: a quotient can leave it
-                // (`INT_MIN_INLINE / -1`), and a deopt there re-runs this op interpreted.
-                let push = declare(module, bcx, helpers.push_int);
-                let call = bcx.ins().call(push, &[vm, value]);
-                let status = bcx.inst_results(call)[0];
-                let failed = bcx.ins().icmp_imm_s(IntCC::NotEqual, status, OK as i64);
-                bcx.ins().brif(failed, deopt, &[], next, &[]);
+                let (word, range_bad) = encode_int_checked(self.bcx, value);
+                self.guard(range_bad, ip);
+                self.vst.push(word);
             }
             BinKind::Add | BinKind::Sub | BinKind::Mul => {
-                let (value, overflow) = int_bin(bcx, l, r, kind);
-                let bad = bcx.ins().bor(bad0, overflow);
-                let ok = bcx.create_block();
-                bcx.ins().brif(bad, deopt, &[], ok, &[]);
-                bcx.switch_to_block(ok);
-                let push = declare(module, bcx, helpers.push_int);
-                let call = bcx.ins().call(push, &[vm, value]);
-                let status = bcx.inst_results(call)[0];
-                let failed = bcx.ins().icmp_imm_s(IntCC::NotEqual, status, OK as i64);
-                bcx.ins().brif(failed, deopt, &[], next, &[]);
+                let (value, overflow) = int_bin(self.bcx, l, r, kind);
+                let bad = self.bcx.ins().bor(bad0, overflow);
+                self.guard(bad, ip);
+                let word = encode_int(self.bcx, value);
+                self.vst.push(word);
             }
             BinKind::Lt | BinKind::LtEq | BinKind::Gt | BinKind::GtEq => {
                 unreachable!("ordered compares return above")
             }
         }
+        Ok(())
     }
 
-    bcx.switch_to_block(deopt);
-    if popped {
-        let push = declare(module, bcx, helpers.push_bits);
-        bcx.ins().call(push, &[vm, lbits]);
-        bcx.ins().call(push, &[vm, rbits]);
+    /// `AsBool` keeps its operand: test it in place, or ask the helper when it is already on the
+    /// operand stack.
+    fn lower_as_bool(&mut self, ip: usize) -> Result<(), ()> {
+        if self.vst.is_empty() {
+            let f = declare(self.module, self.bcx, self.helpers.as_bool);
+            let call = self.bcx.ins().call(f, &[self.vm]);
+            let status = self.bcx.inst_results(call)[0];
+            let bad = self
+                .bcx
+                .ins()
+                .icmp_imm_s(IntCC::NotEqual, status, OK as i64);
+            self.guard(bad, ip);
+        } else {
+            let word = *self.vst.last().expect("the stack is not empty");
+            let is_true =
+                self.bcx
+                    .ins()
+                    .icmp_imm_s(IntCC::Equal, word, Value::bool(true).to_bits() as i64);
+            let is_false =
+                self.bcx
+                    .ins()
+                    .icmp_imm_s(IntCC::Equal, word, Value::bool(false).to_bits() as i64);
+            let ok = self.bcx.ins().bor(is_true, is_false);
+            // `bnot` would leave `0xFE` for "true" and still read as a failing flag.
+            let bad = self.bcx.ins().icmp_imm_s(IntCC::Equal, ok, 0);
+            self.guard(bad, ip);
+        }
+        Ok(())
     }
-    bcx.ins().jump(bail, &[barg(code)]);
-    None
 }
 
 /// Emit the interpreter's loop back-edge checkpoint (`jump_checked`'s rungs plus the GC
@@ -1096,24 +1252,21 @@ fn op_supported(op: &Op) -> bool {
 // dispatched `Op::Call` does; `host_poll` runs the interpreter's back-edge checkpoint. A helper that
 // can fail restores the operand stack to the op's entry before it returns a deopt status.
 
-extern "C" fn host_push_int(vm: *mut Vm, n: i64) -> u64 {
+/// `&mut vm.stack[base]`: the frame's slot 0. A cached pointer is valid only until the next push
+/// that can grow the buffer; compiled code re-derives it after every such helper call.
+extern "C" fn host_slot_base(vm: *mut Vm, base: u64) -> u64 {
     let vm = unsafe { &mut *vm };
-    if !(Value::INT_MIN_INLINE..=Value::INT_MAX_INLINE).contains(&n) {
-        return BAIL_BASE;
-    }
-    vm.stack.push(Value::int(n));
-    OK
+    let base = base as usize;
+    debug_assert!(
+        base <= vm.stack.len(),
+        "compiled slot base past the operand stack"
+    );
+    unsafe { vm.stack.as_mut_ptr().add(base) as u64 }
 }
 
 extern "C" fn host_push_bits(vm: *mut Vm, bits: u64) -> u64 {
     let vm = unsafe { &mut *vm };
     vm.stack.push(Value::from_bits(bits));
-    OK
-}
-
-extern "C" fn host_push_bool(vm: *mut Vm, b: u64) -> u64 {
-    let vm = unsafe { &mut *vm };
-    vm.stack.push(Value::bool(b != 0));
     OK
 }
 
@@ -1127,13 +1280,6 @@ extern "C" fn host_check_args(vm: *mut Vm, base: u64, argc: u64) -> u64 {
         return BAIL_BASE;
     }
     OK
-}
-
-extern "C" fn host_load_local_bits(vm: *mut Vm, base: u64, slot: u64) -> u64 {
-    let vm = unsafe { &*vm };
-    let at = (base as usize).checked_add(slot as usize);
-    at.and_then(|at| vm.stack.get(at))
-        .map_or(0, |v| v.to_bits())
 }
 
 extern "C" fn host_pop_bits(vm: *mut Vm, floor: u64) -> u64 {
@@ -1166,49 +1312,6 @@ extern "C" fn host_pop_bool(vm: *mut Vm) -> u64 {
             POPPED_NOT_BOOL
         }
     }
-}
-
-extern "C" fn host_push_nil(vm: *mut Vm) -> u64 {
-    let vm = unsafe { &mut *vm };
-    vm.stack.push(Value::nil());
-    OK
-}
-
-extern "C" fn host_store_local(vm: *mut Vm, base: u64, slot: u64, floor: u64) -> u64 {
-    let vm = unsafe { &mut *vm };
-    let Some(at) = (base as usize).checked_add(slot as usize) else {
-        return BAIL_BASE;
-    };
-    if vm.stack.len() <= floor as usize || at >= vm.stack.len() {
-        return BAIL_BASE;
-    }
-    let v = vm.stack.pop().unwrap();
-    vm.stack[at] = v;
-    OK
-}
-
-/// `IncLocal{slot,delta}` for an inline-int local: the interpreter's checked add and inline
-/// range test. A non-int local, an i64 overflow, or a wide result bails — the interpreter re-runs
-/// the op, boxes the wide result or raises the same fault.
-extern "C" fn host_inc_local(vm: *mut Vm, base: u64, slot: u64, delta: i64) -> u64 {
-    let vm = unsafe { &mut *vm };
-    let Some(at) = (base as usize).checked_add(slot as usize) else {
-        return BAIL_BASE;
-    };
-    let Some(cur) = vm.stack.get(at).copied() else {
-        return BAIL_BASE;
-    };
-    let Some(x) = cur.as_int_inline() else {
-        return BAIL_BASE;
-    };
-    let Some(Ok(v)) = crate::ast::consteval::int_binop(crate::ast::BinaryOp::Add, x, delta) else {
-        return BAIL_BASE;
-    };
-    if !(Value::INT_MIN_INLINE..=Value::INT_MAX_INLINE).contains(&v) {
-        return BAIL_BASE;
-    }
-    vm.stack[at] = Value::int(v);
-    OK
 }
 
 extern "C" fn host_pop_any(vm: *mut Vm, floor: u64) -> u64 {
@@ -1558,6 +1661,8 @@ impl Vm {
         } else {
             // A deopt: the compiled code already put the operand stack back at this op's entry,
             // so the interpreter runs exactly this instruction. Slots keep their values.
+            self.jit_bails
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let ip = if status >= BAIL_BASE {
                 (status - BAIL_BASE) as usize
             } else {
@@ -1573,7 +1678,7 @@ impl Vm {
 mod tests {
     use super::*;
 
-    fn run(src: &str, jit: bool) -> (Vec<u8>, usize) {
+    fn run(src: &str, jit: bool) -> (Vec<u8>, usize, usize) {
         let program = crate::compiler::compile_source(src).expect("compiles");
         let mut vm = Vm::new(Arc::new(program));
         // The `jit` feature turns the engine on; this test needs the interpreter too, so it flips
@@ -1582,7 +1687,20 @@ mod tests {
         let result = vm.run();
         assert!(result.is_ok(), "run failed: {:?}", result.err());
         let runs = vm.jit_runs.load(std::sync::atomic::Ordering::Relaxed);
-        (vm.out, runs)
+        let bails = vm.jit_bails.load(std::sync::atomic::Ordering::Relaxed);
+        (vm.out, runs, bails)
+    }
+
+    /// Whether the named proto is eligible (a refused op would make it ineligible).
+    fn compiles(src: &str, name: &str) -> bool {
+        let program = crate::compiler::compile_source(src).expect("compiles");
+        let pid = program
+            .protos
+            .iter()
+            .position(|p| p.name == name)
+            .unwrap_or_else(|| panic!("no proto named {name}"));
+        let mut jit = Jit::new(&program);
+        jit.entry(&program, pid).is_some()
     }
 
     #[test]
@@ -1595,9 +1713,10 @@ fn fib(n: int) -> int:
 
 print(fib(20))
 ";
-        let (interpreted, _) = run(src, false);
-        let (compiled, runs) = run(src, true);
+        let (interpreted, _, _) = run(src, false);
+        let (compiled, runs, bails) = run(src, true);
         assert!(runs > 0, "the JIT did not run fib");
+        assert_eq!(bails, 0, "fib deopted; the compiled body must run");
         assert_eq!(compiled, interpreted);
         assert_eq!(String::from_utf8(compiled).unwrap(), "6765\n");
     }
@@ -1665,9 +1784,13 @@ print(fib(20))
                 jit.entry(&program, pid).is_some(),
                 "{family}: op is not compiled"
             );
-            let (interpreted, _) = run(src, false);
-            let (compiled, runs) = run(src, true);
+            let (interpreted, _, _) = run(src, false);
+            let (compiled, runs, bails) = run(src, true);
             assert!(runs > 0, "{family}: compiled code never ran");
+            // `op` prints in this one: its caller deopts before the direct call by design.
+            if family != "call_print/pop" {
+                assert_eq!(bails, 0, "{family}: a deopt; the compiled body must run");
+            }
             assert_eq!(compiled, interpreted, "{family}: output differs");
         }
     }
@@ -1686,9 +1809,10 @@ fn caller() -> int:
 
 print(caller())
 ";
-        let (interpreted, _) = run(src, false);
-        let (compiled, runs) = run(src, true);
+        let (interpreted, _, _) = run(src, false);
+        let (compiled, runs, bails) = run(src, true);
         assert!(runs > 0, "the call chain never entered compiled code");
+        assert!(bails > 0, "the wide add must deopt");
         assert_eq!(compiled, interpreted);
         assert_eq!(
             String::from_utf8(compiled).unwrap(),
@@ -1710,9 +1834,10 @@ fn h() -> int:
 
 print(h())
 ";
-        let (interpreted, _) = run(src, false);
-        let (compiled, runs) = run(src, true);
+        let (interpreted, _, _) = run(src, false);
+        let (compiled, runs, bails) = run(src, true);
         assert!(runs > 0, "the call chain never entered compiled code");
+        assert!(bails > 0, "the printing callee must not be direct-called");
         assert_eq!(compiled, interpreted);
         assert_eq!(
             String::from_utf8(compiled).unwrap(),
@@ -1728,14 +1853,15 @@ fn add_one(x) -> int:
 
 print(add_one(1.5))
 ";
-        let (interpreted, _) = run(src, false);
-        let (compiled, runs) = run(src, true);
+        let (interpreted, _, _) = run(src, false);
+        let (compiled, runs, bails) = run(src, true);
         // The empty `<toplevel>` (`Nil; Return`) is the only compiled entry: `add_one` itself
         // never enters compiled code with a float argument.
         assert_eq!(
             runs, 1,
             "a non-int entry must bail, not enter compiled code"
         );
+        assert!(bails > 0, "the prologue bail must be counted");
         assert_eq!(compiled, interpreted);
         assert_eq!(String::from_utf8(compiled).unwrap(), "2.5\n");
     }
@@ -1752,8 +1878,8 @@ fn f():
 
 f()
 ";
-        let (interpreted, _) = run(src, false);
-        let (compiled, _) = run(src, true);
+        let (interpreted, _, _) = run(src, false);
+        let (compiled, _, _bails) = run(src, true);
         assert_eq!(compiled, interpreted);
         assert_eq!(String::from_utf8(compiled).unwrap(), "b\nd\n");
     }
@@ -1798,9 +1924,10 @@ fn f(n: int) -> int:
 
 print(f(1000))
 ";
-        let (interpreted, _) = run(src, false);
-        let (compiled, runs) = run(src, true);
+        let (interpreted, _, _) = run(src, false);
+        let (compiled, runs, bails) = run(src, true);
         assert!(runs > 0, "the loop did not reach the JIT");
+        assert_eq!(bails, 0, "the loop deopted; it must run compiled");
         assert_eq!(compiled, interpreted);
         assert_eq!(String::from_utf8(compiled).unwrap(), "499500\n");
     }
@@ -1823,8 +1950,9 @@ fn f() -> int:
 
 print(f())
 ";
-        let (interpreted, _) = run(src, false);
-        let (compiled, _) = run(src, true);
+        let (interpreted, _, _) = run(src, false);
+        let (compiled, _, bails) = run(src, true);
+        assert!(bails > 0, "the wide add must deopt");
         assert_eq!(compiled, interpreted);
         assert_eq!(
             String::from_utf8(compiled).unwrap(),
@@ -1847,8 +1975,9 @@ fn f() -> int:
 f()
 print(\"done\")
 ";
-        let (interpreted, _) = run(src, false);
-        let (compiled, _) = run(src, true);
+        let (interpreted, _, _) = run(src, false);
+        let (compiled, _, bails) = run(src, true);
+        assert!(bails > 0, "the wide literal must deopt");
         assert_eq!(compiled, interpreted);
         assert_eq!(String::from_utf8(compiled).unwrap(), "0\n1\n2\ndone\n");
     }
@@ -1868,10 +1997,98 @@ fn f(n: int) -> int:
 
 print(f(10000))
 ";
-        let (interpreted, _) = run(src, false);
-        let (compiled, runs) = run(src, true);
+        let (interpreted, _, _) = run(src, false);
+        let (compiled, runs, bails) = run(src, true);
         assert!(runs > 0, "the loop did not return through compiled code");
+        assert_eq!(bails, 0, "the loop deopted; it must run compiled");
         assert_eq!(compiled, interpreted);
         assert_eq!(String::from_utf8(compiled).unwrap(), "49995000\n");
+    }
+
+    /// Task 1 repro — direct slot access. A compiled loop writes a local, prints (a zero-arg print
+    /// pushes its nil at the stack's end, so the push can grow `vm.stack` and move
+    /// `&mut stack[base]`) and writes again, then deopts on a wide literal after the loop. Every slot
+    /// access must use the re-derived base, and the deopt must resume with the loop's slot values
+    /// and no replayed output.
+    #[test]
+    fn a_printing_loop_mutates_locals_across_a_stack_growth() {
+        let src = "\
+fn f(n: int) -> int:
+    total := 0
+    i := 0
+    while i < n:
+        total += i
+        print(total)
+        print()
+        i += 1
+    total += 4611686018427387904
+    return total
+
+print(f(5))
+";
+        assert!(compiles(src, "f"), "f is not compiled");
+        let (interpreted, _, _) = run(src, false);
+        let (compiled, runs, bails) = run(src, true);
+        assert!(runs > 0, "the loop did not reach the JIT");
+        assert!(bails > 0, "the wide literal after the loop must deopt");
+        assert_eq!(compiled, interpreted);
+        assert_eq!(
+            String::from_utf8(compiled).unwrap(),
+            "0\n\n1\n\n3\n\n6\n\n10\n\n4611686018427387914\n"
+        );
+    }
+
+    /// Task 1 repro — a deopt inside a stack-form binop whose right operand is still in SSA and
+    /// whose left operand was popped from `vm.stack` (a call result). Subtraction is order
+    /// sensitive, so a swapped restore would print the positive result; the interpreter must resume
+    /// with both operands in their original order and box the wide difference once.
+    #[test]
+    fn a_mixed_ssa_and_stack_operand_deopt_restores_both() {
+        let src = "\
+fn one(a: int) -> int:
+    return a
+
+fn f() -> int:
+    x := 4611686018427387903
+    return one(-4611686018427387903) - x
+
+print(f())
+";
+        assert!(compiles(src, "f"), "f is not compiled");
+        let (interpreted, _, _) = run(src, false);
+        let (compiled, runs, bails) = run(src, true);
+        assert!(runs > 0, "the call chain never entered compiled code");
+        assert!(bails > 0, "the mixed-operand subtract must deopt");
+        assert_eq!(compiled, interpreted);
+        assert_eq!(
+            String::from_utf8(compiled).unwrap(),
+            "-9223372036854775806\n"
+        );
+    }
+
+    /// Task 1 repro — a deopt whose two operands were both popped from `vm.stack` (two call
+    /// results). The restore must push them bottom to top, the reverse of the pop order; a
+    /// non-reversed restore would compute the positive difference here.
+    #[test]
+    fn a_two_stack_operand_deopt_restores_both_in_order() {
+        let src = "\
+fn one(a: int) -> int:
+    return a
+
+fn f() -> int:
+    return one(-4611686018427387903) - one(4611686018427387903)
+
+print(f())
+";
+        assert!(compiles(src, "f"), "f is not compiled");
+        let (interpreted, _, _) = run(src, false);
+        let (compiled, runs, bails) = run(src, true);
+        assert!(runs > 0, "the call chain never entered compiled code");
+        assert!(bails > 0, "the two-stack-operand subtract must deopt");
+        assert_eq!(compiled, interpreted);
+        assert_eq!(
+            String::from_utf8(compiled).unwrap(),
+            "-9223372036854775806\n"
+        );
     }
 }

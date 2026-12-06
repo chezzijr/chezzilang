@@ -85,9 +85,7 @@ flat, builtin dispatch by id (2026-10-16) measured eight benches between -0.7% a
 TICKET-264 (2026-10-17) measured `hof` and `closure` flat. TICKET-268 (2026-10-19) moved the fused int ops onto `Vm::int_op`: release, `hyperfine -N -r 10 --warmup 2`, load average about 4, base `40fe4d7e` against the change, `fib` 543 ± 20 ms against 520 ± 18 ms, `loop` 1769 ± 46 ms against 1781 ± 30 ms. Without `#[inline(always)]` on `int_binop`, `operand_fault` and `Vm::int_op`, `loop` ran 1887 ms against 1786 ms in the reversed order. The `print_loop` row is from TICKET-264:
 the shell `time` keyword, 7 runs, load average about 3 (`hyperfine` was not installed).
 
-Cranelift JIT (2026-12-06, release `--features jit`, `hyperfine -N --warmup 3 -r 10`, load average
-1.3): one binary, the build's default (JIT on) against `CHEZZI_JIT=0`, `fib` 538→214 ms (2.51×),
-`loop` 1783→673 ms (2.65×), `primes` 1182→578 ms (2.04×).
+JIT direct slot access (2026-12-06, release `--features jit`, `hyperfine -N --warmup 3 -r 10`, load average 2.3): base `d30d3c7c` against the branch, JIT on for both — `loop` 670±22→333±18 ms (2.01×), `primes` 576±18→321±17 ms (1.79×), `fib` 219±23→194±17 ms (1.13×), output byte-identical. On the branch, JIT on against `CHEZZI_JIT=0`: `fib` 532→201 ms (2.65×), `loop` 1798→342 ms (5.25×), `primes` 1184→321 ms (3.69×); the old JIT was 2.51×/2.65×/2.04×. Hot loops now load/store slots natively with SSA operands; the remaining `fib` cost is the per-call helper.
 
 ### Ratio to CPython
 
@@ -563,9 +561,9 @@ GC is 0% on `fib`, `loop` and `primes`, and scalars are unboxed.
 
 | bench | dominant cost now | levers that landed | next lever |
 |---|---|---|---|
-| `fib` | per-call work: frame setup and ~7 ops per call body | per-call clone kill, in-place call args, call-loop flattening (no Rust recursion per call), 8-byte `Value` | JIT: direct slot access (helper-call bound) |
-| `loop` | raw dispatch count | superinstructions (`BinLocalLocal`, `BinLocalConst`, `IncLocal`), opcode quickening, hot opcodes inlined in `run_until`, 8-byte `Value` | JIT: direct slot access (helper-call bound) |
-| `primes` | int arithmetic and `%` in the inner loop | superinstructions, binop quickening | JIT: direct slot access (helper-call bound) |
+| `fib` | per-call work: frame setup and the `Call` helper | per-call clone kill, in-place call args, call-loop flattening (no Rust recursion per call), 8-byte `Value`, JIT direct slot access | JIT: coverage wave 1; the call boundary is now the helper |
+| `loop` | the back-edge poll, down from one helper per op | superinstructions (`BinLocalLocal`, `BinLocalConst`, `IncLocal`), opcode quickening, hot opcodes inlined in `run_until`, 8-byte `Value`, JIT direct slot access + SSA operands | JIT: coverage wave 1 (`list`, `struct`, `str`) |
+| `primes` | the back-edge poll and the `%` guard | superinstructions, binop quickening, JIT direct slot access + SSA operands | JIT: coverage wave 1 |
 | `str` | allocation of each part | small-string optimization (inline strings up to 22 bytes), `stringify` into the build buffer, `ConstStr` interning | none open; `join` already buffers |
 | `list` | per-element push and dispatch | in-place call args, index-access specialization | `Value`-density work; JIT |
 | `struct` | field access | struct-field inline cache, positional struct layout, struct type-id guard | JIT |

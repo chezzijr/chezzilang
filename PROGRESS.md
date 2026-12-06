@@ -153,9 +153,12 @@ deopts, and never runs a callee that prints (the interpreter performs that call 
 no output replays); a nested loop back-edge deopts when the reduction budget is spent.
 The parity gate (`tests/jit_parity.rs`) runs both engines over `tests/chz` and the CPython corpus at
 the default worker count and `CHEZZI_THREADS=2`; `CHEZZI_JIT=0` runs the interpreter on a feature
-build. The feature is off the default build; `fib`, `loop` and `primes` are byte-identical and
-2.0–2.7× faster (see benchmarks.md). Next: direct slot access — the remaining cost is one helper call
-per op.
+build. The feature is off the default build. Direct slot access landed (2026-12-06): a straight-line
+run keeps its operands in SSA, a local is a native load/store through a re-derived
+`&mut stack[base]`, and only a safepoint or deopt touches `vm.stack`. `fib`, `loop` and `primes` are
+byte-identical and 2.65×/5.25×/3.69× faster than the interpreter (the old JIT was 2.51×/2.65×/2.04×;
+see benchmarks.md). Next: generalize the value model (drop the int-only prologue and call gate), then
+coverage wave 1 (`list`, `struct`, string interpolation).
 
 Bug-hunt waves 16 to 23 (JIT sweeps #1 to #8) were not clean. Their findings traced to a few
 families (names, blocking, declarations, identity) where one fact had several deciders kept in sync
@@ -361,10 +364,11 @@ output, or that holds at one worker count only, is a bug.
   the longest stop-the-world pause is bounded at 100 ms until concurrent mark
   (`heap_stats_report_stw_pause`, design: [`docs/design/go-shared-heap.md`](docs/design/go-shared-heap.md)).
 - **Next:** the JIT entry rule holds (DEC-301; W25 met and ABI revision 1 frozen 2026-12-05). The
-  Cranelift JIT compiles the `loop`/`fib`/`primes` integer slice (Tasks 4–6) and the parity gate is
-  green; it is still not the default. The next lever is direct slot access — one helper call per op
-  today. String concat and `split` builder remain. Register VM and generational GC have low return:
-  GC is at most about 11% of runtime.
+  Cranelift JIT compiles the `loop`/`fib`/`primes` integer slice (Tasks 4–6); direct slot access
+  landed (2026-12-06: SSA operands and native slot loads/stores), the parity gate is green, and it is
+  still not the default. Next is the value-model generalization and coverage wave 1 (`list`,
+  `struct`, string interpolation). String concat and `split` builder remain. Register VM and
+  generational GC have low return: GC is at most about 11% of runtime.
 
 To do a perf task:
 

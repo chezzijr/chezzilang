@@ -521,12 +521,8 @@ call must still charge it at the same point, so the infinite-recursion fault is 
 
 ## 10. The parity gate and growth
 
-**Implementation status (Tasks 4–6, 2026-12-06).** The optional `jit` feature (off by default)
-lowers a pure-int proto: mutable locals, constants, `Add`/`Sub`/`Mul`/`Div`/`Mod`, ordered compares,
-int `Eq`, `AsBool`, forward/backward jumps, `GetGlobalSlot`, `Call`, `CallPrint`/`Pop`, `Return`;
-anything else is refused. `CHEZZI_JIT=0` runs the interpreter on a feature build. `jit::tests` proves
-`fib`, every lowered op family, the mutable-local loop, `loop`/`primes` compiling, a mutated parameter
-and a print across a deopt, and the defer trampoline; plain `cargo test` compiles the gate out.
+**Implementation status (Tasks 4–6 2026-12-06; direct slot access, second-gate Task 1).** The optional `jit` feature (off by default) lowers a pure-int proto: mutable locals, constants, `Add`/`Sub`/`Mul`/`Div`/`Mod`, ordered compares, int `Eq`, `AsBool`, forward/backward jumps, `GetGlobalSlot`, `Call`, `CallPrint`/`Pop`, `Return`; anything else is refused.
+A local read or write is a native load or store through `&mut stack[base]`, re-derived after any push that can grow the buffer; a straight-line span keeps its operands in SSA until its safepoint or deopt (still the one operand stack the GC walks, §8.3). `CHEZZI_JIT=0` runs the interpreter on a feature build. `jit::tests` proves `fib`, every lowered op family, the mutable-local loop, `loop`/`primes` compiling, a mutated parameter and a print across a deopt, and the defer trampoline; plain `cargo test` compiles the gate out.
 
 A **deopt** is not a restart. A failing lowering leaves the operand stack at that op's entry and
 returns `BAIL_BASE | ip`; the interpreter runs that instruction with the slots the compiled code

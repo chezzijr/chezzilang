@@ -181,6 +181,8 @@ impl Vm {
             #[cfg(feature = "jit")]
             jit_runs: Arc::default(),
             #[cfg(feature = "jit")]
+            jit_bails: Arc::default(),
+            #[cfg(feature = "jit")]
             jit_reenter: None,
             #[cfg(feature = "jit")]
             jit_halt: None,

@@ -50,6 +50,7 @@ impl Vm {
             // the run-wide on/off switch is inherited.
             worker.jit_enabled = self.jit_enabled;
             worker.jit_runs = Arc::clone(&self.jit_runs);
+            worker.jit_bails = Arc::clone(&self.jit_bails);
         }
 
         // `chezzi test --timeout` — thread the SAME absolute deadline onto the worker so a `spawn`/
