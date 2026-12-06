@@ -26,25 +26,6 @@ impl crate::native::Host for OffloadHost {
     fn arg_is_int(&self, i: usize) -> bool {
         matches!(self.args.get(i), Some(crate::native::NativeArg::Int(_)))
     }
-    fn arg_opt_int(&mut self, i: usize) -> Result<Option<i64>, crate::native::HostError> {
-        use crate::native::NativeArg as A;
-        match self.args.get(i) {
-            Some(A::None) => Ok(None),
-            Some(A::Some(inner)) => match inner.as_ref() {
-                A::Int(n) => Ok(Some(*n)),
-                A::Float(_)
-                | A::Bool(_)
-                | A::Str(_)
-                | A::Bytes(_)
-                | A::Map(_)
-                | A::List(_)
-                | A::None
-                | A::Some(_) => Err(crate::native::HostError::arg_type(i, "int?", "other")),
-            },
-            Some(_) => Err(crate::native::HostError::arg_type(i, "int?", "other")),
-            None => Err(crate::native::HostError::missing_arg(i)),
-        }
-    }
     fn arg_float(&mut self, i: usize) -> Result<f64, crate::native::HostError> {
         match self.args.get(i) {
             Some(crate::native::NativeArg::Float(f)) => Ok(*f),
@@ -499,9 +480,6 @@ impl crate::native::Host for DoorHost<'_, '_> {
     fn arg_is_int(&self, i: usize) -> bool {
         self.args.get(i).is_some_and(ArgCopy::is_int)
     }
-    fn arg_opt_int(&mut self, i: usize) -> Result<Option<i64>, crate::native::HostError> {
-        self.arg(i)?.opt_int(i)
-    }
     fn arg_float(&mut self, i: usize) -> Result<f64, crate::native::HostError> {
         self.arg(i)?.float(i)
     }
@@ -622,9 +600,6 @@ impl crate::native::Host for VmHost<'_> {
     }
     fn arg_is_int(&self, i: usize) -> bool {
         self.args.get(i).is_some_and(|v| self.vm.is_integral(*v))
-    }
-    fn arg_opt_int(&mut self, i: usize) -> Result<Option<i64>, crate::native::HostError> {
-        self.arg(i)?.opt_int(i)
     }
     fn arg_float(&mut self, i: usize) -> Result<f64, crate::native::HostError> {
         self.arg(i)?.float(i)
