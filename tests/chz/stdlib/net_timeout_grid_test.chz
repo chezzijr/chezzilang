@@ -1,18 +1,21 @@
 # tests/chz/stdlib/net_timeout_grid_test.chz — the optional `timeout_ms: int? = None` of the socket ops
-# and of `request.get`. A socket op: `None` (or the argument left out) waits, `0` polls once, `n > 0`
-# waits n ms; a negative value polls once (it saturates to 0, as before). `request.get`: `None`, `0`
-# and a negative value use the agent's default limits; `n > 0` is the limit.
+# and the `timeout_ms: int = 0` of `request.get`. A socket op: `None` (or the argument left out)
+# waits, `0` polls once, `n > 0` waits n ms; a negative value polls once (it saturates to 0, as
+# before). `request.get` has no `None` form: `0` and a negative value use the agent's default
+# limits; `n > 0` is the limit.
 #
-# Axes: op {read, read_bytes, write, write_bytes, accept, request.get} x form {omitted, None, 0, 50,
-# -5, by name 0, by name None}. The omitted and positional cells are the base build's output (the
-# twin oracle, measured 2026-11-04). For a waiting form the other side acts after 200-300 ms, and
-# the call succeeds whatever the order; for a polling form the other side never acts, so the call
-# times out whatever the timing.
+# Axes: op {read, read_bytes, write, write_bytes, accept, request.get} x form. A socket op takes
+# {omitted, None, 0, 50, -5, by name 0, by name None}; `request.get` takes the same set without the
+# two None forms. The omitted and positional cells are the base build's output (the twin oracle,
+# measured 2026-11-04). For a waiting form the other side acts after 200-300 ms, and the call
+# succeeds whatever the order; for a polling form the other side never acts, so the call times out
+# whatever the timing.
 import std.net
 import std.time
 import std.request
 
 const_forms := ["omitted", "none", "zero", "fifty", "neg", "name_zero", "name_none"]
+request_forms := ["omitted", "zero", "fifty", "neg", "name_zero"]
 
 fn waits(form: str) -> bool:
     return form == "omitted" or form == "none" or form == "name_none"
@@ -186,7 +189,7 @@ fn accept_case(form: str) -> str!:
     return ?out.recv()?
 
 fn get_with(url: str, form: str) -> request.Response!:
-    if form == "omitted" or form == "none" or form == "name_none":
+    if form == "omitted":
         return request.get(url)
     if form == "zero":
         return request.get(url, 0)
@@ -239,7 +242,7 @@ test fn accept_waits_on_none_and_polls_on_zero():
         assert got == want, "accept {form}: {got}"
 
 test fn request_get_uses_its_default_limits_unless_given_a_positive_timeout():
-    for form in const_forms:
+    for form in request_forms:
         got := get_case(form) ?? "setup failed"
         want := if form == "fifty": "error" else: "ok 200"
         assert got == want, "get {form}: {got}"
