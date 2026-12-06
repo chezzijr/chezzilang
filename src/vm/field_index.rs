@@ -5,6 +5,7 @@ use super::*;
 use crate::base::hooks::Hook;
 
 impl Vm {
+    /// Stack `[obj]` → `[value]`.
     pub(super) fn get_field(
         &mut self,
         name: &str,
@@ -12,6 +13,21 @@ impl Vm {
         span: Span,
     ) -> Result<(), RuntimeError> {
         let obj = self.pop();
+        let v = self.get_field_value(obj, name, ic, span)?;
+        self.push(v);
+        Ok(())
+    }
+
+    /// The value of field `name` on `obj`. The stack wrapper above is the interpreter's one form;
+    /// the JIT helper arm calls this with a word that never went through `vm.stack`, so the caller
+    /// owns every stack effect and this function must stay stack-neutral.
+    pub(super) fn get_field_value(
+        &mut self,
+        obj: Value,
+        name: &str,
+        ic: u32,
+        span: Span,
+    ) -> Result<Value, RuntimeError> {
         let Some(h) = obj.as_obj() else {
             return Err(self.err(
                 format!("cannot read field '{name}' of {}", self.type_name(obj)),
@@ -30,8 +46,7 @@ impl Vm {
                 && *tid == cell.tid
                 && let Some(v) = fields.get(cell.idx as usize)
             {
-                self.push(v);
-                return Ok(());
+                return Ok(v);
             }
         }
         match self.heap.get(h) {
@@ -42,10 +57,7 @@ impl Vm {
                     .ok()
                     .and_then(|i| items.get(i).copied());
                 match v {
-                    Some(v) => {
-                        self.push(v);
-                        Ok(())
-                    }
+                    Some(v) => Ok(v),
                     None => Err(self.err(
                         format!("tuple has no element '.{name}' (len {})", items.len()),
                         span,
@@ -70,8 +82,7 @@ impl Vm {
                         if ic != NO_IC {
                             self.field_ic[ic as usize] = IcCell { idx: i as u32, tid };
                         }
-                        self.push(v);
-                        Ok(())
+                        Ok(v)
                     }
                     None => {
                         let shown = self.display(obj);
@@ -82,11 +93,7 @@ impl Vm {
             Obj::Module(m) => {
                 let slot = m.names().index.get(name).copied();
                 match slot {
-                    Some(i) => {
-                        let v = self.read_slot(h, i, span)?;
-                        self.push(v);
-                        Ok(())
-                    }
+                    Some(i) => self.read_slot(h, i, span),
                     None => {
                         let msg = format!("module '{}' has no member '{name}'", m.names().name);
                         Err(self.err(msg, span))
@@ -460,6 +467,7 @@ impl Vm {
         }
     }
 
+    /// Stack `[obj, value]` → `[]`.
     pub(super) fn set_field(
         &mut self,
         name: &str,
@@ -468,6 +476,20 @@ impl Vm {
     ) -> Result<(), RuntimeError> {
         let val = self.pop();
         let obj = self.pop();
+        self.set_field_value(obj, val, name, ic, span)
+    }
+
+    /// Write `val` to field `name` of `obj`. The stack wrapper above is the interpreter's one
+    /// form; the JIT helper arm calls this with words that never went through `vm.stack`, so the
+    /// caller owns every stack effect and this function must stay stack-neutral.
+    pub(super) fn set_field_value(
+        &mut self,
+        obj: Value,
+        val: Value,
+        name: &str,
+        ic: u32,
+        span: Span,
+    ) -> Result<(), RuntimeError> {
         let Some(h) = obj.as_obj() else {
             return Err(self.err(
                 format!("cannot assign field '{name}' of {}", self.type_name(obj)),

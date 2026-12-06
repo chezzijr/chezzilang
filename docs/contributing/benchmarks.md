@@ -87,6 +87,8 @@ the shell `time` keyword, 7 runs, load average about 3 (`hyperfine` was not inst
 
 JIT direct slot access (2026-12-06, release `--features jit`, `hyperfine -N --warmup 3 -r 10`, load average 2.3): base `d30d3c7c` against the branch, JIT on for both — `loop` 670±22→333±18 ms (2.01×), `primes` 576±18→321±17 ms (1.79×), `fib` 219±23→194±17 ms (1.13×), output byte-identical. On the branch, JIT on against `CHEZZI_JIT=0`: `fib` 532→201 ms (2.65×), `loop` 1798→342 ms (5.25×), `primes` 1184→321 ms (3.69×); the old JIT was 2.51×/2.65×/2.04×. Hot loops now load/store slots natively with SSA operands; the remaining `fib` cost is the per-call helper.
 
+JIT struct coverage (2026-12-06, branch `jit/direct-slot-access` + wave 1a, release `--features jit`, `hyperfine -N --warmup 3 -r 10`, load average 1.5-2.1): one binary, JIT on against `CHEZZI_JIT=0` on `struct.chz`, both command orders — 271±32 vs 950±20 ms (3.51×) and 269±18 vs 955±15 ms (3.56×), output byte-identical. `main` compiles with zero deopts; `NewStruct`/`GetField`/`SetField` are helper arms (a field write never round-trips through `vm.stack`, and a read returns through a compiler stack slot), while the interpreter keeps the one field implementation (IC + probe).
+
 ### Ratio to CPython
 
 The last sweep with a CPython column ran on 2026-08-14 (§2c1 "eager `spawn` start"). Lower is better.
@@ -562,11 +564,11 @@ GC is 0% on `fib`, `loop` and `primes`, and scalars are unboxed.
 | bench | dominant cost now | levers that landed | next lever |
 |---|---|---|---|
 | `fib` | per-call work: frame setup and the `Call` helper | per-call clone kill, in-place call args, call-loop flattening (no Rust recursion per call), 8-byte `Value`, JIT direct slot access | JIT: coverage wave 1; the call boundary is now the helper |
-| `loop` | the back-edge poll, down from one helper per op | superinstructions (`BinLocalLocal`, `BinLocalConst`, `IncLocal`), opcode quickening, hot opcodes inlined in `run_until`, 8-byte `Value`, JIT direct slot access + SSA operands | JIT: coverage wave 1 (`list`, `struct`, `str`) |
-| `primes` | the back-edge poll and the `%` guard | superinstructions, binop quickening, JIT direct slot access + SSA operands | JIT: coverage wave 1 |
+| `loop` | the back-edge poll, down from one helper per op | superinstructions (`BinLocalLocal`, `BinLocalConst`, `IncLocal`), opcode quickening, hot opcodes inlined in `run_until`, 8-byte `Value`, JIT direct slot access + SSA operands | JIT: coverage wave 1b (`list`, `str`); `struct` landed 2026-12-06 |
+| `primes` | the back-edge poll and the `%` guard | superinstructions, binop quickening, JIT direct slot access + SSA operands | JIT: coverage wave 1b |
 | `str` | allocation of each part | small-string optimization (inline strings up to 22 bytes), `stringify` into the build buffer, `ConstStr` interning | none open; `join` already buffers |
 | `list` | per-element push and dispatch | in-place call args, index-access specialization | `Value`-density work; JIT |
-| `struct` | field access | struct-field inline cache, positional struct layout, struct type-id guard | JIT |
+| `struct` | field access | struct-field inline cache, positional struct layout, struct type-id guard, JIT struct ops (3.5-3.6×) | JIT: the hot loop is covered; `list`/`str` need method dispatch |
 | `poly_method` | megamorphic method dispatch (worst ratio, ~4×) | method-call inline cache, N-way polymorphic method IC, flattened `do_method_call` | JIT |
 | `map` | hashing and index probes | FxHash index, denser int-keyed index | none open |
 | `map_str` | string-content hashing (isolated map phase 5.48×) | none | string-key hashing (open follow-up of TICKET-085) |

@@ -1,0 +1,59 @@
+# Wave 1a — struct construction, field reads and field writes a compiled proto must match byte for
+# byte. `assert` lowers to ops the JIT refuses, so every `test fn` body stays interpreted and calls
+# a plain helper whose body is the compiled proto (the parity gate runs this file on both engines).
+
+struct Point:
+    x: int
+    y: int
+    z: int
+
+fn rotate(n: int) -> int:
+    p := Point(1, 2, 3)
+    total := 0
+    i := 0
+    while i < n:
+        total = total + p.x + p.y + p.z
+        p.x = p.y
+        p.y = p.z
+        p.z = total % 11
+        i += 1
+    return total
+
+test fn a_field_write_changes_the_value_the_loop_reads_back():
+    assert rotate(1) == 6
+    assert rotate(2) == 17
+    assert rotate(10) == 173
+
+# Two reads in one straight-line run: the first value is still pending when the second helper
+# returns, so each result must stay in a register (a stack round-trip swapped the operands).
+fn subtract_x(a: Point, b: Point) -> int:
+    return a.x - b.x
+
+test fn a_second_field_read_keeps_the_first_value():
+    assert subtract_x(Point(3, 2, 0), Point(1, 9, 0)) == 2
+
+struct Tagged:
+    label: str
+    n: int
+
+fn label_of(t: Tagged) -> str:
+    return t.label
+
+fn relabel(t: Tagged, name: str) -> str:
+    t.label = name
+    return t.label
+
+test fn a_non_int_field_crosses_compiled_code():
+    assert label_of(Tagged("ok", 1)) == "ok"
+    assert relabel(Tagged("a", 1), "b") == "b"
+
+fn count_writes(label: str, n: int) -> int:
+    t := Tagged(label, 0)
+    i := 0
+    while i < n:
+        t.n += 1
+        i += 1
+    return t.n
+
+test fn a_field_accumulator_in_a_loop():
+    assert count_writes("seed", 1000) == 1000

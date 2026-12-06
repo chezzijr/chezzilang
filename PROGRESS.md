@@ -145,12 +145,14 @@ The bounded W25 sweep and the ABI freeze are done (DEC-301). The interpreter rem
 record until the JIT is byte-identical. The Cranelift JIT (`chezzi-vm`'s optional `jit` feature,
 owner approved 2026-12-05) compiles mutable locals, `ConstInt`/`Nil`/bools, `Add`/`Sub`/`Mul`/
 `Div`/`Mod`, the ordered compares and int `Eq`, `AsBool`, forward/backward jumps (a back-edge runs
-the interpreter's checkpoint), `GetGlobalSlot`, `Call` to any eligible proto, `CallPrint`/`Pop` and
-`Return`; anything else is refused. A **deopt** resumes at the failing op with its exact entry stack
+the interpreter's checkpoint), `GetGlobalSlot`, `NewStruct`/`GetField`/`SetField` (helper arms that
+call the interpreter's one field implementation), `Call` to any eligible proto, `CallPrint`/`Pop`
+and `Return`; anything else is refused. A **deopt** resumes at the failing op with its exact entry stack
 (no restart, no replayed side effect), and a reduction yield re-enters a compiled loop at its header.
 A **direct call** carries the callee's home module, restores its argument words when the callee
-deopts, and never runs a callee that prints (the interpreter performs that call in its own frame, so
-no output replays); a nested loop back-edge deopts when the reduction budget is spent.
+deopts, and never runs a callee that prints or writes a field (the interpreter performs that call in
+its own frame, so no output and no heap write replays); a nested loop back-edge deopts when the
+reduction budget is spent.
 The parity gate (`tests/jit_parity.rs`) runs both engines over `tests/chz` and the CPython corpus at
 the default worker count and `CHEZZI_THREADS=2`; `CHEZZI_JIT=0` runs the interpreter on a feature
 build. The feature is off the default build. Direct slot access landed (2026-12-06): a straight-line
@@ -159,8 +161,11 @@ run keeps its operands in SSA, a local is a native load/store through a re-deriv
 byte-identical and 2.65×/5.25×/3.69× faster than the interpreter (the old JIT was 2.51×/2.65×/2.04×;
 see benchmarks.md). The value model is generalized: arguments, locals and returns carry any `Value`
 word, the int-only prologue/call gate is gone, and the saved direct-call arguments (any tag, not just
-inline ints) are GC roots. Arithmetic still deopts on a non-int or boxed int. Next: coverage wave 1
-(`list`, `struct`, string interpolation).
+inline ints) are GC roots. Arithmetic still deopts on a non-int or boxed int. Coverage wave 1a
+landed (2026-12-06): `struct.chz` compiles with zero deopts and runs 3.5-3.6× the interpreter's speed;
+`NewStruct`/`GetField`/`SetField` call the interpreter's field cores, so the inline cache and every
+fault stay one implementation. Next: wave 1b (`list`, string interpolation) needs a method-dispatch
+milestone first (`CallMethod` and the `for`-cursor ops), then the CI gate.
 
 Bug-hunt waves 16 to 23 (JIT sweeps #1 to #8) were not clean. Their findings traced to a few
 families (names, blocking, declarations, identity) where one fact had several deciders kept in sync
@@ -367,9 +372,10 @@ output, or that holds at one worker count only, is a bug.
   (`heap_stats_report_stw_pause`, design: [`docs/design/go-shared-heap.md`](docs/design/go-shared-heap.md)).
 - **Next:** the JIT entry rule holds (DEC-301; W25 met and ABI revision 1 frozen 2026-12-05). The
   Cranelift JIT compiles the `loop`/`fib`/`primes` integer slice (Tasks 4–6); direct slot access
-  landed (2026-12-06: SSA operands and native slot loads/stores), the parity gate is green, and it is
-  still not the default. Next is the value-model generalization and coverage wave 1 (`list`,
-  `struct`, string interpolation). String concat and `split` builder remain. Register VM and
+  landed (2026-12-06: SSA operands and native slot loads/stores) and so did the `struct` family
+  (`NewStruct`/`GetField`/`SetField`, 3.5-3.6×). The parity gate is green; it is still not the default.
+  Next is wave 1b (`list`, string interpolation), which needs method dispatch (`CallMethod`) and the
+  `for`-cursor ops first, then the CI gate. String concat and `split` builder remain. Register VM and
   generational GC have low return: GC is at most about 11% of runtime.
 
 To do a perf task:

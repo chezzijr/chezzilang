@@ -4,8 +4,11 @@
 //! One proto shape, grown from `fib` in benchmark order: a function whose reachable ops are locals
 //! (read, write, `+=`), `ConstInt`/`Nil`, `Add`/`Sub`/`Mul`/`Div`/`Mod`, the four
 //! ordered compares, `Eq` on ints, `AsBool`, `Jump`/`JumpIfFalse` (a backward jump is a loop
-//! back-edge and polls), `GetGlobalSlot`, `Call` (self or another eligible proto),
-//! `CallPrint`/`Pop`, and `Return`. Arguments, locals and returns carry any `Value` word; the
+//! back-edge and polls), `GetGlobalSlot`, `NewStruct`/`GetField`/`SetField`,
+//! `Call` (self or another eligible proto), `CallPrint`/`Pop`, and `Return`. The three struct ops
+//! are helper arms that take their operand words directly and call the interpreter's own
+//! field/constructor cores (see [`host_get_field`]); a failure deopts. Arguments, locals and
+//! returns carry any `Value` word; the
 //! arithmetic lowering tests the inline-int tag and deopts on anything else. It is the smallest
 //! honest slice of the ABI in
 //! [`docs/design/jit-abi.md`](../../../docs/design/jit-abi.md):
@@ -26,12 +29,13 @@
 //! **Eligibility is a refusal, not a shipping arm** (ABI §4.6): a proto with any unsupported
 //! reachable op, an out-of-range jump target, a backward `JumpIfFalse`, or a generator is never
 //! compiled and simply runs interpreted. A compiled function that meets a non-inline int, an
-//! arithmetic overflow, a non-int comparison, a zero divisor, a callee that is not an eligible proto,
-//! or an out-of-range result **deopts**: the operand stack is left at that op's entry and
-//! [`Vm::try_run_jit`] resumes the interpreter at that same instruction, with the locals the
-//! compiled code already wrote. A deopt never restarts the proto, so no side effect replays; a
-//! reduction yield re-enters the compiled loop at its header. The interpreter therefore stays the
-//! engine of record for every input the spike does not cover.
+//! arithmetic overflow, a non-int comparison, a zero divisor, a callee that is not an eligible proto
+//! or that prints or writes a field, or an out-of-range result **deopts**: the operand stack is left
+//! at that op's entry and [`Vm::try_run_jit`] resumes the interpreter at that same instruction,
+//! with the locals the compiled code already wrote. A deopt never restarts the proto, so no side
+//! effect replays; a side-effecting callee is refused before it runs, because the caller's deopt
+//! would re-run the whole call. A reduction yield re-enters the compiled loop at its header. The
+//! interpreter therefore stays the engine of record for every input the spike does not cover.
 //!
 //! The `jit` feature is off the default build. With it on, eligible protos compile and run; a test
 //! that needs the interpreter clears `Vm::jit_enabled`. Why each helper exists and what it owns is
@@ -39,7 +43,9 @@
 
 use super::*;
 use cranelift_codegen::ir::condcodes::IntCC;
-use cranelift_codegen::ir::{AbiParam, Block, InstBuilder, MemFlagsData, UserFuncName, types};
+use cranelift_codegen::ir::{
+    AbiParam, Block, InstBuilder, MemFlagsData, StackSlotData, StackSlotKind, UserFuncName, types,
+};
 use cranelift_codegen::settings::{self, Configurable};
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
 use cranelift_jit::{JITBuilder, JITModule};
@@ -80,6 +86,9 @@ struct Helpers {
     as_bool: FuncId,
     pop_bool: FuncId,
     get_global: FuncId,
+    new_struct: FuncId,
+    get_field: FuncId,
+    set_field: FuncId,
     call: FuncId,
     call_print: FuncId,
     poll: FuncId,
@@ -103,6 +112,11 @@ struct Effects {
     writes_param: bool,
     /// A reachable op prints. Such a proto is never direct-called: a deopt would replay its output.
     prints: bool,
+    /// A reachable op mutates reachable heap state. Such a proto is never direct-called: a deopt
+    /// returns to the caller's `Call`, whose interpreter frame re-runs the call, so a write the
+    /// callee already performed would happen twice. Nothing can restore a heap write (unlike a
+    /// saved argument word), so the safe set of direct-callable protos is the side-effect-free one.
+    mutates_heap: bool,
 }
 
 /// The feature-gated Cranelift JIT. One per `Vm` (a worker shell compiles lazily against its own
@@ -154,6 +168,18 @@ impl Jit {
             "chezzi_jit_get_global",
             host_get_global as *const () as *const u8,
         );
+        builder.symbol(
+            "chezzi_jit_new_struct",
+            host_new_struct as *const () as *const u8,
+        );
+        builder.symbol(
+            "chezzi_jit_get_field",
+            host_get_field as *const () as *const u8,
+        );
+        builder.symbol(
+            "chezzi_jit_set_field",
+            host_set_field as *const () as *const u8,
+        );
         builder.symbol("chezzi_jit_call", host_call as *const () as *const u8);
         builder.symbol(
             "chezzi_jit_call_print",
@@ -170,6 +196,9 @@ impl Jit {
             as_bool: declare_helper(&mut module, "chezzi_jit_as_bool", 1),
             pop_bool: declare_helper(&mut module, "chezzi_jit_pop_bool", 1),
             get_global: declare_helper(&mut module, "chezzi_jit_get_global", 3),
+            new_struct: declare_helper(&mut module, "chezzi_jit_new_struct", 4),
+            get_field: declare_helper(&mut module, "chezzi_jit_get_field", 6),
+            set_field: declare_helper(&mut module, "chezzi_jit_set_field", 6),
             call: declare_helper(&mut module, "chezzi_jit_call", 3),
             call_print: declare_helper(&mut module, "chezzi_jit_call_print", 5),
             poll: declare_helper(&mut module, "chezzi_jit_poll", 6),
@@ -603,6 +632,29 @@ impl Lower<'_, '_> {
         self.bcx.ins().select(b, t, f)
     }
 
+    /// An 8-byte compiler stack slot a helper can write one `Value` word into. It keeps a
+    /// helper-produced operand in SSA without a `vm.stack` round-trip, which would otherwise have
+    /// to be reconciled with the values still pending in `vst`.
+    fn out_slot(&mut self) -> cranelift_codegen::ir::Value {
+        let slot =
+            self.bcx
+                .create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, 8, 3));
+        self.bcx.ins().stack_addr(types::I64, slot, 0)
+    }
+
+    /// `(ptr, len)` for a field or struct name owned by the `Arc<Program>` the compiled code runs
+    /// against. The program outlives every compiled call (each is made through the `Vm` that owns
+    /// both), and an op's name is never mutated after compile, so the pointer is valid for the
+    /// code's lifetime. The helper rebuilds the `&str` from the two words.
+    fn name_const(
+        &mut self,
+        s: &str,
+    ) -> (cranelift_codegen::ir::Value, cranelift_codegen::ir::Value) {
+        let ptr = self.bcx.ins().iconst(types::I64, s.as_ptr() as i64);
+        let len = self.bcx.ins().iconst(types::I64, s.len() as i64);
+        (ptr, len)
+    }
+
     /// Lower one op inside a run. Sets `terminated` when the block is finished.
     fn lower_op(&mut self, op: &Op, ip: usize, span: crate::lexer::Span) -> Result<(), ()> {
         use crate::base::op::BinKind;
@@ -633,6 +685,67 @@ impl Lower<'_, '_> {
                     .ins()
                     .iconst(types::I64, Value::nil().to_bits() as i64);
                 self.vst.push(word);
+            }
+            Op::NewStruct(name, argc) => {
+                // The constructor takes its arguments from `vm.stack`; materialise them first.
+                self.sync();
+                let f = declare(self.module, self.bcx, self.helpers.new_struct);
+                let (ptr, len) = self.name_const(name);
+                let argc = self.bcx.ins().iconst(types::I64, *argc as i64);
+                let call = self.bcx.ins().call(f, &[self.vm, ptr, len, argc]);
+                let status = self.bcx.inst_results(call)[0];
+                let bad = self
+                    .bcx
+                    .ins()
+                    .icmp_imm_s(IntCC::NotEqual, status, OK as i64);
+                let deopt = self.bcx.create_block();
+                let cont = self.bcx.create_block();
+                self.bcx.ins().brif(bad, deopt, &[], cont, &[]);
+                self.bcx.switch_to_block(deopt);
+                // `sync` already materialised the entry stack, and the helper put the arguments
+                // back on its own error path, so there is nothing for `restore_entry` to re-push.
+                self.bail_now(ip);
+                self.bcx.switch_to_block(cont);
+                self.slot_base = self.derive_slot_base();
+            }
+            Op::GetField { name, ic } => {
+                // The helper takes the object as a word and writes the value to a compiler stack
+                // slot, so neither operand touches `vm.stack`; a pending SSA value above it can
+                // never be jumped over. `guard` restores the entry stack if the read fails.
+                let obj = self.pop();
+                let f = declare(self.module, self.bcx, self.helpers.get_field);
+                let ic = self.bcx.ins().iconst(types::I64, *ic as i64);
+                let (ptr, len) = self.name_const(name);
+                let out = self.out_slot();
+                let call = self.bcx.ins().call(f, &[self.vm, obj, ic, ptr, len, out]);
+                let status = self.bcx.inst_results(call)[0];
+                let bad = self
+                    .bcx
+                    .ins()
+                    .icmp_imm_s(IntCC::NotEqual, status, OK as i64);
+                self.guard(bad, ip);
+                let word = self
+                    .bcx
+                    .ins()
+                    .load(types::I64, MemFlagsData::trusted(), out, 0);
+                self.vst.push(word);
+            }
+            Op::SetField { name, ic } => {
+                // Stack-neutral: the helper writes the field from the two words, so a deopt only
+                // has to put the popped words back (no round-trip through `vm.stack`).
+                self.effects.mutates_heap = true;
+                let val = self.pop();
+                let obj = self.pop();
+                let f = declare(self.module, self.bcx, self.helpers.set_field);
+                let ic = self.bcx.ins().iconst(types::I64, *ic as i64);
+                let (ptr, len) = self.name_const(name);
+                let call = self.bcx.ins().call(f, &[self.vm, obj, val, ic, ptr, len]);
+                let status = self.bcx.inst_results(call)[0];
+                let bad = self
+                    .bcx
+                    .ins()
+                    .icmp_imm_s(IntCC::NotEqual, status, OK as i64);
+                self.guard(bad, ip);
             }
             Op::GetLocal(slot) => {
                 let word = self.load_slot(*slot);
@@ -939,7 +1052,6 @@ impl Lower<'_, '_> {
             | Op::NewTuple(_)
             | Op::NewMap(_)
             | Op::NewSet(_)
-            | Op::NewStruct(..)
             | Op::NewCell
             | Op::CellLoad
             | Op::CellStore
@@ -950,10 +1062,8 @@ impl Lower<'_, '_> {
             | Op::JumpIfProvided(..)
             | Op::MakeCffi(_)
             | Op::MakeClosure(..)
-            | Op::GetField { .. }
             | Op::GetIndex
             | Op::SliceRange
-            | Op::SetField { .. }
             | Op::SetIndex
             | Op::Dup
             | Op::Dup2
@@ -1211,6 +1321,9 @@ fn op_supported(op: &Op) -> bool {
             | Op::Jump(_)
             | Op::JumpIfFalse(_)
             | Op::GetGlobalSlot(_)
+            | Op::NewStruct(..)
+            | Op::GetField { .. }
+            | Op::SetField { .. }
             | Op::Call(_)
             | Op::CallPrint(_)
             | Op::Return
@@ -1356,6 +1469,93 @@ extern "C" fn host_get_global(vm: *mut Vm, home: u64, slot: u64) -> u64 {
     }
 }
 
+/// Rebuild a name the compiler embedded as `(ptr, len)`. The bytes belong to an op in the
+/// `Arc<Program>` the compiled code runs against; see `Lower::name_const`.
+fn embedded_str(ptr: u64, len: u64) -> &'static str {
+    // SAFETY: the pointer/len pair is a live `String` in `Arc<Program>`, which outlives every
+    // compiled call; it was a Rust `String`, so the bytes are UTF-8.
+    unsafe {
+        std::str::from_utf8_unchecked(std::slice::from_raw_parts(ptr as *const u8, len as usize))
+    }
+}
+
+/// `NewStruct`: its arguments are on `vm.stack`. On any failure (an unknown type, a wrong arity, a
+/// field width, a `Range` step of 0) the helper puts them back and deopts; the interpreter re-runs
+/// the op and raises the fault. The checker owns the static validity of a constructor; a program
+/// compiled without the checker still gets that fault from the interpreter, not a JIT refusal.
+extern "C" fn host_new_struct(vm: *mut Vm, name_ptr: u64, name_len: u64, argc: u64) -> u64 {
+    let vm = unsafe { &mut *vm };
+    let argc = argc as usize;
+    if vm.stack.len() < argc {
+        return BAIL_BASE;
+    }
+    let at = vm.stack.len() - argc;
+    // `new_struct` may split the arguments off before it fails; keep a GC-rooted copy (the same
+    // buffer a direct call uses) so the deopt hands the interpreter its entry stack.
+    let mark = vm.jit_saved_args.len();
+    vm.jit_saved_args.extend_from_slice(&vm.stack[at..]);
+    let name = embedded_str(name_ptr, name_len);
+    if vm.new_struct(name, argc, Span::RUNTIME).is_ok() {
+        vm.jit_saved_args.truncate(mark);
+        OK
+    } else {
+        vm.stack.truncate(at);
+        for i in 0..argc {
+            vm.stack.push(vm.jit_saved_args[mark + i]);
+        }
+        vm.jit_saved_args.truncate(mark);
+        BAIL_BASE
+    }
+}
+
+/// `GetField`: takes the object as a word and writes the value to the caller's stack slot
+/// (`out`), so the operand stack is untouched. Any failure is a deopt; the interpreter re-runs
+/// the op and builds the fault (and its span) itself.
+extern "C" fn host_get_field(
+    vm: *mut Vm,
+    obj: u64,
+    ic: u64,
+    name_ptr: u64,
+    name_len: u64,
+    out: u64,
+) -> u64 {
+    let vm = unsafe { &mut *vm };
+    let name = embedded_str(name_ptr, name_len);
+    match vm.get_field_value(Value::from_bits(obj), name, ic as u32, Span::RUNTIME) {
+        Ok(v) => {
+            // SAFETY: `out` is the 8-byte, 8-aligned stack slot the compiled function passed; it
+            // lives on the Rust stack for this call and nothing can move it.
+            unsafe { (out as *mut u64).write_unaligned(v.to_bits()) };
+            OK
+        }
+        Err(_) => BAIL_BASE,
+    }
+}
+
+/// `SetField`: stack-neutral, so a failed write only has to deopt (the caller restores the two
+/// words it popped from SSA or the operand stack).
+extern "C" fn host_set_field(
+    vm: *mut Vm,
+    obj: u64,
+    val: u64,
+    ic: u64,
+    name_ptr: u64,
+    name_len: u64,
+) -> u64 {
+    let vm = unsafe { &mut *vm };
+    let name = embedded_str(name_ptr, name_len);
+    match vm.set_field_value(
+        Value::from_bits(obj),
+        Value::from_bits(val),
+        name,
+        ic as u32,
+        Span::RUNTIME,
+    ) {
+        Ok(()) => OK,
+        Err(_) => BAIL_BASE,
+    }
+}
+
 /// `Call` — run the callee directly when it is an eligible, print-free proto. The callee is the
 /// value under the arguments, so only the argument count and the caller's operand floor are needed.
 extern "C" fn host_call(vm: *mut Vm, argc: u64, floor: u64) -> u64 {
@@ -1427,7 +1627,10 @@ extern "C" fn host_call(vm: *mut Vm, argc: u64, floor: u64) -> u64 {
     // replay that output when it re-runs the call. Refusing here makes the interpreter perform the
     // call, so the callee gets its own frame and resumes at its failing op. `fib`/`is_prime` print
     // nothing, and a safe callee that calls a printing one deopts before that call runs.
-    if effects.prints {
+    // `prints` covers replayed output; `mutates_heap` covers a replayed field write (and any
+    // future heap mutation arm must set it). Both are refused for the same reason: a deopt here
+    // sends the interpreter back to the caller's `Call`, which runs the callee again.
+    if effects.prints || effects.mutates_heap {
         return BAIL_BASE;
     }
     // Charge and bound the call through the interpreter's own entry guard: it bumps
@@ -1665,6 +1868,17 @@ mod tests {
         (vm.out, runs, bails)
     }
 
+    /// Run and return the fault instead of asserting success. The compiled helper's failure is a
+    /// deopt, so the interpreter must raise the same `(message, span)` it raises alone.
+    fn run_err(src: &str, jit: bool) -> (Option<(String, crate::lexer::Span)>, usize) {
+        let program = crate::compiler::compile_source(src).expect("compiles");
+        let mut vm = Vm::new(Arc::new(program));
+        vm.jit_enabled = jit;
+        let err = vm.run().err().map(|e| (e.message, e.span));
+        let bails = vm.jit_bails.load(std::sync::atomic::Ordering::Relaxed);
+        (err, bails)
+    }
+
     /// Whether the named proto is eligible (a refused op would make it ineligible).
     fn compiles(src: &str, name: &str) -> bool {
         let program = crate::compiler::compile_source(src).expect("compiles");
@@ -1894,6 +2108,7 @@ f()
         for (file, names) in [
             ("loop.chz", &["main"][..]),
             ("primes.chz", &["is_prime", "main"][..]),
+            ("struct.chz", &["main"][..]),
         ] {
             let path = format!("{}/../../benches/chz/{file}", env!("CARGO_MANIFEST_DIR"));
             let src = std::fs::read_to_string(&path).expect("bench source");
@@ -1911,6 +2126,109 @@ f()
                 );
             }
         }
+    }
+
+    /// Wave 1a: a struct constructor, field reads and field writes compile as one body. The loop
+    /// writes a field that the next iteration reads back, so a lost store shows up in the result.
+    #[test]
+    fn struct_fields_run_compiled_and_match() {
+        let src = "\
+struct Point:
+    x: int
+    y: int
+
+fn shift(n: int) -> int:
+    p := Point(1, 2)
+    total := 0
+    i := 0
+    while i < n:
+        total = total + p.x + p.y
+        p.x = p.y
+        p.y = total % 7
+        i += 1
+    return total
+
+fn diff(a: Point, b: Point) -> int:
+    return a.x - b.x
+
+# `ConstStr` is refused, so this top-level proto stays interpreted and calls the two helpers
+# below through `do_call`; a compiled caller's direct call would be refused (the helpers write a
+# field), and the refusal would show up in `bails`.
+tag := \"jit\"
+print(tag.len())
+print(shift(1000))
+print(diff(Point(3, 2), Point(1, 9)))
+";
+        assert!(compiles(src, "shift"), "the struct loop is not compiled");
+        assert!(compiles(src, "diff"), "the two-field read is not compiled");
+        let (interpreted, _, _) = run(src, false);
+        let (compiled, runs, bails) = run(src, true);
+        assert!(runs > 0, "the struct loop did not reach the JIT");
+        assert_eq!(bails, 0, "the struct loop deopted; it must run compiled");
+        assert_eq!(compiled, interpreted);
+        // `diff` is the regression shape: a second `GetField` runs while the first one's value
+        // is still pending in SSA, so a result delivered through `vm.stack` would be popped in
+        // the wrong order (it once returned -2 here).
+        assert_eq!(String::from_utf8(compiled).unwrap(), "3\n6990\n2\n");
+    }
+
+    /// A direct call that deopts must not replay a heap write it already performed. The callee
+    /// writes `c.n`, then its wide add deopts; the interpreter re-runs the *caller's* call, so the
+    /// callee must never have been run in a replayable compiled call (D8). The counter is 1.
+    #[test]
+    fn a_direct_called_callee_that_wrote_a_field_does_not_replay() {
+        let src = "\
+struct Counter:
+    n: int
+
+fn bump(c: Counter, step: int) -> int:
+    c.n = c.n + 1
+    return c.n + step
+
+fn outer(c: Counter, step: int) -> int:
+    return bump(c, step)
+
+fn main():
+    c := Counter(0)
+    print(outer(c, 4611686018427387903))
+    print(c.n)
+
+main()
+";
+        assert!(compiles(src, "bump"), "bump is not compiled");
+        assert!(compiles(src, "outer"), "outer is not compiled");
+        let (interpreted, _, _) = run(src, false);
+        let (compiled, _, bails) = run(src, true);
+        assert!(bails > 0, "the mutating call must be refused");
+        assert_eq!(compiled, interpreted);
+        assert_eq!(
+            String::from_utf8(compiled).unwrap(),
+            "4611686018427387904\n1\n"
+        );
+    }
+
+    /// A field write that the interpreter rejects (an `int8` field above its width) deopts from
+    /// compiled code and raises the interpreter's exact fault, at the same span.
+    #[test]
+    fn a_struct_field_fault_deopts_and_matches_the_interpreter() {
+        let src = "\
+import int8 from std.ffi
+
+struct Narrow:
+    a: int8
+
+fn write(n: int) -> int:
+    x := Narrow(0)
+    x.a = n
+    return x.a
+
+write(300)
+";
+        assert!(compiles(src, "write"), "the field write is not compiled");
+        let (interpreted, _) = run_err(src, false);
+        let (compiled, bails) = run_err(src, true);
+        assert!(bails > 0, "the bad field write must deopt");
+        assert_eq!(compiled, interpreted);
     }
 
     #[test]

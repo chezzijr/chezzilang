@@ -521,16 +521,17 @@ call must still charge it at the same point, so the infinite-recursion fault is 
 
 ## 10. The parity gate and growth
 
-**Implementation status (Tasks 4–6 2026-12-06; direct slot access, second-gate Task 1).** The optional `jit` feature (off by default) lowers a pure-int proto: mutable locals, constants, `Add`/`Sub`/`Mul`/`Div`/`Mod`, ordered compares, int `Eq`, `AsBool`, forward/backward jumps, `GetGlobalSlot`, `Call`, `CallPrint`/`Pop`, `Return`; anything else is refused.
-A local read or write is a native load or store through `&mut stack[base]`, re-derived after any push that can grow the buffer; a straight-line span keeps its operands in SSA until its safepoint or deopt (still the one operand stack the GC walks, §8.3). Arguments, locals and returns carry any `Value` word (the prologue has no int gate; arithmetic deopts on a non-inline int), and a direct call's saved argument values — which may be heap handles — are roots while the callee runs. `CHEZZI_JIT=0` runs the interpreter on a feature build. `jit::tests` proves `fib`, every lowered op family, the mutable-local loop, `loop`/`primes` compiling, a mutated parameter and a print across a deopt, non-int (float/str/`None`/boxed-int) arguments, and the defer trampoline; plain `cargo test` compiles the gate out.
+**Implementation status (Tasks 4–6 2026-12-06; direct slot access, second-gate Tasks 1–3a).** The optional `jit` feature (off by default) lowers: mutable locals, constants, `Add`/`Sub`/`Mul`/`Div`/`Mod`, ordered compares, int `Eq`, `AsBool`, forward/backward jumps, `GetGlobalSlot`, `NewStruct`/`GetField`/`SetField`, `Call`, `CallPrint`/`Pop`, `Return`; anything else is refused.
+A local read or write is a native load or store through `&mut stack[base]`, re-derived after any push that can grow the buffer; a straight-line span keeps its operands in SSA until its safepoint or deopt (still the one operand stack the GC walks, §8.3). Arguments, locals and returns carry any `Value` word (the prologue has no int gate; arithmetic deopts on a non-inline int), and a direct call's saved argument values — which may be heap handles — are roots while the callee runs. A struct op lowers as a helper that takes its operands as words (a field write never round-trips through `vm.stack`) and calls the interpreter's one implementation (`get_field_value`/`set_field_value`/`new_struct`); the struct inline cache is that implementation's, and a helper failure (a bad field write, a constructor fault) deopts so the interpreter raises the identical fault at its own span. `CHEZZI_JIT=0` runs the interpreter on a feature build. `jit::tests` proves `fib`, every lowered op family, the mutable-local loop, `loop`/`primes`/`struct` compiling, a struct loop with zero deopts, a rejected field write that deopts to the same fault, a mutated parameter and a print across a deopt, non-int (float/str/`None`/boxed-int) arguments, and the defer trampoline; plain `cargo test` compiles the gate out.
 
 A **deopt** is not a restart. A failing lowering leaves the operand stack at that op's entry and
 returns `BAIL_BASE | ip`; the interpreter runs that instruction with the slots the compiled code
 already wrote, so a compiled loop can re-enter at its header after a reduction `YIELD` and a later
 failure never replays an earlier side effect. A **direct call** has no interpreter frame: its `home`
 is a compiled-function parameter, a deopt restores the caller's argument words, and a callee that
-prints (or is ineligible) is never direct-called — the `Call` deopts before it runs, so no output
-replays. A nested loop back-edge deopts at its jump when the reduction budget is spent (only the
+prints, mutates reachable heap state (a field write), or is ineligible is never direct-called — the
+`Call` deopts before it runs, so no output and no write replays when the caller's interpreter frame
+re-runs the call. A nested loop back-edge deopts at its jump when the reduction budget is spent (only the
 outermost compiled frame can yield at a header), charging the loop body's op count per back-edge as
 the interpreter charges each op.
 
