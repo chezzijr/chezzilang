@@ -237,3 +237,63 @@ fn the_hot_benches_match_on_both_engines() {
         );
     }
 }
+
+/// C4/S1 — a compiled callee's loop must not hold a worker past its reduction budget. `spin` is
+/// reached through a compiled `run_it`, so its back-edge polls at `jit_nest > 0` and must deopt so
+/// the interpreter re-enters the call as a frame that yields. The sibling `ping` then runs, prints,
+/// and exits the run. One worker makes the starvation visible; without the deopt the JIT run hangs
+/// until this test's timeout.
+#[test]
+fn a_nested_compiled_loop_yields_to_a_sibling_on_one_worker() {
+    let dir = std::env::temp_dir().join("chezzi-jit-parity");
+    std::fs::create_dir_all(&dir).expect("create temp dir");
+    let path = dir.join("nested_spin.chz");
+    let src = "\
+import std.os
+
+fn spin() -> int:
+    i := 0
+    while true:
+        i += 1
+    return i
+
+fn run_it() -> int:
+    return spin()
+
+fn ping():
+    print(\"ping\")
+    os.exit(0)
+
+fn main():
+    parallel:
+        spawn run_it()
+        spawn ping()
+
+main()
+";
+    std::fs::write(&path, src.as_bytes()).expect("write program");
+    let capture = |interpreter: bool| -> Capture {
+        let mut cmd = base_cmd(interpreter, Some("1"));
+        cmd.arg("run").arg(&path);
+        match run_one(&mut cmd, Duration::from_secs(20)) {
+            Ok(c) => c,
+            Err(RunErr::TimedOut) => panic!(
+                "one worker: the nested compiled loop never yielded (interpreter={interpreter})"
+            ),
+            Err(RunErr::CouldNotRun(e)) => panic!("could not run: {e}"),
+        }
+    };
+    let interp = capture(true);
+    let jit = capture(false);
+    assert_eq!(
+        jit.stdout, interp.stdout,
+        "nested-loop stdout differs between engines"
+    );
+    assert_eq!(interp.code, Some(0), "interpreter exit code");
+    assert_eq!(jit.code, Some(0), "JIT exit code");
+    assert_eq!(
+        String::from_utf8_lossy(&jit.stdout),
+        "ping\n",
+        "the sibling task must print before the run exits"
+    );
+}

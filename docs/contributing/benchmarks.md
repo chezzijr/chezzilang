@@ -15,17 +15,15 @@ summary of the delta in the month's dated progress entry.
 
 ```sh
 cargo run -- run benches/run.chz      # builds the release binary, then runs every chz/py pair
+cargo run -- run benches/run.chz --jit  # plus the JIT pair (see below)
 ```
 
-`benches/run.chz` needs `hyperfine` and `python3` on `PATH`. It runs `hyperfine --warmup 2 -N` for
-each pair and writes `benches/last-<name>.md` (gitignored). Its list: `fib`, `str`, `primes`, `loop`,
-`list`, `struct`, `poly_method`, `map`, `map_str`, `unique`, `empty`.
+`benches/run.chz` needs `hyperfine` and `python3` on `PATH`. It runs `hyperfine --warmup 2 -N` per
+pair, writes `benches/last-<name>.md` (gitignored), and covers `fib`, `str`, `primes`, `loop`, `list`,
+`struct`, `poly_method`, `map`, `map_str`, `unique`, `empty`. `--jit` rebuilds with `--features jit`
+and times that binary with the JIT on against `CHEZZI_JIT=0` in one `hyperfine` call.
 
-The other files in `benches/chz/` have no CPython twin, so you time them by hand:
-
-```sh
-./target/release/chezzi run benches/chz/closure.chz
-```
+The other files in `benches/chz/` have no CPython twin: `./target/release/chezzi run benches/chz/closure.chz`.
 
 | directory | what it holds | how to run |
 |---|---|---|
@@ -87,6 +85,10 @@ flat, builtin dispatch by id (2026-10-16) measured eight benches between -0.7% a
 TICKET-264 (2026-10-17) measured `hof` and `closure` flat. TICKET-268 (2026-10-19) moved the fused int ops onto `Vm::int_op`: release, `hyperfine -N -r 10 --warmup 2`, load average about 4, base `40fe4d7e` against the change, `fib` 543 ± 20 ms against 520 ± 18 ms, `loop` 1769 ± 46 ms against 1781 ± 30 ms. Without `#[inline(always)]` on `int_binop`, `operand_fault` and `Vm::int_op`, `loop` ran 1887 ms against 1786 ms in the reversed order. The `print_loop` row is from TICKET-264:
 the shell `time` keyword, 7 runs, load average about 3 (`hyperfine` was not installed).
 
+Cranelift JIT (2026-12-06, release `--features jit`, `hyperfine -N --warmup 3 -r 10`, load average
+1.3): one binary, the build's default (JIT on) against `CHEZZI_JIT=0`, `fib` 538→214 ms (2.51×),
+`loop` 1783→673 ms (2.65×), `primes` 1182→578 ms (2.04×).
+
 ### Ratio to CPython
 
 The last sweep with a CPython column ran on 2026-08-14 (§2c1 "eager `spawn` start"). Lower is better.
@@ -103,11 +105,9 @@ The last sweep with a CPython column ran on 2026-08-14 (§2c1 "eager `spawn` sta
 | `map` | 232.3 | 134.9 | 1.72× |
 | `empty` | 3.8 | 14.9 | 3.9× faster |
 
-Two later ratios: `map_str` 2.54× whole program (TICKET-085, 2026-09-08; the isolated map phase is
-5.48×), and `unique` 105.4 ms vs 81.7 ms, 1.29× (W8-34, 2026-08-29).
-
-The absolute times on 2026-08-14 are lower than the 2026-10-08 table because the machine and the load
-differ. Compare ratios, not absolutes, across records.
+Two later ratios: `map_str` 2.54× whole program (TICKET-085, 2026-09-08; isolated map phase 5.48×) and
+`unique` 105.4 vs 81.7 ms, 1.29× (W8-34, 2026-08-29). The 2026-08-14 absolutes are lower than the
+2026-10-08 table (machine and load): compare ratios, not absolutes, across records.
 
 ### Startup of `chezzi run`
 
@@ -563,9 +563,9 @@ GC is 0% on `fib`, `loop` and `primes`, and scalars are unboxed.
 
 | bench | dominant cost now | levers that landed | next lever |
 |---|---|---|---|
-| `fib` | per-call work: frame setup and ~7 ops per call body | per-call clone kill, in-place call args, call-loop flattening (no Rust recursion per call), 8-byte `Value` | JIT |
-| `loop` | raw dispatch count | superinstructions (`BinLocalLocal`, `BinLocalConst`, `IncLocal`), opcode quickening, hot opcodes inlined in `run_until`, 8-byte `Value` | JIT (near parity already) |
-| `primes` | int arithmetic and `%` in the inner loop | superinstructions, binop quickening | JIT |
+| `fib` | per-call work: frame setup and ~7 ops per call body | per-call clone kill, in-place call args, call-loop flattening (no Rust recursion per call), 8-byte `Value` | JIT: direct slot access (helper-call bound) |
+| `loop` | raw dispatch count | superinstructions (`BinLocalLocal`, `BinLocalConst`, `IncLocal`), opcode quickening, hot opcodes inlined in `run_until`, 8-byte `Value` | JIT: direct slot access (helper-call bound) |
+| `primes` | int arithmetic and `%` in the inner loop | superinstructions, binop quickening | JIT: direct slot access (helper-call bound) |
 | `str` | allocation of each part | small-string optimization (inline strings up to 22 bytes), `stringify` into the build buffer, `ConstStr` interning | none open; `join` already buffers |
 | `list` | per-element push and dispatch | in-place call args, index-access specialization | `Value`-density work; JIT |
 | `struct` | field access | struct-field inline cache, positional struct layout, struct type-id guard | JIT |

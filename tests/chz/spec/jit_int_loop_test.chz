@@ -1,0 +1,100 @@
+# DEC-301 Task 6 — the integer loop slice a compiled proto must match byte for byte: mutable
+# locals (`SetLocal`/`IncLocal`), a loop back-edge (the compiled safepoint), `Div`/`Mod`, the four
+# ordered compares and `Eq` on ints. `assert` lowers to `Assert`/`Dup2`, which the JIT refuses, so
+# every `test fn` body stays interpreted and calls a plain helper whose body is the compiled proto.
+
+fn sum_to(n: int) -> int:
+    total := 0
+    i := 0
+    while i < n:
+        total += i
+        i += 1
+    return total
+
+test fn a_while_loop_accumulates_mutated_locals():
+    assert sum_to(1000) == 499500
+    assert sum_to(0) == 0
+
+fn sum_of_squares(n: int) -> int:
+    total := 0
+    i := 1
+    while i <= n:
+        total += i * i
+        i += 1
+    return total
+
+test fn a_loop_body_that_reads_two_locals():
+    assert sum_of_squares(10) == 385
+
+fn div_floor(a: int, b: int) -> int:
+    return a / b
+
+fn rem(a: int, b: int) -> int:
+    return a % b
+
+test fn division_and_modulo_of_locals():
+    assert div_floor(7, 2) == 3
+    assert rem(7, 2) == 1
+    assert div_floor(-7, 2) == -3
+    assert rem(-7, 2) == -1
+    assert div_floor(100, 10) == 10
+    assert rem(100, 10) == 0
+
+fn below(a: int, b: int) -> bool:
+    return a < b
+
+fn at_most(a: int, b: int) -> bool:
+    return a <= b
+
+fn above(a: int, b: int) -> bool:
+    return a > b
+
+fn at_least(a: int, b: int) -> bool:
+    return a >= b
+
+test fn the_ordered_compares_of_locals():
+    assert below(3, 5)
+    assert at_most(3, 5)
+    assert not above(3, 5)
+    assert not at_least(3, 5)
+    assert not below(5, 3)
+    assert not at_most(5, 3)
+    assert above(5, 3)
+    assert at_least(5, 3)
+    assert not below(4, 4)
+    assert at_most(4, 4)
+    assert not above(4, 4)
+    assert at_least(4, 4)
+
+fn eq_seven_mod_three_equals_one() -> bool:
+    a := 7 % 3
+    b := 1
+    return a == b
+
+fn seven_mod_three_equals_two() -> bool:
+    a := 7 % 3
+    b := 2
+    return a == b
+
+test fn eq_on_locals():
+    assert eq_seven_mod_three_equals_one()
+    assert not seven_mod_three_equals_two()
+
+fn count_odd_digit_sums(limit: int) -> int:
+    # The numbers below 100 with an odd digit sum: the inner loop mixes `%`, `/`, `+=`, `<`, `>`
+    # and `==` at the same back-edge.
+    count := 0
+    n := 0
+    while n < limit:
+        x := n
+        sum := 0
+        while x > 0:
+            sum += x % 10
+            x /= 10
+        if sum % 2 == 1:
+            count += 1
+        n += 1
+    return count
+
+test fn a_loop_with_div_mod_and_compares():
+    assert count_odd_digit_sums(100) == 50

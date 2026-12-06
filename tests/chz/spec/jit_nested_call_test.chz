@@ -1,0 +1,24 @@
+# DEC-301 Task 6 — a direct compiled call must not leak its callee's state into the caller's deopt.
+# A callee that writes a parameter must have the argument words restored before the interpreter
+# re-runs the `Call`; a callee that printed must not be replayed, so it runs in its own frame.
+# Both helpers end in a wide `ConstInt`, which the JIT deopts on after the side effect.
+
+fn bump_then_wide(a: int) -> int:
+    a += 100
+    return 4611686018427387904 + a
+
+fn call_bump() -> int:
+    return bump_then_wide(5)
+
+test fn a_mutated_parameter_is_restored_when_the_callee_deopts():
+    assert call_bump() == 4611686018427388009
+
+fn print_then_wide(a: int) -> int:
+    print(1)
+    return 4611686018427387904 + a
+
+fn call_print_then_wide() -> int:
+    return print_then_wide(5)
+
+test fn a_printing_callee_does_not_replay_its_output():
+    assert call_print_then_wide() == 4611686018427387909

@@ -324,11 +324,12 @@ this path.
 
 ### 4.6 Eligibility
 
-The JIT decides per proto whether to compile it. A proto is eligible only when every op in its `code`
-has a lowering. An unlowered op makes the proto **ineligible**, deterministically; it runs
-interpreted. Refusal is the correctness fallback while coverage grows (Task 4 starts with one hot
-integer proto); it is not a shipping arm. A generator proto (`is_generator`) is out of scope until
-`Yield` is covered.
+The JIT decides per proto whether to compile it. A proto is eligible only when every reachable op has
+a lowering; an unlowered op makes it **ineligible**, deterministically, and it runs interpreted.
+Refusal is the correctness fallback while coverage grows, not a shipping arm. A generator proto
+(`is_generator`) is out of scope until `Yield` is covered. A backward `JumpIfFalse` is refused too:
+the compiler patches every `JumpIfFalse` forward (a loop leaves by a backward `Jump`), so a resume at
+a backward one would land on its false target with the condition already popped.
 
 ## 5. `Value` layout
 
@@ -433,10 +434,6 @@ A Chezzi task shares the parent's values by handle, the Go rule. Nothing a task 
   (one heap, atomic slot stores, `RVec` retire lists): a wrong value, a missed map hit or an
   out-of-range task fault, never a host crash.
 
-Every task's execution context is a GC root while it is live: a running `Vm`'s stack and frames, a
-parked fiber's context in `RootRegistry`, a task's pending start arguments, and the run's module
-objects and fn-value table.
-
 ## 8. GC safepoints and the root contract
 
 ### 8.1 The cycle
@@ -484,7 +481,7 @@ machine register, a vector outside the frame, or a Rust local is invisible to th
    `base+i` slots, exactly as `GetLocal`/`SetLocal` define them.
 2. **Poll at bounded intervals.** The interpreter polls once per dispatched instruction. A compiled
    function must poll at every loop back-edge and at every call and return; a straight-line basic
-   block may run to its end without one. No compiled path may loop without a poll.
+   block may run to its end without one.
 3. **Check collection at the same safepoints.** At each poll, do the interpreter's
    `gc_stress || should_collect()` check (or call the shared combined helper). Collection remains
    invisible to a correct program; the poll interval only bounds stop latency and `--max-heap`
@@ -497,8 +494,7 @@ machine register, a vector outside the frame, or a Rust local is invisible to th
 6. **Go through the GC door for a wait.** A blocking native publishes its roots and pins, detaches
    (`Vm::gc_blocking`), runs without the heap, and reattaches; it must not block while attached. A
    re-entry from the door reattaches for that span.
-7. **Under `CHEZZI_GC_STRESS=1`, collect at every compiled safepoint.** This is the mode that
-   exposes a missing root; a proto whose roots are wrong must fail it.
+7. **Under `CHEZZI_GC_STRESS=1`, collect at every compiled safepoint** — the mode that exposes a missing root; a proto whose roots are wrong must fail it.
 8. **Under a live `--max-heap` cap, the over-cap check runs after a collection.** A back-edge poll is
    what bounds the overshoot; a long compiled loop without one delays the abort.
 
@@ -517,39 +513,43 @@ until a frame with a handler, or the top level.
 same-frame `recover:` catches it as the recover's result.
 
 A **park** is not a fault. The op leaves the frame and stack intact, sets its park marker (the
-scheduler's suspend flag for that wait kind), rewinds `ip`, and returns to the scheduler. On resume
-the op re-runs, so every park site must be idempotent up to its own commit point. A compiled function that reaches a park must return to the VM loop with the
-frame resumable at that op; it may not hold machine state across the park.
+scheduler's suspend flag for that wait kind), rewinds `ip`, and returns; on resume the op re-runs, so
+every park site must be idempotent up to its commit point. Compiled code never parks holding state.
 
-The call-depth guard (`MAX_CALL_DEPTH`) runs at every counted frame entry. A JIT that inlines a call
-must still charge the depth at the same point, so the infinite-recursion fault is identical.
+The call-depth guard (`MAX_CALL_DEPTH`) runs at every counted frame entry, and a JIT that inlines a
+call must still charge it at the same point, so the infinite-recursion fault is identical.
 
 ## 10. The parity gate and growth
 
-**Implementation status (Tasks 4–5, 2026-12-06).** `chezzi-vm`'s optional `jit` feature (off the
-default build) lowers one pure-int proto shape; anything outside it is refused. The compile-time
-feature and `CHEZZI_JIT=0` are the two switches (a test clears `Vm::jit_enabled`). `jit::tests`
-proves `fib` parity, the bail and the defer trampoline, and that compiled code ran; plain
-`cargo test` compiles the gate out (`cargo test --features jit --test jit_parity`).
+**Implementation status (Tasks 4–6, 2026-12-06).** The optional `jit` feature (off by default)
+lowers a pure-int proto: mutable locals, constants, `Add`/`Sub`/`Mul`/`Div`/`Mod`, ordered compares,
+int `Eq`, `AsBool`, forward/backward jumps, `GetGlobalSlot`, `Call`, `CallPrint`/`Pop`, `Return`;
+anything else is refused. `CHEZZI_JIT=0` runs the interpreter on a feature build. `jit::tests` proves
+`fib`, every lowered op family, the mutable-local loop, `loop`/`primes` compiling, a mutated parameter
+and a print across a deopt, and the defer trampoline; plain `cargo test` compiles the gate out.
+
+A **deopt** is not a restart. A failing lowering leaves the operand stack at that op's entry and
+returns `BAIL_BASE | ip`; the interpreter runs that instruction with the slots the compiled code
+already wrote, so a compiled loop can re-enter at its header after a reduction `YIELD` and a later
+failure never replays an earlier side effect. A **direct call** has no interpreter frame: its `home`
+is a compiled-function parameter, a deopt restores the caller's argument words, and a callee that
+prints (or is ineligible) is never direct-called — the `Call` deopts before it runs, so no output
+replays. A nested loop back-edge deopts at its jump when the reduction budget is spent (only the
+outermost compiled frame can yield at a header), charging the loop body's op count per back-edge as
+the interpreter charges each op.
 
 A **parity cell** is a Chezzi program (a `tests/chz/**/*_test.chz` test or a golden) that reaches the
-opcode and whose output is deterministic under the suite's own rule. `tests/jit_parity.rs`
-(feature-gated) runs `tests/chz` and the CPython differential corpus on the interpreter and on the
-JIT and compares raw stdout, stderr and exit status at the default worker count and at
-`CHEZZI_THREADS=2`. A program whose output is order-dependent by contract is compared under a fixed
-scheduler seed; the suite's determinism rule decides, not a second engine.
+opcode and whose output is deterministic under the suite's rule (order-dependent output is compared
+under a fixed scheduler seed, not a second engine). `tests/jit_parity.rs` (feature-gated) runs
+`tests/chz` and the CPython corpus on both engines and compares raw stdout, stderr and exit status at the default worker count and at `CHEZZI_THREADS=2`.
 
-- A new opcode ships with its interpreter arm, its JIT arm, and a parity cell in the same change.
-- The JIT's opcode lowering is an exhaustive `match` with no `_` arm, so a new opcode cannot silently
-  fall through to a wrong lowering.
-- While the JIT is off by default, a proto containing an unlowered op is refused and runs
-  interpreted. That refusal is deterministic and changes no output. Once the JIT becomes default,
-  every op in a compiled proto must have an arm and a parity cell.
-- Growth is by opcode family in benchmark order (`loop`, `fib`, `primes` first). Every step adds a
-  parity cell, a `benches/run.chz` measurement, and a `benchmarks.md` delta. A step that changes
-  output, or that holds at one worker count only, is a bug.
-- The JIT may become the default engine only after the parity gate is green. Until then the
-  interpreter is the engine of record.
+- A new opcode ships with its interpreter arm, its JIT arm and a parity cell in the same change; the
+  lowering is an exhaustive `match` with no `_` arm. While the JIT is off by default, a proto with an
+  unlowered op is refused and runs interpreted: deterministic, and no output changes.
+- Growth is by opcode family in benchmark order (`loop`, `fib`, `primes` first); every step adds a
+  parity cell, a `benches/run.chz` measurement and a `benchmarks.md` delta. A step that changes
+  output is a bug. The JIT becomes default only after the parity gate is green, and then every op in
+  a compiled proto has an arm and a parity cell.
 
 ## 11. Revising this ABI
 

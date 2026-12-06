@@ -1043,6 +1043,28 @@ pub struct Vm {
     /// Successful compiled entries, shared by every shell of the run (the spike's test reads it).
     #[cfg(feature = "jit")]
     jit_runs: Arc<std::sync::atomic::AtomicUsize>,
+    /// DEC-301 Task 6 — the loop header a `YIELD` parked this fiber at: `(frame index, ip)`. The
+    /// dispatcher re-enters compiled code there when the fiber next runs (`ip == 0` is always an
+    /// entry). It is only a hint: an entry needs a matching (frame index, ip), and the compiled
+    /// selector treats a header it does not know as a deopt to that same `ip`.
+    #[cfg(feature = "jit")]
+    jit_reenter: Option<(usize, usize)>,
+    /// A fault captured by a compiled loop back-edge, waiting for `Vm::on_step_fault`.
+    #[cfg(feature = "jit")]
+    jit_halt: Option<RuntimeError>,
+    /// The interpreter `ip` a `YIELD` status resumes at (a loop header).
+    #[cfg(feature = "jit")]
+    jit_resume_ip: usize,
+    /// Compiled-call nesting depth while `try_run_jit`'s entry is on the Rust stack. A reduction
+    /// yield is only safe at the outermost compiled frame (where the interpreter can resume at a
+    /// loop header); a nested one deopts so the interpreter re-enters the call as an outer frame.
+    #[cfg(feature = "jit")]
+    jit_nest: u32,
+    /// Argument words of direct compiled calls whose callee may write a parameter slot. Saved
+    /// around the call and restored on a deopt, so the interpreter re-runs the `Call` with the
+    /// arguments it originally had. Always inline ints, so not a GC root.
+    #[cfg(feature = "jit")]
+    jit_saved_args: Vec<u64>,
     /// M19 Tier-2 — adaptive opcode quickening (PEP 659) state, one byte per program instruction,
     /// indexed by site `quicken_base[pid] + ip`. The un-fused generic binop arms (`Add..GtEq` reached
     /// by stack operands; `Eq`/`NotEq` always) specialize to an int/int fast path behind a deopt

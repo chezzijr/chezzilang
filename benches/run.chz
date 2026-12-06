@@ -5,10 +5,16 @@
 # orchestrates and prints. Run it with:
 #
 #   cargo run -- run benches/run.chz
+#   cargo run -- run benches/run.chz --jit   # plus the JIT-vs-interpreter pair
+#
+# `--jit` rebuilds with `--features jit` and times the SAME binary twice: with the JIT on
+# (default) and with `CHEZZI_JIT=0`. That is a paired measurement in one `hyperfine`
+# invocation, so it does not need a saved base binary (the doc's rule 2 is about base-vs-change).
 #
 # Requires `hyperfine` and `python3` on PATH. Add --export-markdown to capture a table
 # for docs/contributing/benchmarks.md (see the per-bench call below).
 
+import std.os
 import std.process
 
 # Run one chezzi/python pair under hyperfine. `-N` (shell=none) keeps the timing clean —
@@ -21,7 +27,18 @@ fn bench(name: str):
         ?out: print(out)
         !e: print("FAILED [{name}]: {e.error()}")
 
+# One binary, two engines: the JIT side is the build's default, the interpreter side is
+# `CHEZZI_JIT=0`. Both commands are named in one `hyperfine` call, so the pair interleaves.
+fn bench_jit(name: str):
+    on := "./target/release/chezzi run benches/chz/{name}.chz"
+    off := "env CHEZZI_JIT=0 ./target/release/chezzi run benches/chz/{name}.chz"
+    cmd := "hyperfine --warmup 3 -r 10 -N --export-markdown benches/last-{name}-jit.md '{on}' '{off}'"
+    match process.cmd(cmd):
+        ?out: print(out)
+        !e: print("FAILED [{name} jit]: {e.error()}")
+
 fn main():
+    want_jit := "--jit" in os.args()
     print("building release binary (cargo build --release)...")
     match process.cmd("cargo build --release"):
         ?_: print("build ok\n")
@@ -33,5 +50,17 @@ fn main():
     for name in benches:
         print("=== {name} ===")
         bench(name)
+
+    if want_jit:
+        print("building the JIT release binary (cargo build --release --features jit)...")
+        match process.cmd("cargo build --release --features jit"):
+            ?_: print("build ok\n")
+            !e:
+                print("build failed: {e.error()}")
+                return
+        # Only the protos the JIT compiles today: `loop`, `fib`, `primes`.
+        for name in ["fib", "primes", "loop"]:
+            print("=== {name} (JIT vs interpreter) ===")
+            bench_jit(name)
 
 main()

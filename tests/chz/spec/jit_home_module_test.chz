@@ -1,0 +1,13 @@
+# DEC-301 Task 6 — a compiled callee resolves `GetGlobalSlot` against ITS home module. A direct
+# compiled call installs no interpreter frame, so the home travels as a compiled-function parameter;
+# reading the caller's home would pick whatever that slot index holds there (`b1` below = 20).
+import get_x from jit_home_module_lib
+
+b0 := 10
+b1 := 20
+
+fn call_it() -> int:
+    return get_x()
+
+test fn a_nested_compiled_call_reads_the_callees_home_module():
+    assert call_it() == 42

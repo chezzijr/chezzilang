@@ -180,6 +180,16 @@ impl Vm {
             jit: None,
             #[cfg(feature = "jit")]
             jit_runs: Arc::default(),
+            #[cfg(feature = "jit")]
+            jit_reenter: None,
+            #[cfg(feature = "jit")]
+            jit_halt: None,
+            #[cfg(feature = "jit")]
+            jit_resume_ip: 0,
+            #[cfg(feature = "jit")]
+            jit_nest: 0,
+            #[cfg(feature = "jit")]
+            jit_saved_args: Vec::new(),
             quicken,
             quicken_base,
             cur_base: 0,

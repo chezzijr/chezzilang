@@ -429,13 +429,20 @@ impl Vm {
             let fi = self.frames.len() - 1;
             let pid = self.frames[fi].proto;
             let ip = self.frames[fi].ip;
-            // DEC-301 Task 4 — enter a compiled proto at its prologue only. A bail restores the
-            // operand stack to this frame's slots and rewinds `ip`, so interpretation below starts
-            // at op 0 with the exact state a fresh frame would have.
+            // DEC-301 Task 4/6 — enter compiled code at a proto prologue, or at the loop header a
+            // reduction yield parked this frame at. A deopt leaves `ip` on the exact instruction
+            // the interpreter must run (its operand stack is already restored), so execution falls
+            // through to the dispatch below with the refreshed `ip`.
             #[cfg(feature = "jit")]
-            if ip == 0 && self.jit_enabled && self.try_run_jit(pid)? {
-                continue;
-            }
+            let ip = if self.jit_enabled && (ip == 0 || self.jit_reenter == Some((fi, ip))) {
+                self.jit_reenter = None;
+                if self.try_run_jit(pid, base_level, ip)? {
+                    continue;
+                }
+                self.frames[fi].ip
+            } else {
+                ip
+            };
             self.frames[fi].ip = ip + 1;
             // Borrow the instruction (no per-step clone — the hot path must not allocate).
             // SAFETY: `program` points into `self.program`'s immutable, never-reassigned

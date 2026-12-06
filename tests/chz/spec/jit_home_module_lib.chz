@@ -1,0 +1,7 @@
+# Fixture for jit_home_module_test.chz: `get_x` must read THIS module's `x`, not its caller's slot.
+a0 := 1
+a1 := 2
+x := 42
+
+fn get_x() -> int:
+    return x
