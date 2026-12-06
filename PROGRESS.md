@@ -157,8 +157,10 @@ build. The feature is off the default build. Direct slot access landed (2026-12-
 run keeps its operands in SSA, a local is a native load/store through a re-derived
 `&mut stack[base]`, and only a safepoint or deopt touches `vm.stack`. `fib`, `loop` and `primes` are
 byte-identical and 2.65×/5.25×/3.69× faster than the interpreter (the old JIT was 2.51×/2.65×/2.04×;
-see benchmarks.md). Next: generalize the value model (drop the int-only prologue and call gate), then
-coverage wave 1 (`list`, `struct`, string interpolation).
+see benchmarks.md). The value model is generalized: arguments, locals and returns carry any `Value`
+word, the int-only prologue/call gate is gone, and the saved direct-call arguments (any tag, not just
+inline ints) are GC roots. Arithmetic still deopts on a non-int or boxed int. Next: coverage wave 1
+(`list`, `struct`, string interpolation).
 
 Bug-hunt waves 16 to 23 (JIT sweeps #1 to #8) were not clean. Their findings traced to a few
 families (names, blocking, declarations, identity) where one fact had several deciders kept in sync

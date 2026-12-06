@@ -31,6 +31,9 @@ pub(super) struct RootView<'a> {
     pub(super) module_objs: Option<&'a super::module_table::ModuleTable>,
     /// The heap-keyed caches, `None` for a context that has none (a generator's).
     pub(super) caches: Option<HeapCaches<'a>>,
+    /// Direct-call argument words saved around a compiled call (Task 2: any `Value` may cross).
+    #[cfg(feature = "jit")]
+    pub(super) jit_saved_args: &'a [Value],
 }
 
 /// The heap-keyed caches of a context whose `GcRef`s are roots.
@@ -58,6 +61,8 @@ impl RootView<'_> {
         if let Some(modules) = self.module_objs {
             out.extend(modules.iter());
         }
+        #[cfg(feature = "jit")]
+        out.extend(self.jit_saved_args.iter().filter_map(|v| v.child_gcref()));
         let Some(c) = &self.caches else {
             return;
         };
@@ -79,6 +84,8 @@ impl Vm {
             caches: Some(HeapCaches {
                 str_intern: &self.str_intern,
             }),
+            #[cfg(feature = "jit")]
+            jit_saved_args: &self.jit_saved_args,
         }
     }
 }
@@ -105,6 +112,9 @@ impl FiberCtx {
             caches: Some(HeapCaches {
                 str_intern: &self.str_intern,
             }),
+            // A compiled frame never parks, so a parked fiber holds no saved call arguments.
+            #[cfg(feature = "jit")]
+            jit_saved_args: &[],
         }
     }
 

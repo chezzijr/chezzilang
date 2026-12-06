@@ -1,11 +1,13 @@
 //! VM: the optional Cranelift JIT (feature `jit`) — DEC-301 Task 4 spike, Task 6 coverage, and
 //! direct slot access (the second-gate plan's Task 1).
 //!
-//! One proto shape, grown from `fib` in benchmark order: an all-integer function whose reachable
-//! ops are locals (read, write, `+=`), `ConstInt`/`Nil`, `Add`/`Sub`/`Mul`/`Div`/`Mod`, the four
+//! One proto shape, grown from `fib` in benchmark order: a function whose reachable ops are locals
+//! (read, write, `+=`), `ConstInt`/`Nil`, `Add`/`Sub`/`Mul`/`Div`/`Mod`, the four
 //! ordered compares, `Eq` on ints, `AsBool`, `Jump`/`JumpIfFalse` (a backward jump is a loop
 //! back-edge and polls), `GetGlobalSlot`, `Call` (self or another eligible proto),
-//! `CallPrint`/`Pop`, and `Return`. It is the smallest honest slice of the ABI in
+//! `CallPrint`/`Pop`, and `Return`. Arguments, locals and returns carry any `Value` word; the
+//! arithmetic lowering tests the inline-int tag and deopts on anything else. It is the smallest
+//! honest slice of the ABI in
 //! [`docs/design/jit-abi.md`](../../../docs/design/jit-abi.md):
 //!
 //! - the frame's locals are the interpreter's `stack[base+i]` slots — compiled code loads and
@@ -73,7 +75,6 @@ const PARAMS: usize = 5;
 struct Helpers {
     slot_base: FuncId,
     push_bits: FuncId,
-    check_args: FuncId,
     pop_bits: FuncId,
     pop_any: FuncId,
     as_bool: FuncId,
@@ -140,10 +141,6 @@ impl Jit {
             host_push_bits as *const () as *const u8,
         );
         builder.symbol(
-            "chezzi_jit_check_args",
-            host_check_args as *const () as *const u8,
-        );
-        builder.symbol(
             "chezzi_jit_pop_bits",
             host_pop_bits as *const () as *const u8,
         );
@@ -168,7 +165,6 @@ impl Jit {
         let helpers = Helpers {
             slot_base: declare_helper(&mut module, "chezzi_jit_slot_base", 2),
             push_bits: declare_helper(&mut module, "chezzi_jit_push_bits", 2),
-            check_args: declare_helper(&mut module, "chezzi_jit_check_args", 3),
             pop_bits: declare_helper(&mut module, "chezzi_jit_pop_bits", 2),
             pop_any: declare_helper(&mut module, "chezzi_jit_pop_any", 2),
             as_bool: declare_helper(&mut module, "chezzi_jit_as_bool", 1),
@@ -339,17 +335,9 @@ impl Jit {
                 .brif(arity_ok, check, &[], bail, &[barg(prologue_bail)]);
             bcx.switch_to_block(check);
 
-            // Every parameter must be an inline int; the helpers below only lower that tag.
-            let check_args = declare(&mut self.module, &mut bcx, self.helpers.check_args);
-            let call = bcx.ins().call(check_args, &[vm, base, argc]);
-            let status = bcx.inst_results(call)[0];
-            let bad = bcx.ins().icmp_imm_s(IntCC::NotEqual, status, OK as i64);
-
+            // Any `Value` word may arrive as an argument or a local. The arithmetic lowering tests
+            // the inline-int tag and deopts on anything else, so no prologue type check is needed.
             let first = blocks[&0];
-            let again = bcx.create_block();
-            bcx.ins()
-                .brif(bad, bail, &[barg(prologue_bail)], again, &[]);
-            bcx.switch_to_block(again);
             let slot_base_fn = declare(&mut self.module, &mut bcx, self.helpers.slot_base);
             let call = bcx.ins().call(slot_base_fn, &[vm, base]);
             let entry_base = bcx.inst_results(call)[0];
@@ -1270,18 +1258,6 @@ extern "C" fn host_push_bits(vm: *mut Vm, bits: u64) -> u64 {
     OK
 }
 
-extern "C" fn host_check_args(vm: *mut Vm, base: u64, argc: u64) -> u64 {
-    let vm = unsafe { &*vm };
-    let (base, argc) = (base as usize, argc as usize);
-    let Some(end) = base.checked_add(argc) else {
-        return BAIL_BASE;
-    };
-    if end > vm.stack.len() || !vm.stack[base..end].iter().all(|v| v.is_int()) {
-        return BAIL_BASE;
-    }
-    OK
-}
-
 extern "C" fn host_pop_bits(vm: *mut Vm, floor: u64) -> u64 {
     let vm = unsafe { &mut *vm };
     if vm.stack.len() <= floor as usize {
@@ -1432,9 +1408,7 @@ extern "C" fn host_call(vm: *mut Vm, argc: u64, floor: u64) -> u64 {
     if vm.program.protos[callee_pid].arity != argc {
         return BAIL_BASE;
     }
-    if !vm.stack[at..at + argc].iter().all(|v| v.is_int()) {
-        return BAIL_BASE;
-    }
+    // Any `Value` word may cross; the callee's arithmetic deopts on a non-int operand.
     // The callee may not have been compiled yet: `entry` compiles it lazily against this VM's
     // module. A refusal (ineligible) bails the caller; the interpreter then enters the callee's
     // frame at `ip == 0` and compiles it on a later attempt.
@@ -1470,14 +1444,14 @@ extern "C" fn host_call(vm: *mut Vm, argc: u64, floor: u64) -> u64 {
     while vm.stack.len() < at + n_slots {
         vm.stack.push(Value::nil());
     }
-    // The callee's slots are the argument words themselves, so a callee that writes a parameter
+    // The callee's slots are the argument values themselves, so a callee that writes a parameter
     // would leave the mutated value where the interpreter re-reads the arguments on a deopt. Copy
-    // the words (inline ints, so no GC root) aside and put them back at `at..at + argc`.
+    // the values aside (the root walker roots this buffer) and put them back at `at..at + argc`.
     let saved = if effects.writes_param {
         let mark = vm.jit_saved_args.len();
         for i in 0..argc {
-            let bits = vm.stack[at + i].to_bits();
-            vm.jit_saved_args.push(bits);
+            let v = vm.stack[at + i];
+            vm.jit_saved_args.push(v);
         }
         Some(mark)
     } else {
@@ -1492,7 +1466,7 @@ extern "C" fn host_call(vm: *mut Vm, argc: u64, floor: u64) -> u64 {
     if let Some(mark) = saved {
         if status >= BAIL_BASE {
             for i in 0..argc {
-                vm.stack[at + i] = Value::from_bits(vm.jit_saved_args[mark + i]);
+                vm.stack[at + i] = vm.jit_saved_args[mark + i];
             }
         }
         vm.jit_saved_args.truncate(mark);
@@ -1846,7 +1820,7 @@ print(h())
     }
 
     #[test]
-    fn a_non_int_argument_bails_to_the_interpreter() {
+    fn a_non_int_argument_deopts_at_the_op() {
         let src = "\
 fn add_one(x) -> int:
     return x + 1
@@ -1854,16 +1828,44 @@ fn add_one(x) -> int:
 print(add_one(1.5))
 ";
         let (interpreted, _, _) = run(src, false);
-        let (compiled, runs, bails) = run(src, true);
-        // The empty `<toplevel>` (`Nil; Return`) is the only compiled entry: `add_one` itself
-        // never enters compiled code with a float argument.
-        assert_eq!(
-            runs, 1,
-            "a non-int entry must bail, not enter compiled code"
-        );
-        assert!(bails > 0, "the prologue bail must be counted");
+        let (compiled, _, bails) = run(src, true);
+        assert!(bails > 0, "the float add must deopt");
         assert_eq!(compiled, interpreted);
         assert_eq!(String::from_utf8(compiled).unwrap(), "2.5\n");
+    }
+
+    /// Task 2 — a float, a string, `None` and a boxed int all cross a compiled call. Each `id*`
+    /// proto only reads a slot and returns it, so every entry returns through compiled code; the
+    /// caller's print deopts for a non-int render and the interpreter prints it identically.
+    #[test]
+    fn non_int_arguments_flow_through_compiled_code() {
+        let src = "\
+big := 4611686018427387904
+fn idf(x: float) -> float:
+    return x
+fn ids(x: str) -> str:
+    return x
+fn idn(x: int?) -> int?:
+    return x
+fn idi(x: int) -> int:
+    return x
+
+print(idf(1.5))
+print(ids(\"hi\"))
+print(idn(None))
+print(idi(big))
+";
+        let (interpreted, _, _) = run(src, false);
+        let (compiled, runs, _) = run(src, true);
+        assert!(
+            runs >= 4,
+            "each non-int call must return through compiled code (runs={runs})"
+        );
+        assert_eq!(compiled, interpreted);
+        assert_eq!(
+            String::from_utf8(compiled).unwrap(),
+            "1.5\nhi\nNone\n4611686018427387904\n"
+        );
     }
 
     /// A `defer` drain runs on the VM's own trampoline frame (`DRAIN_PROTO`, which is above every

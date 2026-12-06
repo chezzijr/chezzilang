@@ -1271,10 +1271,14 @@ fn fiber_roots_equal_vm_roots_after_swap() {
     let before = sorted_roots(vm.gc_roots());
     let live = roots_per_field(&vm.root_view());
     for (field, roots) in &live {
-        // `start` is a parked fiber's alone: `pending_fiber_roots_its_start` covers it.
-        // `start` is a parked fiber's alone; the module table is the run's (M3.1), rooted by
-        // every context and never swapped, so neither travels here.
-        if *field == "start" || *field == "module_objs" {
+        // `start` is a parked fiber's alone: `pending_fiber_roots_its_start` covers it. The module
+        // table is the run's (M3.1), rooted by every context and never swapped. `jit_saved_args` is
+        // a live compiled call's buffer; a compiled frame never parks, so a parked fiber's view is
+        // empty and nothing travels there.
+        let not_swapped = *field == "start" || *field == "module_objs";
+        #[cfg(feature = "jit")]
+        let not_swapped = not_swapped || *field == "jit_saved_args";
+        if not_swapped {
             assert!(roots.is_empty(), "the live `Vm` has no `{field}` to move");
         } else {
             assert!(!roots.is_empty(), "the test fills RootView field `{field}`");
@@ -1308,6 +1312,8 @@ fn roots_per_field(v: &super::root_registry::RootView) -> Vec<(&'static str, Vec
         start,
         module_objs,
         caches,
+        #[cfg(feature = "jit")]
+        jit_saved_args,
     } = v;
     let HeapCaches { str_intern } = caches.as_ref().expect("a Vm or fiber view has caches");
     let walk = |one: RootView| {
@@ -1315,7 +1321,7 @@ fn roots_per_field(v: &super::root_registry::RootView) -> Vec<(&'static str, Vec
         one.walk(&mut out);
         sorted_roots(out)
     };
-    vec![
+    let rows = vec![
         (
             "stack",
             walk(RootView {
@@ -1345,7 +1351,20 @@ fn roots_per_field(v: &super::root_registry::RootView) -> Vec<(&'static str, Vec
             "str_intern",
             sorted_roots(str_intern.values().copied().collect()),
         ),
-    ]
+    ];
+    #[cfg(feature = "jit")]
+    let rows = {
+        let mut rows = rows;
+        rows.push((
+            "jit_saved_args",
+            walk(RootView {
+                jit_saved_args,
+                ..RootView::default()
+            }),
+        ));
+        rows
+    };
+    rows
 }
 
 /// M1.4 — a spawned, not-yet-started fiber holds its task (callee and args) in its own context, so

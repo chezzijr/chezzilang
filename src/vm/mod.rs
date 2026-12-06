@@ -1064,11 +1064,11 @@ pub struct Vm {
     /// loop header); a nested one deopts so the interpreter re-enters the call as an outer frame.
     #[cfg(feature = "jit")]
     jit_nest: u32,
-    /// Argument words of direct compiled calls whose callee may write a parameter slot. Saved
+    /// Argument values of direct compiled calls whose callee may write a parameter slot. Saved
     /// around the call and restored on a deopt, so the interpreter re-runs the `Call` with the
-    /// arguments it originally had. Always inline ints, so not a GC root.
+    /// arguments it originally had. Any `Value` can cross, so the walker roots this buffer.
     #[cfg(feature = "jit")]
-    jit_saved_args: Vec<u64>,
+    jit_saved_args: Vec<Value>,
     /// M19 Tier-2 — adaptive opcode quickening (PEP 659) state, one byte per program instruction,
     /// indexed by site `quicken_base[pid] + ip`. The un-fused generic binop arms (`Add..GtEq` reached
     /// by stack operands; `Eq`/`NotEq` always) specialize to an int/int fast path behind a deopt
