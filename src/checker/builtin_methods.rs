@@ -138,7 +138,7 @@ pub(super) fn builtin_type_doc(name: &str) -> Option<String> {
         }
         // Types without a built-in method table (usage line only) --------------------------------
         "Range" => {
-            "a range of ints as a value — a..b, a..=b, ..b, a.., or Range(start, end, step); iterable, `in`, slices"
+            "a range of ints as a value — a..b, a..=b, ..b, a.., with `.by(step)` for a step; iterable, `in`, slices"
         }
         "tuple" => "fixed-size heterogeneous group — (a, b); destructure with `x, y := t`",
         "Result" => {

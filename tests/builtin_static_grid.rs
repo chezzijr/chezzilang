@@ -55,7 +55,7 @@ ba.push(105)
 const ACCEPT: &[(&str, &str)] = &[
     // List: every source, untyped.
     ("List.from_iter([1, 2])", "[1, 2]"),
-    ("List.from_iter(Range(0, 3))", "[0, 1, 2]"),
+    ("List.from_iter(0..3)", "[0, 1, 2]"),
     ("List.from_iter(g())", "[1, 2]"),
     ("List.from_iter(m.items())", "[('a', 1), ('b', 2)]"),
     ("List.from_iter(m)", "[('a', 1), ('b', 2)]"),
@@ -64,7 +64,7 @@ const ACCEPT: &[(&str, &str)] = &[
     ("List.from_iter(ba)", "[104, 105]"),
     // List: turbofish.
     ("List[int].from_iter([1, 2])", "[1, 2]"),
-    ("List[int].from_iter(Range(0, 3))", "[0, 1, 2]"),
+    ("List[int].from_iter(0..3)", "[0, 1, 2]"),
     ("List[int].from_iter(g())", "[1, 2]"),
     (
         "List[(str, int)].from_iter(m.items())",
@@ -75,7 +75,7 @@ const ACCEPT: &[(&str, &str)] = &[
     ("List[int].from_iter([])", "[]"),
     // Set.
     ("Set.from_iter([1, 1, 2])", "{1, 2}"),
-    ("Set.from_iter(Range(0, 3))", "{0, 1, 2}"),
+    ("Set.from_iter(0..3)", "{0, 1, 2}"),
     ("Set.from_iter(g())", "{1, 2}"),
     ("Set.from_iter(m.items())", "{('a', 1), ('b', 2)}"),
     ("Set.from_iter(m)", "{('a', 1), ('b', 2)}"),
@@ -94,14 +94,14 @@ const ACCEPT: &[(&str, &str)] = &[
     ("Map[str, int].from_iter([])", "{}"),
     // bytes: an iterable of ints (bytes iterate as ints, `for x in b\"hi\"` gives 104, 105).
     ("bytes.from_iter([104, 105])", "b'hi'"),
-    ("bytes.from_iter(Range(104, 106))", "b'hi'"),
+    ("bytes.from_iter(104..106)", "b'hi'"),
     ("bytes.from_iter(gb())", "b'hi'"),
     ("bytes.from_iter(b\"hi\")", "b'hi'"),
     ("bytes.from_iter(ba)", "b'hi'"),
     ("bytes.from_iter([])", "b''"),
     // bytearray.
     ("bytearray.from_iter([104, 105])", "bytearray(b'hi')"),
-    ("bytearray.from_iter(Range(104, 106))", "bytearray(b'hi')"),
+    ("bytearray.from_iter(104..106)", "bytearray(b'hi')"),
     ("bytearray.from_iter(gb())", "bytearray(b'hi')"),
     ("bytearray.from_iter(b\"hi\")", "bytearray(b'hi')"),
     ("bytearray.from_iter(ba)", "bytearray(b'hi')"),

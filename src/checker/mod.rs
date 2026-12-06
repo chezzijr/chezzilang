@@ -450,20 +450,12 @@ struct Hint {
     /// `T?`, its carrier not yet known, whose `T` is `ty`. Set only by `with_child_hint`;
     /// `infer_call` copies it into its `CallCtx`.
     payload: bool,
-    /// The slot is an OPTIONAL parameter's: a call argument whose parameter (or struct field) has
-    /// a default, read from the signature. Only there does a plain `T` wrap into a `T?` slot
-    /// (`Checker::meet_slot`). Set only by `Checker::infer_arg_at`.
-    optional: bool,
 }
 
 impl Hint {
     /// A plain expected type: a slot's type or a seed.
     fn plain(ty: Ty) -> Self {
-        Hint {
-            ty,
-            payload: false,
-            optional: false,
-        }
+        Hint { ty, payload: false }
     }
 }
 
@@ -625,19 +617,6 @@ impl FnSig {
         sig.variadic = sig.variadic.and_then(|v| v.checked_sub(1));
         sig.min_params = sig.min_params.saturating_sub(1);
         sig
-    }
-
-    /// The first call-argument index whose parameter has a default (the optional-parameter
-    /// boundary). Read from the declaration's call-binding slots, which exclude the receiver, so
-    /// it is the same index the argument list uses. `min_params` for a native or synthetic sig (its
-    /// defaults are the trailing run, and nothing inflates it), and `params.len()` when no slot has
-    /// a default. This is NOT the arity minimum: witness params force `min_params` to `params.len()`
-    /// and a variadic pack raises it, but neither removes a slot's own default.
-    fn first_optional(&self) -> usize {
-        match self.slots.as_deref() {
-            Some(slots) => args::first_defaulted(Some(slots), self.params.len()),
-            None => self.min_params,
-        }
     }
 
     /// A non-generic signature (the common case): every param is required (`min_params == params.len()`).

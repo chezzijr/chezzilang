@@ -1,25 +1,25 @@
-# Range stepping golden. `Range(a, b, step)` is the only place for a step; `a..b` has none. Covers the
-# 3-argument form (up / down / by-N), the empty / wrong-direction cases, and slicing a list with a step.
+# Range stepping golden. `.by(step)` sets a step on a range literal; `a..b` has none. Covers the
+# step form (up / down / by-N), the empty / wrong-direction cases, and slicing a list with a step.
 fn main():
-    # `Range(start, end, step)` counting up (half-open [start, end)).
-    print(List.from_iter(Range(0, 10, 2)))
-    print(List.from_iter(Range(1, 7, 3)))
+    # `(start..end).by(step)` counting up (half-open [start, end)).
+    print(List.from_iter((0..10).by(2)))
+    print(List.from_iter((1..7).by(3)))
 
     # Counting down with a negative step (still excludes end).
-    print(List.from_iter(Range(10, 0, -1)))
-    print(List.from_iter(Range(10, 2, -3)))
+    print(List.from_iter((10..0).by(-1)))
+    print(List.from_iter((10..2).by(-3)))
 
     # Empty cases: start == end, and a wrong-direction step.
-    print(List.from_iter(Range(5, 5, 1)))
-    print(List.from_iter(Range(0, 10, -1)))
-    print(List.from_iter(Range(10, 0, 1)))
+    print(List.from_iter((5..5).by(1)))
+    print(List.from_iter((0..10).by(-1)))
+    print(List.from_iter((10..0).by(1)))
 
     # The literal forms: `0..n` and `a..b`.
     print(List.from_iter(0..3))
     print(List.from_iter(2..5))
 
-    # Slicing a list takes a range value; a step goes through the constructor.
-    print(List.from_iter(0..10)[Range(None, None, 2)])
-    print(List.from_iter(0..10)[Range(1, 8, 3)])
+    # Slicing a list takes a range value; `.by` adds a step.
+    print(List.from_iter(0..10)[(..).by(2)])
+    print(List.from_iter(0..10)[(1..8).by(3)])
     print(List.from_iter(0..5).reversed())
 main()

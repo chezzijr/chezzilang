@@ -11,7 +11,7 @@ fn push_var(g: List[List[int]], r: Range):
     g[r].push([9])
 
 fn push_step(g: List[List[int]]):
-    g[Range(0, 3, 2)].push([9])
+    g[(0..3).by(2)].push([9])
 
 fn push_reversed(g: List[List[int]]):
     g.reversed().push([9])

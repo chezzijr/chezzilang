@@ -1,0 +1,30 @@
+# tests/chz/spec/range_by_test.chz -- `Range.by(step)` is the source form for a stepped range; it
+# replaces the hand-written `Range(?a, ?b, step)` constructor, which stays as the raw escape hatch.
+#
+# Gated by `chz_suite_passes` (`tests/chz_suite.rs`).
+
+test fn by_steps_an_iteration():
+    got: List[int] = []
+    for i in (0..10).by(2):
+        got.push(i)
+    assert got == [0, 2, 4, 6, 8]
+
+test fn by_steps_a_slice():
+    xs := [10, 20, 30, 40]
+    assert xs[(0..4).by(2)] == [10, 30]
+
+test fn a_zero_step_faults_at_construction():
+    r := recover: (0..10).by(0)
+    match r:
+        ?_: assert false, "step 0 must fault"
+        !e: assert e.error() == "Range() step cannot be zero"
+
+test fn by_keeps_the_bounds_and_the_inclusive_flag():
+    assert (2..8).by(3) == Range(?2, ?8, 3)
+    assert (2..=8).by(3) == Range(?2, ?8, 3, inclusive=true)
+    assert (..8).by(3) == Range(None, ?8, 3)
+    assert (2..).by(3) == Range(?2, None, 3)
+    assert (..).by(3) == Range(None, None, 3)
+
+test fn a_negative_step_counts_down():
+    assert List.from_iter((5..1).by(-2)) == [5, 3]

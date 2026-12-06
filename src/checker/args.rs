@@ -83,23 +83,14 @@ impl Checker {
         args: &[Expr],
         span: Span,
     ) {
-        self.check_args_range_decl(name, params, min_params, args, span, false, min_params);
+        self.check_args_range_decl(name, params, min_params, args, span, false);
     }
 
-    /// [`Checker::check_args_range`] for a declared signature: the arity minimum and the
-    /// optional-parameter boundary both come from the sig. The boundary is read from the slots'
-    /// own defaults, so a witness or variadic inflation of `min_params` does not mark a defaulted
-    /// slot required.
+    /// [`Checker::check_args_range`] for a declared signature: the arity minimum comes from the
+    /// sig, read from its slots' own defaults, so a witness or variadic inflation of `min_params`
+    /// does not mark a defaulted slot required.
     pub(super) fn check_args_sig(&mut self, name: &str, sig: &FnSig, args: &[Expr], span: Span) {
-        self.check_args_range_decl(
-            name,
-            &sig.params,
-            sig.min_params,
-            args,
-            span,
-            false,
-            sig.first_optional(),
-        );
+        self.check_args_range_decl(name, &sig.params, sig.min_params, args, span, false);
     }
 
     /// [`Checker::check_args_sig`] for a List/Set COLLECTION mutator receiver.
@@ -110,37 +101,13 @@ impl Checker {
         args: &[Expr],
         span: Span,
     ) {
-        self.check_args_range_decl(
-            name,
-            &sig.params,
-            sig.min_params,
-            args,
-            span,
-            true,
-            sig.first_optional(),
-        );
+        self.check_args_range_decl(name, &sig.params, sig.min_params, args, span, true);
     }
 
     /// [`Checker::check_args`] for a call whose defaults the binder already spliced in (a struct
-    /// ctor, a static method): the arity is exact, and the argument at each slot from
-    /// `first_optional` on is an optional parameter's (its slot has a default).
-    pub(super) fn check_args_opt(
-        &mut self,
-        name: &str,
-        params: &[Ty],
-        first_optional: usize,
-        args: &[Expr],
-        span: Span,
-    ) {
-        self.check_args_range_decl(
-            name,
-            params,
-            params.len(),
-            args,
-            span,
-            false,
-            first_optional,
-        );
+    /// ctor, a static method): the arity is exact.
+    pub(super) fn check_args_opt(&mut self, name: &str, params: &[Ty], args: &[Expr], span: Span) {
+        self.check_args_range_decl(name, params, params.len(), args, span, false);
     }
 
     /// The arg check for a call to a C variadic `extern` fn (`fn printf(fmt: str, ...)`): the fixed
@@ -186,40 +153,19 @@ impl Checker {
     /// params); with no expected type it is the ordinary bottom-up [`Checker::infer_value`]. The
     /// slot is a required parameter's: see [`Self::infer_arg_at`].
     pub(super) fn infer_arg(&mut self, arg: &Expr, expected: Option<&Ty>) -> Ty {
-        self.infer_arg_at(arg, expected, false)
+        self.infer_arg_at(arg, expected)
     }
 
-    /// [`Self::infer_arg`] at a slot that is `optional` (its parameter or struct field has a
-    /// default, read from the signature): only there does a plain `T` wrap into a `T?`
-    /// ([`Self::meet_slot`]).
-    pub(super) fn infer_arg_at(&mut self, arg: &Expr, expected: Option<&Ty>, optional: bool) -> Ty {
+    /// [`Self::infer_arg`] at a typed slot.
+    pub(super) fn infer_arg_at(&mut self, arg: &Expr, expected: Option<&Ty>) -> Ty {
         // Thread the declared parameter type as an expected-type hint so a generic
         // ctor / generic fn-call passed directly as a call argument pre-seeds its type params —
         // `take(Heap([], fn(x, y): x < y))` with `fn take(h: Heap[int])` pins `T=int`. `infer_call`
         // consumes the hint; pair set+clear so a non-call arg never leaks it into a sibling arg.
         if let Some(e) = expected {
-            let hint = Hint {
-                optional,
-                ..Hint::plain(e.clone())
-            };
-            return self.infer_value_owning(arg, hint);
+            return self.infer_value_owning(arg, Hint::plain(e.clone()));
         }
         self.infer_value(arg)
-    }
-
-    /// A generic optional parameter `x: T? = None` (`payload` is its `T`) met by a plain argument
-    /// `a` of a known type `t`: `T` is `t`, so the slot is `t?` and the argument wraps there
-    /// (`pick(5)`). A carrier argument matches `T?` itself (`unify` binds `T` from it, `pick(?5)`),
-    /// and an argument whose type is not known yet (`pick([])`) keeps its own type, for the slot's
-    /// mismatch.
-    fn meet_generic_optional(&mut self, payload: &Ty, a: &Expr, t: Ty) -> Ty {
-        if t.carrier_parts().is_some() || matches!(t, Ty::Var(_)) || t.has_hole() {
-            return t;
-        }
-        let mut m = HashMap::new();
-        unify(payload, &t, &mut m);
-        let slot = Ty::Option(Box::new(subst(payload, &m)));
-        self.meet_slot(&slot, true, a, t)
     }
 
     /// [`Self::infer_arg`] with `hint` as a SEED only: it guides inference (a generic ctor pins its
@@ -242,7 +188,7 @@ impl Checker {
     ///
     /// TICKET-239: `owned` and `seed` are [`Checker::slot_seed`]'s answer, substituted FIRST. An
     /// argument whose slot is concrete under `owned` owns that slot (the same `infer_arg` call a
-    /// non-generic path makes, so it wraps and meets its width); an argument whose slot is the
+    /// non-generic path makes, so it meets its width); an argument whose slot is the
     /// bare parameter `seed` guesses takes the guess as a seed; any other closure is prepassed.
     /// `seed` is never substituted into a compound slot. The returned [`ArgPass`] per argument
     /// is the one record of which happened.
@@ -253,7 +199,6 @@ impl Checker {
         owned: &HashMap<String, Ty>,
         seed: &HashMap<String, Ty>,
         tps: &[TyParam],
-        first_optional: usize,
     ) -> (Vec<Ty>, Vec<ArgPass>) {
         // A callee's own still-unbound param never passes as a caller's same-named param.
         let free: Vec<String> = tps
@@ -265,11 +210,10 @@ impl Checker {
             .enumerate()
             .map(|(i, a)| {
                 let slot = declared.get(i).map(|d| subst(d, owned));
-                let optional = i >= first_optional;
                 if let Some(s) = &slot
                     && ty_concrete_but(s, &|n| self.rigid_param(n, &free))
                 {
-                    return (self.infer_arg_at(a, Some(s), optional), ArgPass::Checked);
+                    return (self.infer_arg_at(a, Some(s)), ArgPass::Checked);
                 }
                 // An overloaded method value picks by its fn slot's param types alone: a slot
                 // whose return is still free (`fn(int) -> T`) seeds it now; one whose params are
@@ -308,17 +252,7 @@ impl Checker {
                 if let Some(s) = seeded {
                     return (self.infer_arg_seeded(a, s), ArgPass::Checked);
                 }
-                let t = self.infer_value(a);
-                if optional && let Some(Ty::Option(payload)) = &slot {
-                    let met = self.meet_generic_optional(payload, a, t.clone());
-                    let pass = if met == t {
-                        ArgPass::Checked
-                    } else {
-                        ArgPass::Wrapped
-                    };
-                    return (met, pass);
-                }
-                (t, ArgPass::Checked)
+                (self.infer_value(a), ArgPass::Checked)
             })
             .unzip()
     }
@@ -335,7 +269,7 @@ impl Checker {
     /// pass (the loop-back), so a return-position type param bound ONLY from a closure body (e.g. `map`'s
     /// `U`) resolves concretely instead of leaking a `Ty::Param`. The free-fn/ctor path
     /// ([`Checker::infer_generic_call`]) ignores the return (its behavior is unchanged).
-    #[allow(clippy::too_many_arguments)] // slot + first-pass type + arg + pass + optional + index
+    #[allow(clippy::too_many_arguments)] // slot + first-pass type + arg + pass + index
     pub(super) fn check_generic_arg(
         &mut self,
         name: &str,
@@ -343,10 +277,9 @@ impl Checker {
         fallback: &Ty,
         arg: &Expr,
         pass: ArgPass,
-        optional: bool,
         index: usize,
     ) -> Ty {
-        let (refined, wrapped) = if pass.deferred() {
+        let refined = if pass.deferred() {
             // Re-infer the closure in checking-mode against the substituted expected type: this binds
             // its unannotated params and re-reports its body errors (which `infer_generic_arg_tys`
             // suppressed). The assignability check below still uses the first-pass `fallback`
@@ -354,28 +287,11 @@ impl Checker {
             // bound ONLY from this closure's body (e.g. `Mapped`'s `U`, recovered from the closure's
             // return) doesn't spuriously fail against an unbound `Ty::Param`. The param binding + body
             // re-check is the real enforcement; the `fallback` check still catches an arity or
-            // annotated-return mismatch (unless an optional `T?` slot wrapped the value: that wrap
-            // IS the check, so the assignability compare is skipped below). The re-inferred type
-            // (`fn(int) -> int`) is RETURNED for the caller's loop-back unify. `optional` is the
-            // slot's own flag: a generic optional fn-typed parameter wraps a plain closure exactly
-            // like the non-generic twin.
-            let r = self.infer_arg_at(arg, Some(expected), optional);
-            // A generic optional slot (`(fn(int) -> T)? = None`) is not concrete until the argument
-            // itself sets `T`, so `meet_slot` declines it. Bind `T` from the re-inferred value
-            // exactly as the first pass does for a non-deferred argument ([`Self::meet_generic_optional`])
-            // — the slot then wraps the closure.
-            match (optional, expected) {
-                (true, Ty::Option(payload)) => {
-                    let met = self.meet_generic_optional(payload, arg, r);
-                    // `infer_arg_at` already wrapped a concrete `T?` slot; `meet_generic_optional`
-                    // wraps a param-bearing one. Either way the value now meets the slot.
-                    let wrapped = met.carrier_parts().is_some();
-                    (met, wrapped)
-                }
-                _ => (r, false),
-            }
+            // annotated-return mismatch. The re-inferred type (`fn(int) -> int`) is RETURNED for
+            // the caller's loop-back unify.
+            self.infer_arg_at(arg, Some(expected))
         } else {
-            (fallback.clone(), false)
+            fallback.clone()
         };
         // A deferred overloaded value has no first-pass type: its re-inferred one is checked,
         // once its slot is known (a still-free return is the loop-back's to bind).
@@ -383,26 +299,15 @@ impl Checker {
             ArgPass::Deferred if ty_concrete_but(expected, &|n| self.rigid_param(n, &[])) => {
                 &refined
             }
-            ArgPass::Checked | ArgPass::Prepass { .. } | ArgPass::Deferred | ArgPass::Wrapped => {
-                fallback
-            }
+            ArgPass::Checked | ArgPass::Prepass { .. } | ArgPass::Deferred => fallback,
         };
-        // A wrapped value fits its slot BY CONSTRUCTION (`infer_arg_at` / `meet_generic_optional`
-        // accepted the payload and recorded the wrap); only a still-free `T` would look like a
-        // mismatch here.
-        if !wrapped && !self.assignable(expected, fallback) {
-            // A wrapped argument is named by its own, plain type.
-            let own = if let (ArgPass::Wrapped, Ty::Option(p)) = (pass, fallback) {
-                &**p
-            } else {
-                fallback
-            };
+        if !self.assignable(expected, fallback) {
+            let own = fallback;
             // A hole in a PLAIN value's type at a bare type-parameter slot is a cannot-infer, not
             // a wrong type: `?x` cannot supply an element type, and no message may print an open
-            // type. Name the type parameter instead. Only an OPTIONAL `T?` slot wraps (a `T!E`
-            // slot needs `?x`, which stays its own diagnostic), a concrete slot shape
-            // (`fn() -> T`) names an arity/shape defect, and a closure's hole is its unannotated
-            // parameter's own message.
+            // type. Name the type parameter instead. A `T!E` slot needs `?x` (its own
+            // diagnostic), a concrete slot shape (`fn() -> T`) names an arity/shape defect, and a
+            // closure's hole is its unannotated parameter's own message.
             if own.has_hole()
                 && own.carrier_parts().is_none()
                 && !matches!(own, Ty::Func { .. })
@@ -595,26 +500,15 @@ impl Checker {
         name: &str,
         params: &[Ty],
         min_params: usize,
-        first_optional: usize,
         args: &[Expr],
         span: Span,
     ) {
         let min_params = min_params.min(params.len());
-        self.check_args_range_decl(
-            name,
-            params,
-            min_params,
-            args,
-            span,
-            false,
-            first_optional.min(params.len()),
-        );
+        self.check_args_range_decl(name, params, min_params, args, span, false);
     }
 
     /// The one argument check: the arg count in `min_params..=params.len()`, and each argument
-    /// against its parameter. The argument at each slot from `first_optional` on is an optional
-    /// parameter's ([`Self::infer_arg_at`]).
-    #[allow(clippy::too_many_arguments)] // the params, the arity range and the call
+    /// against its parameter.
     fn check_args_range_decl(
         &mut self,
         name: &str,
@@ -623,7 +517,6 @@ impl Checker {
         args: &[Expr],
         span: Span,
         is_collection: bool,
-        first_optional: usize,
     ) {
         if !(min_params..=params.len()).contains(&args.len()) {
             let want = if min_params == params.len() {
@@ -637,7 +530,7 @@ impl Checker {
             );
         }
         for (i, arg) in args.iter().enumerate() {
-            let at = self.infer_arg_at(arg, params.get(i), i >= first_optional);
+            let at = self.infer_arg_at(arg, params.get(i));
             if let Some(pt) = params.get(i)
                 && !self.assignable(pt, &at)
             {
@@ -990,12 +883,6 @@ impl Checker {
 /// The index of a struct's first defaulted field, from its call-binding slots: its ctor's optional
 /// parameters start there (a defaulted field is never followed by a required one). `n` for a
 /// struct with no slots (a native or builtin struct).
-pub(super) fn first_defaulted(slots: Option<&[crate::desugar::SlotSpec]>, n: usize) -> usize {
-    slots
-        .and_then(|s| s.iter().position(|s| s.default.is_some()))
-        .unwrap_or(n)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

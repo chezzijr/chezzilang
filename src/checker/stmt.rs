@@ -126,7 +126,7 @@ impl Checker {
                     // type too. Probe it speculatively (mark/rollback) so an lvalue read never
                     // double-diagnoses.
                     // TICKET-227: the target type is the value's slot, for every value kind, so a
-                    // plain value's mismatch names `?x` (no optional parameter here); a tuple
+                    // plain value's mismatch names `?x` (a plain value is never wrapped); a tuple
                     // literal splits per element (`x, y = 5, 0`). A compound operand is seeded with
                     // the slot, never wrapped (DEC-107).
                     let mark = self.diag_mark();

@@ -126,7 +126,7 @@ struct ConcurrentList[E](Sized, Slice[List[E]]):
         return self.inner._at(i)
 
     # A new list of the elements the `Range` selects, resolved exactly as `xs[r]` resolves it on a `List`
-    # (`c[a..b]`, `c[3..]`, `c[Range(0, 10, 2)]`). CONCURRENT READ.
+    # (`c[a..b]`, `c[3..]`, `c[(0..10).by(2)]`). CONCURRENT READ.
     fn slice(self, r: Range) -> List[E]:
         return self.inner._slice(r)
 

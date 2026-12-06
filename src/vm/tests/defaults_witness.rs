@@ -1368,7 +1368,7 @@ fn concurrency_from_import_runs() {
 fn net_from_import_runs() {
     for src in [
         "import Socket from std.net\nfn use_sock(s: Socket) -> int!:\n    a := s.read(64)?\n    n := s.write(a)?\n    s.close()\n    return ?n\nfn main():\n    print(1)\nmain()\n",
-        "import Listener, Socket from std.net\nfn use_sock(s: Socket) -> int!:\n    a := s.read(64, 100)?\n    n := s.write(a, 100)?\n    s.close()\n    return ?n\nfn use_listener(l: Listener) -> str!:\n    c := l.accept()?\n    ad := l.addr()?\n    c.close()\n    l.close()\n    return ?ad\nfn main():\n    print(1)\nmain()\n",
+        "import Listener, Socket from std.net\nfn use_sock(s: Socket) -> int!:\n    a := s.read(64, ?100)?\n    n := s.write(a, ?100)?\n    s.close()\n    return ?n\nfn use_listener(l: Listener) -> str!:\n    c := l.accept()?\n    ad := l.addr()?\n    c.close()\n    l.close()\n    return ?ad\nfn main():\n    print(1)\nmain()\n",
     ] {
         let dir = std::env::temp_dir().join(format!("chezzi_vm_net_from_{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();

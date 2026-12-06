@@ -165,6 +165,20 @@ fn a_plain_closure_at_a_fn_slot_names_the_fix_at_a_binding_and_an_assignment() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// A plain value at a defaulted `T?` parameter is rejected like every other carrier slot: the
+/// optional-parameter wrap is gone. `?x` and the default still work.
+#[test]
+fn plain_int_at_an_optional_parameter_is_rejected() {
+    let got = messages("fn f(t: int? = None):\n    print(t)\nf(5)\n");
+    assert_eq!(
+        got,
+        [
+            "argument 1 of 'f': expected int?, found int — write ?x (a plain value is never wrapped on its own)"
+        ]
+    );
+    assert!(messages("fn f(t: int? = None):\n    print(t)\nf(?5)\nf()\n").is_empty());
+}
+
 /// A wrong-typed provider default reports once, at the parameter's default (the decl-site check),
 /// never again as the synthesized provider's return.
 #[test]

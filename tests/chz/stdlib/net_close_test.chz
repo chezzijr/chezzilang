@@ -20,7 +20,7 @@ fn accept_racing_close(timeout_ms: int) -> str!:
             if timeout_ms == 0:
                 out.send(err_text(ln.accept()))
             else:
-                out.send(err_text(ln.accept(timeout_ms)))
+                out.send(err_text(ln.accept(?timeout_ms)))
         spawn:
             _ := ready.recv()
             ln.close()
@@ -42,19 +42,19 @@ fn socket_op_racing_close(op: str, timeout_ms: int) -> str!:
             if op == "read" and timeout_ms == 0:
                 out.send(err_text(c.read(10)))
             elif op == "read":
-                out.send(err_text(c.read(10, timeout_ms)))
+                out.send(err_text(c.read(10, ?timeout_ms)))
             elif op == "read_bytes" and timeout_ms == 0:
                 out.send(err_text(c.read_bytes(10)))
             elif op == "read_bytes":
-                out.send(err_text(c.read_bytes(10, timeout_ms)))
+                out.send(err_text(c.read_bytes(10, ?timeout_ms)))
             elif op == "write" and timeout_ms == 0:
                 out.send(err_text(c.write(big)))
             elif op == "write":
-                out.send(err_text(c.write(big, timeout_ms)))
+                out.send(err_text(c.write(big, ?timeout_ms)))
             elif timeout_ms == 0:
                 out.send(err_text(c.write_bytes(big.encode())))
             else:
-                out.send(err_text(c.write_bytes(big.encode(), timeout_ms)))
+                out.send(err_text(c.write_bytes(big.encode(), ?timeout_ms)))
         spawn:
             _ := ready.recv()
             c.close()

@@ -162,7 +162,7 @@ Granular `Features` flags, all on in `full()`:
   `endswith`; `contains` -> `sub in recv`). A `split` `sep` is always a non-empty literal: an empty
   `sep` splits per char in Chezzi and raises `ValueError` in Python. A `replace` `old` is kept non-empty
   by choice only; an empty `old` interleaves the same way in both.
-- **Slicing + negative indexing** (`slicing`): `xs[a..b]` / `xs[Range(a, b, c)]` on lists and strings
+- **Slicing + negative indexing** (`slicing`): `xs[a..b]` / `xs[(a..b).by(c)]` on lists and strings
   (`xs[a:b:c]` in Python) and a negative scalar index `xs[-k]`. Both clamp out-of-range bounds and
   reject step `0`, so the generator never emits step `0` and keeps negative indices in `[-len, -1]`.
   Slice results carry `len: None`, so they are never scalar-indexed.

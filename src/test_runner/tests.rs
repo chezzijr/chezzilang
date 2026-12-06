@@ -2067,7 +2067,7 @@ fn a_socket_timeout_is_still_catchable_under_a_generous_timeout() {
         "netcatch_test.chz",
         "import std.net\n\
              fn serve(server: net.Listener, out: Channel[str]):\n    \
-                 match server.accept(150):\n        \
+                 match server.accept(?150):\n        \
                      ?conn: out.send(\"UNEXPECTED CONNECTION\")\n        \
                      !e: out.send(\"ERR:\" + e.error())\n\
              test fn t():\n    \

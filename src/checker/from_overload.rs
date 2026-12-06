@@ -150,9 +150,8 @@ impl Checker {
         slots
     }
 
-    /// Does a value of type `arg` fit a parameter of type `param`? Assignable: a `from` parameter
-    /// has no default, so no plain value wraps into it. The one relation the overlap check and the
-    /// overload pick share.
+    /// Does a value of type `arg` fit a parameter of type `param`? Assignable: a plain value never
+    /// wraps into it. The one relation the overlap check and the overload pick share.
     pub(super) fn fits(&self, param: &Ty, arg: &Ty) -> bool {
         self.assignable(param, arg)
     }

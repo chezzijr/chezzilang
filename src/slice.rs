@@ -262,11 +262,11 @@ mod tests {
 
     #[test]
     fn step_and_reverse() {
-        // Range(0, 5, 2) -> [0,2,4]
+        // (0..5).by(2) -> [0,2,4]
         assert_eq!(idx(Some(0), Some(5), Some(2), 5), vec![0, 2, 4]);
-        // Range(None, None, -1) -> [4,3,2,1,0]
+        // (..).by(-1) -> [4,3,2,1,0]
         assert_eq!(idx(None, None, Some(-1), 5), vec![4, 3, 2, 1, 0]);
-        // Range(4, 0, -1) -> [4,3,2,1]
+        // (4..0).by(-1) -> [4,3,2,1]
         assert_eq!(idx(Some(4), Some(0), Some(-1), 5), vec![4, 3, 2, 1]);
     }
 

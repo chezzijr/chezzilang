@@ -196,7 +196,7 @@ impl Checker {
     /// [`Self::seed_targs`]) and what the expected type `hint` fixes in the declared result `ret`
     /// (`c: Box[int?] = Box(5)`), one carrier layer looked through; an argument whose slot is
     /// concrete under it owns that slot (a plain value there is rejected with `?x`; only an
-    /// optional parameter wraps). `seed` holds the one case that guides but never wraps: a
+    /// explicit `?x` / `!e` wraps). `seed` holds the one case that guides but never wraps: a
     /// bare-parameter result under a carrier annotation (`r: int? = g(?5)`), where the binding still
     /// rejects a plain result. Declines unless the hint is concrete up to in-scope type
     /// params (`ty_concrete_but` + `rigid_param`), so it never reads a partially-known annotation

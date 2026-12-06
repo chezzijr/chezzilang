@@ -1,9 +1,8 @@
 //! No implicit wrap (reverses D3): one program per (carrier, slot, value). A plain `T` never turns
-//! into a `T?` / `T!E` / `T??` on its own: the code writes `?x`, `!e` or `None`. The one exception
-//! is a call argument whose parameter (or struct field) has a default and whose type is `T?` (an
-//! optional parameter): there a plain `T` wraps one layer. A defaulted `T!E` or `T??` does not.
-//! Every accept cell RUNS and is read through a generated `fn show(x: C)` that matches each layer
-//! by pattern (`?v`, `!e`, `None`) and uses the payload at its own type. Printed text is not the
+//! into a `T?` / `T!E` / `T??` on its own, at a defaulted optional parameter or field included: the
+//! code writes `?x`, `!e` or `None`. Every accept cell RUNS and is read through a generated
+//! `fn show(x: C)` that matches each layer by pattern (`?v`, `!e`, `None`) and uses the payload at
+//! its own type. Printed text is not the
 //! oracle: a carrier prints as the user writes it, so `5` and `?5` print the same. A missed wrap
 //! faults in `show` (`cannot match on int`); a double wrap faults there too.
 
@@ -45,7 +44,7 @@ struct Slot {
 /// prints `runtime error`, so it never matches.
 const TYPE_ERROR: &str = "type error";
 
-// The slots where a plain value is REJECTED: every typed slot that is not an optional parameter.
+// The slots where a plain value is REJECTED: every typed slot, an optional parameter included.
 const SLOTS: &[Slot] = &[
     Slot {
         name: "typed_let",
@@ -324,7 +323,8 @@ const SLOTS: &[Slot] = &[
 
 // The OPTIONAL-parameter slots: a call argument whose parameter or struct field has a default.
 // One per call path (fn, keyword, method, static, struct field, fn value, generic fn, generic
-// method, generic static, generic struct field). A protocol method declares no default.
+// method, generic static, generic struct field). A plain value is rejected here too; the written
+// `?x` is the only way in. A protocol method declares no default.
 const OPTIONAL_SLOTS: &[Slot] = &[
     Slot {
         name: "opt_fn",
@@ -449,13 +449,13 @@ const CARRIERS: &[Carrier] = &[
         have: HAVE_OPT,
         seed: "None",
         values: &[
-            ("5", Out::SlotRejects, Out::Prints("some 5")),
+            ("5", Out::SlotRejects, Out::SlotRejects),
             ("None", Out::Prints("none"), Out::Prints("none")),
             ("?5", Out::Prints("some 5"), Out::Prints("some 5")),
             ("!\"e\"", Out::SlotRejects, Out::SlotRejects),
             ("have(5)", Out::Prints("some 5"), Out::Prints("some 5")),
             ("BRQ", Out::Prints("some 5"), Out::Prints("some 5")),
-            ("BR", ANY_REJECT, Out::Prints("some 5")),
+            ("BR", ANY_REJECT, ANY_REJECT),
         ],
         shapes: Some(("have(6)", "None", "some 5")),
     },
@@ -783,11 +783,11 @@ fn generic_optional_cells(cells: &mut Vec<Cell>) {
         main_only(name.to_string(), format!("{decls}{body}\n"), e)
     };
     cells.extend([
-        m("pick/plain", PICK, "print(pick(5))", prints("present")),
+        m("pick/plain", PICK, "print(pick(5))", Expect::Rejects("argument to 'pick'")),
         m(
-            "pick/plain_pins_t",
+            "pick/written_pins_t",
             PICK,
-            "fn take[T](x: T? = None) -> T?:\n    return x\nr := take(5)\nmatch r:\n    ?v:\n        print(v + 1)\n    None:\n        print(\"absent\")",
+            "fn take[T](x: T? = None) -> T?:\n    return x\nr := take(?5)\nmatch r:\n    ?v:\n        print(v + 1)\n    None:\n        print(\"absent\")",
             prints("6"),
         ),
         m(
@@ -802,7 +802,7 @@ fn generic_optional_cells(cells: &mut Vec<Cell>) {
         m(
             "pick/turbofish",
             PICK,
-            "print(pick[int](5))",
+            "print(pick[int](?5))",
             prints("present"),
         ),
         m(
@@ -813,12 +813,13 @@ fn generic_optional_cells(cells: &mut Vec<Cell>) {
                 "cannot infer type parameter `T` of argument 1 of 'pick': name it explicitly",
             ),
         ),
-        m("pick/known_list", PICK, "print(pick([1]))", prints("present")),
-        // A closure at a GENERIC optional fn-typed slot wraps like its non-generic twin.
+        m("pick/known_list", PICK, "print(pick([1]))", Expect::Rejects("argument to 'pick'")),
+        // A written closure at a GENERIC optional fn-typed slot: annotate its params (the slot is
+        // behind a carrier, so it cannot seed them).
         m(
             "generic_optional_closure",
             "fn g[T](cb: (fn(int) -> T)? = None) -> str:\n    match cb:\n        ?f:\n            return \"ok\"\n        None:\n            return \"none\"\n",
-            "print(g(fn(a): a + 1))",
+            "print(g(?fn(a: int) -> int: a + 1))",
             prints("ok"),
         ),
         // `T` already pinned by a sibling argument: the slot is concrete, and an annotated closure
@@ -826,10 +827,10 @@ fn generic_optional_cells(cells: &mut Vec<Cell>) {
         m(
             "generic_optional_closure_pinned",
             "fn g[T](other: T, cb: (fn(int) -> T)? = None) -> str:\n    match cb:\n        ?f:\n            return \"ok\"\n        None:\n            return \"none\"\n",
-            "print(g(1, fn(a: int) -> int: a + 1))",
+            "print(g(1, ?fn(a: int) -> int: a + 1))",
             prints("ok"),
         ),
-        m("pair/plain", PAIR, "print(f(1, 2))", prints("1 2")),
+        m("pair/plain", PAIR, "print(f(1, 2))", Expect::Rejects("argument to 'f'")),
         m("pair/written", PAIR, "print(f(1, ?2))", prints("1 2")),
         m("pair/omitted", PAIR, "print(f(1))", prints("1 absent")),
         m(
@@ -851,7 +852,7 @@ fn generic_optional_cells(cells: &mut Vec<Cell>) {
         m(
             "pick/witness_optional",
             "protocol Mk:\n    fn mk() -> int\nstruct Sq(Mk):\n    fn mk() -> int:\n        return 7\nfn pick[T: Mk](x: int? = None) -> int:\n    match x:\n        ?v:\n            return v\n        None:\n            return T.mk()\n",
-            "print(pick[Sq](5))",
+            "print(pick[Sq](?5))",
             prints("5"),
         ),
         // A default before the variadic pack: the pack raises `min_params`, but `b` still has its
@@ -859,7 +860,7 @@ fn generic_optional_cells(cells: &mut Vec<Cell>) {
         m(
             "default_before_variadic",
             "fn dv(a: int, b: int? = None, ...rest: int) -> int:\n    match b:\n        ?v:\n            return a + v\n        None:\n            return a\n",
-            "print(dv(1, 5))",
+            "print(dv(1, ?5))",
             prints("6"),
         ),
     ]);
@@ -899,11 +900,11 @@ fn extra_cells(cells: &mut Vec<Cell>) {
         m("default_provider_field", "fn g() -> int:\n    return 5\nstruct S:\n    n: int? = g()\nprint(S().n)", r("default value for field")),
         // A non-`None` default, left out: the callee fills its written value.
         ms("default_q", SHOW_OPT, "fn f(x: int? = ?5):\n    show(x)\nf()", prints("some 5")),
-        ms("default_q_given", SHOW_OPT, "fn f(x: int? = ?5):\n    show(x)\nf(7)", prints("some 7")),
+        ms("default_q_given", SHOW_OPT, "fn f(x: int? = ?5):\n    show(x)\nf(?7)", prints("some 7")),
         ms("default_q_field", SHOW_OPT, "struct S:\n    n: int? = ?5\nshow(S().n)", prints("some 5")),
         ms("default_bang", SHOW_RES, "fn f(x: int!str = !\"e\"):\n    show(x)\nf()", prints("err E")),
         m("interp_arg", "fn t(x: int?) -> str:\n    match x:\n        ?v:\n            return \"some {v + 0}\"\n        None:\n            return \"none\"\nprint(\"{t(5)}\")", r("argument 1 of 't'")),
-        m("interp_optional_arg", "fn t(x: int? = None) -> str:\n    match x:\n        ?v:\n            return \"some {v + 0}\"\n        None:\n            return \"none\"\nprint(\"{t(5)}\")", prints("some 5")),
+        m("interp_optional_arg", "fn t(x: int? = None) -> str:\n    match x:\n        ?v:\n            return \"some {v + 0}\"\n        None:\n            return \"none\"\nprint(\"{t(?5)}\")", prints("some 5")),
         // `??` sides: the right side is the left's payload type, and it never wraps.
         m("coalesce_option", "o: int? = ?5\nx: int? = o ?? 0\nprint(x)", r("cannot assign")),
         m("coalesce_result", "o: int? = ?5\nx: int!str = o ?? 0\nprint(x)", r("cannot assign")),
@@ -920,9 +921,9 @@ fn extra_cells(cells: &mut Vec<Cell>) {
         m("closure_into_optional_fn", "cb: (fn(int) -> int)? = fn(a): a + 1\nprint(cb)", r(TYPE_ERROR)),
         m("closure_written_optional_fn", "cb: (fn(int) -> int)? = ?fn(a): a + 1\nmatch cb:\n    ?f:\n        print(f(1))\n    None:\n        print(\"none\")", prints("2")),
         m("double_layer_written", "x: int?? = ?5\nprint(x)", r("'?' value: expected int?, found int")),
-        // `Range.start` / `Range.end` are optional fields: `Range(0, 6, 2)` takes plain ints.
-        m("range_ctor_step", "xs := [0, 1, 2, 3, 4, 5]\nprint(xs[Range(0, 6, 2)])", prints("[0, 2, 4]")),
-        m("range_ctor_iter", "for i in Range(1, 4):\n    print(i)", prints("1\n2\n3")),
+        // `Range.start` / `Range.end` are optional fields: the raw constructor takes `?x`.
+        m("range_ctor_step", "xs := [0, 1, 2, 3, 4, 5]\nprint(xs[(0..6).by(2)])", prints("[0, 2, 4]")),
+        m("range_ctor_iter", "for i in 1..4:\n    print(i)", prints("1\n2\n3")),
         m("range_ctor_written", "xs := [0, 1, 2, 3, 4, 5]\nprint(xs[Range(?1, None, 2)])", prints("[1, 3, 5]")),
         m("range_syntax", "xs := [0, 1, 2, 3, 4, 5]\nprint(xs[..4])\nprint(xs[1..])\nprint((..4).start)", prints("[0, 1, 2, 3]\n[1, 2, 3, 4, 5]\nNone")),
     ]);
@@ -951,8 +952,8 @@ fn extra_cells(cells: &mut Vec<Cell>) {
     ));
     // The optional-parameter rule through a module-qualified call and a `from` import.
     for (name, main) in [
-        ("opt_module_fn", "import lib\nlib.f(0, 5)\n"),
-        ("opt_from_import", "import f from lib\nf(0, 5)\n"),
+        ("opt_module_fn", "import lib\nlib.f(0, ?5)\n"),
+        ("opt_from_import", "import f from lib\nf(0, ?5)\n"),
     ] {
         cells.push(cell(
             name.to_string(),
@@ -975,7 +976,7 @@ fn extra_cells(cells: &mut Vec<Cell>) {
             ),
             (
                 "main.chz",
-                format!("import lib\n{SHOW_OPT}show(lib.S(0, 5).n)\n"),
+                format!("import lib\n{SHOW_OPT}show(lib.S(0, ?5).n)\n"),
             ),
         ],
         prints("some 5"),

@@ -14,7 +14,7 @@ fn container_ctor_parity() {
     let src = r#"
 fn main():
     print(List.from_iter(0..5).len())
-    for i in Range(1, 10, 2):
+    for i in (1..10).by(2):
         print(i)
     xs := List[int]()
     xs.push(10)

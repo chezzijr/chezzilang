@@ -91,7 +91,7 @@ impl Parser {
             if let InfixOp::Range = op {
                 if matches!(lhs.kind, ExprKind::Range { .. }) {
                     return Err(ParseError {
-                        message: "a range has no third bound; write `Range(a, b, step)` for a step"
+                        message: "a range has no third bound; write `(a..b).by(step)` for a step"
                             .to_string(),
                         span: op_span,
                     });

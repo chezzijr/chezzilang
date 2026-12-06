@@ -1034,7 +1034,7 @@ fn bind_call_reports_each_named_argument_error() {
 fn a_native_callee_binds_named_arguments_by_its_decl() {
     for src in [
         "s := Set.from_iter([1, 2])\ns.insert(v=3)\n",
-        "import std.net\nfn f(sk: net.Socket) -> str:\n    r := sk.read(10, timeout_ms=5)\n    return \"{r}\"\n",
+        "import std.net\nfn f(sk: net.Socket) -> str:\n    r := sk.read(10, timeout_ms=?5)\n    return \"{r}\"\n",
         "import std.request\nfn f() -> str:\n    r := request.get(\"http://x\", timeout_ms=5)\n    return \"{r}\"\n",
         "print(chr(n=66))\n",
         "s: Set[int] = Set.from_iter(xs=[1])\nprint(s.len())\n",

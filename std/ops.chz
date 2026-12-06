@@ -51,7 +51,7 @@ protocol Index[K, V]:
 protocol IndexSet[K, V](Index[K, V]):
     fn set_index(self, k: K, v: V) -> None
 
-# Slicing: `xs[a..b]`, `xs[a..]`, `xs[..b]`, `xs[..]` and `xs[Range(a, b, step)]` hand the `Range` value
+# Slicing: `xs[a..b]`, `xs[a..]`, `xs[..b]`, `xs[..]` and `xs[(a..b).by(step)]` hand the `Range` value
 # to `slice`; a built-in container resolves it with the same rules (a negative bound counts from the
 # end, an inclusive end adds one after that, both bounds clamp). `R` is the slice result type,
 # recovered at call sites.

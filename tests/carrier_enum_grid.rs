@@ -519,7 +519,7 @@ fn carrier_enum_grid() {
         c,
         "V14 an inline None default crosses modules",
         &[
-            ("main.chz", "import f from lib\nprint(f(), f(2))\n"),
+            ("main.chz", "import f from lib\nprint(f(), f(?2))\n"),
             (
                 "lib.chz",
                 "fn f(x: int? = None) -> int:\n    return x ?? 7\n",

@@ -664,7 +664,7 @@
 # above the comparisons and `in` (`x in 0..3`, `0..3 == 0..3`, `0..1 << 2` is `0..(1 << 2)`), and do
 # not chain. Either bound may be omitted (`..b`, `a..`, `..`); `..=` needs an end. A bound is ended by
 # a token that cannot start an expression (the parser's `token_ends_range`); the BNF recognizes the
-# open forms without that lookahead. The literal has no step: `Range(a, b, step)` builds one.
+# open forms without that lookahead. The literal has no step: `.by(step)` sets one.
 <rangeExpr>::= <bitOrExpr>
              | <bitOrExpr> "DOTDOT" <bitOrExpr>
              | <bitOrExpr> "DOTDOTEQ" <bitOrExpr>
@@ -774,7 +774,7 @@
             | <postfix> "QUESTIONDOT" <memberName> "LBRACKET" <bracket> "RBRACKET" "LPAREN" <argList> "RPAREN"
 
 # The inside of a subscript `[ … ]`: one expression. A `Range` value in it (`xs[a..b]`, `xs[2..]`,
-# `xs[..]`, `xs[Range(0, 10, 2)]`) is a slice; any other value is an index or a map key. The colon
+# `xs[..]`, `xs[(0..10).by(2)]`) is a slice; any other value is an index or a map key. The colon
 # slice `xs[a:b]`, `xs[a:b:c]` and `xs[::-1]` is removed: the parser reports it as an error that
 # names the replacement (see parser::parse_subscript).
 <subscript> ::= <expr>

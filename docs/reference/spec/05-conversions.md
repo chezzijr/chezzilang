@@ -198,7 +198,7 @@ b := Rat.from("ab")    # the str overload: Rat(2, 3)
   `From[int]`, and `from(x: int?)` meets `From[int?]` but not `From[int]`, which is *type Rat does
   not satisfy From (method 'from' has the wrong signature)*, for one `from` or several. A direct
   call is an ordinary call: `Rat.from(?3)` on `from(x: int?)`; a plain `3` is rejected (write `?3`),
-  since a `from` parameter has no default and so is never an optional parameter. On a set the
+  as at every typed slot. On a set the
   bound's source picks the overload: `fn make[S, T: From[S]](x: S) ->
   T` called as `r: Rat = make("ab")` runs the `str` overload, and `make([])` on a type with `str`
   and `List[int]` overloads runs the `List[int]` one (Rust's `make(vec![])` infers `Vec<i32>` the

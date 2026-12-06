@@ -581,10 +581,10 @@ fn native_cells() -> Vec<Cell> {
             &format!("{counter}s := Set.from_iter([1, 2])\ns.insert(x=3)\nprint(s.len())\n"),
             Expect::Rejects("unknown named argument 'x' (its parameters are: v)"),
         ),
-        cell("native_method/pos", &sock("sk.read(10, 5)"), prints("ok")),
+        cell("native_method/pos", &sock("sk.read(10, ?5)"), prints("ok")),
         cell(
             "native_method/kw",
-            &sock("sk.read(10, timeout_ms=5)"),
+            &sock("sk.read(10, timeout_ms=?5)"),
             prints("ok"),
         ),
         cell(

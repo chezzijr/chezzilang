@@ -809,7 +809,7 @@ fn range_is_a_value_bound_to_a_name_and_passed_as_iterable() {
 
 #[test]
 fn range_struct_is_in_scope_with_no_import() {
-    ok("r := Range(0, 3)\nfn f(q: Range) -> int:\n    return q.step\n");
+    ok("r := 0..3\nfn f(q: Range) -> int:\n    return q.step\n");
 }
 
 /// Each index is typed once: `xs[xs[xs[..i..]]]` costs one `index_value` entry per subscript, so

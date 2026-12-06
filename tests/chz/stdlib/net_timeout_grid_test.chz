@@ -1,18 +1,21 @@
 # tests/chz/stdlib/net_timeout_grid_test.chz — the optional `timeout_ms: int? = None` of the socket ops
-# and of `request.get`. A socket op: `None` (or the argument left out) waits, `0` polls once, `n > 0`
-# waits n ms; a negative value polls once (it saturates to 0, as before). `request.get`: `None`, `0`
-# and a negative value use the agent's default limits; `n > 0` is the limit.
+# and the `timeout_ms: int = 0` of `request.get`. A socket op: `None` (or the argument left out)
+# waits, `0` polls once, `n > 0` waits n ms; a negative value polls once (it saturates to 0, as
+# before). `request.get` has no `None` form: `0` and a negative value use the agent's default
+# limits; `n > 0` is the limit.
 #
-# Axes: op {read, read_bytes, write, write_bytes, accept, request.get} x form {omitted, None, 0, 50,
-# -5, by name 0, by name None}. The omitted and positional cells are the base build's output (the
-# twin oracle, measured 2026-11-04). For a waiting form the other side acts after 200-300 ms, and
-# the call succeeds whatever the order; for a polling form the other side never acts, so the call
-# times out whatever the timing.
+# Axes: op {read, read_bytes, write, write_bytes, accept, request.get} x form. A socket op takes
+# {omitted, None, 0, 50, -5, by name 0, by name None}; `request.get` takes the same set without the
+# two None forms. The omitted and positional cells are the base build's output (the twin oracle,
+# measured 2026-11-04). For a waiting form the other side acts after 200-300 ms, and the call
+# succeeds whatever the order; for a polling form the other side never acts, so the call times out
+# whatever the timing.
 import std.net
 import std.time
 import std.request
 
 const_forms := ["omitted", "none", "zero", "fifty", "neg", "name_zero", "name_none"]
+request_forms := ["omitted", "zero", "fifty", "neg", "name_zero"]
 
 fn waits(form: str) -> bool:
     return form == "omitted" or form == "none" or form == "name_none"
@@ -38,13 +41,13 @@ fn read_with(c: net.Socket, form: str) -> str:
     if form == "none":
         return txt(c.read(2, None))
     if form == "zero":
-        return txt(c.read(2, 0))
+        return txt(c.read(2, ?0))
     if form == "fifty":
-        return txt(c.read(2, 50))
+        return txt(c.read(2, ?50))
     if form == "neg":
-        return txt(c.read(2, -5))
+        return txt(c.read(2, ?-5))
     if form == "name_zero":
-        return txt(c.read(n=2, timeout_ms=0))
+        return txt(c.read(n=2, timeout_ms=?0))
     return txt(c.read(2, timeout_ms=None))
 
 fn read_bytes_with(c: net.Socket, form: str) -> str:
@@ -53,13 +56,13 @@ fn read_bytes_with(c: net.Socket, form: str) -> str:
     if form == "none":
         return btxt(c.read_bytes(2, None))
     if form == "zero":
-        return btxt(c.read_bytes(2, 0))
+        return btxt(c.read_bytes(2, ?0))
     if form == "fifty":
-        return btxt(c.read_bytes(2, 50))
+        return btxt(c.read_bytes(2, ?50))
     if form == "neg":
-        return btxt(c.read_bytes(2, -5))
+        return btxt(c.read_bytes(2, ?-5))
     if form == "name_zero":
-        return btxt(c.read_bytes(timeout_ms=0, n=2))
+        return btxt(c.read_bytes(timeout_ms=?0, n=2))
     return btxt(c.read_bytes(2, timeout_ms=None))
 
 fn read_case(op: str, form: str) -> str!:
@@ -99,13 +102,13 @@ fn write_with(c: net.Socket, form: str, big: str) -> str:
     if form == "none":
         return ntxt(c.write(big, None))
     if form == "zero":
-        return ntxt(c.write(big, 0))
+        return ntxt(c.write(big, ?0))
     if form == "fifty":
-        return ntxt(c.write(big, 50))
+        return ntxt(c.write(big, ?50))
     if form == "neg":
-        return ntxt(c.write(big, -5))
+        return ntxt(c.write(big, ?-5))
     if form == "name_zero":
-        return ntxt(c.write(data=big, timeout_ms=0))
+        return ntxt(c.write(data=big, timeout_ms=?0))
     return ntxt(c.write(big, timeout_ms=None))
 
 fn write_bytes_with(c: net.Socket, form: str, big: bytes) -> str:
@@ -114,13 +117,13 @@ fn write_bytes_with(c: net.Socket, form: str, big: bytes) -> str:
     if form == "none":
         return ntxt(c.write_bytes(big, None))
     if form == "zero":
-        return ntxt(c.write_bytes(big, 0))
+        return ntxt(c.write_bytes(big, ?0))
     if form == "fifty":
-        return ntxt(c.write_bytes(big, 50))
+        return ntxt(c.write_bytes(big, ?50))
     if form == "neg":
-        return ntxt(c.write_bytes(big, -5))
+        return ntxt(c.write_bytes(big, ?-5))
     if form == "name_zero":
-        return ntxt(c.write_bytes(timeout_ms=0, data=big))
+        return ntxt(c.write_bytes(timeout_ms=?0, data=big))
     return ntxt(c.write_bytes(big, timeout_ms=None))
 
 # The payload is larger than the kernel buffers; for a waiting form the peer starts draining after
@@ -158,13 +161,13 @@ fn accept_with(ln: net.Listener, form: str) -> net.Socket!:
     if form == "none":
         return ln.accept(None)
     if form == "zero":
-        return ln.accept(0)
+        return ln.accept(?0)
     if form == "fifty":
-        return ln.accept(50)
+        return ln.accept(?50)
     if form == "neg":
-        return ln.accept(-5)
+        return ln.accept(?-5)
     if form == "name_zero":
-        return ln.accept(timeout_ms=0)
+        return ln.accept(timeout_ms=?0)
     return ln.accept(timeout_ms=None)
 
 fn accept_case(form: str) -> str!:
@@ -188,17 +191,13 @@ fn accept_case(form: str) -> str!:
 fn get_with(url: str, form: str) -> request.Response!:
     if form == "omitted":
         return request.get(url)
-    if form == "none":
-        return request.get(url, None)
     if form == "zero":
         return request.get(url, 0)
     if form == "fifty":
         return request.get(url, 50)
     if form == "neg":
         return request.get(url, -5)
-    if form == "name_zero":
-        return request.get(url=url, timeout_ms=0)
-    return request.get(url, timeout_ms=None)
+    return request.get(url=url, timeout_ms=0)
 
 # A one-shot local HTTP server that answers after 300 ms; under a 50 ms limit it never answers.
 fn get_case(form: str) -> str!:
@@ -243,7 +242,7 @@ test fn accept_waits_on_none_and_polls_on_zero():
         assert got == want, "accept {form}: {got}"
 
 test fn request_get_uses_its_default_limits_unless_given_a_positive_timeout():
-    for form in const_forms:
+    for form in request_forms:
         got := get_case(form) ?? "setup failed"
         want := if form == "fifty": "error" else: "ok 200"
         assert got == want, "get {form}: {got}"

@@ -1457,8 +1457,8 @@ fn main():
     print(total)
     print([i for i in 0..3])
     print([i for i in 0..10 if i % 2 == 0])
-    print(List.from_iter(0..10)[Range(None, None, 2)])
-    print(List.from_iter(0..10)[Range(1, 8, 3)])
+    print(List.from_iter(0..10)[(..).by(2)])
+    print(List.from_iter(0..10)[(1..8).by(3)])
     print(List.from_iter(0..5).reversed())
     match 3:
         1..5: print(\"in\")
@@ -1481,7 +1481,7 @@ main()
 #[test]
 fn a_range_bound_to_a_name_is_a_value() {
     let out = vm_outcome(
-        "fn main():\n    print(\"before\")\n    x := 0..3\n    print(x)\n    print(x == Range(0, 3))\nmain()\n",
+        "fn main():\n    print(\"before\")\n    x := 0..3\n    print(x)\n    print(x == 0..3)\nmain()\n",
     )
     .expect("a range is a value");
     assert_eq!(out, "before\n0..3\ntrue\n");
@@ -1515,11 +1515,11 @@ fn client() -> int!:
     payload := bytes.from_iter([0, 255, 128, 10])
     n := sock.write_bytes(payload)?
     print(\"WROTE:{{n}}\")
-    got := sock.read_bytes(16, 5000)?
+    got := sock.read_bytes(16, ?5000)?
     print(\"LEN:{{got.len()}}\")
     for x in got:
         print(x)
-    eof := sock.read_bytes(16, 5000)?
+    eof := sock.read_bytes(16, ?5000)?
     print(\"EOF:{{eof.len()}}\")
     sock.close()
     return ?0
@@ -1568,13 +1568,13 @@ import std.net
 
 fn client() -> int!:
     sock := net.connect(\"{addr}\")?
-    match sock.read(64, 5000):
+    match sock.read(64, ?5000):
         ?s: print(\"GOT:[\" + s + \"]\")
         !e: print(\"ERR\")
-    match sock.read(64, 5000):
+    match sock.read(64, ?5000):
         ?s: print(\"GOT2:[\" + s + \"]\")
         !e: print(\"ERR2\")
-    b := sock.read_bytes(64, 5000)?
+    b := sock.read_bytes(64, ?5000)?
     print(\"BYTES:{{b.len()}}\")
     for x in b:
         print(x)

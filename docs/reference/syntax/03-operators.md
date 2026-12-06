@@ -14,7 +14,7 @@ Highest → lowest. Same row = same precedence, left-associative unless noted.
 | 8 | `&` | bitwise and (int) / set intersection (`Set[T]`) |
 | 9 | `^` | bitwise xor (int) / set symmetric-difference (`Set[T]`) |
 | 10 | `\|` | bitwise or (int) / set union (`Set[T]`) |
-| 11 | `..` `..=` | range value (`Range`); does not chain; either bound may be omitted: `..b`, `a..`, `..` |
+| 11 | `..` `..=` | range value (`Range`); does not chain; either bound may be omitted: `..b`, `a..`, `..`. `.by(step)` (a method, level 1) sets the step: `(0..10).by(2)` |
 | 12 | `<` `<=` `>` `>=` `==` `!=` `in` | ALL SEVEN comparisons — one level, and they CHAIN (see below); `in` = membership, yields `bool` |
 | 13 | `not` (prefix) | looser than the comparisons, tighter than `and` (Python's grammar) |
 | 14 | `and` | |

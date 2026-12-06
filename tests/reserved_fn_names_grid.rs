@@ -111,19 +111,19 @@ fn no_message_prints_a_line_the_file_does_not_have() {
         ),
         (
             "explicit-import",
-            "import Range from std.prelude\nprint(Range(0, 3))\n",
+            "import Range from std.prelude\nprint(Range(?0, ?3))\n",
         ),
         (
             "explicit-import-after",
-            "print(Range(0, 3))\nimport Range from std.prelude\n",
+            "print(Range(?0, ?3))\nimport Range from std.prelude\n",
         ),
         (
             "import-alias",
-            "import Range as Range from std.prelude\nprint(Range(0, 3))\n",
+            "import Range as Range from std.prelude\nprint(Range(?0, ?3))\n",
         ),
         (
             "alias-to-range",
-            "import Range as R from std.prelude\nprint(R(0, 3))\n",
+            "import Range as R from std.prelude\nprint(R(?0, ?3))\n",
         ),
         ("import-as-range", "import abs as Range from std.math\n"),
         (
