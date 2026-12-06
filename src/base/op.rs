@@ -253,7 +253,8 @@ pub enum Op {
     // ----- panic recovery (`recover:` boundary) -----
     /// Install a handler covering the following region. On a runtime fault before the matching
     /// `PopHandler`, the VM unwinds the operand stack / call frames / call-depth to this point,
-    /// pushes the fault message (a `str`) as the operand, and jumps to the given catch target.
+    /// pushes the `Err(message)` carrier (the message is a stamped `str`) as the operand, and
+    /// jumps to the given catch target.
     PushHandler(usize),
     /// Remove the most-recently installed handler (the protected region completed without faulting).
     PopHandler,
@@ -449,7 +450,8 @@ pub enum Op {
         name: String,
         ic: u32,
     },
-    /// Stack `[obj, index]` (index already `AsInt`-checked).
+    /// Stack `[obj, index]`. The index is a `Value`: a list/str arm requires an int, a map accepts
+    /// str/bool keys.
     GetIndex,
     /// Stack `[obj, range]` → `[slice]` — the slice of a list/str/bytes/bytearray the `Range` value
     /// selects (`crate::slice::range_indices`), or a struct's `slice` hook. The compiler emits it
@@ -461,7 +463,8 @@ pub enum Op {
         name: String,
         ic: u32,
     },
-    /// Stack `[obj, index, value]` (index already `AsInt`-checked) → `[]` — mutate a list element.
+    /// Stack `[obj, index, value]` → `[]` — mutate a list element. The index is a `Value`, validated
+    /// per object kind as for [`Op::GetIndex`].
     SetIndex,
     /// `[a]` → `[a, a]` — duplicate the top (compound field assignment).
     Dup,
