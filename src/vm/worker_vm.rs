@@ -46,11 +46,12 @@ impl Vm {
         worker.gc_stress = self.gc_stress;
         #[cfg(feature = "jit")]
         {
-            // Compiled code is program-derived, so each shell compiles its own slice lazily; only
-            // the run-wide on/off switch is inherited.
+            // Compiled code is program-derived and its module is per run: every worker shares the
+            // root's one module/eligibility table, so it compiles and scans each proto once.
             worker.jit_enabled = self.jit_enabled;
             worker.jit_runs = Arc::clone(&self.jit_runs);
             worker.jit_bails = Arc::clone(&self.jit_bails);
+            worker.jit_shared = self.jit_shared.as_ref().map(Arc::clone);
         }
 
         // `chezzi test --timeout` — thread the SAME absolute deadline onto the worker so a `spawn`/

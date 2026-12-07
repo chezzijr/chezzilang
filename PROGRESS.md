@@ -160,11 +160,13 @@ reduction unit (a call chain has no back-edge, so a loop-free compiled recursion
 never yield to a queued `Executor` job's `os.exit`; with more runners an idle worker takes that work,
 and charging unconditionally cost `fib` 2.77×→1.56×). Compiled calls nest on the host Rust stack, so
 past 256 they deopt to the interpreter's heap frames: deep plain recursion still runs on a small host
-stack. The Cranelift ISA and module are built on the first proto that compiles, not on every task
-`Vm` (a spawn-heavy program's ineligible task protos each paid a module build). **Owner decision
-2026-12-07: the JIT stays opt-in** (+6 MB default binary, 4 of 11 benches compiled, one module per
-spawned task still ~9% at one runner); revisit after per-run module sharing and wave 1b
-([`roadmap.md`](docs/design/roadmap.md)). Direct slot access
+stack. The Cranelift ISA, module and eligibility table are built once per run, not per task
+`Vm`: the root `Vm` owns a `SharedJit` and every worker clones the `Arc`, so a spawn-heavy program
+compiles and scans each proto once (release: old `ab02c8e7` JIT on 2.524±0.046 s, new JIT on
+2.268±0.029 s, `CHEZZI_JIT=0` 2.252±0.031 s on 200k daemons at `CHEZZI_THREADS=1`; the debug A/B
+was 20% over before sharing and 1.6% after). **Owner decision
+2026-12-07: the JIT stays opt-in** (+6 MB default binary, 4 of 11 benches compiled); revisit
+after wave 1b ([`roadmap.md`](docs/design/roadmap.md)). Direct slot access
 landed (2026-12-06): a straight-line
 run keeps its operands in SSA, a local is a native load/store through a re-derived
 `&mut stack[base]`, and only a safepoint or deopt touches `vm.stack`. `fib`, `loop` and `primes` are

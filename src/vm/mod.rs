@@ -1040,6 +1040,11 @@ pub struct Vm {
     jit_enabled: bool,
     #[cfg(feature = "jit")]
     jit: Option<jit::Jit>,
+    /// The run's shared JIT module and eligibility table, made by the root `Vm` and cloned into
+    /// every worker (`Vm::spawn_worker`), so a spawn-heavy program scans and compiles each proto
+    /// once per run instead of once per task `Vm`.
+    #[cfg(feature = "jit")]
+    jit_shared: Option<Arc<jit::SharedJit>>,
     /// Successful compiled entries, shared by every shell of the run (the spike's test reads it).
     #[cfg(feature = "jit")]
     jit_runs: Arc<std::sync::atomic::AtomicUsize>,

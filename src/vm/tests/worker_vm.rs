@@ -152,12 +152,14 @@ fn worker_returns_value_and_out() {
 #[test]
 fn worker_shares_program_arc() {
     let program = Arc::new(empty_program());
-    let vm = Vm::new(Arc::clone(&program)); // program + vm = 2 refs
-    assert_eq!(Arc::strong_count(&program), 2);
+    // The `jit` feature adds the run's one `SharedJit`, which holds the program too.
+    let base = 2 + usize::from(cfg!(feature = "jit"));
+    let vm = Vm::new(Arc::clone(&program)); // program + vm (+ SharedJit with `jit`)
+    assert_eq!(Arc::strong_count(&program), base);
     let worker = vm.spawn_worker();
     assert_eq!(
         Arc::strong_count(&program),
-        3,
+        base + 1,
         "worker shares the program (no copy)"
     );
     assert!(
@@ -167,7 +169,7 @@ fn worker_shares_program_arc() {
     drop(worker);
     assert_eq!(
         Arc::strong_count(&program),
-        2,
+        base,
         "worker releases its program ref on drop"
     );
 }

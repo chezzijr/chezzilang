@@ -134,7 +134,19 @@ impl Vm {
     /// A root `Vm`: it makes its run's heap core. Every other `Vm` of the run is built by
     /// [`Vm::spawn_worker`], on a handle of that core.
     pub(super) fn new(program: Arc<Program>) -> Self {
-        Vm::with_heap(program, Heap::new())
+        // One table per run, made before any worker can be spawned so `spawn_worker` always has
+        // the same `Arc` to clone. It is created even when `CHEZZI_JIT=0`: the runtime switch then
+        // skips every scan and compiled call, so the table stays empty and unused.
+        #[cfg(feature = "jit")]
+        let jit_shared = Some(Arc::new(jit::SharedJit::new(Arc::clone(&program))));
+        let vm = Vm::with_heap(program, Heap::new());
+        #[cfg(feature = "jit")]
+        let mut vm = vm;
+        #[cfg(feature = "jit")]
+        {
+            vm.jit_shared = jit_shared;
+        }
+        vm
     }
 
     /// Whether this `Vm`'s run has exactly one runner slot. ONE owner of that answer for the JIT's
@@ -190,6 +202,8 @@ impl Vm {
             jit_enabled,
             #[cfg(feature = "jit")]
             jit: None,
+            #[cfg(feature = "jit")]
+            jit_shared: None,
             #[cfg(feature = "jit")]
             jit_runs: Arc::default(),
             #[cfg(feature = "jit")]

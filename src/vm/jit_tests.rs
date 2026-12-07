@@ -1,0 +1,671 @@
+//! JIT tests (extracted from `jit.rs`; `super` is the `jit` module).
+//! The shared-module test and every lowering/parity case stay next to the engine they pin.
+
+use super::*;
+
+/// A `Jit` over its own shared state: a compile-only test does not need a run's `Vm`.
+fn standalone(program: &Arc<Program>) -> Jit {
+    Jit::new(Arc::new(SharedJit::new(Arc::clone(program))))
+}
+
+fn run(src: &str, jit: bool) -> (Vec<u8>, usize, usize) {
+    let program = crate::compiler::compile_source(src).expect("compiles");
+    let mut vm = Vm::new(Arc::new(program));
+    // The `jit` feature turns the engine on; this test needs the interpreter too, so it flips
+    // the one bit directly (a child module of `vm` may read its private field).
+    vm.jit_enabled = jit;
+    let result = vm.run();
+    assert!(result.is_ok(), "run failed: {:?}", result.err());
+    let runs = vm.jit_runs.load(std::sync::atomic::Ordering::Relaxed);
+    let bails = vm.jit_bails.load(std::sync::atomic::Ordering::Relaxed);
+    (vm.out, runs, bails)
+}
+
+/// Run and return the fault instead of asserting success. The compiled helper's failure is a
+/// deopt, so the interpreter must raise the same `(message, span)` it raises alone.
+fn run_err(src: &str, jit: bool) -> (Option<(String, crate::lexer::Span)>, usize) {
+    let program = crate::compiler::compile_source(src).expect("compiles");
+    let mut vm = Vm::new(Arc::new(program));
+    vm.jit_enabled = jit;
+    let err = vm.run().err().map(|e| (e.message, e.span));
+    let bails = vm.jit_bails.load(std::sync::atomic::Ordering::Relaxed);
+    (err, bails)
+}
+
+/// Whether the named proto is eligible (a refused op would make it ineligible).
+fn compiles(src: &str, name: &str) -> bool {
+    let program = Arc::new(crate::compiler::compile_source(src).expect("compiles"));
+    let pid = program
+        .protos
+        .iter()
+        .position(|p| p.name == name)
+        .unwrap_or_else(|| panic!("no proto named {name}"));
+    let mut jit = standalone(&program);
+    jit.entry(pid).is_some()
+}
+
+#[test]
+fn fib_is_byte_identical_to_the_interpreter() {
+    let src = "\
+fn fib(n: int) -> int:
+    if n < 2:
+        return n
+    return fib(n - 1) + fib(n - 2)
+
+print(fib(20))
+";
+    let (interpreted, _, _) = run(src, false);
+    let (compiled, runs, bails) = run(src, true);
+    assert!(runs > 0, "the JIT did not run fib");
+    // At ONE runner the call tick charges the reduction budget and deopts at a spent budget, the
+    // interpreter's own fairness rule (`host_call`); elsewhere a deopt is a bug. The integration
+    // grid owns the one-runner behaviour.
+    if super::worker_count() > 1 {
+        assert_eq!(bails, 0, "fib deopted; the compiled body must run");
+    }
+    assert_eq!(compiled, interpreted);
+    assert_eq!(String::from_utf8(compiled).unwrap(), "6765\n");
+}
+
+/// Every lowered op family is reachable from a compiled proto. The named helper must be
+/// eligible (a refused op would make it ineligible), the program must match the interpreter
+/// byte for byte, and compiled code must actually run.
+#[test]
+fn every_lowered_op_family_compiles_and_matches() {
+    for (family, src) in [
+        (
+            "add/sub/mul",
+            "fn op(a: int, b: int) -> int:\n    return a + b * 2 - 1\nprint(op(3, 4))\n",
+        ),
+        (
+            "div",
+            "fn op(a: int, b: int) -> int:\n    return a / b\nprint(op(-7, 2))\n",
+        ),
+        (
+            "mod",
+            "fn op(a: int, b: int) -> int:\n    return a % b\nprint(op(-7, 2))\n",
+        ),
+        (
+            "lt",
+            "fn op(a: int, b: int) -> bool:\n    return a < b\nprint(op(3, 5))\n",
+        ),
+        (
+            "lte",
+            "fn op(a: int, b: int) -> bool:\n    return a <= b\nprint(op(5, 5))\n",
+        ),
+        (
+            "gt",
+            "fn op(a: int, b: int) -> bool:\n    return a > b\nprint(op(5, 3))\n",
+        ),
+        (
+            "gte",
+            "fn op(a: int, b: int) -> bool:\n    return a >= b\nprint(op(5, 5))\n",
+        ),
+        (
+            "eq",
+            "fn op(a: int, b: int) -> bool:\n    return a == b\nprint(op(4, 4))\n",
+        ),
+        (
+            "as_bool/inc_local/back-edge",
+            "fn op(n: int) -> int:\n    i := 0\n    while i < n:\n        i += 1\n    return i\nprint(op(7))\n",
+        ),
+        (
+            "set_local/true/false/jump_if_false",
+            "fn op(a: int) -> bool:\n    x := a > 0\n    if x:\n        return true\n    return false\nprint(op(1))\nprint(op(-1))\n",
+        ),
+        ("call_print/pop", "fn op(a: int):\n    print(a)\nop(9)\n"),
+        (
+            "cross-proto call",
+            "fn inc(a: int) -> int:\n    return a + 1\nfn op() -> int:\n    return inc(41)\nprint(op())\n",
+        ),
+    ] {
+        let program = Arc::new(crate::compiler::compile_source(src).expect("compiles"));
+        let pid = program
+            .protos
+            .iter()
+            .position(|p| p.name == "op")
+            .unwrap_or_else(|| panic!("{family}: no proto named op"));
+        let mut jit = standalone(&program);
+        assert!(jit.entry(pid).is_some(), "{family}: op is not compiled");
+        let (interpreted, _, _) = run(src, false);
+        let (compiled, runs, bails) = run(src, true);
+        assert!(runs > 0, "{family}: compiled code never ran");
+        // `op` prints in this one: its caller deopts before the direct call by design.
+        if family != "call_print/pop" {
+            assert_eq!(bails, 0, "{family}: a deopt; the compiled body must run");
+        }
+        assert_eq!(compiled, interpreted, "{family}: output differs");
+    }
+}
+
+/// C1 — a callee that writes a parameter leaves the mutated word in its slot. A deopt must
+/// restore the argument the interpreter re-reads when it re-runs the `Call`.
+#[test]
+fn a_callee_that_mutates_a_parameter_is_restored_on_a_deopt() {
+    let src = "\
+fn bump(a: int) -> int:
+    a += 100
+    return 4611686018427387904 + a
+
+fn caller() -> int:
+    return bump(5)
+
+print(caller())
+";
+    let (interpreted, _, _) = run(src, false);
+    let (compiled, runs, bails) = run(src, true);
+    assert!(runs > 0, "the call chain never entered compiled code");
+    assert!(bails > 0, "the wide add must deopt");
+    assert_eq!(compiled, interpreted);
+    assert_eq!(
+        String::from_utf8(compiled).unwrap(),
+        "4611686018427388009\n"
+    );
+}
+
+/// C3 — a callee that prints before deopting is not direct-called: the interpreter performs the
+/// call in the callee's own frame, so the output appears once.
+#[test]
+fn a_printing_callee_is_not_direct_called_after_it_deopts() {
+    let src = "\
+fn g(a: int) -> int:
+    print(1)
+    return 4611686018427387904 + a
+
+fn h() -> int:
+    return g(5)
+
+print(h())
+";
+    let (interpreted, _, _) = run(src, false);
+    let (compiled, runs, bails) = run(src, true);
+    assert!(runs > 0, "the call chain never entered compiled code");
+    assert!(bails > 0, "the printing callee must not be direct-called");
+    assert_eq!(compiled, interpreted);
+    assert_eq!(
+        String::from_utf8(compiled).unwrap(),
+        "1\n4611686018427387909\n"
+    );
+}
+
+#[test]
+fn a_non_int_argument_deopts_at_the_op() {
+    let src = "\
+fn add_one(x) -> int:
+    return x + 1
+
+print(add_one(1.5))
+";
+    let (interpreted, _, _) = run(src, false);
+    let (compiled, _, bails) = run(src, true);
+    assert!(bails > 0, "the float add must deopt");
+    assert_eq!(compiled, interpreted);
+    assert_eq!(String::from_utf8(compiled).unwrap(), "2.5\n");
+}
+
+/// Task 2 — a float, a string, `None` and a boxed int all cross a compiled call. Each `id*`
+/// proto only reads a slot and returns it, so every entry returns through compiled code; the
+/// caller's print deopts for a non-int render and the interpreter prints it identically.
+#[test]
+fn non_int_arguments_flow_through_compiled_code() {
+    let src = "\
+big := 4611686018427387904
+fn idf(x: float) -> float:
+    return x
+fn ids(x: str) -> str:
+    return x
+fn idn(x: int?) -> int?:
+    return x
+fn idi(x: int) -> int:
+    return x
+
+print(idf(1.5))
+print(ids(\"hi\"))
+print(idn(None))
+print(idi(big))
+";
+    let (interpreted, _, _) = run(src, false);
+    let (compiled, runs, _) = run(src, true);
+    assert!(
+        runs >= 4,
+        "each non-int call must return through compiled code (runs={runs})"
+    );
+    assert_eq!(compiled, interpreted);
+    assert_eq!(
+        String::from_utf8(compiled).unwrap(),
+        "1.5\nhi\nNone\n4611686018427387904\n"
+    );
+}
+
+/// A `defer` drain runs on the VM's own trampoline frame (`DRAIN_PROTO`, which is above every
+/// `Program::protos` index) and starts at `ip == 0`. The JIT must refuse that id, not index
+/// `funcs` with it.
+#[test]
+fn the_defer_drain_trampoline_is_refused() {
+    let src = "\
+fn f():
+    defer print(\"d\")
+    print(\"b\")
+
+f()
+";
+    let (interpreted, _, _) = run(src, false);
+    let (compiled, _, _bails) = run(src, true);
+    assert_eq!(compiled, interpreted);
+    assert_eq!(String::from_utf8(compiled).unwrap(), "b\nd\n");
+}
+
+/// The root `Vm` makes the run's one table, `spawn_worker` clones it, and every `Jit` over that
+/// table shares one eligibility scan and one compiled entry. Deleting either production site
+/// (`Vm::new`'s creation or the worker clone) fails this test: the JIT would build its own table
+/// and compile its own copy. `Vm::new` makes the table unconditionally, so `CHEZZI_JIT=0` only
+/// leaves it empty and unused.
+#[test]
+fn one_module_serves_every_vm_of_the_run() {
+    let src = "\
+fn fib(n: int) -> int:
+    if n < 2:
+        return n
+    return fib(n - 1) + fib(n - 2)
+
+fn uses_list() -> int:
+    xs := [1, 2]
+    return 0
+
+print(fib(10))
+";
+    let program = Arc::new(crate::compiler::compile_source(src).expect("compiles"));
+    let pid = program
+        .protos
+        .iter()
+        .position(|p| p.name == "fib")
+        .expect("fib proto");
+    let ineligible = program
+        .protos
+        .iter()
+        .position(|p| p.name == "uses_list")
+        .expect("list proto");
+    let root = Vm::new(Arc::clone(&program));
+    let shared = Arc::clone(
+        root.jit_shared
+            .as_ref()
+            .expect("the root makes the run's JIT table"),
+    );
+    let worker = root.spawn_worker();
+    let worker_shared = worker
+        .jit_shared
+        .as_ref()
+        .expect("a worker shares the run's JIT table");
+    assert!(
+        Arc::ptr_eq(&shared, worker_shared),
+        "a worker built its own JIT table"
+    );
+    let mut a = Jit::new(Arc::clone(&shared));
+    let mut b = Jit::new(Arc::clone(&shared));
+    let first = a.entry(pid).expect("fib is compiled");
+    let second = b.entry(pid).expect("fib is compiled");
+    assert_eq!(
+        first, second,
+        "the second JIT compiled its own copy instead of sharing the run's entry"
+    );
+    assert!(a.entry(ineligible).is_none(), "a list op refuses");
+    assert!(
+        b.entry(ineligible).is_none(),
+        "the shared refusal is reused"
+    );
+    assert_eq!(
+        shared.scans.load(Ordering::Relaxed),
+        2,
+        "the run scanned a proto more than once"
+    );
+}
+
+/// Two threads ask one run's table for the same proto at once: the mutex scans and compiles it
+/// once and both get that one entry. Also exercises the `Send`/`Sync` promise the sharing makes.
+#[test]
+fn two_threads_compile_one_proto_once() {
+    let src = "\
+fn fib(n: int) -> int:
+    if n < 2:
+        return n
+    return fib(n - 1) + fib(n - 2)
+
+print(fib(10))
+";
+    let program = Arc::new(crate::compiler::compile_source(src).expect("compiles"));
+    let pid = program
+        .protos
+        .iter()
+        .position(|p| p.name == "fib")
+        .expect("fib proto");
+    let shared = Arc::new(SharedJit::new(Arc::clone(&program)));
+    let a = Jit::new(Arc::clone(&shared));
+    let b = Jit::new(Arc::clone(&shared));
+    let (first, second) = std::thread::scope(|s| {
+        let t1 = s.spawn(move || {
+            let mut jit = a;
+            jit.entry(pid).map(|ptr| ptr as usize)
+        });
+        let t2 = s.spawn(move || {
+            let mut jit = b;
+            jit.entry(pid).map(|ptr| ptr as usize)
+        });
+        (t1.join().expect("thread 1"), t2.join().expect("thread 2"))
+    });
+    assert!(first.is_some(), "fib is compiled");
+    assert_eq!(first, second, "the threads got different entries");
+    assert_eq!(
+        shared.scans.load(Ordering::Relaxed),
+        1,
+        "the proto was scanned twice"
+    );
+}
+
+/// Task 6's acceptance: `benches/chz/loop.chz` and `primes.chz` compile (loop's `main`, the
+/// whole `primes` inner loop). Compile-only; the parity gate runs the two benches on both
+/// engines, and the debug build makes 20M interpreted iterations a slow unit test.
+#[test]
+fn the_hot_benches_compile() {
+    for (file, names) in [
+        ("loop.chz", &["main"][..]),
+        ("primes.chz", &["is_prime", "main"][..]),
+        ("struct.chz", &["main"][..]),
+    ] {
+        let path = format!("{}/../../benches/chz/{file}", env!("CARGO_MANIFEST_DIR"));
+        let src = std::fs::read_to_string(&path).expect("bench source");
+        let program = Arc::new(crate::compiler::compile_source(&src).expect("bench compiles"));
+        let mut jit = standalone(&program);
+        for name in names {
+            let pid = program
+                .protos
+                .iter()
+                .position(|p| p.name == *name)
+                .unwrap_or_else(|| panic!("{file}: no proto named {name}"));
+            assert!(jit.entry(pid).is_some(), "{file}: {name} is not compiled");
+        }
+    }
+}
+
+/// Wave 1a: a struct constructor, field reads and field writes compile as one body. The loop
+/// writes a field that the next iteration reads back, so a lost store shows up in the result.
+#[test]
+fn struct_fields_run_compiled_and_match() {
+    let src = "\
+struct Point:
+    x: int
+    y: int
+
+fn shift(n: int) -> int:
+    p := Point(1, 2)
+    total := 0
+    i := 0
+    while i < n:
+        total = total + p.x + p.y
+        p.x = p.y
+        p.y = total % 7
+        i += 1
+    return total
+
+fn diff(a: Point, b: Point) -> int:
+    return a.x - b.x
+
+# `ConstStr` is refused, so this top-level proto stays interpreted and calls the two helpers
+# below through `do_call`; a compiled caller's direct call would be refused (the helpers write a
+# field), and the refusal would show up in `bails`.
+tag := \"jit\"
+print(tag.len())
+print(shift(1000))
+print(diff(Point(3, 2), Point(1, 9)))
+";
+    assert!(compiles(src, "shift"), "the struct loop is not compiled");
+    assert!(compiles(src, "diff"), "the two-field read is not compiled");
+    let (interpreted, _, _) = run(src, false);
+    let (compiled, runs, bails) = run(src, true);
+    assert!(runs > 0, "the struct loop did not reach the JIT");
+    assert_eq!(bails, 0, "the struct loop deopted; it must run compiled");
+    assert_eq!(compiled, interpreted);
+    // `diff` is the regression shape: a second `GetField` runs while the first one's value
+    // is still pending in SSA, so a result delivered through `vm.stack` would be popped in
+    // the wrong order (it once returned -2 here).
+    assert_eq!(String::from_utf8(compiled).unwrap(), "3\n6990\n2\n");
+}
+
+/// A direct call that deopts must not replay a heap write it already performed. The callee
+/// writes `c.n`, then its wide add deopts; the interpreter re-runs the *caller's* call, so the
+/// callee must never have been run in a replayable compiled call (D8). The counter is 1.
+#[test]
+fn a_direct_called_callee_that_wrote_a_field_does_not_replay() {
+    let src = "\
+struct Counter:
+    n: int
+
+fn bump(c: Counter, step: int) -> int:
+    c.n = c.n + 1
+    return c.n + step
+
+fn outer(c: Counter, step: int) -> int:
+    return bump(c, step)
+
+fn main():
+    c := Counter(0)
+    print(outer(c, 4611686018427387903))
+    print(c.n)
+
+main()
+";
+    assert!(compiles(src, "bump"), "bump is not compiled");
+    assert!(compiles(src, "outer"), "outer is not compiled");
+    let (interpreted, _, _) = run(src, false);
+    let (compiled, _, bails) = run(src, true);
+    assert!(bails > 0, "the mutating call must be refused");
+    assert_eq!(compiled, interpreted);
+    assert_eq!(
+        String::from_utf8(compiled).unwrap(),
+        "4611686018427387904\n1\n"
+    );
+}
+
+/// A field write that the interpreter rejects (an `int8` field above its width) deopts from
+/// compiled code and raises the interpreter's exact fault, at the same span.
+#[test]
+fn a_struct_field_fault_deopts_and_matches_the_interpreter() {
+    let src = "\
+import int8 from std.ffi
+
+struct Narrow:
+    a: int8
+
+fn write(n: int) -> int:
+    x := Narrow(0)
+    x.a = n
+    return x.a
+
+write(300)
+";
+    assert!(compiles(src, "write"), "the field write is not compiled");
+    let (interpreted, _) = run_err(src, false);
+    let (compiled, bails) = run_err(src, true);
+    assert!(bails > 0, "the bad field write must deopt");
+    assert_eq!(compiled, interpreted);
+}
+
+#[test]
+fn a_mutable_local_loop_runs_compiled_and_matches() {
+    let src = "\
+fn f(n: int) -> int:
+    total := 0
+    i := 0
+    while i < n:
+        total += i
+        i += 1
+    return total
+
+print(f(1000))
+";
+    let (interpreted, _, _) = run(src, false);
+    let (compiled, runs, bails) = run(src, true);
+    assert!(runs > 0, "the loop did not reach the JIT");
+    assert_eq!(bails, 0, "the loop deopted; it must run compiled");
+    assert_eq!(compiled, interpreted);
+    assert_eq!(String::from_utf8(compiled).unwrap(), "499500\n");
+}
+
+/// A deopt after the loop mutated `total` resumes at the failing op with the slots as the
+/// compiled loop left them. `10 + 2^62` is a valid int the interpreter boxes; the JIT's inline
+/// result is out of range, so it deopts at that op. A restart from ip 0 would add the loop
+/// total a second time (`2^62 + 20`).
+#[test]
+fn a_bail_after_a_mutated_local_deopts_without_replaying() {
+    let src = "\
+fn f() -> int:
+    total := 0
+    i := 0
+    while i < 5:
+        total += i
+        i += 1
+    total += 4611686018427387904
+    return total
+
+print(f())
+";
+    let (interpreted, _, _) = run(src, false);
+    let (compiled, _, bails) = run(src, true);
+    assert!(bails > 0, "the wide add must deopt");
+    assert_eq!(compiled, interpreted);
+    assert_eq!(
+        String::from_utf8(compiled).unwrap(),
+        "4611686018427387914\n"
+    );
+}
+
+/// A deopt must not replay a side effect a compiled loop already produced. The loop prints,
+/// then a wide `ConstInt` deopts; the interpreter resumes at that very instruction.
+#[test]
+fn a_deopt_does_not_replay_earlier_output() {
+    let src = "\
+fn f() -> int:
+    i := 0
+    while i < 3:
+        print(i)
+        i += 1
+    return 4611686018427387904
+
+f()
+print(\"done\")
+";
+    let (interpreted, _, _) = run(src, false);
+    let (compiled, _, bails) = run(src, true);
+    assert!(bails > 0, "the wide literal must deopt");
+    assert_eq!(compiled, interpreted);
+    assert_eq!(String::from_utf8(compiled).unwrap(), "0\n1\n2\ndone\n");
+}
+
+/// A loop longer than the reduction budget is compiled, yielded, and re-entered at its header
+/// (`YIELD` → `jit_reenter`), then returns through compiled code.
+#[test]
+fn a_loop_past_the_reduction_budget_still_returns_compiled() {
+    let src = "\
+fn f(n: int) -> int:
+    total := 0
+    i := 0
+    while i < n:
+        total += i
+        i += 1
+    return total
+
+print(f(10000))
+";
+    let (interpreted, _, _) = run(src, false);
+    let (compiled, runs, bails) = run(src, true);
+    assert!(runs > 0, "the loop did not return through compiled code");
+    assert_eq!(bails, 0, "the loop deopted; it must run compiled");
+    assert_eq!(compiled, interpreted);
+    assert_eq!(String::from_utf8(compiled).unwrap(), "49995000\n");
+}
+
+/// Task 1 repro — direct slot access. A compiled loop writes a local, prints (a zero-arg print
+/// pushes its nil at the stack's end, so the push can grow `vm.stack` and move
+/// `&mut stack[base]`) and writes again, then deopts on a wide literal after the loop. Every slot
+/// access must use the re-derived base, and the deopt must resume with the loop's slot values
+/// and no replayed output.
+#[test]
+fn a_printing_loop_mutates_locals_across_a_stack_growth() {
+    let src = "\
+fn f(n: int) -> int:
+    total := 0
+    i := 0
+    while i < n:
+        total += i
+        print(total)
+        print()
+        i += 1
+    total += 4611686018427387904
+    return total
+
+print(f(5))
+";
+    assert!(compiles(src, "f"), "f is not compiled");
+    let (interpreted, _, _) = run(src, false);
+    let (compiled, runs, bails) = run(src, true);
+    assert!(runs > 0, "the loop did not reach the JIT");
+    assert!(bails > 0, "the wide literal after the loop must deopt");
+    assert_eq!(compiled, interpreted);
+    assert_eq!(
+        String::from_utf8(compiled).unwrap(),
+        "0\n\n1\n\n3\n\n6\n\n10\n\n4611686018427387914\n"
+    );
+}
+
+/// Task 1 repro — a deopt inside a stack-form binop whose right operand is still in SSA and
+/// whose left operand was popped from `vm.stack` (a call result). Subtraction is order
+/// sensitive, so a swapped restore would print the positive result; the interpreter must resume
+/// with both operands in their original order and box the wide difference once.
+#[test]
+fn a_mixed_ssa_and_stack_operand_deopt_restores_both() {
+    let src = "\
+fn one(a: int) -> int:
+    return a
+
+fn f() -> int:
+    x := 4611686018427387903
+    return one(-4611686018427387903) - x
+
+print(f())
+";
+    assert!(compiles(src, "f"), "f is not compiled");
+    let (interpreted, _, _) = run(src, false);
+    let (compiled, runs, bails) = run(src, true);
+    assert!(runs > 0, "the call chain never entered compiled code");
+    assert!(bails > 0, "the mixed-operand subtract must deopt");
+    assert_eq!(compiled, interpreted);
+    assert_eq!(
+        String::from_utf8(compiled).unwrap(),
+        "-9223372036854775806\n"
+    );
+}
+
+/// Task 1 repro — a deopt whose two operands were both popped from `vm.stack` (two call
+/// results). The restore must push them bottom to top, the reverse of the pop order; a
+/// non-reversed restore would compute the positive difference here.
+#[test]
+fn a_two_stack_operand_deopt_restores_both_in_order() {
+    let src = "\
+fn one(a: int) -> int:
+    return a
+
+fn f() -> int:
+    return one(-4611686018427387903) - one(4611686018427387903)
+
+print(f())
+";
+    assert!(compiles(src, "f"), "f is not compiled");
+    let (interpreted, _, _) = run(src, false);
+    let (compiled, runs, bails) = run(src, true);
+    assert!(runs > 0, "the call chain never entered compiled code");
+    assert!(bails > 0, "the two-stack-operand subtract must deopt");
+    assert_eq!(compiled, interpreted);
+    assert_eq!(
+        String::from_utf8(compiled).unwrap(),
+        "-9223372036854775806\n"
+    );
+}
