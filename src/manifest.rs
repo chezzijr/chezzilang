@@ -34,6 +34,38 @@ pub struct Manifest {
     pub name: Option<String>,
     pub version: Option<String>,
     pub entrypoint: Option<String>,
+    /// `[dependencies]`: local aliases a package may import.
+    pub dependencies: Vec<Dependency>,
+    /// `[libraries]`: `extern "name":` targets shipped inside the package.
+    pub libraries: Vec<Library>,
+}
+
+/// One `[dependencies]` entry: the alias this package imports, and where it comes from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Dependency {
+    pub alias: String,
+    pub source: DepSource,
+}
+
+/// A dependency source. v0 has no registry and no version range: a path, or one git commit
+/// (selected by `tag` or `rev`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DepSource {
+    Path(String),
+    Git {
+        url: String,
+        tag: Option<String>,
+        rev: Option<String>,
+    },
+}
+
+/// One `[libraries]` entry: an `extern` library name and the `.so` that backs it, relative to the
+/// package root. `target_os = Some("macos")` means the key was `name.macos`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Library {
+    pub name: String,
+    pub target_os: Option<String>,
+    pub path: String,
 }
 
 /// Parse a `chezzi.toml` source string into a [`Manifest`]. Returns `Err(message)` on a malformed
@@ -69,7 +101,7 @@ pub fn parse(src: &str) -> Result<Manifest, String> {
             continue;
         }
 
-        // Otherwise it must be a `key = "value"` pair.
+        // Otherwise it must be a `key = "value"` pair (or `{ ... }` inside `[dependencies]`).
         let Some((key, value_raw)) = line.split_once('=') else {
             return Err(format!(
                 "chezzi.toml:{lineno}: expected 'key = \"value\"', got '{}'",
@@ -80,6 +112,19 @@ pub fn parse(src: &str) -> Result<Manifest, String> {
         if key.is_empty() {
             return Err(format!("chezzi.toml:{lineno}: empty key before '='"));
         }
+
+        if section.as_deref() == Some("dependencies") {
+            let dep = parse_dependency(key, value_raw.trim(), lineno)?;
+            if manifest.dependencies.iter().any(|d| d.alias == dep.alias) {
+                return Err(format!(
+                    "chezzi.toml:{lineno}: duplicate dependency '{}'",
+                    dep.alias
+                ));
+            }
+            manifest.dependencies.push(dep);
+            continue;
+        }
+
         let value = parse_string_value(value_raw.trim()).ok_or_else(|| {
             format!(
                 "chezzi.toml:{lineno}: value for '{key}' must be a double-quoted string, got '{}'",
@@ -87,14 +132,30 @@ pub fn parse(src: &str) -> Result<Manifest, String> {
             )
         })?;
 
-        // Only `[project]` keys are captured; everything else is ignored.
-        if section.as_deref() == Some("project") {
-            match key {
+        // Only `[project]`, `[dependencies]` and `[libraries]` keys are captured; everything else is
+        // ignored.
+        match section.as_deref() {
+            Some("project") => match key {
                 "name" => manifest.name = Some(value),
                 "version" => manifest.version = Some(value),
                 "entrypoint" => manifest.entrypoint = Some(value),
                 _ => {} // unknown key — ignore
+            },
+            Some("libraries") => {
+                let lib = parse_library(key, value, lineno)?;
+                if manifest
+                    .libraries
+                    .iter()
+                    .any(|l| l.name == lib.name && l.target_os == lib.target_os)
+                {
+                    return Err(format!(
+                        "chezzi.toml:{lineno}: duplicate library '{}'",
+                        library_label(&lib.name, lib.target_os.as_deref())
+                    ));
+                }
+                manifest.libraries.push(lib);
             }
+            _ => {} // unknown section — ignore
         }
     }
 
@@ -148,6 +209,190 @@ fn parse_string_value(s: &str) -> Option<String> {
         }
     }
     Some(out)
+}
+
+/// One `[dependencies]` entry: `alias = { path = "..." }` or
+/// `alias = { git = "URL", tag|rev = "..." }`. Exactly one source key, one of `tag`/`rev` (not both).
+fn parse_dependency(alias: &str, raw: &str, lineno: usize) -> Result<Dependency, String> {
+    if !is_import_alias(alias) {
+        return Err(format!(
+            "chezzi.toml:{lineno}: dependency name '{alias}' must be an identifier"
+        ));
+    }
+    if alias == "std" {
+        return Err(format!(
+            "chezzi.toml:{lineno}: 'std' is reserved and cannot name a dependency"
+        ));
+    }
+    let Some(inner) = raw.strip_prefix('{').and_then(|s| s.strip_suffix('}')) else {
+        return Err(format!(
+            "chezzi.toml:{lineno}: dependency '{alias}' must be an inline table {{ ... }}, got '{raw}'"
+        ));
+    };
+
+    let mut path = None;
+    let mut git = None;
+    let mut tag = None;
+    let mut rev = None;
+    let mut seen = std::collections::HashSet::new();
+    for field in split_inline_fields(inner) {
+        let field = field.trim();
+        if field.is_empty() {
+            continue;
+        }
+        let Some((k, v)) = field.split_once('=') else {
+            return Err(format!(
+                "chezzi.toml:{lineno}: expected 'key = \"value\"' in dependency '{alias}', got '{field}'"
+            ));
+        };
+        let k = k.trim();
+        if !seen.insert(k.to_string()) {
+            return Err(format!(
+                "chezzi.toml:{lineno}: dependency '{alias}' repeats key '{k}'"
+            ));
+        }
+        let v = parse_string_value(v.trim()).ok_or_else(|| {
+            format!(
+                "chezzi.toml:{lineno}: dependency '{alias}' value for '{k}' must be a double-quoted string"
+            )
+        })?;
+        match k {
+            "path" => path = Some(v),
+            "git" => git = Some(v),
+            "tag" => tag = Some(v),
+            "rev" => rev = Some(v),
+            other => {
+                return Err(format!(
+                    "chezzi.toml:{lineno}: unknown dependency key '{other}'"
+                ));
+            }
+        }
+    }
+
+    match (path, git) {
+        (Some(path), None) => {
+            if tag.is_some() || rev.is_some() {
+                return Err(format!(
+                    "chezzi.toml:{lineno}: a path dependency cannot take 'tag' or 'rev'"
+                ));
+            }
+            if path.is_empty() {
+                return Err(format!(
+                    "chezzi.toml:{lineno}: dependency '{alias}' has an empty path"
+                ));
+            }
+            Ok(Dependency {
+                alias: alias.to_string(),
+                source: DepSource::Path(path),
+            })
+        }
+        (None, Some(url)) => {
+            if url.is_empty() {
+                return Err(format!(
+                    "chezzi.toml:{lineno}: dependency '{alias}' has an empty git URL"
+                ));
+            }
+            if tag.is_some() && rev.is_some() {
+                return Err(format!(
+                    "chezzi.toml:{lineno}: dependency '{alias}' takes 'tag' or 'rev', not both"
+                ));
+            }
+            Ok(Dependency {
+                alias: alias.to_string(),
+                source: DepSource::Git { url, tag, rev },
+            })
+        }
+        _ => Err(format!(
+            "chezzi.toml:{lineno}: dependency '{alias}' needs exactly one of 'path' or 'git'"
+        )),
+    }
+}
+
+/// One `[libraries]` entry: `name = "rel/path"` or `name.os = "rel/path"`. The path is relative to
+/// the package root and may not escape it.
+fn parse_library(key: &str, value: String, lineno: usize) -> Result<Library, String> {
+    let (name, target_os) = match key.split_once('.') {
+        Some((name, os)) => {
+            if os.is_empty() || os.contains('.') {
+                return Err(format!(
+                    "chezzi.toml:{lineno}: library key '{key}' must be 'name' or 'name.os'"
+                ));
+            }
+            (name, Some(os.to_string()))
+        }
+        None => (key, None),
+    };
+    if !is_import_alias(name) {
+        return Err(format!(
+            "chezzi.toml:{lineno}: library name '{name}' must be an identifier"
+        ));
+    }
+    let p = std::path::Path::new(&value);
+    if p.is_absolute() {
+        return Err(format!(
+            "chezzi.toml:{lineno}: library '{key}' path must be relative to the package root"
+        ));
+    }
+    if p.components()
+        .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return Err(format!(
+            "chezzi.toml:{lineno}: library '{key}' path may not contain a '..' component"
+        ));
+    }
+    Ok(Library {
+        name: name.to_string(),
+        target_os,
+        path: value,
+    })
+}
+
+/// Split an inline table's body on top-level commas, honoring quoted strings (a URL or path may
+/// contain a comma). No nested tables in v0.
+fn split_inline_fields(s: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut in_str = false;
+    let mut escaped = false;
+    for ch in s.chars() {
+        if in_str {
+            cur.push(ch);
+            match ch {
+                _ if escaped => escaped = false,
+                '\\' => escaped = true,
+                '"' => in_str = false,
+                _ => {}
+            }
+        } else {
+            match ch {
+                '"' => {
+                    in_str = true;
+                    cur.push(ch);
+                }
+                ',' => out.push(std::mem::take(&mut cur)),
+                _ => cur.push(ch),
+            }
+        }
+    }
+    out.push(cur);
+    out
+}
+
+/// A dependency alias must be spellable as an import head: one identifier, not a keyword.
+pub(crate) fn is_import_alias(s: &str) -> bool {
+    let mut chars = s.chars();
+    match chars.next() {
+        Some(c) if c.is_ascii_alphabetic() || c == '_' => {}
+        _ => return false,
+    }
+    chars.all(|c| c.is_ascii_alphanumeric() || c == '_') && !crate::lexer::is_keyword(s)
+}
+
+fn library_label(name: &str, os: Option<&str>) -> String {
+    match os {
+        Some(os) => format!("{name}.{os}"),
+        None => name.to_string(),
+    }
 }
 
 /// Split a manifest `entrypoint` value into its dotted module path and an optional `:function`
@@ -321,5 +566,97 @@ mod tests {
         let m = parse(src).expect("should parse");
         assert_eq!(m.name.as_deref(), Some("real"));
         assert_eq!(m.version, None);
+    }
+
+    // ---- dependencies + libraries ----
+
+    #[test]
+    fn parse_dependency_path_inline_table() {
+        let m = parse("[dependencies]\ngreeter = { path = \"../greeter\" }\n").expect("parse");
+        assert_eq!(m.dependencies.len(), 1);
+        assert_eq!(m.dependencies[0].alias, "greeter");
+        assert_eq!(
+            m.dependencies[0].source,
+            DepSource::Path("../greeter".into())
+        );
+    }
+
+    #[test]
+    fn parse_dependency_git_tag() {
+        let src =
+            "[dependencies]\ngreeter = { git = \"https://example.com/g\", tag = \"v0.1.0\" }\n";
+        let m = parse(src).expect("parse");
+        assert_eq!(
+            m.dependencies[0].source,
+            DepSource::Git {
+                url: "https://example.com/g".into(),
+                tag: Some("v0.1.0".into()),
+                rev: None,
+            }
+        );
+    }
+
+    #[test]
+    fn parse_dependency_git_rev() {
+        let src = "[dependencies]\ng = { git = \"https://example.com/g\", rev = \"e91c0b7\" }\n";
+        let m = parse(src).expect("parse");
+        assert_eq!(
+            m.dependencies[0].source,
+            DepSource::Git {
+                url: "https://example.com/g".into(),
+                tag: None,
+                rev: Some("e91c0b7".into()),
+            }
+        );
+    }
+
+    #[test]
+    fn parse_dependency_rejects_two_sources() {
+        let err = parse("[dependencies]\ng = { path = \"../g\", git = \"u\" }\n").unwrap_err();
+        assert!(err.contains("exactly one of 'path' or 'git'"), "got: {err}");
+    }
+
+    #[test]
+    fn parse_dependency_rejects_unknown_key() {
+        let err = parse("[dependencies]\ng = { git = \"u\", branch = \"main\" }\n").unwrap_err();
+        assert!(
+            err.contains("unknown dependency key 'branch'"),
+            "got: {err}"
+        );
+    }
+
+    #[test]
+    fn parse_dependency_rejects_std_alias() {
+        let err = parse("[dependencies]\nstd = { path = \"../std\" }\n").unwrap_err();
+        assert!(err.contains("reserved"), "got: {err}");
+    }
+
+    #[test]
+    fn parse_library_platform_key() {
+        let src = "[libraries]\ngreet = \"native/libgreet.so\"\ngreet.macos = \"native/libgreet.dylib\"\n";
+        let m = parse(src).expect("parse");
+        assert_eq!(m.libraries.len(), 2);
+        assert_eq!(m.libraries[0].name, "greet");
+        assert_eq!(m.libraries[0].target_os, None);
+        assert_eq!(m.libraries[1].name, "greet");
+        assert_eq!(m.libraries[1].target_os.as_deref(), Some("macos"));
+    }
+
+    #[test]
+    fn parse_library_rejects_parent_escape() {
+        let err = parse("[libraries]\ng = \"../evil.so\"\n").unwrap_err();
+        assert!(err.contains("'..'"), "got: {err}");
+    }
+
+    #[test]
+    fn parse_library_rejects_absolute_path() {
+        let err = parse("[libraries]\ng = \"/usr/lib/libg.so\"\n").unwrap_err();
+        assert!(err.contains("relative"), "got: {err}");
+    }
+
+    #[test]
+    fn parse_library_rejects_duplicate_platform() {
+        let err = parse("[libraries]\ng.linux = \"a.so\"\ng.linux = \"b.so\"\n").unwrap_err();
+        assert!(err.contains("duplicate"), "got: {err}");
     }
 }

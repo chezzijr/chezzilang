@@ -48,6 +48,38 @@ import Red from Color            # error: 'Red' is already imported (one bind pe
 else the script's own directory is. `std.*` is reserved for the stdlib. `a.b.c` → `<root>/a/b/c.chz`.
 No `./` relative imports.
 
+### Packages and dependencies
+
+A project can depend on another Chezzi package. The manifest declares a **local alias** and where
+it comes from; the alias is the first segment of an import and is scoped to the declaring package:
+
+```toml
+[dependencies]
+greeter = { git = "https://github.com/alice/greeter", tag = "v0.1.0" }
+local = { path = "../local" }
+```
+
+```chezzi
+import greeter.hello       # -> <greeter root>/hello.chz
+import greeter.hello as h  # the same module, bound as `h`
+```
+
+- A dependency's modules live at its **root**, the same rule a project uses: inside `greeter`,
+  `import hello` is `<greeter root>/hello.chz`. `src/` is only the entry-script convention.
+- Only a package's **own** `[dependencies]` are importable from it. A transitive dependency is not
+  mounted in a consumer: `import b.util` from the app is `cannot find module 'b.util'` unless the
+  app declares `b` too.
+- `std.*` resolves before an alias. `std` cannot be an alias.
+- An alias that is also a local module (`foo.chz` beside `foo = { ... }`) is an ambiguity error
+  naming both paths.
+- All imports of one file share one module, however they are spelled, so its top level runs once.
+- `chezzi add <spec>` writes the dependency line. A path spec is stored relative to the project
+  root, so `chezzi add` works from a subdirectory. `chezzi fetch` re-resolves every tag (an edited
+  or upstream-moved tag updates `chezzi.lock`, which pins a full commit per source) and restores
+  `.chezzi/`; `chezzi vendor` copies the locked packages into `vendor/` for an offline build and
+  never touches the network. A modified checkout makes `fetch` fail naming `chezzi fetch --force`.
+  `run`, `check`, `test` and the LSP never fetch.
+
 **`import` is top-level only.** An `import` inside a function body or a nested block is a parse error
 (`import must be a top-level declaration`), like every top-level-only declaration (§3).
 

@@ -12,6 +12,21 @@ and is a first-class value.
 > `libc.so`/`libm.so`), so `extern "libc":` and `extern "libm":` work on Linux and macOS. Every other
 > name is platform-specific; choosing a portable name is your job.
 
+**Packaged libraries.** A package can map an `extern` name to a `.so` it ships, instead of a bare
+`dlopen` name:
+
+```toml
+[libraries]
+greet = "native/libgreet.so"
+greet.macos = "native/libgreet.dylib"
+```
+
+The path is relative to the package root and may not contain a `..` component. `extern "greet":` in
+that package binds the absolute path when the module graph is built; `name.<os>` wins over `name`
+for the current OS. A name with no entry (`libc`, `libm`, a system library) still goes to `dlopen`
+as written. Only the declaring package's `extern` blocks see the mapping: a consumer calls the
+package's Chezzi wrapper, never another package's raw `.so`.
+
 ```chezzi
 extern "libm":
     fn cos(x: float) -> float

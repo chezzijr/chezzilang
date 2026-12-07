@@ -43,6 +43,7 @@ macro_rules! out {
 }
 
 pub mod manifest;
+pub mod packages;
 pub mod run;
 pub mod test_runner;
 
