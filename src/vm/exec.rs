@@ -137,6 +137,18 @@ impl Vm {
         Vm::with_heap(program, Heap::new())
     }
 
+    /// Whether this `Vm`'s run has exactly one runner slot. ONE owner of that answer for the JIT's
+    /// budget charge: the process-wide count, plus the test-only `ONE_WORKER_ROOT` hook that
+    /// `run_root` itself uses to size the root sched (`Vm::run_one_worker`).
+    #[cfg(feature = "jit")]
+    fn jit_one_runner() -> bool {
+        #[cfg(test)]
+        if super::ONE_WORKER_ROOT.with(std::cell::Cell::get) {
+            return true;
+        }
+        super::worker_count() == 1
+    }
+
     /// A `Vm` over the heap handle `heap`.
     pub(super) fn with_heap(program: Arc<Program>, heap: Heap) -> Self {
         let field_ic = vec![IcCell::EMPTY; program.field_ic_sites as usize];
@@ -192,6 +204,8 @@ impl Vm {
             jit_nest: 0,
             #[cfg(feature = "jit")]
             jit_saved_args: Vec::new(),
+            #[cfg(feature = "jit")]
+            jit_one_runner: Self::jit_one_runner(),
             quicken,
             quicken_base,
             cur_base: 0,

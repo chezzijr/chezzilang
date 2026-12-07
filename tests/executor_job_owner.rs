@@ -328,7 +328,16 @@ fn prog(p: Party, h: Handle, s: State, e: Event) -> String {
             if e == Event::FireAndForgetFault {
                 body.push("ex3 := Executor.new(1)".into());
                 body.push("_ := ex3.submit(fn(_): boom())".into());
-                body.push("time.sleep_ms(300)".into());
+                // The cell's observation is the target's own `T end`; main's sleep is only the
+                // liveness margin every cell in this file uses (the process grid, not a Rust
+                // timing test), and a ParkedGuard target waits out `holder`'s 300 ms hold first.
+                // At 300 ms that was a coin flip (seen red under the full suite's load).
+                let outlive = if s == State::ParkedGuard {
+                    "time.sleep_ms(1000)"
+                } else {
+                    "time.sleep_ms(300)"
+                };
+                body.push(outlive.into());
             } else {
                 body.push("time.sleep_ms(1000)".into());
             }

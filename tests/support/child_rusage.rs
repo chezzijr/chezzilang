@@ -25,7 +25,25 @@ pub fn run_timed(
     std::process::ExitStatus,
     String,
 ) {
-    let (wall, rusage, status, stdout) = run_rusage(args, threads);
+    run_timed_env(args, threads, &[])
+}
+
+/// [`run_timed`] with extra environment variables for the child (e.g. `CHEZZI_JIT=0` to pin a test
+/// that measures the scheduler, not the engine, to the interpreter its bands were calibrated on).
+#[cfg(unix)]
+#[allow(dead_code)]
+pub fn run_timed_env(
+    args: &[&str],
+    threads: &str,
+    envs: &[(&str, &str)],
+) -> (
+    std::time::Duration,
+    std::time::Duration,
+    std::time::Duration,
+    std::process::ExitStatus,
+    String,
+) {
+    let (wall, rusage, status, stdout) = run_rusage(args, threads, envs);
     let user = std::time::Duration::new(
         rusage.ru_utime.tv_sec as u64,
         (rusage.ru_utime.tv_usec as u32) * 1000,
@@ -42,7 +60,7 @@ pub fn run_timed(
 #[cfg(unix)]
 #[allow(dead_code)]
 pub fn run_max_rss(args: &[&str], threads: &str) -> (i64, std::process::ExitStatus, String) {
-    let (_, rusage, status, stdout) = run_rusage(args, threads);
+    let (_, rusage, status, stdout) = run_rusage(args, threads, &[]);
     (rusage.ru_maxrss, status, stdout)
 }
 
@@ -53,6 +71,7 @@ pub fn run_max_rss(args: &[&str], threads: &str) -> (i64, std::process::ExitStat
 fn run_rusage(
     args: &[&str],
     threads: &str,
+    envs: &[(&str, &str)],
 ) -> (
     std::time::Duration,
     libc::rusage,
@@ -66,6 +85,9 @@ fn run_rusage(
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_chezzi"));
     cmd.args(args);
     cmd.env("CHEZZI_THREADS", threads);
+    for (k, v) in envs {
+        cmd.env(k, v);
+    }
     cmd.stdout(Stdio::piped());
     cmd.stderr(Stdio::piped());
 
@@ -111,12 +133,17 @@ fn run_rusage(
 #[cfg(unix)]
 const REFERENCE_BURN_CPU: std::time::Duration = std::time::Duration::from_millis(1000);
 
+/// The `burn(n)` loop body most scaled fixtures share (the executor-job fixture keeps a cheaper body
+/// of its own, which `scale_burns` scales by the same factor). The modulo keeps the sum bounded:
+/// [`scale_burns`] multiplies a size by whatever makes one burn cost [`REFERENCE_BURN_CPU`] here, and
+/// on the JIT binary that factor is ~12, which took `x = x + i * i - i` past `i64::MAX` (a child that
+/// faulted `integer overflow in Add`). It keeps the multiply, so the calibration's shape is unchanged.
 #[cfg(unix)]
 const CALIBRATION_BURN: &str = "fn burn(n: int) -> int:\n    \
                                 x := 0\n    \
                                 i := 0\n    \
                                 while i < n:\n        \
-                                x = x + i * i - i\n        \
+                                x = (x + i * i - i) % 1000003\n        \
                                 i += 1\n    \
                                 return x\n\
                                 burn(750000)\n";

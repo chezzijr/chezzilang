@@ -1183,8 +1183,19 @@ fn growth_retires_index_until_collect(src: &str, want: &str, min_index: usize) {
             vm.gc_stress = false;
             let result = vm.run();
             vm.finish_run(result).expect("runs");
-            let (own, core) = vm.heap.retired_len();
-            let index = vm.heap.retired_index_blocks();
+            // A worker shell adopts its own retire list into the run's core only when the shell
+            // drops, and `run_root` detaches its helper threads (a demoted one may still block), so
+            // that drop can trail the end of `run`. On an idle box it has happened; under the full
+            // suite's load the read raced it ("got 0" for 3 retirements). Wait for the adoption
+            // rather than race it; a run that truly retired nothing still fails after the timeout.
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+            let (mut own, mut core) = vm.heap.retired_len();
+            let mut index = vm.heap.retired_index_blocks();
+            while (own + core < 3 || index < min_index) && std::time::Instant::now() < deadline {
+                std::thread::yield_now();
+                (own, core) = vm.heap.retired_len();
+                index = vm.heap.retired_index_blocks();
+            }
             let before = test_counts().1;
             vm.gc_collect();
             let freed = test_counts().1 - before;

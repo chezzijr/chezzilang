@@ -155,7 +155,17 @@ its own frame, so no output and no heap write replays); a nested loop back-edge 
 reduction budget is spent.
 The parity gate (`tests/jit_parity.rs`) runs both engines over `tests/chz` and the CPython corpus at
 the default worker count and `CHEZZI_THREADS=2`; `CHEZZI_JIT=0` runs the interpreter on a feature
-build. The feature is off the default build. Direct slot access landed (2026-12-06): a straight-line
+build. The feature is off the default build. A run with ONE runner charges a direct call one
+reduction unit (a call chain has no back-edge, so a loop-free compiled recursion would otherwise
+never yield to a queued `Executor` job's `os.exit`; with more runners an idle worker takes that work,
+and charging unconditionally cost `fib` 2.77×→1.56×). Compiled calls nest on the host Rust stack, so
+past 256 they deopt to the interpreter's heap frames: deep plain recursion still runs on a small host
+stack. The Cranelift ISA and module are built on the first proto that compiles, not on every task
+`Vm` (a spawn-heavy program's ineligible task protos each paid a module build). **Owner decision
+2026-12-07: the JIT stays opt-in** (+6 MB default binary, 4 of 11 benches compiled, one module per
+spawned task still ~9% at one runner); revisit after per-run module sharing and wave 1b
+([`roadmap.md`](docs/design/roadmap.md)). Direct slot access
+landed (2026-12-06): a straight-line
 run keeps its operands in SSA, a local is a native load/store through a re-derived
 `&mut stack[base]`, and only a safepoint or deopt touches `vm.stack`. `fib`, `loop` and `primes` are
 byte-identical and 2.65×/5.25×/3.69× faster than the interpreter (the old JIT was 2.51×/2.65×/2.04×;

@@ -134,6 +134,12 @@ impl Vm {
     /// caches of the `Vm` that ran `main` (its method caches come back to this `Vm` at the end).
     pub(crate) fn run_one_worker(&mut self) -> Result<(), RuntimeError> {
         ONE_WORKER_ROOT.with(|c| c.set(true));
+        // Set before `run` builds the shells: they are constructed during it, and the JIT's
+        // one-runner call charge reads this flag then (`Vm::jit_one_runner`).
+        #[cfg(feature = "jit")]
+        {
+            self.jit_one_runner = true;
+        }
         let r = self.run();
         ONE_WORKER_ROOT.with(|c| c.set(false));
         r

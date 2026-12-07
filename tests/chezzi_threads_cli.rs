@@ -222,7 +222,7 @@ fn threads_one_serializes_cpu_bound_parallel_tasks() {
                  x := 0\n    \
                  i := 0\n    \
                  while i < n:\n        \
-                 x = x + i * i - i\n        \
+                 x = (x + i * i - i) % 1000003\n        \
                  i += 1\n    \
                  return x\n\n";
 
@@ -280,7 +280,7 @@ fn threads_one_serializes_a_cpu_bound_top_level_body_alongside_a_spawn() {
                  x := 0\n    \
                  i := 0\n    \
                  while i < n:\n        \
-                 x = x + i * i - i\n        \
+                 x = (x + i * i - i) % 1000003\n        \
                  i += 1\n    \
                  return x\n\n";
 
@@ -342,7 +342,7 @@ fn threads_one_serializes_a_top_level_body_that_burns_after_a_blocking_recv() {
          x := 0\n    \
          i := 0\n    \
          while i < n:\n        \
-         x = x + i * i - i\n        \
+         x = (x + i * i - i) % 1000003\n        \
          i += 1\n    \
          return x\n\
          fn main():\n    \
@@ -398,7 +398,7 @@ fn a_cpu_bound_top_level_body_alongside_a_spawn_stays_two_wide_at_two_workers_an
                  x := 0\n    \
                  i := 0\n    \
                  while i < n:\n        \
-                 x = x + i * i - i\n        \
+                 x = (x + i * i - i) % 1000003\n        \
                  i += 1\n    \
                  return x\n\n";
 
@@ -446,7 +446,7 @@ const BODY_BP_BLOCKING: &str = "fn burn(n: int) -> int:
     x := 0
     i := 0
     while i < n:
-        x = x + i * i - i
+        x = (x + i * i - i) % 1000003
         i += 1
     return x
 import std.fs
@@ -465,7 +465,7 @@ const BODY_BP_ESCAPE: &str = "fn burn(n: int) -> int:
     x := 0
     i := 0
     while i < n:
-        x = x + i * i - i
+        x = (x + i * i - i) % 1000003
         i += 1
     return x
 fn f() -> int:
@@ -483,7 +483,7 @@ const BODY_BP_HOF: &str = "fn burn(n: int) -> int:
     x := 0
     i := 0
     while i < n:
-        x = x + i * i - i
+        x = (x + i * i - i) % 1000003
         i += 1
     return x
 import AtomicInt from std.concurrency
@@ -502,7 +502,7 @@ const BODY_BP_NESTED: &str = "fn burn(n: int) -> int:
     x := 0
     i := 0
     while i < n:
-        x = x + i * i - i
+        x = (x + i * i - i) % 1000003
         i += 1
     return x
 fn main():
@@ -521,7 +521,7 @@ const BODY_BP_NET: &str = "fn burn(n: int) -> int:
     x := 0
     i := 0
     while i < n:
-        x = x + i * i - i
+        x = (x + i * i - i) % 1000003
         i += 1
     return x
 import std.net
@@ -542,7 +542,7 @@ const BODY_BP_RECV: &str = "fn burn(n: int) -> int:
     x := 0
     i := 0
     while i < n:
-        x = x + i * i - i
+        x = (x + i * i - i) % 1000003
         i += 1
     return x
 fn main():
@@ -559,7 +559,7 @@ const BODY_BP_SEND: &str = "fn burn(n: int) -> int:
     x := 0
     i := 0
     while i < n:
-        x = x + i * i - i
+        x = (x + i * i - i) % 1000003
         i += 1
     return x
 fn main():
@@ -580,7 +580,7 @@ fn burn(n: int) -> int:
     x := 0
     i := 0
     while i < n:
-        x = x + i * i - i
+        x = (x + i * i - i) % 1000003
         i += 1
     return x
 fn hold(go: Channel[int], v: int) -> int:
@@ -603,7 +603,7 @@ const BODY_BP_SLEEP: &str = "fn burn(n: int) -> int:
     x := 0
     i := 0
     while i < n:
-        x = x + i * i - i
+        x = (x + i * i - i) % 1000003
         i += 1
     return x
 import std.time
@@ -623,7 +623,7 @@ const BODY_BP_SPIN: &str = "fn burn(n: int) -> int:
     x := 0
     i := 0
     while i < n:
-        x = x + i * i - i
+        x = (x + i * i - i) % 1000003
         i += 1
     return x
 import AtomicInt from std.concurrency
@@ -644,7 +644,7 @@ const BODY_BP_WAIT: &str = "fn burn(n: int) -> int:
     x := 0
     i := 0
     while i < n:
-        x = x + i * i - i
+        x = (x + i * i - i) % 1000003
         i += 1
     return x
 fn main():
@@ -760,7 +760,7 @@ fn threads_one_serializes_cpu_bound_callback_tasks() {
                  x := 0\n    \
                  i := 0\n    \
                  while i < n:\n        \
-                 x = x + i * i - i\n        \
+                 x = (x + i * i - i) % 1000003\n        \
                  i += 1\n    \
                  return x\n\n";
 
@@ -835,7 +835,7 @@ fn threads_one_serializes_nested_eager_parallel_tasks() {
                  x := 0\n    \
                  i := 0\n    \
                  while i < n:\n        \
-                 x = x + i * i - i\n        \
+                 x = (x + i * i - i) % 1000003\n        \
                  i += 1\n    \
                  return x\n\n";
 
@@ -1007,7 +1007,7 @@ fn threads_eight_scales_nested_eager_parallel_tasks_in_body() {
                  x := 0\n    \
                  i := 0\n    \
                  while i < n:\n        \
-                 x = x + i * i - i\n        \
+                 x = (x + i * i - i) % 1000003\n        \
                  i += 1\n    \
                  return x\n\n";
 
@@ -2069,7 +2069,7 @@ const NAT_ANC: &str = "fn burn(n: int) -> int:
     x := 0
     i := 0
     while i < n:
-        x = x + i * i - i
+        x = (x + i * i - i) % 1000003
         i += 1
     return x
 
@@ -2127,7 +2127,7 @@ const ESC_ANC: &str = "fn burn(n: int) -> int:
     x := 0
     i := 0
     while i < n:
-        x = x + i * i - i
+        x = (x + i * i - i) % 1000003
         i += 1
     return x
 
@@ -2180,7 +2180,7 @@ const ESC_BRK: &str = "fn burn(n: int) -> int:
     x := 0
     i := 0
     while i < n:
-        x = x + i * i - i
+        x = (x + i * i - i) % 1000003
         i += 1
     return x
 
@@ -2234,7 +2234,7 @@ const ESC_IMPL: &str = "fn burn(n: int) -> int:
     x := 0
     i := 0
     while i < n:
-        x = x + i * i - i
+        x = (x + i * i - i) % 1000003
         i += 1
     return x
 

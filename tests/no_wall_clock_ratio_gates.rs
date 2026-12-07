@@ -141,11 +141,13 @@ const GATE_FILE: &str = "no_wall_clock_ratio_gates.rs";
 
 /// A `.rs` file : line-text pair that divides two wall-clock-shaped `Duration` accessors but is NOT a
 /// wall-clock ratio -- `tests/chezzi_threads_sys_time.rs`'s `sys.as_secs_f64() / user.as_secs_f64()`
-/// divides two CPU-TIME samples taken from ONE `wait4` rusage call, so a busy box slows numerator and
-/// denominator identically and cannot amplify the quotient the way two wall-clock samples can
-/// (TICKET-049's own escape hatch: "A future timing test that genuinely needs a division must change
-/// this test and say why in the same commit"). Matched by the expression's TEXT, not a line number, so
-/// the entry survives an edit above it and breaks if the expression itself changes.
+/// divides two CPU-TIME samples taken from ONE `wait4` rusage call, so load cannot amplify the
+/// quotient the unbounded way two wall-clock samples do (TICKET-049's escape hatch: "A future timing
+/// test that genuinely needs a division must change this test and say why in the same commit").
+/// It is not immune, though: contention moves CPU time from user to sys, measured 0.0023 idle vs
+/// 0.0159 under the full suite's load, which is why that test takes the best of three runs.
+/// Matched by the expression's TEXT, not a line number, so the entry survives an edit above it and
+/// breaks if the expression itself changes.
 ///
 /// `tests/runner_budget_process_wide.rs`'s `cpu / wall.as_secs_f64()` (TICKET-230) divides ONE child
 /// run's CPU time (user + sys from its `wait4` rusage) by that same run's wall time. That is a cores
@@ -154,7 +156,7 @@ const GATE_FILE: &str = "no_wall_clock_ratio_gates.rs";
 const NON_WALL_CLOCK_DURATION_RATIOS: [(&str, &str); 2] = [
     (
         "tests/chezzi_threads_sys_time.rs",
-        "let ratio = sys.as_secs_f64() / user.as_secs_f64();",
+        "ratio.min(sys.as_secs_f64() / user.as_secs_f64())",
     ),
     (
         "tests/runner_budget_process_wide.rs",

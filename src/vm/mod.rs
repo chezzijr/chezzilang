@@ -1069,6 +1069,11 @@ pub struct Vm {
     /// arguments it originally had. Any `Value` can cross, so the walker roots this buffer.
     #[cfg(feature = "jit")]
     jit_saved_args: Vec<Value>,
+    /// The run has exactly one runner slot (`worker_count() == 1`), so nothing else can pick up
+    /// task work that becomes runnable: a compiled call chain must charge the reduction budget and
+    /// yield its slice (`host_call`). Cached at construction; the override cannot change mid-run.
+    #[cfg(feature = "jit")]
+    jit_one_runner: bool,
     /// M19 Tier-2 — adaptive opcode quickening (PEP 659) state, one byte per program instruction,
     /// indexed by site `quicken_base[pid] + ip`. The un-fused generic binop arms (`Add..GtEq` reached
     /// by stack operands; `Eq`/`NotEq` always) specialize to an int/int fast path behind a deopt

@@ -70,6 +70,11 @@ const BAIL_BASE: u64 = 1 << 32;
 const POPPED_FALSE: u64 = 1;
 /// `host_pop_bool`: the popped value is not a bool (0/1 are the values).
 const POPPED_NOT_BOOL: u64 = 2;
+/// Compiled calls that may nest on the host Rust stack. A compiled frame is a host frame; the
+/// interpreter's call flattening (its heap `frames` `Vec`) is what lets a deep plain recursion run on
+/// a 1 MiB stack, so past this depth a direct call deopts and the interpreter runs the callee on a
+/// heap frame. The hot benchmarks nest well below it (`fib(30)` is depth 30).
+const JIT_MAX_NEST: u32 = 256;
 
 /// The C-ABI signature every compiled proto uses: `(vm, base, argc)` plus the proto's start
 /// selector (`0` for the prologue, `ip + 1` for a loop header) and the frame's home module (the
@@ -121,21 +126,39 @@ struct Effects {
 
 /// The feature-gated Cranelift JIT. One per `Vm` (a worker shell compiles lazily against its own
 /// program handle; compiled code is immutable and program-derived, so every shell may keep its own).
+///
+/// The ISA and module are built on the first proto that actually compiles, not in [`Jit::new`]. A
+/// task gets a fresh `Vm`, and a spawn-heavy program's task protos are often all ineligible; paying
+/// the module build for each of them dominated `spawn_daemon_grid` (one build per daemon).
 pub(super) struct Jit {
-    module: JITModule,
-    helpers: Helpers,
-    func_ctx: FunctionBuilderContext,
+    cranelift: Option<Cranelift>,
     funcs: Vec<FuncState>,
 }
 
-/// SAFETY: the only non-`Send` field is a `*const u8` to executable memory owned by `JITModule`,
-/// which moves with this value. Compiled code reads only `Arc<Program>` data and the owning `Vm`'s
-/// stack; a `Jit` is never shared across threads (each worker owns its `Vm`).
+/// The expensive half: the Cranelift module, its declared helpers and the builder scratch buffer.
+struct Cranelift {
+    module: JITModule,
+    helpers: Helpers,
+    func_ctx: FunctionBuilderContext,
+}
+
+/// SAFETY: the only non-`Send` field is a `*const u8` in `FuncState` to executable memory owned by
+/// `JITModule`, which moves with this value. Compiled code reads only `Arc<Program>` data and the
+/// owning `Vm`'s stack; a `Jit` is never shared across threads (each worker owns its `Vm`).
 unsafe impl Send for Jit {}
 
 impl Jit {
-    #[allow(clippy::expect_used)] // a host Cranelift cannot target is a build/host error, not a run
     pub(super) fn new(program: &Program) -> Jit {
+        Jit {
+            cranelift: None,
+            funcs: vec![FuncState::Unknown; program.protos.len()],
+        }
+    }
+}
+
+impl Cranelift {
+    #[allow(clippy::expect_used)] // a host Cranelift cannot target is a build/host error, not a run
+    fn build() -> Cranelift {
         let mut flags = settings::builder();
         // The x64 backend does not support co-located libcalls, and the spike calls Rust helpers
         // through the module's symbol table instead of PIC stubs.
@@ -204,14 +227,15 @@ impl Jit {
             poll: declare_helper(&mut module, "chezzi_jit_poll", 6),
             ret: declare_helper(&mut module, "chezzi_jit_return", 2),
         };
-        Jit {
+        Cranelift {
             module,
             helpers,
             func_ctx: FunctionBuilderContext::new(),
-            funcs: vec![FuncState::Unknown; program.protos.len()],
         }
     }
+}
 
+impl Jit {
     /// The finalised entry point for `pid`, compiling it once if this is its first call. `None`
     /// means the proto is (or became) ineligible; the interpreter runs it.
     fn entry(&mut self, program: &Program, pid: ProtoId) -> Option<*const u8> {
@@ -219,12 +243,7 @@ impl Jit {
             FuncState::Compiled { ptr, .. } => Some(ptr),
             FuncState::Ineligible => None,
             FuncState::Unknown => match self.compile(program, pid) {
-                Ok((id, effects)) => {
-                    if self.module.finalize_definitions().is_err() {
-                        self.funcs[pid] = FuncState::Ineligible;
-                        return None;
-                    }
-                    let ptr = self.module.get_finalized_function(id);
+                Ok((ptr, effects)) => {
                     self.funcs[pid] = FuncState::Compiled { ptr, effects };
                     Some(ptr)
                 }
@@ -244,31 +263,38 @@ impl Jit {
         }
     }
 
-    fn compile(&mut self, program: &Program, pid: ProtoId) -> Result<(FuncId, Effects), ()> {
+    fn compile(&mut self, program: &Program, pid: ProtoId) -> Result<(*const u8, Effects), ()> {
         let proto = &program.protos[pid];
         let reachable = reachable_ips(proto).ok_or(())?;
         if !reachable.iter().all(|&ip| op_supported(&proto.code[ip])) {
             return Err(());
         }
+        // From here the proto compiles: build the Cranelift module (now, not in `new`, so a Vm that
+        // only meets ineligible protos never pays for one).
+        let Jit { cranelift, .. } = self;
+        let Cranelift {
+            module,
+            helpers,
+            func_ctx,
+        } = cranelift.get_or_insert_with(Cranelift::build);
         // Filled in by the lowering arms that own each fact (see `Effects`).
         let mut effects = Effects::default();
-        let mut sig = self.module.make_signature();
+        let mut sig = module.make_signature();
         for _ in 0..PARAMS {
             sig.params.push(AbiParam::new(types::I64));
         }
         sig.returns.push(AbiParam::new(types::I64));
         let name = format!("chezzi_jit_proto_{pid}");
-        let id = self
-            .module
+        let id = module
             .declare_function(&name, Linkage::Local, &sig)
             .map_err(|_| ())?;
 
-        let mut ctx = self.module.make_context();
+        let mut ctx = module.make_context();
         ctx.func.signature = sig;
         ctx.func.name = UserFuncName::user(0, id.as_u32());
 
         {
-            let mut bcx = FunctionBuilder::new(&mut ctx.func, &mut self.func_ctx);
+            let mut bcx = FunctionBuilder::new(&mut ctx.func, func_ctx);
             let entry = bcx.create_block();
             let bail = bcx.create_block();
             // Every bail names the instruction the interpreter resumes at.
@@ -338,7 +364,7 @@ impl Jit {
             let is_prologue = bcx.ins().icmp_imm_s(IntCC::Equal, start, 0);
             bcx.ins().brif(is_prologue, prologue, &[], dispatch, &[]);
             bcx.switch_to_block(dispatch);
-            let slot_base_fn = declare(&mut self.module, &mut bcx, self.helpers.slot_base);
+            let slot_base_fn = declare(module, &mut bcx, helpers.slot_base);
             let dispatch_call = bcx.ins().call(slot_base_fn, &[vm, base]);
             let dispatch_base = bcx.inst_results(dispatch_call)[0];
             for &header in &headers {
@@ -367,15 +393,15 @@ impl Jit {
             // Any `Value` word may arrive as an argument or a local. The arithmetic lowering tests
             // the inline-int tag and deopts on anything else, so no prologue type check is needed.
             let first = blocks[&0];
-            let slot_base_fn = declare(&mut self.module, &mut bcx, self.helpers.slot_base);
+            let slot_base_fn = declare(module, &mut bcx, helpers.slot_base);
             let call = bcx.ins().call(slot_base_fn, &[vm, base]);
             let entry_base = bcx.inst_results(call)[0];
             bcx.ins().jump(first, &[barg(entry_base)]);
 
             let mut lower = Lower {
-                module: &mut self.module,
+                module,
                 bcx: &mut bcx,
-                helpers: &self.helpers,
+                helpers,
                 vm,
                 base,
                 floor,
@@ -423,12 +449,13 @@ impl Jit {
             let code = bcx.block_params(bail)[0];
             bcx.ins().return_(&[code]);
             bcx.seal_all_blocks();
-            bcx.finalize(self.module.target_config());
+            bcx.finalize(module.target_config());
         }
 
-        self.module.define_function(id, &mut ctx).map_err(|_| ())?;
-        self.module.clear_context(&mut ctx);
-        Ok((id, effects))
+        module.define_function(id, &mut ctx).map_err(|_| ())?;
+        module.clear_context(&mut ctx);
+        module.finalize_definitions().map_err(|_| ())?;
+        Ok((module.get_finalized_function(id), effects))
     }
 }
 
@@ -1633,6 +1660,32 @@ extern "C" fn host_call(vm: *mut Vm, argc: u64, floor: u64) -> u64 {
     if effects.prints || effects.mutates_heap {
         return BAIL_BASE;
     }
+    // A compiled direct call is a host Rust frame. Deep plain recursion relies on the interpreter's
+    // call flattening (heap frames) to run on a small host stack, so past the cap the interpreter
+    // takes the call: its own frame, and every deeper call, costs no host stack.
+    if vm.jit_nest >= JIT_MAX_NEST {
+        return BAIL_BASE;
+    }
+    // The interpreter charges one reduction unit per dispatched op and the dispatcher yields when
+    // the budget hits zero. A compiled call chain has no back-edge and dispatches nothing, so a
+    // loop-free recursion would never pay the budget and would never relinquish its runner: at one
+    // runner, a sibling that was queued (an `Executor` job) or woken (a timer) would wait for the
+    // recursion to return, and its `os.exit` or heap-cap halt would land after the work it should
+    // have stopped. Charge the call here, and at zero deopt at this `Call`: the interpreter's next
+    // dispatch sees `reds == 0` and takes the same yield path an interpreted call chain takes.
+    //
+    // Only at ONE runner: with more, an idle worker picks the queued or woken work up directly
+    // (`notify_woken`'s `wake_idle`), so a yield here is pure overhead — measured on `fib`, charging
+    // unconditionally cost 2.77×→1.56× because every budget slice ended in a handover.
+    // Only where the dispatcher maintains a budget at all: a `Vm` with no M:N sched (`mn` is `None`)
+    // never charges `reds` and never refills it, so treating its permanent 0 as an exhausted budget
+    // would disable every compiled direct call there forever.
+    if vm.jit_one_runner && vm.mn.is_some() {
+        if vm.reds == 0 {
+            return BAIL_BASE;
+        }
+        vm.reds -= 1;
+    }
     // Charge and bound the call through the interpreter's own entry guard: it bumps
     // `call_depth`, reads the run-wide halt (`os.exit`, `--max-heap`, a deadlock verdict) and
     // raises the one depth error. A refused entry bails to the interpreter, which re-runs the
@@ -1904,7 +1957,12 @@ print(fib(20))
         let (interpreted, _, _) = run(src, false);
         let (compiled, runs, bails) = run(src, true);
         assert!(runs > 0, "the JIT did not run fib");
-        assert_eq!(bails, 0, "fib deopted; the compiled body must run");
+        // At ONE runner the call tick charges the reduction budget and deopts at a spent budget, the
+        // interpreter's own fairness rule (`host_call`); elsewhere a deopt is a bug. The integration
+        // grid owns the one-runner behaviour.
+        if super::worker_count() > 1 {
+            assert_eq!(bails, 0, "fib deopted; the compiled body must run");
+        }
         assert_eq!(compiled, interpreted);
         assert_eq!(String::from_utf8(compiled).unwrap(), "6765\n");
     }

@@ -165,9 +165,9 @@ length and nursery length at installation, so the catch restores all of them.
 | `JsonToValue` | `[v] → [Json]` | `json.encode`'s runtime seam |
 | `ErrorOrigin` | `[recv] → [Location?]` | `Error.origin`'s runtime seam |
 
-A call does not recurse the host Rust stack on the normal path: it installs a frame and the running
-dispatch loop executes it. A native call, a hook, a HOF callback and a `defer` drain re-enter through
-Rust; a wait there parks the fiber and the op re-runs.
+An *interpreted* call does not recurse the host Rust stack on the normal path: it installs a frame and
+the dispatch loop executes it. A native call, a hook, a HOF callback and a `defer` drain re-enter
+through Rust; a wait there parks the fiber. A compiled direct call is a host frame (§10's nest cap).
 
 ### 2.8 Construction
 
@@ -533,7 +533,10 @@ prints, mutates reachable heap state (a field write), or is ineligible is never 
 `Call` deopts before it runs, so no output and no write replays when the caller's interpreter frame
 re-runs the call. A nested loop back-edge deopts at its jump when the reduction budget is spent (only the
 outermost compiled frame can yield at a header), charging the loop body's op count per back-edge as
-the interpreter charges each op.
+the interpreter charges each op. With ONE runner a direct call is charged one reduction unit and
+deopts at its `Call` when spent: a call chain has no back-edge, so a loop-free recursion would never
+relinquish its only runner (a queued `Executor` job's halt would wait for it). Compiled calls nest on
+the host Rust stack, so past `JIT_MAX_NEST` (256) a call deopts; heap frames carry deep recursion.
 
 A **parity cell** is a Chezzi program (a `tests/chz/**/*_test.chz` test or a golden) that reaches the
 opcode and whose output is deterministic under the suite's rule (order-dependent output is compared
