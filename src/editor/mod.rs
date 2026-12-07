@@ -54,9 +54,29 @@ pub fn diagnostics(path: &Path, source: &str) -> Vec<Diag> {
     crate::on_frontend_stack(move || diagnostics_inner(&path, &source))
 }
 
+/// Build the editor's graph with the project's dependency roots when there is a manifest. Never
+/// fetches: an unfetched dependency simply resolves to a missing module, which is a normal
+/// diagnostic the user fixes with `chezzi fetch`.
+fn editor_graph(
+    path: &Path,
+    source: &str,
+) -> Result<crate::resolver::ModuleGraph, crate::resolver::ResolveError> {
+    use crate::resolver;
+    let root = resolver::find_root(path);
+    if let Ok(Some(set)) = crate::packages::load_project(&root) {
+        return resolver::build_graph_with_entry_source_and_root_and_packages(
+            path,
+            Some(source.to_string()),
+            Some(root),
+            set,
+        );
+    }
+    resolver::build_graph_with_entry_source(path, Some(source.to_string()))
+}
+
 fn diagnostics_inner(path: &Path, source: &str) -> Vec<Diag> {
     use crate::{checker, resolver};
-    match resolver::build_graph_with_entry_source(path, Some(source.to_string())) {
+    match editor_graph(path, source) {
         // A resolve error wraps the fatal lex/parse error (or a missing/cyclic import) — always fatal.
         // `e.path` self-attributes the failing module (resolver::ResolveError doc): when it names some
         // OTHER file than the entry `path` we were given, the failure is inside an IMPORTED module, and
@@ -266,8 +286,8 @@ pub fn hover(path: &Path, source: &str, line: u32, character: u32) -> Option<Hov
 }
 
 fn hover_inner(path: &Path, source: &str, l1: u32, c1: u32) -> Option<HoverInfo> {
-    use crate::{checker, resolver};
-    let graph = resolver::build_graph_with_entry_source(path, Some(source.to_string())).ok()?;
+    use crate::checker;
+    let graph = editor_graph(path, source).ok()?;
     let (display, kind, doc) = checker::hover_type(&graph, l1, c1)?;
     Some(HoverInfo { display, kind, doc })
 }

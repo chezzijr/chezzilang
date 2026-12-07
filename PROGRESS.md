@@ -25,6 +25,9 @@ The core language is implemented through M24 and still evolves:
   UFCS `Protocol.method(value, …)`, and a field-wise derived `hash`/`compare` for a listed struct;
 - exhaustive `match` with guards, closures and higher-order functions;
 - modules, including Python full paths (`a.b.X`) and `_` names private to their module;
+- packages from a local path or a git tag/commit: per-package import aliases, a `chezzi.lock` that
+  pins a full commit, `chezzi add`/`fetch`/`vendor`, and a package-shipped `.so` through
+  `[libraries]` (2026-12-07, plan `2026-12-07-package-manager`);
 - GC, interpolation, `defer`, `recover:`, `Iterator[T]`, slicing and indexing protocols, ranges
   as values.
 

@@ -40,7 +40,10 @@ Resolution uses an **optional root marker**, which removes Python's run-relative
    compile time, like the `docs/*.md` topics). An installed `chezzi` is therefore self-contained: it
    needs no source checkout. A **pre-built** binary plus an edited `std/*.chz` is stale until you
    rebuild it (`cargo run`/`cargo test` rebuild automatically; otherwise use `$CHEZZI_STD`).
-4. `a.b.c` → `<root>/a/b/c.chz`. **No `./` relative imports.**
+4. `a.b.c` resolves inside the importing module's **package**: `std.*` first (step 3); else if `a` is
+   a direct dependency alias of that package, `<dep root>/b/c.chz` (a bare `a` alone is
+   `<dep root>/a.chz`, the same bare-name rule); else `<package root>/a/b/c.chz`.
+   **No `./` relative imports.**
 
 Single-file scripts need zero config (the Deno/Bun/Go model); `chezzi.toml` matters only once a project
 spans multiple files.
@@ -50,23 +53,28 @@ self-import) are a clean error (Go-style). A transitive import chain deeper than
 rejected with `import chain too deep (exceeds 256)` at the offending import. Diamond re-imports dedupe
 and do **not** count toward depth.
 
-**One root governs the whole graph.** A run computes its module-graph root **once** (the nearest
-`chezzi.toml` above the origin, steps 1–2), and that root resolves **every** import in the program
-(step 4), whatever module the `import` is in. The root that locates the entry file also resolves its
-imports.
+**One root per package.** The entry package's root is computed **once** (the nearest `chezzi.toml`
+above the origin, steps 1–2), and resolves every import written inside that package (step 4),
+whatever module it is in. A dependency is its own package with its own root: the directory its
+`chezzi.toml` was fetched to (or the path given), never re-derived by walking up from a module
+inside it. Only a package's **own** `[dependencies]` are mounted in it, so a transitive dependency
+never leaks into the app.
 
-- `chezzi run <file>` → origin is the file; root = nearest `chezzi.toml` **above the file**.
-- bare `chezzi run` (manifest entrypoint) → origin is the **cwd**; root = nearest `chezzi.toml`
-  **above the cwd** (the manifest that declares the `[project] entrypoint`). The entry file and its
-  imports resolve against *that* manifest's dir, so a bare run gives the same result from any
-  subdirectory that shares the same nearest manifest.
+- `chezzi run <file>` → origin is the file; the entry root is the nearest `chezzi.toml` **above the
+  file**.
+- bare `chezzi run` (manifest entrypoint) → origin is the **cwd**; the entry root is the nearest
+  `chezzi.toml` **above the cwd** (the manifest that declares the `[project] entrypoint`). The entry
+  file and its imports resolve against *that* manifest's dir, so a bare run gives the same result
+  from any subdirectory that shares the same nearest manifest.
 
 **Nearest marker wins (sub-packages).** A **nested** `chezzi.toml` in a subdirectory is a real
 boundary: it becomes the root for any file **run from beneath it**, like Go's `go.mod`, Cargo's
 `Cargo.toml` and npm's `package.json`. So `chezzi run vendor/lib/tool.chz` treats `vendor/lib/` as its
 root (if it holds a `chezzi.toml`), and its `import util` resolves to `vendor/lib/util.chz`. A bare
 `chezzi run` from the *outer* project is one run rooted at the outer manifest: it does **not** consult
-a nested marker. When you vendor code, a subtree is a sub-package only for runs that start inside it.
+a nested marker. When you vendor code, a subtree is a sub-package only for runs that start inside it
+— and a declared dependency is always the package at its own root, never the nearest marker of the
+module file that imports it.
 
 **Types are module-scoped (Python-style).** A `struct` / `enum` / `type` alias belongs to its declaring
 module. Every top-level type is exported by default (like functions; no `pub`), and other modules reach
@@ -116,13 +124,18 @@ declaring module's dotted path, or the entry file's stem).
   alias body never holds an FFI width type: `type Len = int32` is a compile error (a width describes
   the C boundary only).
 
-`chezzi init [dir]` scaffolds a new project (`chezzi.toml` + `src/main.chz` + an example `*_test.chz`).
-The generated `chezzi.toml` is **both a root marker and a parsed manifest**: the resolver checks for its
-*presence* to fix the root, and the toolchain parses its `[project]` keys.
+`chezzi init [dir]` scaffolds a new project (`chezzi.toml` + `src/main.chz` + an example `*_test.chz` +
+a `.gitignore` holding `.chezzi/`). The generated `chezzi.toml` is **both a root marker and a parsed
+manifest**: the resolver checks for its *presence* to fix the root, and the toolchain parses its keys.
 - `name`/`version` are metadata.
 - **`entrypoint`** (a dotted module path + optional `:function`, scaffolded as `"src.main:main"`) is what
   a bare `chezzi run` executes; the `:main` suffix calls `main`, so the scaffolded `src/main.chz` needs no
   trailing call.
-- The parser is a small fixed-schema reader (`[section]` headers, `key = "value"` string pairs, `#`
-  comments). It ignores unknown keys/sections, and an empty `chezzi.toml` is a valid root marker (all
-  fields unset; `entrypoint` is required only for the no-file `chezzi run`).
+- **`[dependencies]`** maps a local alias to `{ path = "..." }` or `{ git = "URL", tag|rev = "..." }`;
+  **`[libraries]`** maps an `extern` name to a package-relative `.so`. Both are read by the resolver
+  (see "Packages" in the imports chapter).
+- The parser is a small fixed-schema reader (`[section]` headers, `key = "value"` string pairs,
+  inline `{ ... }` tables inside `[dependencies]`, `#` comments). It ignores unknown keys/sections,
+  and an empty `chezzi.toml` is a valid root marker (all fields unset; `entrypoint` is required only
+  for the no-file `chezzi run`). A malformed `[dependencies]`/`[libraries]` entry is an error, not a
+  silently skipped line.

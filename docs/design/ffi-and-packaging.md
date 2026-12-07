@@ -162,6 +162,12 @@ A Burn binding lives below the line, so binding Rust libraries and bootstrapping
 
 `.chz` source only. The registry serves source and the resolver imports it. No recompile.
 
+**Status 2026-12-07: shipped without a registry.** Dependencies are git repositories (or local
+paths), selected by a tag or a full commit and pinned in `chezzi.lock`; `chezzi add` / `fetch` /
+`vendor` cover install and offline builds. A package can ship a `.so` through `[libraries]` and its
+own `extern` blocks bind to it. A registry index and archive `sha256` remain future work; neither
+changes the import rule or the lock's `source + rev` shape.
+
 ### 6.2 Native packages: the hard part
 
 Today a native module means editing `src/native/` and `Cargo.toml` and recompiling the binary. You
@@ -182,8 +188,8 @@ first (an `abi_stable`-style contract). That is its own milestone.
 ### 6.4 Staging
 
 ```
-Phase 1: pure-Chezzi registry (source only)        ← cheap, first
-Phase 2: C-ABI packages via extern "lib"           ← wraps ANY system .so, no chezzi rebuild
+Phase 1: pure-Chezzi packages, git upstream        ← shipped 2026-12-07 (no registry yet)
+Phase 2: C-ABI packages via extern "lib"           ← shipped path; packages map `.so` via [libraries]
 Phase 3a: first-party Rust bindings (Burn)         ← recompile-the-world (Model A); Burn wants
           via vendored static link                     static linking anyway
 Phase 3b (optional): frozen repr(C) cdylib         ← Model B, only AFTER the value model settles

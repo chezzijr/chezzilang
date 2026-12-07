@@ -12,14 +12,17 @@
 // it just imports the pieces the CLI body drives. (The grammar `conformance` suite and the VM's own
 // golden tests — `src/vm/golden_tests.rs`, the single-engine replacement for the deleted
 // serial-vs-M:N parity tests — now live + run once in the lib's test target, not in this bin.)
-use chezzi::{checker, editor, lexer, manifest, native, parser, resolver, run, test_runner, vm};
+use chezzi::{
+    checker, editor, lexer, manifest, native, packages, parser, resolver, run, test_runner, vm,
+};
 
 use std::process::ExitCode;
 
 /// The command names `did_you_mean` suggests from and `USAGE`'s `COMMANDS:` block documents — kept
 /// in step: a command added to one and not the other is either undocumented or unsuggestable.
-const COMMAND_NAMES: [&str; 9] = [
-    "init", "run", "test", "check", "tokens", "ast", "docs", "version", "help",
+const COMMAND_NAMES: [&str; 12] = [
+    "init", "run", "test", "check", "add", "fetch", "vendor", "tokens", "ast", "docs", "version",
+    "help",
 ];
 
 const USAGE: &str = "\
@@ -34,6 +37,9 @@ COMMANDS:
     run     [file]   Type-check, then run on the bytecode VM (no file → manifest entrypoint)
     test    [path]   Run every `test fn` in *_test.chz files
     check   <file>   Type-check only; report errors
+    add     <spec>   Add a dependency (`../dir`, `https://…`, `URL@v1.2.3`); flags: --as <name>
+    fetch            Download dependencies and write chezzi.lock; flags: --locked, --force
+    vendor           Copy dependencies into vendor/ for offline builds; flag: --locked
     tokens  <file>   Print the token stream
     ast     <file>   Print the parsed AST
     docs    [topic]  Print language docs (no topic → full reference, for piping to an LLM)
@@ -97,6 +103,9 @@ fn main() -> ExitCode {
         "tokens" => cmd_tokens(args.get(1)),
         "ast" => cmd_ast(args.get(1)),
         "check" => cmd_check(&args[1..]),
+        "add" => cmd_add(&args[1..]),
+        "fetch" => cmd_fetch(&args[1..]),
+        "vendor" => cmd_vendor(&args[1..]),
         "run" => report_sched_stats(report_sched_seed(cmd_run(&args[1..]))),
         "test" => report_sched_stats(report_sched_seed(cmd_test(&args[1..]))),
         "init" => cmd_init(&args[1..]),
@@ -702,6 +711,138 @@ fn cmd_test(args: &[String]) -> ExitCode {
     }
 }
 
+/// The nearest project root walking up from the cwd, or the command's named error.
+fn project_root_for(cmd: &str) -> Result<std::path::PathBuf, ExitCode> {
+    let cwd = match std::env::current_dir() {
+        Ok(d) => d,
+        Err(e) => {
+            chezzi::errln!("chezzi {cmd}: cannot read the current directory: {e}");
+            return Err(ExitCode::FAILURE);
+        }
+    };
+    resolver::find_root_from_dir(&cwd).ok_or_else(|| {
+        chezzi::errln!("chezzi {cmd}: no chezzi.toml found (run from inside a project)");
+        ExitCode::FAILURE
+    })
+}
+
+/// `chezzi add <spec> [--as name]` — the one manifest edit, followed by a fetch.
+fn cmd_add(args: &[String]) -> ExitCode {
+    let mut spec: Option<String> = None;
+    let mut as_name: Option<String> = None;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--as" => {
+                i += 1;
+                match args.get(i) {
+                    Some(n) => as_name = Some(n.clone()),
+                    None => {
+                        chezzi::errln!("chezzi add: --as needs a name");
+                        return ExitCode::FAILURE;
+                    }
+                }
+            }
+            s if s.starts_with("--as=") => as_name = Some(s["--as=".len()..].to_string()),
+            s if s.starts_with("--") => {
+                chezzi::errln!("chezzi add: unknown flag '{s}'");
+                return ExitCode::FAILURE;
+            }
+            s if spec.is_none() => spec = Some(s.to_string()),
+            _ => {
+                chezzi::errln!("chezzi add: expected one spec, got an extra argument");
+                return ExitCode::FAILURE;
+            }
+        }
+        i += 1;
+    }
+    let Some(spec) = spec else {
+        chezzi::errln!(
+            "chezzi add: missing spec\nusage: chezzi add <../dir | https://… | URL@v1.2.3> [--as name]"
+        );
+        return ExitCode::FAILURE;
+    };
+    let root = match project_root_for("add") {
+        Ok(r) => r,
+        Err(c) => return c,
+    };
+    match packages::cli::add(&root, &spec, as_name.as_deref()) {
+        Ok(msg) => {
+            chezzi::outln!("{msg}");
+            ExitCode::SUCCESS
+        }
+        Err(msg) => {
+            chezzi::errln!("chezzi add: {msg}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// `chezzi fetch [--locked] [--force]` — the only network command besides `add`.
+fn cmd_fetch(args: &[String]) -> ExitCode {
+    let mut locked = false;
+    let mut force = false;
+    for arg in args {
+        match arg.as_str() {
+            "--locked" => locked = true,
+            "--force" => force = true,
+            other => {
+                chezzi::errln!("chezzi fetch: unknown argument '{other}'");
+                return ExitCode::FAILURE;
+            }
+        }
+    }
+    let root = match project_root_for("fetch") {
+        Ok(r) => r,
+        Err(c) => return c,
+    };
+    match packages::fetch(&root, locked, force) {
+        Ok(lock) if lock.is_empty() => {
+            chezzi::outln!("no git dependencies");
+            ExitCode::SUCCESS
+        }
+        Ok(lock) => {
+            chezzi::outln!("fetched {} git package(s)", lock.packages.len());
+            ExitCode::SUCCESS
+        }
+        Err(msg) => {
+            chezzi::errln!("chezzi fetch: {msg}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// `chezzi vendor [--locked]` — copy fetched packages into the project for offline builds.
+fn cmd_vendor(args: &[String]) -> ExitCode {
+    let mut locked = false;
+    for arg in args {
+        match arg.as_str() {
+            "--locked" => locked = true,
+            other => {
+                chezzi::errln!("chezzi vendor: unknown argument '{other}'");
+                return ExitCode::FAILURE;
+            }
+        }
+    }
+    let root = match project_root_for("vendor") {
+        Ok(r) => r,
+        Err(c) => return c,
+    };
+    match packages::vendor(&root, locked) {
+        Ok(()) => {
+            chezzi::outln!(
+                "vendored dependencies into {}",
+                root.join("vendor").display()
+            );
+            ExitCode::SUCCESS
+        }
+        Err(msg) => {
+            chezzi::errln!("chezzi vendor: {msg}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
 /// `chezzi init [dir]` — scaffold a new Chezzi project. `dir` defaults to the current directory;
 /// it (and any parents) are created if missing. Refuses to clobber an existing `chezzi.toml`;
 /// keeps any other file already present.
@@ -853,6 +994,16 @@ fn scaffold_project(dir: &std::path::Path) -> Result<ScaffoldReport, String> {
     );
     if write_if_absent(&manifest, &manifest_body)? == Scaffolded::Kept {
         return Err(manifest_taken());
+    }
+
+    // Fetched dependencies are a cache, never source. `chezzi vendor` makes the portable copy.
+    let gitignore = dir.join(".gitignore");
+    if !gitignore.exists() {
+        fs::write(
+            &gitignore,
+            "# fetched Chezzi dependencies (run `chezzi vendor` to commit them instead)\n.chezzi/\n",
+        )
+        .map_err(|e| format!("cannot write {}: {e}", gitignore.display()))?;
     }
 
     let src = dir.join("src");
@@ -1186,11 +1337,42 @@ fn type_check_inner(
         EntryGate::Named(f) => Some(f),
         EntryGate::FromManifest | EntryGate::Script => derived.as_deref(),
     };
-    let build = resolver::build_graph_with_entry_source_and_root(
-        entry,
-        entry_source,
-        root.map(|r| r.to_path_buf()),
+    // Dependencies are resolved once per project root, and only when a manifest is there: a
+    // standalone script keeps the old single-root behavior. `packages::load` never fetches, so a
+    // missing checkout is a clean "run chezzi fetch" fatal here, not a network call from `check`.
+    let project_root = resolver::canonical_or_abs(
+        &root
+            .map(|r| r.to_path_buf())
+            .unwrap_or_else(|| resolver::find_root(entry)),
     );
+    let package_set = match packages::load_project(&project_root) {
+        Ok(set) => set,
+        Err(msg) => {
+            return (
+                CheckOutcome::Fatal {
+                    text: format!("chezzi: {msg}"),
+                    message: msg,
+                    span: chezzi::ast::Span::RUNTIME,
+                },
+                Vec::new(),
+                Vec::new(),
+                None,
+            );
+        }
+    };
+    let build = match package_set {
+        Some(set) => resolver::build_graph_with_entry_source_and_root_and_packages(
+            entry,
+            entry_source,
+            Some(project_root),
+            set,
+        ),
+        None => resolver::build_graph_with_entry_source_and_root(
+            entry,
+            entry_source,
+            root.map(|r| r.to_path_buf()),
+        ),
+    };
     let graph = match build {
         Ok(g) => g,
         Err(e) => {
