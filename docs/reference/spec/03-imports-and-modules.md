@@ -41,7 +41,8 @@ Resolution uses an **optional root marker**, which removes Python's run-relative
    needs no source checkout. A **pre-built** binary plus an edited `std/*.chz` is stale until you
    rebuild it (`cargo run`/`cargo test` rebuild automatically; otherwise use `$CHEZZI_STD`).
 4. `a.b.c` resolves inside the importing module's **package**: `std.*` first (step 3); else if `a` is
-   a direct dependency alias of that package, `<dep root>/b/c.chz`; else `<package root>/a/b/c.chz`.
+   a direct dependency alias of that package, `<dep root>/b/c.chz` (a bare `a` alone is
+   `<dep root>/a.chz`, the same bare-name rule); else `<package root>/a/b/c.chz`.
    **No `./` relative imports.**
 
 Single-file scripts need zero config (the Deno/Bun/Go model); `chezzi.toml` matters only once a project

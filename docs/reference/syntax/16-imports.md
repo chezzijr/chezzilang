@@ -65,10 +65,12 @@ import greeter.hello as h  # the same module, bound as `h`
 ```
 
 - A dependency's modules live at its **root**, the same rule a project uses: inside `greeter`,
-  `import hello` is `<greeter root>/hello.chz`. `src/` is only the entry-script convention.
+  `import hello` is `<greeter root>/hello.chz`. `src/` is only the entry-script convention. A bare
+  `import greeter` is `<greeter root>/greeter.chz`; `import greeter.hello` is
+  `<greeter root>/hello.chz`.
 - Only a package's **own** `[dependencies]` are importable from it. A transitive dependency is not
-  mounted in a consumer: `import b.util` from the app is `cannot find module 'b.util'` unless the
-  app declares `b` too.
+  mounted in a consumer: `import b.util` from the app is `cannot find module 'b.util'; 'b' is not a
+  direct dependency of this package (it is declared by 'a')` unless the app declares `b` too.
 - `std.*` resolves before an alias. `std` cannot be an alias.
 - An alias that is also a local module (`foo.chz` beside `foo = { ... }`) is an ambiguity error
   naming both paths.

@@ -1119,7 +1119,11 @@ impl Builder {
         if let Some((head, rest)) = path.split_first()
             && let Some(dep_root) = pkg.dep(head)
         {
-            return module_file_under(dep_root, rest);
+            // The alias alone (`import tool`) names the module `tool.chz` at the dependency root,
+            // the same bare-name rule a package uses for `import hello`. Never join an empty tail:
+            // that would resolve to the sibling `<dep-root>.chz`, outside the dependency.
+            let tail = if rest.is_empty() { path } else { rest };
+            return module_file_under(dep_root, tail);
         }
         module_file_under(&pkg.root, path)
     }
@@ -1130,6 +1134,37 @@ impl Builder {
     fn name_is_module_head(&self, module_path: &Path, name: &str) -> bool {
         let pkg = self.package_of(module_path);
         pkg.dep(name).is_some() || module_file_under(&pkg.root, &[name.to_string()]).exists()
+    }
+
+    /// Why a missing module's head is not importable here, when it is another package's alias: a
+    /// transitive dependency is not mounted in a consumer.
+    fn transitive_alias_hint(&self, module_path: &Path, path: &[String]) -> String {
+        let Some(head) = path.first() else {
+            return String::new();
+        };
+        let pkg = self.package_of(module_path);
+        if pkg.dep(head).is_some() {
+            return String::new();
+        }
+        let Some(owner) = self
+            .packages
+            .packages
+            .iter()
+            .find(|p| p.root != pkg.root && p.dep(head).is_some())
+        else {
+            return String::new();
+        };
+        let via = pkg
+            .deps
+            .iter()
+            .find(|(_, root)| *root == owner.root)
+            .map(|(alias, _)| alias.as_str());
+        match via {
+            Some(alias) => format!(
+                "; '{head}' is not a direct dependency of this package (it is declared by '{alias}')"
+            ),
+            None => format!("; '{head}' is not a direct dependency of this package"),
+        }
     }
 
     fn visit(
@@ -1174,9 +1209,10 @@ impl Builder {
                         message: prefix(
                             &importer,
                             format!(
-                                "cannot find module '{}' (looked for {})",
+                                "cannot find module '{}' (looked for {}){}",
                                 dotted_label(dotted),
-                                id.0.display()
+                                id.0.display(),
+                                self.transitive_alias_hint(&id.0, dotted)
                             ),
                         ),
                         span: import_span,

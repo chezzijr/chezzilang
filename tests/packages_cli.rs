@@ -317,4 +317,8 @@ fn transitive_dependency_is_not_importable_from_the_app() {
         err.contains("cannot find module 'b.hello'"),
         "stderr:\n{err}"
     );
+    assert!(
+        err.contains("'b' is not a direct dependency of this package (it is declared by 'core')"),
+        "the error explains why; stderr:\n{err}"
+    );
 }

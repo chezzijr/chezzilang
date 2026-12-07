@@ -851,6 +851,41 @@ fn dependency_imports_its_own_modules_and_dedupes() {
 }
 
 #[test]
+fn a_bare_alias_names_the_module_after_the_alias() {
+    let t = TmpDir::new();
+    let entry = t.write("app/main.chz", "import tool\n");
+    let dep_tool = t.write("dep/tool.chz", "fn name() -> str:\n    return \"dep\"\n");
+    let app = std::fs::canonicalize(t.join("app")).unwrap();
+    let dep = std::fs::canonicalize(t.join("dep")).unwrap();
+    let set = PackageSet {
+        packages: vec![
+            Package {
+                root: app.clone(),
+                deps: vec![("tool".to_string(), dep.clone())],
+                libraries: Vec::new(),
+            },
+            Package::single(dep.clone()),
+        ],
+    };
+    let g = build_graph_with_root_and_packages(&entry, app, set).expect("graph");
+    let dep_tool = std::fs::canonicalize(&dep_tool).unwrap();
+    assert!(
+        g.modules.iter().any(|m| m.id.0 == dep_tool),
+        "a bare alias must load <dep>/<alias>.chz; modules: {:?}",
+        g.modules
+            .iter()
+            .map(|m| (&m.id.0, &m.dotted))
+            .collect::<Vec<_>>()
+    );
+    let sibling = dep.with_extension("chz");
+    assert!(
+        !g.modules.iter().any(|m| m.id.0 == sibling),
+        "a bare alias must not resolve to the sibling {}",
+        sibling.display()
+    );
+}
+
+#[test]
 fn transitive_alias_is_not_mounted_in_the_entry_package() {
     let t = TmpDir::new();
     let entry = t.write("app/main.chz", "import b.util\n");
@@ -861,6 +896,44 @@ fn transitive_alias_is_not_mounted_in_the_entry_package() {
     assert!(
         err.message.contains("cannot find module 'b.util'"),
         "got: {}",
+        err.message
+    );
+}
+
+#[test]
+fn transitive_alias_error_names_the_owning_package() {
+    let t = TmpDir::new();
+    let entry = t.write("app/main.chz", "import b.util\n");
+    t.write("mid/chezzi.toml", "[project]\nname = \"mid\"\n");
+    t.write("dep/util.chz", "fn u():\n    pass\n");
+    let app = std::fs::canonicalize(t.join("app")).unwrap();
+    let mid = std::fs::canonicalize(t.join("mid")).unwrap();
+    let dep = std::fs::canonicalize(t.join("dep")).unwrap();
+    let set = PackageSet {
+        packages: vec![
+            Package {
+                root: app.clone(),
+                deps: vec![("a".to_string(), mid.clone())],
+                libraries: Vec::new(),
+            },
+            Package {
+                root: mid,
+                deps: vec![("b".to_string(), dep.clone())],
+                libraries: Vec::new(),
+            },
+            Package::single(dep),
+        ],
+    };
+    let err = build_graph_with_root_and_packages(&entry, app, set).unwrap_err();
+    assert!(
+        err.message
+            .contains("'b' is not a direct dependency of this package"),
+        "got: {}",
+        err.message
+    );
+    assert!(
+        err.message.contains("it is declared by 'a'"),
+        "the error names the package that owns the alias; got: {}",
         err.message
     );
 }
