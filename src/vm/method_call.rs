@@ -5,6 +5,8 @@ use super::builtins::DrainThen;
 use super::compare::CmpThen;
 use super::shared_methods::RwCall;
 use super::*;
+#[cfg(feature = "jit")]
+use crate::base::builtin_method::{ListMethod, StrMethod};
 use crate::base::hooks::Hook;
 use crate::base::method_table::{
     FieldFallback, Intrinsic, MethodEntry, MethodId, MethodRow, NativeArm,
@@ -351,6 +353,52 @@ impl Vm {
             format!("type {} has no method '{name}'", self.type_name(recv)),
             span,
         ))
+    }
+
+    /// The JIT's narrow method seam: resolve `recv`'s method-table entry and run only the
+    /// whitelisted core methods (`List.push`/`List.len`, `Str.len`/`Str.join`). `None` means the
+    /// call is outside the seam, so compiled code deopts and the interpreter dispatches it. An
+    /// `Err` is the method's own fault: every admitted method faults before it mutates, so the
+    /// caller may deopt and let the interpreter raise the same fault at the same span.
+    #[cfg(feature = "jit")]
+    pub(super) fn jit_native_method(
+        &mut self,
+        recv: Value,
+        method: MethodId,
+        args: &[Value],
+        span: Span,
+    ) -> Option<Result<Value, RuntimeError>> {
+        let MethodEntry::Native(arm) = self.method_entry(recv, method) else {
+            return None;
+        };
+        let admitted = match arm {
+            NativeArm::List(ListMethod::Push) => args.len() == 1,
+            NativeArm::List(ListMethod::Len) => args.is_empty(),
+            NativeArm::Str(StrMethod::Len) => args.is_empty(),
+            NativeArm::Str(StrMethod::Join) => args.len() == 1,
+            NativeArm::Int(_)
+            | NativeArm::Float(_)
+            | NativeArm::Str(_)
+            | NativeArm::Bytes(_)
+            | NativeArm::ByteArray(_)
+            | NativeArm::List(_)
+            | NativeArm::Map(_)
+            | NativeArm::Set(_)
+            | NativeArm::Channel(_)
+            | NativeArm::Shared(_)
+            | NativeArm::RwShared(_)
+            | NativeArm::RwSharedPrim(_)
+            | NativeArm::Atomic(_)
+            | NativeArm::AtomicInt(_)
+            | NativeArm::Socket(_)
+            | NativeArm::Listener(_)
+            | NativeArm::Writer(_)
+            | NativeArm::Reader(_) => false,
+        };
+        if !admitted {
+            return None;
+        }
+        Some(self.core_method_as(recv.as_gcref(), arm, args, span))
     }
 
     /// `recv.method(args)` from a running dispatch loop: a `CallMethod` op, or a `defer` record

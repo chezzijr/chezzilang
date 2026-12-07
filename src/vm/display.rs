@@ -685,35 +685,64 @@ impl Vm {
         state: &[Value],
         span: Span,
     ) -> Result<bool, RuntimeError> {
-        use std::fmt::Write as _;
         if !nested {
             if self.walk_base + depth > MAX_STRUCTURAL_DEPTH {
                 return Err(self.depth_exceeded_err(span));
             }
-            if let Some(n) = self.int_val(v) {
-                let _ = write!(out, "{n}");
-                return Ok(true);
-            }
-            if v.is_float() {
-                out.push_str(&format_float(self.float_of(v)));
-                return Ok(true);
-            }
-            if let Some(b) = v.as_bool() {
-                out.push_str(if b { "true" } else { "false" });
-                return Ok(true);
-            }
-            if v.is_nil() {
-                out.push_str(Self::NONE_TEXT);
-                return Ok(true);
-            }
-            if let Some(h) = v.as_obj()
-                && let Obj::Str(s) = self.heap.get(h)
-            {
-                out.push_str(s);
+            if self.render_scalar(out, v) {
                 return Ok(true);
             }
         }
         self.str_obj(out, v, nested, depth, then, state, span)
+    }
+
+    /// Render a value whose text has no hook and needs no frame: an int, a float, a bool, `None`
+    /// or a `str`. `false` (nothing written) for every other value, which the walk renders on
+    /// levels. `str_walk`'s inline answer and the JIT's string helpers share this, so the text of
+    /// a scalar has one owner.
+    #[inline]
+    pub(super) fn render_scalar(&self, out: &mut String, v: Value) -> bool {
+        use std::fmt::Write as _;
+        if let Some(n) = self.int_val(v) {
+            let _ = write!(out, "{n}");
+            return true;
+        }
+        if v.is_float() {
+            out.push_str(&format_float(self.float_of(v)));
+            return true;
+        }
+        if let Some(b) = v.as_bool() {
+            out.push_str(if b { "true" } else { "false" });
+            return true;
+        }
+        if v.is_nil() {
+            out.push_str(Self::NONE_TEXT);
+            return true;
+        }
+        if let Some(h) = v.as_obj()
+            && let Obj::Str(s) = self.heap.get(h)
+        {
+            out.push_str(s);
+            return true;
+        }
+        false
+    }
+
+    /// `Op::BuildStr` when every part is hook-free: one buffer, no frame and no park. `None` (the
+    /// stack untouched) when a part needs the walk, so the JIT helper deopts to the interpreter.
+    #[cfg(feature = "jit")]
+    pub(super) fn build_str_scalars(&mut self, n: usize) -> Option<()> {
+        let at = self.stack.len().checked_sub(n)?;
+        let mut out = String::new();
+        for i in 0..n {
+            if !self.render_scalar(&mut out, self.stack[at + i]) {
+                return None;
+            }
+        }
+        self.stack.truncate(at);
+        let h = self.heap.alloc(Obj::Str(out.into()));
+        self.push(Value::obj(h));
+        Some(())
     }
 
     /// [`Vm::str_walk`] past its inline scalar answers: the tight walk, then the walk on levels.

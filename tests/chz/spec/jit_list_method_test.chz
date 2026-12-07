@@ -1,0 +1,37 @@
+# JIT wave 1b — `List.push` / `List.len` in a compiled proto must match the interpreter byte for
+# byte. `assert` lowers to ops the JIT refuses, so every `test fn` body stays interpreted and calls
+# a plain helper whose body is the compiled proto (the parity gate runs this file on both engines).
+
+fn sum_push(n: int) -> int:
+    xs: List[int] = []
+    i := 0
+    while i < n:
+        xs.push(i)
+        i += 1
+    return xs.len()
+
+test fn a_push_loop_and_len():
+    assert sum_push(0) == 0
+    assert sum_push(1) == 1
+    assert sum_push(7) == 7
+
+fn count_pushes(n: int) -> int:
+    xs: List[int] = []
+    i := 0
+    while i < n:
+        xs.push(i * 2)
+        i += 1
+    return xs.len()
+
+test fn a_push_loop_with_a_computed_item():
+    assert count_pushes(3) == 3
+    assert count_pushes(50) == 50
+
+# A one-shot list literal and a push in the same compiled body.
+fn one_then_push() -> int:
+    xs: List[int] = [9]
+    xs.push(8)
+    return xs.len()
+
+test fn a_literal_and_a_push():
+    assert one_then_push() == 2

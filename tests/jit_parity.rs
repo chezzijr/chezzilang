@@ -199,7 +199,7 @@ fn the_cpython_corpus_matches_at_two_workers() {
 /// on both engines too, so the first growing step has a baseline.
 #[test]
 fn the_hot_benches_match_on_both_engines() {
-    for name in ["fib", "loop", "primes"] {
+    for name in ["fib", "loop", "list", "primes", "str"] {
         let path = root().join(format!("benches/chz/{name}.chz"));
         let path = path.to_str().expect("utf-8 path");
         let interp = base_cmd(true, None)

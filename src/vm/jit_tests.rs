@@ -115,6 +115,18 @@ fn every_lowered_op_family_compiles_and_matches() {
         ),
         ("call_print/pop", "fn op(a: int):\n    print(a)\nop(9)\n"),
         (
+            "list push/len",
+            "fn op(n: int) -> int:\n    xs: List[int] = []\n    i := 0\n    while i < n:\n        xs.push(i)\n        i += 1\n    return xs.len()\n_m := {1: 2}\nprint(op(5))\n",
+        ),
+        (
+            "list for",
+            "fn op(xs: List[int]) -> int:\n    total := 0\n    for x in xs:\n        total += x\n    return total\n_m := {1: 2}\nprint(op([1, 2, 3]))\n",
+        ),
+        (
+            "interpolation",
+            "fn op(i: int) -> int:\n    s := \"item-{i}\"\n    return s.len()\n_m := {1: 2}\nprint(op(7))\n",
+        ),
+        (
             "cross-proto call",
             "fn inc(a: int) -> int:\n    return a + 1\nfn op() -> int:\n    return inc(41)\nprint(op())\n",
         ),
@@ -268,8 +280,8 @@ fn fib(n: int) -> int:
         return n
     return fib(n - 1) + fib(n - 2)
 
-fn uses_list() -> int:
-    xs := [1, 2]
+fn uses_map() -> int:
+    m := {1: 2}
     return 0
 
 print(fib(10))
@@ -283,8 +295,8 @@ print(fib(10))
     let ineligible = program
         .protos
         .iter()
-        .position(|p| p.name == "uses_list")
-        .expect("list proto");
+        .position(|p| p.name == "uses_map")
+        .expect("map proto");
     let root = Vm::new(Arc::clone(&program));
     let shared = Arc::clone(
         root.jit_shared
@@ -308,7 +320,7 @@ print(fib(10))
         first, second,
         "the second JIT compiled its own copy instead of sharing the run's entry"
     );
-    assert!(a.entry(ineligible).is_none(), "a list op refuses");
+    assert!(a.entry(ineligible).is_none(), "a map op refuses");
     assert!(
         b.entry(ineligible).is_none(),
         "the shared refusal is reused"
@@ -368,8 +380,10 @@ print(fib(10))
 fn the_hot_benches_compile() {
     for (file, names) in [
         ("loop.chz", &["main"][..]),
+        ("list.chz", &["main"][..]),
         ("primes.chz", &["is_prime", "main"][..]),
         ("struct.chz", &["main"][..]),
+        ("str.chz", &["main"][..]),
     ] {
         let path = format!("{}/../../benches/chz/{file}", env!("CARGO_MANIFEST_DIR"));
         let src = std::fs::read_to_string(&path).expect("bench source");
@@ -409,11 +423,12 @@ fn shift(n: int) -> int:
 fn diff(a: Point, b: Point) -> int:
     return a.x - b.x
 
-# `ConstStr` is refused, so this top-level proto stays interpreted and calls the two helpers
-# below through `do_call`; a compiled caller's direct call would be refused (the helpers write a
-# field), and the refusal would show up in `bails`.
+# `NewMap` is refused, so this top-level proto stays interpreted and calls the two helpers below
+# through `do_call`; a compiled caller's direct call would be refused (the helpers write a field),
+# and the refusal would show up in `bails`.
 tag := \"jit\"
 print(tag.len())
+_m := {1: 2}
 print(shift(1000))
 print(diff(Point(3, 2), Point(1, 9)))
 ";

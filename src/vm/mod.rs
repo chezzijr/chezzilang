@@ -13,6 +13,8 @@ mod heap_core;
 mod heap_slab;
 #[cfg(feature = "jit")]
 mod jit;
+#[cfg(feature = "jit")]
+mod jit_host;
 mod map_data;
 mod module_data;
 mod module_table;

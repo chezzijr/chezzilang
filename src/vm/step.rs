@@ -16,23 +16,8 @@ impl Vm {
                 self.push(v);
             }
             Op::ConstStr(s) => {
-                // M19 Phase 3 — intern by data pointer (stable for the program's lifetime, since the
-                // literal lives in the immutable `Arc<Program>`). First push of this op allocs the
-                // heap `Obj::Str`; every later push reuses the cached, GC-rooted handle — no clone,
-                // no alloc. Sound because strings are immutable and there is no identity operator.
-                // The key is the literal's own `String` (one per site), not its data pointer: every
-                // empty `String` shares one dangling pointer, and a handle shared across sites would
-                // share its error origin (`Vm::stamp_err_span`) too.
-                let key = std::ptr::from_ref(s) as usize;
-                let h = match self.str_intern.get(&key) {
-                    Some(&h) => h,
-                    None => {
-                        let h = self.heap.alloc(Obj::Str(s.as_str().into()));
-                        self.str_intern.insert(key, h);
-                        h
-                    }
-                };
-                self.push(Value::obj(h));
+                let v = self.const_str(s);
+                self.push(v);
             }
             Op::ConstBytes(b) => {
                 // Not interned in v1 (unlike `ConstStr`): allocate a fresh `bytes` heap object per
@@ -569,28 +554,14 @@ impl Vm {
                 // Snapshot a `for` iterand into an index-iterable list (a body that mutates the
                 // source does not disturb iteration). `builtin_items` holds the rows.
                 let v = self.pop();
-                let Some(items) = v
-                    .as_obj()
-                    .and_then(|h| self.builtin_items::<RVec<Value>>(h))
-                else {
-                    return Err(
-                        self.err(format!("cannot iterate over {}", self.type_name(v)), span)
-                    );
-                };
-                let nh = self.heap.alloc(Obj::List(items));
-                self.push(Value::obj(nh));
+                let clone = self.list_clone(v, span)?;
+                self.push(clone);
             }
             Op::ArrLen => {
                 let v = self.pop();
-                let len = match v.view() {
-                    ValueView::Obj(h) => match self.heap.get(h).as_list() {
-                        Some(items) => items.len() as i64,
-                        None => unreachable!("ArrLen on non-list"),
-                    },
-                    ValueView::Int(_) | ValueView::Bool(_) | ValueView::Nil => {
-                        unreachable!("ArrLen on non-list")
-                    }
-                };
+                let len = self
+                    .list_len(v)
+                    .unwrap_or_else(|| unreachable!("ArrLen on non-list"));
                 self.push(Value::int(len));
             }
             Op::HasNextHook => {
@@ -600,14 +571,12 @@ impl Vm {
             }
             Op::IsGenerator => {
                 let v = self.pop();
-                let is_gen =
-                    matches!(v.as_obj(), Some(h) if matches!(self.heap.get(h), Obj::Generator(_)));
+                let is_gen = self.value_is_generator(v);
                 self.push(Value::bool(is_gen));
             }
             Op::IsCursor => {
                 let v = self.pop();
-                let is_cursor =
-                    matches!(v.as_obj(), Some(h) if matches!(self.heap.get(h), Obj::Iter { .. }));
+                let is_cursor = self.value_is_cursor(v);
                 self.push(Value::bool(is_cursor));
             }
             Op::IterableToCursor => {
@@ -623,8 +592,7 @@ impl Vm {
             }
             Op::IsChannel => {
                 let v = self.pop();
-                let is_chan =
-                    matches!(v.as_obj(), Some(h) if matches!(self.heap.get(h), Obj::Channel(_)));
+                let is_chan = self.value_is_channel(v);
                 self.push(Value::bool(is_chan));
             }
             Op::ChanRecvOrClosed => {

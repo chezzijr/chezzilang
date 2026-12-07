@@ -145,12 +145,15 @@ The bounded W25 sweep and the ABI freeze are done (DEC-301). The interpreter rem
 record until the JIT is byte-identical. The Cranelift JIT (`chezzi-vm`'s optional `jit` feature,
 owner approved 2026-12-05) compiles mutable locals, `ConstInt`/`Nil`/bools, `Add`/`Sub`/`Mul`/
 `Div`/`Mod`, the ordered compares and int `Eq`, `AsBool`, forward/backward jumps (a back-edge runs
-the interpreter's checkpoint), `GetGlobalSlot`, `NewStruct`/`GetField`/`SetField` (helper arms that
-call the interpreter's one field implementation), `Call` to any eligible proto, `CallPrint`/`Pop`
+the interpreter's checkpoint), `GetGlobalSlot`, `NewStruct`/`NewList`/`GetField`/`SetField` (helper
+arms that call the interpreter's one implementation), a narrow `CallMethod` (`List.push`/`List.len`,
+`Str.len`/`Str.join`; admitted by name and argc, resolved through the runtime receiver's method-table
+entry), `Call` to any eligible proto, `CallPrint`/`Pop`
 and `Return`; anything else is refused. A **deopt** resumes at the failing op with its exact entry stack
 (no restart, no replayed side effect), and a reduction yield re-enters a compiled loop at its header.
 A **direct call** carries the callee's home module, restores its argument words when the callee
-deopts, and never runs a callee that prints or writes a field (the interpreter performs that call in
+deopts, and never runs a callee that prints or mutates reachable heap (a field write, a lowered method
+call; the interpreter performs that call in
 its own frame, so no output and no heap write replays); a nested loop back-edge deopts when the
 reduction budget is spent.
 The parity gate (`tests/jit_parity.rs`) runs both engines over `tests/chz` and the CPython corpus at
@@ -165,7 +168,7 @@ stack. The Cranelift ISA, module and eligibility table are built once per run, n
 compiles and scans each proto once (release: old `ab02c8e7` JIT on 2.524±0.046 s, new JIT on
 2.268±0.029 s, `CHEZZI_JIT=0` 2.252±0.031 s on 200k daemons at `CHEZZI_THREADS=1`; the debug A/B
 was 20% over before sharing and 1.6% after). **Owner decision
-2026-12-07: the JIT stays opt-in** (+6 MB default binary, 4 of 11 benches compiled); revisit
+2026-12-07: the JIT stays opt-in** (+6 MB default binary, 6 of 11 benches compiled); revisit
 after wave 1b ([`roadmap.md`](docs/design/roadmap.md)). Direct slot access
 landed (2026-12-06): a straight-line
 run keeps its operands in SSA, a local is a native load/store through a re-derived
@@ -177,8 +180,15 @@ inline ints) are GC roots. Arithmetic still deopts on a non-int or boxed int. Co
 landed (2026-12-06): `struct.chz` compiles with zero deopts and runs 3.5-3.6× the interpreter's speed;
 `NewStruct`/`GetField`/`SetField` call the interpreter's field cores, so the inline cache and every
 fault stay one implementation. The CI `jit` job now runs the feature clippy, the parity gate and a
-release build on every push/PR, so a red gate blocks a merge. Next: wave 1b (`list`, string
-interpolation) needs a method-dispatch milestone first (`CallMethod` and the `for`-cursor ops).
+release build on every push/PR, so a red gate blocks a merge. Wave 1b started (2026-12-07): the
+builtin method seam admits `List.push`/`List.len` and `Str.len`/`Str.join` (one implementation with
+the interpreter's `core_method_as`) plus `NewList`, and the list `for` sequence
+(`IterableToCursor`, the kind tests, `ListClone`/`ArrLen`/`GetIndex`) lowers through the
+interpreter's cores, so `list.chz` compiles and runs 3.0× the interpreter. A non-list iterand deopts
+at `IterableToCursor`; the lazy protocol ops lower to a plain deopt. String interpolation
+(`ConstStr` through the interpreter's intern table, `ToStr`/`BuildStr` for hook-free scalars) and
+`str.chz` landed too: 1.24× the interpreter, no bench regressed outside the spread. Wave 1b is
+complete; `fib`'s call boundary is the next JIT cost.
 
 Bug-hunt waves 16 to 23 (JIT sweeps #1 to #8) were not clean. Their findings traced to a few
 families (names, blocking, declarations, identity) where one fact had several deciders kept in sync
@@ -387,9 +397,9 @@ output, or that holds at one worker count only, is a bug.
   Cranelift JIT compiles the `loop`/`fib`/`primes` integer slice (Tasks 4–6); direct slot access
   landed (2026-12-06: SSA operands and native slot loads/stores) and so did the `struct` family
   (`NewStruct`/`GetField`/`SetField`, 3.5-3.6×). The parity gate is green; it is still not the default.
-  The CI `jit` job runs the parity gate, so a default switch cannot land on a red gate. Next is
-  wave 1b (`list`, string interpolation), which needs method dispatch (`CallMethod`) and the
-  `for`-cursor ops first. String concat and `split` builder remain. Register VM and
+  The CI `jit` job runs the parity gate, so a default switch cannot land on a red gate. Wave 1b
+  (`list`, string interpolation, method dispatch) landed 2026-12-07; next is `fib`'s call boundary.
+  String concat and `split` builder remain. Register VM and
   generational GC have low return: GC is at most about 11% of runtime.
 
 To do a perf task:

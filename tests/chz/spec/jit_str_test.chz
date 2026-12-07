@@ -1,0 +1,43 @@
+# JIT wave 1b — string interpolation (`ConstStr`, `ToStr`, `BuildStr`) and `Str.len`/`Str.join` in
+# a compiled proto must match the interpreter byte for byte. `assert` lowers to ops the JIT
+# refuses, so every `test fn` body stays interpreted and calls a plain helper whose body is the
+# compiled proto.
+
+fn tag_len(i: int) -> int:
+    s := "item-{i}"
+    return s.len()
+
+test fn an_interpolated_length():
+    assert tag_len(0) == 6
+    assert tag_len(7) == 6
+    assert tag_len(12345) == 10
+
+# Two literal parts around one value, and a value that is itself a str.
+fn label(name: str, n: int) -> str:
+    return "<{name}:{n}>"
+
+test fn an_interpolated_value():
+    assert label("x", 1) == "<x:1>"
+    assert label("abc", 42) == "<abc:42>"
+
+# A push loop over interpolated parts, then join: the raw output is the joined length.
+fn joined_len(n: int) -> int:
+    parts: List[str] = []
+    i := 0
+    while i < n:
+        parts.push("p{i}")
+        i += 1
+    s := ",".join(parts)
+    return s.len()
+
+test fn a_join_over_interpolated_parts():
+    assert joined_len(0) == 0
+    assert joined_len(1) == 2
+    assert joined_len(3) == 8
+
+fn empty_join() -> int:
+    parts: List[str] = []
+    return "".join(parts).len()
+
+test fn an_empty_join():
+    assert empty_join() == 0

@@ -1,0 +1,47 @@
+# JIT wave 1b — the generic list `for` sequence (`IterableToCursor`, the kind predicates,
+# `ListClone`, `ArrLen`, `GetIndex`) in a compiled proto must match the interpreter byte for byte.
+# `assert` lowers to ops the JIT refuses, so every `test fn` body stays interpreted and calls a
+# plain helper whose body is the compiled proto.
+
+fn sum_for(xs: List[int]) -> int:
+    total := 0
+    for x in xs:
+        total += x
+    return total
+
+test fn a_sum_over_a_list():
+    assert sum_for([1, 2, 3]) == 6
+    assert sum_for([]) == 0
+    assert sum_for([7]) == 7
+    assert sum_for([-1, 2, -3, 4]) == 2
+
+# Read the element through the loop and index it: the same snapshot must feed both.
+fn weighted(xs: List[int]) -> int:
+    total := 0
+    i := 0
+    for x in xs:
+        total += x * i
+        i += 1
+    return total
+
+test fn an_indexed_element_read():
+    assert weighted([5, 6, 7]) == 20
+    assert weighted([1]) == 0
+
+# A body that mutates a local per element, over a list built in the same compiled helper.
+fn counts(n: int) -> int:
+    xs: List[int] = []
+    i := 0
+    while i < n:
+        xs.push(i)
+        i += 1
+    total := 0
+    for x in xs:
+        total += x
+    return total
+
+test fn a_built_list_is_iterated():
+    assert counts(0) == 0
+    assert counts(1) == 0
+    assert counts(5) == 10
+    assert counts(101) == 5050

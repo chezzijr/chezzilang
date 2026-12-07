@@ -271,6 +271,58 @@ impl Vm {
         Ok(())
     }
 
+    /// `Op::ConstStr`: the literal's interned heap value. One `Obj::Str` per site, reused on every
+    /// later push (strings are immutable and have no identity operator); the cached handle is
+    /// GC-rooted. The key is the literal's own `String` (one per op site, stable in the
+    /// `Arc<Program>`), not its data pointer: every empty `String` shares one dangling pointer, and
+    /// a handle shared across sites would share its stamped error origin too.
+    pub(super) fn const_str(&mut self, s: &String) -> Value {
+        let key = std::ptr::from_ref(s) as usize;
+        let h = match self.str_intern.get(&key) {
+            Some(&h) => h,
+            None => {
+                let h = self.heap.alloc(Obj::Str(s.as_str().into()));
+                self.str_intern.insert(key, h);
+                h
+            }
+        };
+        Value::obj(h)
+    }
+
+    /// `Op::ListClone`: snapshot an iterand into a fresh list. The `for` lowering's one snapshot
+    /// rule, shared by the interpreter arm and the JIT helper (which deopts for a non-list).
+    pub(super) fn list_clone(&mut self, v: Value, span: Span) -> Result<Value, RuntimeError> {
+        let Some(items) = v
+            .as_obj()
+            .and_then(|h| self.builtin_items::<RVec<Value>>(h))
+        else {
+            return Err(self.err(format!("cannot iterate over {}", self.type_name(v)), span));
+        };
+        let nh = self.heap.alloc(Obj::List(items));
+        Ok(Value::obj(nh))
+    }
+
+    /// A list's element count, or `None` for any other value. `Op::ArrLen` treats `None` as the
+    /// compiler-invariant break it always was; the JIT helper deopts instead.
+    pub(super) fn list_len(&self, v: Value) -> Option<i64> {
+        let h = v.as_obj()?;
+        self.heap.get(h).as_list().map(|items| items.len() as i64)
+    }
+
+    /// The three lazy-iterand kind tests the `for` prologue emits. Each is a pure heap-kind read,
+    /// shared by the interpreter arm and the JIT helper.
+    pub(super) fn value_is_channel(&self, v: Value) -> bool {
+        matches!(v.as_obj(), Some(h) if matches!(self.heap.get(h), Obj::Channel(_)))
+    }
+
+    pub(super) fn value_is_generator(&self, v: Value) -> bool {
+        matches!(v.as_obj(), Some(h) if matches!(self.heap.get(h), Obj::Generator(_)))
+    }
+
+    pub(super) fn value_is_cursor(&self, v: Value) -> bool {
+        matches!(v.as_obj(), Some(h) if matches!(self.heap.get(h), Obj::Iter { .. }))
+    }
+
     /// What a builtin collection yields per step, as a snapshot: list and set elements, map
     /// `(key, value)` pairs, a str's 1-char strs, a bytes' or bytearray's ints (0-255), and a
     /// cursor's remaining items (not advanced). `None` for every other object. The one runtime row

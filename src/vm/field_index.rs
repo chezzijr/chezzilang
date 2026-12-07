@@ -269,18 +269,10 @@ impl Vm {
         if let Some(n) = key.as_int_inline() {
             match self.heap.get(h) {
                 // M3.0a — one snapshot answers the bound and the read (see `slice_range`).
-                Obj::List(items) => {
-                    let s = items.view();
-                    return match crate::slice::norm_index(n, s.len()).map(|i| s.get(i)) {
-                        Some(v) => {
-                            self.push(v);
-                            Ok(())
-                        }
-                        None => {
-                            Err(self
-                                .err(format!("index {n} out of bounds (len {})", s.len()), span))
-                        }
-                    };
+                Obj::List(_) => {
+                    let v = self.list_index(obj, key, span)?;
+                    self.push(v);
+                    return Ok(());
                 }
                 // `bytes[i]`/`bytearray[i]` → `int` (0–255); out-of-range faults recoverably.
                 Obj::Bytes(b) => {
@@ -356,18 +348,10 @@ impl Vm {
             }
         };
         match self.heap.get(h) {
-            Obj::List(items) => {
-                let idx = int_idx(self)?;
-                let s = items.view();
-                match crate::slice::norm_index(idx, s.len()).map(|i| s.get(i)) {
-                    Some(v) => {
-                        self.push(v);
-                        Ok(())
-                    }
-                    None => {
-                        Err(self.err(format!("index {idx} out of bounds (len {})", s.len()), span))
-                    }
-                }
+            Obj::List(_) => {
+                let v = self.list_index(obj, key, span)?;
+                self.push(v);
+                Ok(())
             }
             Obj::Str(s) => {
                 let idx = int_idx(self)?;
@@ -464,6 +448,32 @@ impl Vm {
             | Obj::Generator(_) => {
                 Err(self.err(format!("cannot index {}", self.type_name(obj)), span))
             }
+        }
+    }
+
+    /// `list[i]` as a value: the one list-index rule (the `norm_index` bound and the exact fault
+    /// texts) that `Op::GetIndex`'s list arms and the JIT helper both call. A non-list receiver is
+    /// the interpreter's `cannot index` fault here too; the JIT helper deopts on any error so the
+    /// interpreter raises it at the op's span.
+    pub(super) fn list_index(
+        &self,
+        obj: Value,
+        key: Value,
+        span: Span,
+    ) -> Result<Value, RuntimeError> {
+        let Some(h) = obj.as_obj() else {
+            return Err(self.err(format!("cannot index {}", self.type_name(obj)), span));
+        };
+        let Obj::List(items) = self.heap.get(h) else {
+            return Err(self.err(format!("cannot index {}", self.type_name(obj)), span));
+        };
+        let Some(idx) = self.int_val(key) else {
+            return Err(self.err(format!("expected int, found {}", self.type_name(key)), span));
+        };
+        let s = items.view();
+        match crate::slice::norm_index(idx, s.len()).map(|i| s.get(i)) {
+            Some(v) => Ok(v),
+            None => Err(self.err(format!("index {idx} out of bounds (len {})", s.len()), span)),
         }
     }
 
