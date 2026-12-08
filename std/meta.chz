@@ -76,11 +76,21 @@ struct Field:
     fn to_source(self) -> str:
         return self.name + ": " + self.ty.to_source()
 
-# One protocol member signature as a macro sees it: the name, the return type and the span.
-# Parameters are not exposed yet (M5): a body-only macro is spliced under this very signature, so
-# it can name them from the declaration it is generating for, and no M4 test reads them.
+# One parameter of a protocol member: its name, its declared type and the span of the name.
+struct Param:
+    name: str
+    ty: TypeExpr
+    span: Span
+
+    fn to_source(self) -> str:
+        return self.name + ": " + self.ty.to_source()
+
+# One protocol member signature as a macro sees it: the name, the parameters, the return type and
+# the span. Generated members take this signature as written, so a body-only macro (plan D16) reads
+# a parameter's name from here.
 struct Member:
     name: str
+    params: List[Param]
     ret: TypeExpr
     span: Span
 

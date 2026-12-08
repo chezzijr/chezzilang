@@ -1,0 +1,158 @@
+# M5: `derive_schema` generates `shape`/`build`/`dump` for a struct; `decode[T: Schema]` is one
+# generated `T.build` call, and a struct round-trips through `json.encode` → `decode`.
+
+import std.meta
+import std.json
+import Shape, ShapeField, Value, value_of from std.experiment
+
+protocol Schema:
+    @generated_by(derive_schema)
+    fn shape() -> Shape
+    @generated_by(derive_schema)
+    fn build(v: Value) -> Self!
+    @generated_by(derive_schema)
+    fn dump(self) -> Value
+
+struct User(Schema):
+    id: int
+    name: str
+    admin: bool
+    score: float
+
+# ----- the macro -----------------------------------------------------------------------------
+
+# A `str` as a string-literal syntax node. A runtime `str` hole is not auto-wrapped (M2 lowers only
+# literal holes), so a macro that wants a name or literal in its output builds one here.
+fn str_expr(s: str) -> std.meta.Expr:
+    return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Str(s))
+
+fn shape_field(f: std.meta.Field) -> std.meta.Expr:
+    return @quote: ShapeField($(str_expr(f.name)), $(str_expr(f.ty.text)))
+
+fn struct_shape(s: std.meta.Struct) -> std.meta.Expr:
+    parts: List[std.meta.Expr] = []
+    for f in s.fields:
+        parts.push(shape_field(f))
+    return @quote: Shape($(str_expr(s.name)), [$(parts...)])
+
+# `(v.field("id")?).as_int()?` — the inner `?` propagates a missing field, the outer one a wrong
+# kind, so `build` reports a bad document instead of faulting. The parentheses are load-bearing:
+# `v.field(…)?` followed by `.` would parse as an optional chain (`?.`), which a quote cannot
+# capture yet.
+fn read_field(v: std.meta.Expr, f: std.meta.Field) -> std.meta.Expr:
+    match f.ty.text:
+        "int":
+            return @quote: ($(v).field($(str_expr(f.name)))?).as_int()?
+        "float":
+            return @quote: ($(v).field($(str_expr(f.name)))?).as_float()?
+        "str":
+            return @quote: ($(v).field($(str_expr(f.name)))?).as_str()?
+        "bool":
+            return @quote: ($(v).field($(str_expr(f.name)))?).as_bool()?
+        _:
+            return std.meta.compile_error(
+                "derive_schema: unsupported field type '" + f.ty.text + "'", f.span
+            )
+
+fn struct_build(s: std.meta.Struct, sig: std.meta.Member) -> std.meta.Expr:
+    if sig.params.len() != 1:
+        return std.meta.compile_error("build must take one `Value` parameter", sig.span)
+    v := std.meta.ident(sig.params[0].name)
+    reads: List[std.meta.Expr] = []
+    for f in s.fields:
+        reads.push(read_field(v, f))
+    return @quote: ?$(std.meta.ident(s.name))($(reads...))
+
+fn self_field(f: std.meta.Field) -> std.meta.Expr:
+    return std.meta.Expr(
+        std.meta.Span(0, 0), std.meta.ExprKind.Field(std.meta.ident("self"), f.name)
+    )
+
+fn dump_field(f: std.meta.Field) -> std.meta.Expr:
+    access := self_field(f)
+    match f.ty.text:
+        "int":
+            return @quote: Value.Int($(access))
+        "float":
+            return @quote: Value.Float($(access))
+        "str":
+            return @quote: Value.Str($(access))
+        "bool":
+            return @quote: Value.Bool($(access))
+        _:
+            return std.meta.compile_error(
+                "derive_schema: unsupported field type '" + f.ty.text + "'", f.span
+            )
+
+fn struct_dump(s: std.meta.Struct) -> std.meta.Expr:
+    flat: List[std.meta.Expr] = []
+    for f in s.fields:
+        flat.push(str_expr(f.name))
+        flat.push(dump_field(f))
+    obj := std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Map(flat))
+    return @quote: Value.Obj($(obj))
+
+@macro
+fn derive_schema(sig: std.meta.Member, item: std.meta.Struct) -> std.meta.Expr:
+    match sig.name:
+        "shape":
+            return struct_shape(item)
+        "build":
+            return struct_build(item, sig)
+        "dump":
+            return struct_dump(item)
+        _:
+            return std.meta.compile_error("no generated member '" + sig.name + "'", sig.span)
+
+# ----- the library code the success test calls -----------------------------------------------
+
+fn decode[T: Schema](s: str) -> T!:
+    return T.build(value_of(json.parse(s)?)?)
+
+fn parse_value(s: str) -> Value!:
+    return value_of(json.parse(s)?)
+
+# ----- tests ---------------------------------------------------------------------------------
+
+test fn a_generated_shape_describes_the_struct():
+    assert User.shape().to_source() == "User(id: int, name: str, admin: bool, score: float)"
+
+test fn decode_calls_the_generated_build():
+    match decode[User](r"""{"id": 1, "name": "ann", "admin": true, "score": 4.5}"""):
+        ?u:
+            assert u.id == 1
+            assert u.name == "ann"
+            assert u.admin
+            assert u.score == 4.5
+        !e:
+            assert false
+
+test fn a_struct_round_trips_through_json():
+    u := User(7, "bob", false, 1.5)
+    match decode[User](json.encode(u)):
+        ?back:
+            assert back == u
+        !e:
+            assert false
+
+test fn dump_is_the_json_document():
+    dumped := User(1, "ann", true, 4.5).dump()
+    match parse_value(r"""{"id": 1, "name": "ann", "admin": true, "score": 4.5}"""):
+        ?want:
+            assert dumped == want
+        !e:
+            assert false
+
+test fn a_wrong_field_type_is_a_decode_error():
+    match decode[User](r"""{"id": "nope", "name": "ann", "admin": true, "score": 1.0}"""):
+        ?u:
+            assert false
+        !e:
+            assert e.error().contains("expected an int")
+
+test fn a_missing_field_is_a_decode_error():
+    match decode[User](r"""{"id": 1, "name": "ann"}"""):
+        ?u:
+            assert false
+        !e:
+            assert e.error().contains("missing field 'admin'")

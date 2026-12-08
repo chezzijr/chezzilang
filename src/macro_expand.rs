@@ -414,14 +414,29 @@ fn struct_view(
     ))
 }
 
-/// `std.meta.Member(name, ret, span)` for a protocol member signature.
+/// `std.meta.Member(name, [params], ret, span)` for a protocol member signature.
 fn member_view(sig: &MethodSig, names: &MetaNames) -> Result<Expr, ResolveError> {
+    let mut params = Vec::with_capacity(sig.params.len());
+    for p in &sig.params {
+        let param = names.get("Param")?;
+        params.push(ctor(
+            &param,
+            vec![
+                str_lit(&p.name, p.name_span),
+                type_expr_opt(p.ty.as_ref(), p.name_span, names)?,
+                span_value(p.name_span, names)?,
+            ],
+            p.name_span,
+        ));
+    }
+    let params = Expr::new(ExprKind::List(params, None), sig.name_span);
     let ret = type_expr_opt(sig.ret.as_ref(), sig.name_span, names)?;
     let member = names.get("Member")?;
     Ok(ctor(
         &member,
         vec![
             str_lit(&sig.name, sig.name_span),
+            params,
             ret,
             span_value(sig.name_span, names)?,
         ],

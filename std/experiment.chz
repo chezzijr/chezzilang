@@ -1,0 +1,176 @@
+# std.experiment — the Schema scaffolding for the macro experiment (plan M5).
+#
+# `Value` is a decoded document (the four scalars, plus arrays and objects so a struct's
+# `build(v: Value)` can read its fields); `Shape` is what a derived `shape()` returns; `value_of`
+# converts `std.json`'s `Json` into `Value`.
+#
+# The `Schema` PROTOCOL deliberately does not live here. `@generated_by` is single-module in this
+# build (plan D7), so the protocol, the derive macro and `decode` are written in the user's module;
+# a library-owned `Schema` needs cross-module macros, a productionization item (findings, M8).
+#
+# Field types are the four scalars only in M5; nested lists/structs arrive with M6+.
+
+import std.json
+
+# A decoded JSON value.
+enum Value:
+    Null
+    Bool(bool)
+    Int(int)
+    Float(float)
+    Str(str)
+    Arr(List[Value])
+    Obj(Map[str, Value])
+
+    # The value's shape as a word, for a diagnostic ("expected an int, found str").
+    fn kind(self) -> str:
+        match self:
+            Value.Null:
+                return "null"
+            Value.Bool(_):
+                return "bool"
+            Value.Int(_):
+                return "int"
+            Value.Float(_):
+                return "float"
+            Value.Str(_):
+                return "str"
+            Value.Arr(_):
+                return "list"
+            Value.Obj(_):
+                return "object"
+
+    # The member `name` of this object; an error when this is not an object or the key is absent.
+    fn field(self, name: str) -> Value!:
+        match self:
+            Value.Obj(m):
+                match m.get(name):
+                    ?v:
+                        return ?v
+                    None:
+                        return !("missing field '" + name + "'")
+            Value.Null:
+                return !("expected an object for field '" + name + "', found null")
+            Value.Bool(_):
+                return !("expected an object for field '" + name + "', found bool")
+            Value.Int(_):
+                return !("expected an object for field '" + name + "', found int")
+            Value.Float(_):
+                return !("expected an object for field '" + name + "', found float")
+            Value.Str(_):
+                return !("expected an object for field '" + name + "', found str")
+            Value.Arr(_):
+                return !("expected an object for field '" + name + "', found list")
+
+    fn as_int(self) -> int!:
+        match self:
+            Value.Int(n):
+                return ?n
+            Value.Null:
+                return !"expected an int, found null"
+            Value.Bool(_):
+                return !"expected an int, found bool"
+            Value.Float(_):
+                return !"expected an int, found float"
+            Value.Str(_):
+                return !"expected an int, found str"
+            Value.Arr(_):
+                return !"expected an int, found list"
+            Value.Obj(_):
+                return !"expected an int, found object"
+
+    # An int widens to float (the language's one-way numeric rule), so `1` decodes into a float.
+    fn as_float(self) -> float!:
+        match self:
+            Value.Float(f):
+                return ?f
+            Value.Int(n):
+                return ?n.to_float()
+            Value.Null:
+                return !"expected a float, found null"
+            Value.Bool(_):
+                return !"expected a float, found bool"
+            Value.Str(_):
+                return !"expected a float, found str"
+            Value.Arr(_):
+                return !"expected a float, found list"
+            Value.Obj(_):
+                return !"expected a float, found object"
+
+    fn as_str(self) -> str!:
+        match self:
+            Value.Str(s):
+                return ?s
+            Value.Null:
+                return !"expected a str, found null"
+            Value.Bool(_):
+                return !"expected a str, found bool"
+            Value.Int(_):
+                return !"expected a str, found int"
+            Value.Float(_):
+                return !"expected a str, found float"
+            Value.Arr(_):
+                return !"expected a str, found list"
+            Value.Obj(_):
+                return !"expected a str, found object"
+
+    fn as_bool(self) -> bool!:
+        match self:
+            Value.Bool(b):
+                return ?b
+            Value.Null:
+                return !"expected a bool, found null"
+            Value.Int(_):
+                return !"expected a bool, found int"
+            Value.Float(_):
+                return !"expected a bool, found float"
+            Value.Str(_):
+                return !"expected a bool, found str"
+            Value.Arr(_):
+                return !"expected a bool, found list"
+            Value.Obj(_):
+                return !"expected a bool, found object"
+
+# One field of a derived `Shape`: its name and its declared type as source text.
+struct ShapeField:
+    name: str
+    ty: str
+
+    fn to_source(self) -> str:
+        return self.name + ": " + self.ty
+
+# What a derived `shape()` returns: the struct's name and its fields, in declaration order.
+struct Shape:
+    name: str
+    fields: List[ShapeField]
+
+    fn to_source(self) -> str:
+        parts: List[str] = []
+        for f in self.fields:
+            parts.push(f.to_source())
+        return self.name + "(" + ", ".join(parts) + ")"
+
+# `std.json`'s tree as a `Value`. Every JSON shape maps one-to-one; the only failing case is a
+# defect in the parser, so the `!` channel carries it rather than a panic.
+fn value_of(j: json.Json) -> Value!:
+    match j:
+        json.Json.Null:
+            return ?Value.Null
+        json.Json.Bool(b):
+            return ?Value.Bool(b)
+        json.Json.Int(n):
+            return ?Value.Int(n)
+        json.Json.Num(f):
+            return ?Value.Float(f)
+        json.Json.Str(s):
+            return ?Value.Str(s)
+        json.Json.Arr(xs):
+            out: List[Value] = []
+            for x in xs:
+                out.push(value_of(x)?)
+            return ?Value.Arr(out)
+        json.Json.Obj(m):
+            out: Map[str, Value] = {}
+            for k, v in m:
+                out[k] = value_of(v)?
+            return ?Value.Obj(out)
