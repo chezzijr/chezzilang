@@ -8,7 +8,7 @@ fn standalone(program: &Arc<Program>) -> Jit {
     Jit::new(Arc::new(SharedJit::new(Arc::clone(program))))
 }
 
-fn run(src: &str, jit: bool) -> (Vec<u8>, usize, usize) {
+fn run_vm(src: &str, jit: bool) -> Vm {
     let program = crate::compiler::compile_source(src).expect("compiles");
     let mut vm = Vm::new(Arc::new(program));
     // The `jit` feature turns the engine on; this test needs the interpreter too, so it flips
@@ -16,9 +16,25 @@ fn run(src: &str, jit: bool) -> (Vec<u8>, usize, usize) {
     vm.jit_enabled = jit;
     let result = vm.run();
     assert!(result.is_ok(), "run failed: {:?}", result.err());
+    vm
+}
+
+fn run(src: &str, jit: bool) -> (Vec<u8>, usize, usize) {
+    let vm = run_vm(src, jit);
     let runs = vm.jit_runs.load(std::sync::atomic::Ordering::Relaxed);
     let bails = vm.jit_bails.load(std::sync::atomic::Ordering::Relaxed);
     (vm.out, runs, bails)
+}
+
+/// A compiled run plus the run's method-table resolution count.
+fn run_counted(src: &str) -> (Vec<u8>, usize, usize, u32) {
+    let vm = run_vm(src, true);
+    let runs = vm.jit_runs.load(std::sync::atomic::Ordering::Relaxed);
+    let bails = vm.jit_bails.load(std::sync::atomic::Ordering::Relaxed);
+    let calls = vm
+        .method_entry_calls
+        .load(std::sync::atomic::Ordering::Relaxed) as u32;
+    (vm.out, runs, bails, calls)
 }
 
 /// Run and return the fault instead of asserting success. The compiled helper's failure is a
@@ -150,9 +166,10 @@ fn every_lowered_op_family_compiles_and_matches() {
     }
 }
 
-/// The JIT's native-method seam resolves one entry per call. `host_method` matched the
-/// `MethodEntry::Native` arm, then passed only `(recv, method)` to `jit_native_method`, which
-/// resolved the same entry again: every `push`/`len`/`join` paid two table reads.
+/// A native method resolves once per call and the site keeps the entry. `host_method` used to
+/// match the `MethodEntry::Native` arm and then pass only `(recv, method)` to
+/// `jit_native_method`, which resolved the same entry again: every `push`/`len`/`join` paid two
+/// table reads. Five pushes at one site and one `len` now resolve twice in total.
 #[test]
 fn a_native_method_resolves_once_per_call() {
     let src = "\
@@ -165,17 +182,61 @@ fn op(n: int) -> int:
     return xs.len()
 print(op(5))
 ";
-    use crate::vm::method_call::METHOD_ENTRY_CALLS;
-    METHOD_ENTRY_CALLS.with(|c| c.set(0));
-    let (out, runs, bails) = run(src, true);
-    let calls = METHOD_ENTRY_CALLS.with(|c| c.get());
+    let (out, runs, bails, calls) = run_counted(src);
     assert!(runs > 0, "compiled code never ran");
     assert_eq!(
         bails, 0,
         "a deopt would re-run the calls in the interpreter"
     );
     assert_eq!(out, b"5\n");
-    assert_eq!(calls, 6, "5 pushes + 1 len, one resolution each");
+    assert_eq!(
+        calls, 2,
+        "one push site + one len site, one resolution each"
+    );
+}
+
+/// A `CallMethod` site keeps one resolved entry per receiver shape, the way the interpreter's
+/// method IC keeps its ways. The compiled path used to resolve on every call (`method_entry` plus
+/// the entry lookup and effects read).
+#[test]
+fn a_megamorphic_method_site_resolves_once_per_shape() {
+    let src = "\
+protocol Shape:
+    fn area(self) -> int
+
+struct Sq(Shape):
+    s: int
+
+    fn area(self) -> int:
+        return self.s * self.s
+
+struct Rect(Shape):
+    w: int
+    h: int
+
+    fn area(self) -> int:
+        return self.w * self.h
+
+fn pair(a: Shape, b: Shape) -> int:
+    return a.area() + b.area()
+
+fn op() -> int:
+    a: Shape = Sq(3)
+    b: Shape = Rect(2, 4)
+    return pair(a, b) + pair(a, b)
+
+print(op())
+";
+    let (interpreted, _, _) = run(src, false);
+    let (compiled, runs, bails, calls) = run_counted(src);
+    assert!(runs > 0, "compiled code never ran");
+    assert_eq!(
+        bails, 0,
+        "a deopt would re-run the calls in the interpreter"
+    );
+    assert_eq!(compiled, interpreted);
+    assert_eq!(compiled, b"34\n");
+    assert_eq!(calls, 2, "one resolution per shape, four calls");
 }
 
 /// C1 — a callee that writes a parameter leaves the mutated word in its slot. A deopt must

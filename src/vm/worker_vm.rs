@@ -53,6 +53,10 @@ impl Vm {
             worker.jit_bails = Arc::clone(&self.jit_bails);
             worker.jit_shared = self.jit_shared.as_ref().map(Arc::clone);
         }
+        #[cfg(test)]
+        {
+            worker.method_entry_calls = Arc::clone(&self.method_entry_calls);
+        }
 
         // `chezzi test --timeout` — thread the SAME absolute deadline onto the worker so a `spawn`/
         // `parallel:` task's loop trips the wall-clock cap on the M:N engine too (a fresh `Vm::new`

@@ -220,6 +220,8 @@ impl Vm {
             jit_saved_args: Vec::new(),
             #[cfg(feature = "jit")]
             jit_one_runner: Self::jit_one_runner(),
+            #[cfg(test)]
+            method_entry_calls: Arc::default(),
             quicken,
             quicken_base,
             cur_base: 0,

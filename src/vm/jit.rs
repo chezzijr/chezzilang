@@ -168,6 +168,11 @@ pub(super) struct Jit {
     /// embeds). Per `Jit` = per `Vm`, so no locking: a `Jit` is never shared across threads. A hit
     /// skips the callee's heap walk, arity check, entry lookup and effects scan.
     pub(super) call_sites: Vec<CallCache>,
+    /// One cache per `CallMethod`/`CallHook` site, indexed by the op's own `ic` (the interpreter's
+    /// method-IC id, dense `0..program.method_ic_sites`). Every way is keyed by the receiver shape
+    /// and the method id; a hit skips `method_entry`, the arity check, the entry lookup and the
+    /// effects read. The table is immutable per program, so no live-heap validation is needed.
+    pub(super) method_sites: Vec<[Option<MethodWay>; METHOD_WAYS]>,
 }
 /// A resolved callee for one `Op::Call` site. `word` is the callee `Value` this entry was built
 /// from; it is only a fast reject — a swept slot can be reused, so a hit also re-reads the heap
@@ -181,6 +186,35 @@ pub(super) struct CallCache {
     pub(super) ptr: usize,
     pub(super) n_slots: u32,
     pub(super) effects: Effects,
+}
+
+/// How many receiver shapes one `CallMethod` site remembers: the interpreter's method IC keeps
+/// four ways, and the megamorphic bench rotates exactly four.
+pub(super) const METHOD_WAYS: usize = 4;
+
+/// One resolved method entry at a `CallMethod`/`CallHook` site.
+#[derive(Clone, Copy)]
+pub(super) struct MethodWay {
+    pub(super) shape: super::method_call::ShapeKey,
+    pub(super) method: crate::base::method_table::MethodId,
+    pub(super) target: MethodTarget,
+}
+
+/// What a cached `MethodWay` runs. The method table is immutable per program, so a shape and a
+/// method id are the whole key; no live-heap re-validation is needed (unlike a call site's cached
+/// callee word, which can be a swept slot).
+#[derive(Clone, Copy)]
+pub(super) enum MethodTarget {
+    /// A method body: its home module index, compiled entry (`0` = not compiled), slot count and
+    /// effects. A zero entry bails, as the resolver would.
+    Proto {
+        home: u32,
+        ptr: usize,
+        n_slots: u32,
+        effects: Effects,
+    },
+    /// A whitelisted native core (`push`, `len`, `join`).
+    Native(crate::base::method_table::NativeArm),
 }
 
 /// The per-run half of the JIT: the Cranelift module and the authoritative eligibility table.
@@ -266,10 +300,12 @@ impl Jit {
     pub(super) fn new(shared: Arc<SharedJit>) -> Jit {
         let n_protos = shared.program.protos.len();
         let n_sites = shared.call_site_count;
+        let n_method_sites = shared.program.method_ic_sites as usize;
         Jit {
             shared,
             funcs: vec![FuncState::Unknown; n_protos],
             call_sites: vec![CallCache::default(); n_sites],
+            method_sites: vec![[None; METHOD_WAYS]; n_method_sites],
         }
     }
 }
@@ -389,7 +425,7 @@ impl Cranelift {
             new_list: declare_helper(&mut module, "chezzi_jit_new_list", 2),
             new_map: declare_helper(&mut module, "chezzi_jit_new_map", 5),
             set_index: declare_helper(&mut module, "chezzi_jit_set_index", 4),
-            method: declare_helper(&mut module, "chezzi_jit_method", 8),
+            method: declare_helper(&mut module, "chezzi_jit_method", 9),
             iterable_to_cursor: declare_helper(&mut module, "chezzi_jit_iterable_to_cursor", 3),
             is_channel: declare_helper(&mut module, "chezzi_jit_is_channel", 3),
             has_next_hook: declare_helper(&mut module, "chezzi_jit_has_next_hook", 3),
@@ -1376,13 +1412,16 @@ impl Lower<'_, '_> {
                 self.bcx.ins().jump(next, &[barg(self.slot_base)]);
                 self.terminated = true;
             }
-            Op::CallMethod { method, argc, .. } => {
-                self.lower_method(*method, *argc, None, ip, span)?;
+            Op::CallMethod { method, argc, ic } => {
+                self.lower_method(*method, *argc, None, *ic, ip, span)?;
             }
             Op::CallHook {
-                hook, method, argc, ..
+                hook,
+                method,
+                argc,
+                ic,
             } => {
-                self.lower_method(*method, *argc, Some(*hook), ip, span)?;
+                self.lower_method(*method, *argc, Some(*hook), *ic, ip, span)?;
             }
             Op::Return => {
                 self.sync();
@@ -1486,12 +1525,13 @@ impl Lower<'_, '_> {
     /// Lower one `CallMethod` (`hook: None`) or `CallHook`. The receiver and arguments are
     /// materialised on `vm.stack`, so the helper both roots them across its GC poll and leaves a
     /// deopt this op's entry stack unchanged. A user method's compiled body is admitted by
-    /// `call_compiled`'s effects gate; a builtin only through the narrow `jit_native_method` seam.
+    /// `run_compiled`'s effects gate; a builtin only through the narrow `jit_native_method` seam.
     fn lower_method(
         &mut self,
         method: crate::base::method_table::MethodId,
         argc: usize,
         hook: Option<crate::base::hooks::Hook>,
+        ic: u32,
         ip: usize,
         span: crate::lexer::Span,
     ) -> Result<(), ()> {
@@ -1510,6 +1550,7 @@ impl Lower<'_, '_> {
         let f = declare(self.module, self.bcx, self.helpers.method);
         let method = self.bcx.ins().iconst(types::I64, method.0 as i64);
         let argc = self.bcx.ins().iconst(types::I64, argc as i64);
+        let site = self.bcx.ins().iconst(types::I64, ic as i64);
         let hook = self
             .bcx
             .ins()
@@ -1518,10 +1559,10 @@ impl Lower<'_, '_> {
         let col = self.bcx.ins().iconst(types::I64, span.col as i64);
         let file = self.bcx.ins().iconst(types::I64, span.file as i64);
         let out = self.out_slot();
-        let call = self
-            .bcx
-            .ins()
-            .call(f, &[self.vm, method, argc, hook, line, col, file, out]);
+        let call = self.bcx.ins().call(
+            f,
+            &[self.vm, method, argc, site, hook, line, col, file, out],
+        );
         let status = self.bcx.inst_results(call)[0];
         self.finish_synced_status(status, ip);
         let word = self

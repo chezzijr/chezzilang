@@ -1081,6 +1081,10 @@ pub struct Vm {
     /// yield its slice (`host_call`). Cached at construction; the override cannot change mid-run.
     #[cfg(feature = "jit")]
     jit_one_runner: bool,
+    /// Test-only: method-table resolutions this run made through [`Vm::method_entry`], shared
+    /// across the run's worker `Vm`s: the program may run on a worker thread, not the test's.
+    #[cfg(test)]
+    method_entry_calls: Arc<std::sync::atomic::AtomicU64>,
     /// M19 Tier-2 — adaptive opcode quickening (PEP 659) state, one byte per program instruction,
     /// indexed by site `quicken_base[pid] + ip`. The un-fused generic binop arms (`Add..GtEq` reached
     /// by stack operands; `Eq`/`NotEq` always) specialize to an int/int fast path behind a deopt

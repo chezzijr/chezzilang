@@ -9,7 +9,8 @@ use std::mem;
 use std::sync::Arc;
 
 use super::jit::{
-    BAIL_BASE, CallCache, Effects, HALT, JIT_MAX_NEST, OK, POPPED_FALSE, POPPED_NOT_BOOL,
+    BAIL_BASE, CallCache, Effects, HALT, JIT_MAX_NEST, MethodTarget, MethodWay, OK, POPPED_FALSE,
+    POPPED_NOT_BOOL,
 };
 use super::*;
 use crate::base::method_table::{MethodEntry, MethodId};
@@ -209,7 +210,8 @@ pub(super) extern "C" fn host_new_list(vm: *mut Vm, n: u64) -> u64 {
 
 /// `CallMethod` / `CallHook`: the receiver and arguments are on `vm.stack`. A user method is
 /// resolved through the ONE method table (`Vm::method_entry`, the arm `do_method_call` falls back
-/// to) and run through [`call_compiled`], so only a print-free, heap-pure compiled body is entered;
+/// to) and run through [`resolve_compiled`] + [`run_compiled`], so only a print-free, heap-pure
+/// compiled body is entered;
 /// anything else deopts BEFORE it runs. A builtin keeps the narrow `jit_native_method` seam. A
 /// method fault therefore never follows a visible effect, and the interpreter re-runs the op to
 /// raise the identical error at the same span. `hook_bit` is `Op::CallHook`'s hook bit, or 0 for a
@@ -219,6 +221,7 @@ pub(super) extern "C" fn host_method(
     vm: *mut Vm,
     method: u64,
     argc: u64,
+    site: u64,
     hook_bit: u64,
     line: u64,
     col: u64,
@@ -245,6 +248,66 @@ pub(super) extern "C" fn host_method(
             return BAIL_BASE;
         }
     }
+    // A site caches one entry per receiver shape. The method table is immutable per program, so a
+    // `(shape, method)` pair cannot go stale; a hit skips `method_entry`, the arity check, the
+    // entry lookup and the effects read.
+    let shape = vm.method_shape(recv);
+    let hit = vm
+        .jit
+        .as_ref()
+        .and_then(|j| j.method_sites.get(site as usize))
+        .and_then(|ways| {
+            ways.iter()
+                .flatten()
+                .find(|w| w.shape == shape && w.method == method)
+                .copied()
+        });
+    if let Some(way) = hit {
+        return match way.target {
+            MethodTarget::Proto {
+                home,
+                ptr,
+                n_slots,
+                effects,
+            } => {
+                if ptr == 0 {
+                    return BAIL_BASE;
+                }
+                let total = argc + 1;
+                let status = run_compiled(
+                    vm,
+                    vm.module_obj(home as usize),
+                    at,
+                    total,
+                    at,
+                    ptr as *const u8,
+                    n_slots as usize,
+                    effects,
+                );
+                if status == OK {
+                    match vm.stack.pop() {
+                        Some(v) => write_out(out, v),
+                        None => return BAIL_BASE,
+                    }
+                }
+                status
+            }
+            MethodTarget::Native(arm) => {
+                let args: Vec<Value> = vm.stack[at + 1..].to_vec();
+                // `push` grows a list and `join` allocates; poll with the operands rooted on `vm.stack`.
+                vm.gc_poll();
+                vm.jit_gc_check();
+                match vm.jit_native_method(recv, arm, &args, span) {
+                    Some(Ok(v)) => {
+                        vm.stack.truncate(at);
+                        write_out(out, v);
+                        OK
+                    }
+                    Some(Err(_)) | None => BAIL_BASE,
+                }
+            }
+        };
+    }
     match vm.method_entry(recv, method) {
         MethodEntry::Proto { proto, home } => {
             let total = argc + 1;
@@ -253,7 +316,33 @@ pub(super) extern "C" fn host_method(
             if vm.program.protos[pid].is_generator {
                 return BAIL_BASE;
             }
-            let status = call_compiled(vm, pid, vm.module_obj(home as usize), at, total, at);
+            let Some((ptr, n_slots, effects)) = resolve_compiled(vm, pid, total) else {
+                return BAIL_BASE;
+            };
+            fill_method_site(
+                vm,
+                site as usize,
+                MethodWay {
+                    shape,
+                    method,
+                    target: MethodTarget::Proto {
+                        home,
+                        ptr: ptr as usize,
+                        n_slots: n_slots as u32,
+                        effects,
+                    },
+                },
+            );
+            let status = run_compiled(
+                vm,
+                vm.module_obj(home as usize),
+                at,
+                total,
+                at,
+                ptr,
+                n_slots,
+                effects,
+            );
             if status == OK {
                 // A compiled `Return` always pushes exactly one value.
                 match vm.stack.pop() {
@@ -264,6 +353,15 @@ pub(super) extern "C" fn host_method(
             status
         }
         MethodEntry::Native(arm) => {
+            fill_method_site(
+                vm,
+                site as usize,
+                MethodWay {
+                    shape,
+                    method,
+                    target: MethodTarget::Native(arm),
+                },
+            );
             let args: Vec<Value> = vm.stack[at + 1..].to_vec();
             // `push` grows a list and `join` allocates; poll with the operands rooted on `vm.stack`.
             vm.gc_poll();
@@ -282,6 +380,16 @@ pub(super) extern "C" fn host_method(
         | MethodEntry::Intrinsic(_)
         | MethodEntry::Miss => BAIL_BASE,
     }
+}
+
+/// Record one resolved method entry at `site`: the first empty way, or way 0 once all four are
+/// taken (a site with more than four shapes thrashes, like the interpreter's four-way IC).
+fn fill_method_site(vm: &mut Vm, site: usize, way: MethodWay) {
+    let Some(ways) = vm.jit.as_mut().and_then(|j| j.method_sites.get_mut(site)) else {
+        return;
+    };
+    let slot = ways.iter().position(Option::is_none).unwrap_or(0);
+    ways[slot] = Some(way);
 }
 
 /// Rebuild a span from the three words a lowering embeds.
@@ -794,21 +902,6 @@ fn resolve_compiled(
         .as_ref()
         .map_or_else(Effects::default, |j| j.effects(callee_pid));
     Some((ptr, vm.program.protos[callee_pid].n_slots, effects))
-}
-
-/// Resolve `callee` to a compiled proto and run it.
-fn call_compiled(
-    vm: &mut Vm,
-    callee_pid: ProtoId,
-    home: GcRef,
-    at: usize,
-    argc: usize,
-    operands_at: usize,
-) -> u64 {
-    let Some((ptr, n_slots, effects)) = resolve_compiled(vm, callee_pid, argc) else {
-        return BAIL_BASE;
-    };
-    run_compiled(vm, home, at, argc, operands_at, ptr, n_slots, effects)
 }
 
 /// `Call` — run the callee directly when it is an eligible, print-free proto. The callee is the

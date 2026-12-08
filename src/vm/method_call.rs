@@ -8,11 +8,14 @@ use super::*;
 
 // One resolution per method call is the invariant; the JIT seam once resolved twice (the
 // `MethodEntry::Native` arm was matched, then only `(recv, method)` was passed on and matched
-// again). Tests read this to prove it.
-#[cfg(test)]
-thread_local! {
-    pub(super) static METHOD_ENTRY_CALLS: std::cell::Cell<u32> =
-        const { std::cell::Cell::new(0) };
+// again). The count is per run (`Vm::method_entry_calls`), so a worker thread's calls count too.
+
+/// The shape a method entry depends on (see [`Vm::method_shape`]).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum ShapeKey {
+    Row(MethodRow),
+    Struct(u32),
+    Enum(u32),
 }
 #[cfg(feature = "jit")]
 use crate::base::builtin_method::{ListMethod, StrMethod};
@@ -543,47 +546,58 @@ impl Vm {
     /// struct (its `tid`'s row) and an enum (its variant's enum's row).
     pub(super) fn method_entry(&self, recv: Value, method: MethodId) -> MethodEntry {
         #[cfg(test)]
-        METHOD_ENTRY_CALLS.with(|c| c.set(c.get() + 1));
-        let table = &self.program.methods;
-        let row = match recv.view() {
-            ValueView::Int(_) => MethodRow::Int,
-            ValueView::Bool(_) => MethodRow::Bool,
-            ValueView::Nil => MethodRow::Nil,
-            ValueView::Obj(_) if recv.is_float() => MethodRow::Float,
+        self.method_entry_calls
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        match self.method_shape(recv) {
+            ShapeKey::Struct(tid) => self.program.methods.of_struct(tid, method),
+            ShapeKey::Enum(variant_id) => self.program.methods.of_enum(variant_id, method),
+            ShapeKey::Row(row) => self.program.methods.fixed(row, method),
+        }
+    }
+
+    /// The receiver shape a method entry depends on: a builtin kind's row, or the row a struct's
+    /// `tid` / an enum variant's id selects. Nothing else about an instance changes the entry (the
+    /// method table is immutable per program), so a `(shape, method)` key stays exact for the run.
+    /// One owner of this decision: [`Vm::method_entry`] and the JIT's site cache both read it.
+    pub(super) fn method_shape(&self, recv: Value) -> ShapeKey {
+        match recv.view() {
+            ValueView::Int(_) => ShapeKey::Row(MethodRow::Int),
+            ValueView::Bool(_) => ShapeKey::Row(MethodRow::Bool),
+            ValueView::Nil => ShapeKey::Row(MethodRow::Nil),
+            ValueView::Obj(_) if recv.is_float() => ShapeKey::Row(MethodRow::Float),
             ValueView::Obj(h) => match self.heap.get(h) {
-                Obj::Struct { tid, .. } => return table.of_struct(*tid, method),
-                Obj::Enum { variant_id, .. } => return table.of_enum(*variant_id, method),
-                Obj::Str(_) => MethodRow::Str,
-                Obj::Bytes(_) => MethodRow::Bytes,
-                Obj::ByteArray(_) => MethodRow::ByteArray,
-                Obj::BigInt(_) => MethodRow::Int,
-                Obj::FloatBox(_) => MethodRow::Float,
-                Obj::Iter { .. } => MethodRow::Cursor,
-                Obj::List(_) => MethodRow::List,
-                Obj::Tuple(_) => MethodRow::Tuple,
-                Obj::Map(_) => MethodRow::Map,
-                Obj::Set(_) => MethodRow::Set,
-                Obj::Cell(_) => MethodRow::Cell,
+                Obj::Struct { tid, .. } => ShapeKey::Struct(*tid),
+                Obj::Enum { variant_id, .. } => ShapeKey::Enum(*variant_id),
+                Obj::Str(_) => ShapeKey::Row(MethodRow::Str),
+                Obj::Bytes(_) => ShapeKey::Row(MethodRow::Bytes),
+                Obj::ByteArray(_) => ShapeKey::Row(MethodRow::ByteArray),
+                Obj::BigInt(_) => ShapeKey::Row(MethodRow::Int),
+                Obj::FloatBox(_) => ShapeKey::Row(MethodRow::Float),
+                Obj::Iter { .. } => ShapeKey::Row(MethodRow::Cursor),
+                Obj::List(_) => ShapeKey::Row(MethodRow::List),
+                Obj::Tuple(_) => ShapeKey::Row(MethodRow::Tuple),
+                Obj::Map(_) => ShapeKey::Row(MethodRow::Map),
+                Obj::Set(_) => ShapeKey::Row(MethodRow::Set),
+                Obj::Cell(_) => ShapeKey::Row(MethodRow::Cell),
                 Obj::Func { .. }
                 | Obj::Closure { .. }
                 | Obj::Native { .. }
                 | Obj::Builtin(_)
-                | Obj::Cffi(_) => MethodRow::Func,
-                Obj::Module(_) => MethodRow::Module,
-                Obj::Ptr(_) => MethodRow::Ptr,
-                Obj::Channel(_) => MethodRow::Channel,
-                Obj::Shared(_) => MethodRow::Shared,
-                Obj::RwShared(_) => MethodRow::RwShared,
-                Obj::Atomic(_) => MethodRow::Atomic,
-                Obj::AtomicInt(_) => MethodRow::AtomicInt,
-                Obj::Socket(_) => MethodRow::Socket,
-                Obj::Listener(_) => MethodRow::Listener,
-                Obj::Writer(_) => MethodRow::Writer,
-                Obj::Reader(_) => MethodRow::Reader,
-                Obj::Generator(_) => MethodRow::Generator,
+                | Obj::Cffi(_) => ShapeKey::Row(MethodRow::Func),
+                Obj::Module(_) => ShapeKey::Row(MethodRow::Module),
+                Obj::Ptr(_) => ShapeKey::Row(MethodRow::Ptr),
+                Obj::Channel(_) => ShapeKey::Row(MethodRow::Channel),
+                Obj::Shared(_) => ShapeKey::Row(MethodRow::Shared),
+                Obj::RwShared(_) => ShapeKey::Row(MethodRow::RwShared),
+                Obj::Atomic(_) => ShapeKey::Row(MethodRow::Atomic),
+                Obj::AtomicInt(_) => ShapeKey::Row(MethodRow::AtomicInt),
+                Obj::Socket(_) => ShapeKey::Row(MethodRow::Socket),
+                Obj::Listener(_) => ShapeKey::Row(MethodRow::Listener),
+                Obj::Writer(_) => ShapeKey::Row(MethodRow::Writer),
+                Obj::Reader(_) => ShapeKey::Row(MethodRow::Reader),
+                Obj::Generator(_) => ShapeKey::Row(MethodRow::Generator),
             },
-        };
-        table.fixed(row, method)
+        }
     }
 
     /// Run a compiled method body on `recv`: a generator method allocates rather than running (else
