@@ -202,8 +202,10 @@ ops (`NewMap`/`SetIndex`/map `GetIndex` over `Vm::new_map`/`set_index`/`get_inde
 `CallMethod`/`CallHook` (resolution through `Vm::method_entry`, direct-call only a pure compiled
 callee), and a per-call-site resolved-callee cache validated against the live heap object. `map`
 273→173 ms, `map_str` 440→281 ms, `poly_method` 2490→1162 ms, `unique` 164→111 ms (its push loop now
-compiles); `fib` 194-200→179-183 ms, under its 10% target, so the next `fib` cost is a `CallProto`
-op (its own plan). One budget deopt after a nested compiled loop's back-edge is by design.
+compiles); `fib` 194-200→179-183 ms, under its 10% target. A `CallProto` ceiling spike then removed
+the hit path's live-heap re-validation and measured only ~0.4% (no gain), so the next `fib` cost is
+the virtual-frame setup, not the call op. One budget deopt after a nested compiled loop's back-edge
+is by design.
 
 Bug-hunt waves 16 to 23 (JIT sweeps #1 to #8) were not clean. Their findings traced to a few
 families (names, blocking, declarations, identity) where one fact had several deciders kept in sync
