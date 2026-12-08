@@ -830,10 +830,7 @@ fn run_file(
             }));
         }
     };
-    let build = match package_set {
-        Some(set) => crate::resolver::build_graph_with_root_and_packages(file, root, set),
-        None => crate::resolver::build_graph(file),
-    };
+    let build = crate::macro_expand::build_graph(file, None, Some(root), package_set);
     let graph = build.map_err(|e| FileError {
         rendered: e.to_string(),
         message: e.message.clone(),

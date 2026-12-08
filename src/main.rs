@@ -13,7 +13,7 @@
 // golden tests — `src/vm/golden_tests.rs`, the single-engine replacement for the deleted
 // serial-vs-M:N parity tests — now live + run once in the lib's test target, not in this bin.)
 use chezzi::{
-    checker, editor, lexer, manifest, native, packages, parser, resolver, run, test_runner, vm,
+    checker, editor, lexer, macro_expand, manifest, native, packages, parser, resolver, run, test_runner, vm,
 };
 
 use std::process::ExitCode;
@@ -1360,19 +1360,12 @@ fn type_check_inner(
             );
         }
     };
-    let build = match package_set {
-        Some(set) => resolver::build_graph_with_entry_source_and_root_and_packages(
-            entry,
-            entry_source,
-            Some(project_root),
-            set,
-        ),
-        None => resolver::build_graph_with_entry_source_and_root(
-            entry,
-            entry_source,
-            root.map(|r| r.to_path_buf()),
-        ),
-    };
+    let build = macro_expand::build_graph(
+        entry,
+        entry_source,
+        Some(project_root),
+        package_set,
+    );
     let graph = match build {
         Ok(g) => g,
         Err(e) => {

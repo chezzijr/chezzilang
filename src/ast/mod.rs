@@ -13,6 +13,7 @@ pub mod consteval;
 mod expr_kind;
 mod names;
 mod protocol;
+mod visit;
 
 pub use expr_kind::{
     BinaryOp, CompClause, CompKind, MatchExprArm, OptCall, TypeApplication, UnaryOp,
@@ -22,6 +23,7 @@ pub use expr_kind::{
 pub use carrier_temp::CarrierTemp;
 pub use names::{dotted_path, is_private_name, private_name, unprivate};
 pub use protocol::{Bound, ListedProtocol, MethodSig};
+pub use visit::{visit_exprs, visit_exprs_in_block};
 
 /// A whole parsed source file: a flat sequence of top-level statements.
 #[derive(Debug, Clone, PartialEq, borsh::BorshSerialize, borsh::BorshDeserialize)]
@@ -1207,6 +1209,18 @@ pub struct Expr {
 pub struct Quote {
     pub body: Block,
     /// Span of the `@` that opens the quote.
+    pub span: Span,
+}
+
+/// A `MacroCall` lifted out of the tree by the expander (plan M3): the node's id (so the rewritten
+/// tree can replace exactly that node), its name, an owned copy of its arguments, and spans. Owned
+/// so a `&mut` walk can hand it back without holding a borrow of the tree.
+#[derive(Debug, Clone)]
+pub struct MacroCallInfo {
+    pub id: NodeId,
+    pub name: String,
+    pub name_span: Span,
+    pub args: Vec<Expr>,
     pub span: Span,
 }
 

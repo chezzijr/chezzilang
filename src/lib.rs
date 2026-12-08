@@ -42,6 +42,7 @@ macro_rules! out {
     }};
 }
 
+pub mod macro_expand;
 pub mod manifest;
 pub mod packages;
 pub mod run;

@@ -1,0 +1,47 @@
+# M3: `@macro` fns run at compile time and the returned syntax value is spliced and run.
+
+import std.meta
+
+@macro
+fn three() -> std.meta.Expr:
+    return @quote: 1 + 2
+
+@macro
+fn twice(x: std.meta.Expr) -> std.meta.Expr:
+    return @quote: $(x) + $(x)
+
+fn plus(a: std.meta.Expr, b: std.meta.Expr) -> std.meta.Expr:
+    return @quote: $(a) + $(b)
+
+@macro
+fn sum3(a: std.meta.Expr, b: std.meta.Expr, c: std.meta.Expr) -> std.meta.Expr:
+    return plus(plus(a, b), c)
+
+test fn a_macro_expands_and_runs():
+    assert @three() == 3
+
+test fn a_macro_argument_is_captured_as_an_expression():
+    assert @twice(1 + 2) == 6
+
+test fn a_macro_may_call_a_helper_fn():
+    assert @sum3(1, 2, 3) == 6
+
+test fn a_spliced_argument_keeps_its_shape():
+    # `@twice(2 * 3)` is `(2 * 3) + (2 * 3)`, not `2 * 3 + 2 * 3` re-associated.
+    assert @twice(2 * 3) == 12
+
+struct Holder:
+    base: int
+
+    fn expanded(self) -> int:
+        return @three() + self.base
+
+test fn a_macro_call_inside_a_method_expands():
+    # The method's call expands in the real module; the macro RUNNER must not choke on it while
+    # expanding the call in this test.
+    assert Holder(10).expanded() == 13
+
+BOUND := @three()
+
+test fn a_macro_call_in_a_top_level_binding_expands():
+    assert BOUND == 3

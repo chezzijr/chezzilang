@@ -40,6 +40,9 @@ const MAX_IMPORT_DEPTH: usize = 256;
 
 /// A resolution failure. `span` anchors at the offending `import` statement (or `{1,1}` for the
 /// entry file itself). `module` is the dotted path being resolved, for context.
+mod expander;
+pub use expander::build_graph_with_expander;
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct ResolveError {
     pub message: String,
@@ -901,6 +904,17 @@ fn build_graph_impl(
     root_override: Option<PathBuf>,
     packages: Option<PackageSet>,
 ) -> Result<ModuleGraph, ResolveError> {
+    finish_graph(resolve_graph(entry, entry_source, root_override, packages)?)
+}
+
+/// The first half of [`build_graph_impl`] — no desugar, so [`build_graph_with_expander`] can rewrite
+/// the AST first.
+pub(super) fn resolve_graph(
+    entry: &Path,
+    entry_source: Option<String>,
+    root_override: Option<PathBuf>,
+    packages: Option<PackageSet>,
+) -> Result<ModuleGraph, ResolveError> {
     let entry_abs = abs(entry);
     let project_root = root_override.unwrap_or_else(|| find_root(&entry_abs));
     let std_root = std_root();
@@ -982,6 +996,11 @@ fn build_graph_impl(
         let e = graph.modules.remove(pos);
         graph.modules.push(e);
     }
+    Ok(graph)
+}
+
+/// The second half of [`build_graph_impl`]: desugar, attributing any failure to its module.
+pub(super) fn finish_graph(mut graph: ModuleGraph) -> Result<ModuleGraph, ResolveError> {
     // Normalize named/default call arguments into positional ones, so the checker and the VM
     // consume an identical, already-desugared AST.
     crate::desugar::run(&mut graph).map_err(|mut e| {

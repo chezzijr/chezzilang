@@ -48,6 +48,13 @@ struct Expr:
     fn to_source(self) -> str:
         return render(self.kind)
 
+    # The macro runner's wire form (M3): a canonical text the compiler decodes back into AST after
+    # running the macro. Every node carries its span, so a spliced hole keeps the field's own span.
+    # Format: `(tag line:col payload)` with payloads space-separated; strings/names/operators are
+    # `|escaped|` (a `|` or `\` is backslash-escaped), lists are `count expr…`.
+    fn encode(self) -> str:
+        return "(" + tag(self.kind) + " " + "{self.span.line}:{self.span.col}" + payload(self.kind) + ")"
+
 # `@quote: …` node → rendered source. A nested `Binary`/`Unary` is parenthesized so the text parses
 # back with the same shape; every other group is already atomic (literals, calls, fields, lists).
 fn render(k: ExprKind) -> str:
@@ -126,6 +133,106 @@ fn quote_str(s: str) -> str:
     # rendered text to read back as the same literal.
     escaped = escaped.replace("{{", "{{{{").replace("}}", "}}}}")
     return "\"" + escaped + "\""
+
+# ----- wire form for the macro runner (M3) ------------------------------------------------
+
+fn tag(k: ExprKind) -> str:
+    match k:
+        ExprKind.Int(_):
+            return "int"
+        ExprKind.Float(_):
+            return "float"
+        ExprKind.Str(_):
+            return "str"
+        ExprKind.Bool(_):
+            return "bool"
+        ExprKind.NoneLit:
+            return "none"
+        ExprKind.Ident(_):
+            return "ident"
+        ExprKind.List(_):
+            return "list"
+        ExprKind.Tuple(_):
+            return "tuple"
+        ExprKind.Map(_):
+            return "map"
+        ExprKind.Call(_, _):
+            return "call"
+        ExprKind.Field(_, _):
+            return "field"
+        ExprKind.Index(_, _):
+            return "index"
+        ExprKind.Binary(_, _, _):
+            return "binary"
+        ExprKind.Unary(_, _):
+            return "unary"
+        ExprKind.Try(_):
+            return "try"
+        ExprKind.Other(_):
+            return "other"
+
+fn payload(k: ExprKind) -> str:
+    match k:
+        ExprKind.Int(n):
+            return " {n}"
+        ExprKind.Float(f):
+            return " {f}"
+        ExprKind.Str(s):
+            return " " + wire(s)
+        ExprKind.Bool(b):
+            if b:
+                return " 1"
+            return " 0"
+        ExprKind.NoneLit:
+            return ""
+        ExprKind.Ident(n):
+            return " " + wire(n)
+        ExprKind.List(xs):
+            return " " + enc_list(xs)
+        ExprKind.Tuple(xs):
+            return " " + enc_list(xs)
+        ExprKind.Map(xs):
+            return " " + enc_list(xs)
+        ExprKind.Call(c, args):
+            return " " + c.encode() + " {args.len()}" + enc_tail(args)
+        ExprKind.Field(o, n):
+            return " " + o.encode() + " " + wire(n)
+        ExprKind.Index(o, i):
+            return " " + o.encode() + " " + i.encode()
+        ExprKind.Binary(op, l, r):
+            return " " + wire(op) + " " + l.encode() + " " + r.encode()
+        ExprKind.Unary(op, e):
+            return " " + wire(op) + " " + e.encode()
+        ExprKind.Try(e):
+            return " " + e.encode()
+        ExprKind.Other(s):
+            return " " + wire(s)
+
+fn enc_list(xs: List[Expr]) -> str:
+    return "{xs.len()}" + enc_tail(xs)
+
+fn enc_tail(xs: List[Expr]) -> str:
+    out := ""
+    for x in xs:
+        out = out + " " + x.encode()
+    return out
+
+fn wire(s: str) -> str:
+    out := "|"
+    for ch in s:
+        if ch == "\\":
+            out = out + "\\\\"
+        elif ch == "|":
+            out = out + "\\|"
+        elif ch == "\n":
+            out = out + "\\n"
+        elif ch == "\r":
+            out = out + "\\r"
+        elif ch == "\t":
+            out = out + "\\t"
+        else:
+            out = out + ch
+    return out + "|"
 
 # ----- helpers a macro calls ---------------------------------------------------------------
 

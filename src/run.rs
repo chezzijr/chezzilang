@@ -37,7 +37,7 @@ pub fn run_file_bytes(
     let entry_fn = entry_fn.map(str::to_string);
     on_vm_stack(move || {
         run_built(
-            || crate::compiler::compile_entry_file(&entry, root),
+            || crate::macro_expand::compile_entry(&entry, root, None),
             cfg,
             entry_fn.as_deref(),
             false,
