@@ -775,8 +775,28 @@ fn run_compiled(
     status
 }
 
-/// Resolve `callee` to a compiled proto and run it: the arity check, the lazy compile and the
-/// effects read that [`run_compiled`] does not repeat.
+/// Resolve a callee proto to its compiled entry: the arity check, the lazy compile and the
+/// effects read. One resolver for both call paths (a direct `Call` and a method body).
+fn resolve_compiled(
+    vm: &mut Vm,
+    callee_pid: ProtoId,
+    argc: usize,
+) -> Option<(*const u8, usize, Effects)> {
+    if vm.program.protos[callee_pid].arity != argc {
+        return None;
+    }
+    // The callee may not have been compiled yet: `entry` compiles it lazily against this VM's
+    // module. A refusal (ineligible) bails the caller; the interpreter then enters the callee's
+    // frame at `ip == 0` and compiles it on a later attempt.
+    let ptr = vm.jit.as_mut().and_then(|j| j.entry(callee_pid))?;
+    let effects = vm
+        .jit
+        .as_ref()
+        .map_or_else(Effects::default, |j| j.effects(callee_pid));
+    Some((ptr, vm.program.protos[callee_pid].n_slots, effects))
+}
+
+/// Resolve `callee` to a compiled proto and run it.
 fn call_compiled(
     vm: &mut Vm,
     callee_pid: ProtoId,
@@ -785,29 +805,10 @@ fn call_compiled(
     argc: usize,
     operands_at: usize,
 ) -> u64 {
-    if vm.program.protos[callee_pid].arity != argc {
-        return BAIL_BASE;
-    }
-    // The callee may not have been compiled yet: `entry` compiles it lazily against this VM's
-    // module. A refusal (ineligible) bails the caller; the interpreter then enters the callee's
-    // frame at `ip == 0` and compiles it on a later attempt.
-    let Some(ptr) = vm.jit.as_mut().and_then(|j| j.entry(callee_pid)) else {
+    let Some((ptr, n_slots, effects)) = resolve_compiled(vm, callee_pid, argc) else {
         return BAIL_BASE;
     };
-    let effects = vm
-        .jit
-        .as_ref()
-        .map_or_else(Effects::default, |j| j.effects(callee_pid));
-    run_compiled(
-        vm,
-        home,
-        at,
-        argc,
-        operands_at,
-        ptr,
-        vm.program.protos[callee_pid].n_slots,
-        effects,
-    )
+    run_compiled(vm, home, at, argc, operands_at, ptr, n_slots, effects)
 }
 
 /// `Call` — run the callee directly when it is an eligible, print-free proto. The callee is the
@@ -884,16 +885,9 @@ pub(super) extern "C" fn host_call(vm: *mut Vm, argc: u64, floor: u64, site: u64
     let Some((callee_pid, home)) = callee else {
         return BAIL_BASE;
     };
-    if vm.program.protos[callee_pid].arity != argc {
-        return BAIL_BASE;
-    }
-    let Some(ptr) = vm.jit.as_mut().and_then(|j| j.entry(callee_pid)) else {
+    let Some((ptr, n_slots, effects)) = resolve_compiled(vm, callee_pid, argc) else {
         return BAIL_BASE;
     };
-    let effects = vm
-        .jit
-        .as_ref()
-        .map_or_else(Effects::default, |j| j.effects(callee_pid));
     // Publish the resolved callee for the next call at this site. Even a refused (printing or
     // mutating) callee is cached: the hit path re-applies `run_compiled`'s effects gate.
     if let Some(jit) = vm.jit.as_mut()
@@ -904,20 +898,11 @@ pub(super) extern "C" fn host_call(vm: *mut Vm, argc: u64, floor: u64, site: u64
             pid: callee_pid,
             home: home.0,
             ptr: ptr as usize,
-            n_slots: vm.program.protos[callee_pid].n_slots as u32,
+            n_slots: n_slots as u32,
             effects,
         };
     }
-    run_compiled(
-        vm,
-        home,
-        at,
-        argc,
-        callee_idx,
-        ptr,
-        vm.program.protos[callee_pid].n_slots,
-        effects,
-    )
+    run_compiled(vm, home, at, argc, callee_idx, ptr, n_slots, effects)
 }
 
 pub(super) extern "C" fn host_return(vm: *mut Vm, floor: u64) -> u64 {
