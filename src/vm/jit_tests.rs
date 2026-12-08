@@ -511,6 +511,44 @@ print(lookup({1: 2}, 9))
     assert_eq!(compiled, interpreted);
 }
 
+/// A string-keyed map read and write run compiled and match the interpreter, and a missing string
+/// key faults identically. The compiled get takes a direct map path (no generic index dispatch).
+#[test]
+fn a_string_key_map_runs_compiled_and_matches() {
+    let src = "\
+fn op(n: int) -> int:
+    m: Map[str, int] = {}
+    i := 0
+    while i < n:
+        m[\"k{i}\"] = i
+        i += 1
+    total := 0
+    j := 0
+    while j < n:
+        total += m[\"k{j}\"]
+        j += 1
+    return total
+print(op(6))
+";
+    let (interpreted, _, _) = run(src, false);
+    let (compiled, runs, _bails) = run(src, true);
+    assert!(runs > 0, "the map loop did not reach the JIT");
+    assert_eq!(compiled, interpreted);
+    assert_eq!(compiled, b"15\n");
+
+    let miss = "\
+fn op() -> int:
+    m: Map[str, int] = {}
+    m[\"a\"] = 1
+    return m[\"b\"]
+print(op())
+";
+    let (interpreted, _) = run_err(miss, false);
+    assert!(interpreted.is_some(), "a missing string key must fault");
+    let (compiled, _) = run_err(miss, true);
+    assert_eq!(compiled, interpreted);
+}
+
 /// A map literal allocates a fresh map and writes nothing reachable, so a pure map-building callee
 /// is direct-called: the caller's `Call` must not deopt on a `NewMap` effect.
 #[test]

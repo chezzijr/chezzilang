@@ -633,6 +633,21 @@ pub(super) extern "C" fn host_get_index(
     if !is_pure_index_read(vm, obj, key) {
         return BAIL_BASE;
     }
+    // A flat-key map read needs none of the generic index dispatch: the same probe core the
+    // interpreter's map arm calls, with the receiver and key already on the stack (rooted). A miss
+    // or a fault bails untouched, so the interpreter raises the identical fault.
+    if let Some(h) = obj.as_obj()
+        && matches!(vm.heap.get(h), Obj::Map(_))
+        && vm.is_flat_hash_key(key)
+    {
+        let hk = vm.scalar_hash(key);
+        if let Ok(Some(v)) = vm.map_lookup(h, hk, key, span_of(line, col, file)) {
+            vm.stack.truncate(at);
+            write_out(out, v);
+            return OK;
+        }
+        return BAIL_BASE;
+    }
     vm.gc_poll();
     vm.jit_gc_check();
     match vm.get_index(false, span_of(line, col, file)) {
