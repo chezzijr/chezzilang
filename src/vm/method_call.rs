@@ -67,6 +67,12 @@ impl Vm {
     /// (`Checker::hook_method`); this reads `Program::hooks_struct` / `hooks_enum`. `false` for
     /// every value that is not a struct or an enum.
     pub(super) fn hook_of(&self, v: Value, hook: Hook) -> bool {
+        self.hook_of_bit(v, hook.bit())
+    }
+
+    /// [`Self::hook_of`] by the hook's bit, for a caller that carries the hook as a number (the JIT
+    /// helper's encoded `Op::CallHook`).
+    pub(super) fn hook_of_bit(&self, v: Value, bit: u32) -> bool {
         let Some(h) = v.as_obj() else {
             return false;
         };
@@ -102,7 +108,7 @@ impl Vm {
             | Obj::Reader(_)
             | Obj::Generator(_) => None,
         };
-        set.is_some_and(|bits| bits & hook.bit() != 0)
+        set.is_some_and(|bits| bits & bit != 0)
     }
 
     /// The proto and home module of `recv`'s `hook`, when its type has that hook.
@@ -528,7 +534,7 @@ impl Vm {
 
     /// The method-table entry of `method` on `recv`'s row: a fixed row for every kind but a
     /// struct (its `tid`'s row) and an enum (its variant's enum's row).
-    fn method_entry(&self, recv: Value, method: MethodId) -> MethodEntry {
+    pub(super) fn method_entry(&self, recv: Value, method: MethodId) -> MethodEntry {
         let table = &self.program.methods;
         let row = match recv.view() {
             ValueView::Int(_) => MethodRow::Int,

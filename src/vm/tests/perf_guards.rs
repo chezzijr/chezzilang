@@ -936,6 +936,13 @@ fn poly_ic_site_latches_sticky_on_5th_type() {
     let module = parser::parse(tokens).unwrap();
     let program = crate::compiler::compile_module_standalone(&module).unwrap();
     let mut vm = Vm::new(Arc::new(program));
+    // This pins the INTERPRETER's N-way method IC. With the JIT on, `sum` compiles and `x.id()`
+    // resolves through `host_method` (which has its own resolved-callee path and never fills the
+    // interpreter's IC), so the site would stay empty. Turn the JIT off to exercise the IC itself.
+    #[cfg(feature = "jit")]
+    {
+        vm.jit_enabled = false;
+    }
     // One worker: `main` runs on this thread's shell, whose IC comes back to this `Vm`.
     vm.run_one_worker().expect("run");
     assert_eq!(vm.out, b"15\n");

@@ -14,8 +14,8 @@ summary of the delta in the month's dated progress entry.
 ## Run the benches
 
 ```sh
-cargo run -- run benches/run.chz      # builds the default (JIT) release binary, then runs every chz/py pair
-cargo run -- run benches/run.chz --jit  # plus the JIT-on vs CHEZZI_JIT=0 pair (see below)
+cargo run --release --bin chezzi -- run benches/run.chz      # builds the default (JIT) release binary, then runs every chz/py pair
+cargo run --release --bin chezzi -- run benches/run.chz --jit  # plus the JIT-on vs CHEZZI_JIT=0 pair (see below)
 ```
 
 `benches/run.chz` needs `hyperfine` and `python3` on `PATH`. It runs `hyperfine --warmup 2 -N` per pair,
@@ -88,26 +88,26 @@ the shell `time` keyword, 7 runs, load average about 3 (`hyperfine` was not inst
 JIT direct slot access (2026-12-06, release `--features jit`, `hyperfine -N --warmup 3 -r 10`, load average 2.3): base `d30d3c7c` against the branch, JIT on for both — `loop` 670±22→333±18 ms (2.01×), `primes` 576±18→321±17 ms (1.79×), `fib` 219±23→194±17 ms (1.13×), output byte-identical. On the branch, JIT on against `CHEZZI_JIT=0`: `fib` 532→201 ms (2.65×), `loop` 1798→342 ms (5.25×), `primes` 1184→321 ms (3.69×); the old JIT was 2.51×/2.65×/2.04×. Hot loops now load/store slots natively with SSA operands; the remaining `fib` cost is the per-call helper.
 
 JIT struct coverage (2026-12-06, branch `jit/direct-slot-access` + wave 1a, release `--features jit`, `hyperfine -N --warmup 3 -r 10`, load average 1.5-2.1): one binary, JIT on against `CHEZZI_JIT=0` on `struct.chz`, both command orders — 271±32 vs 950±20 ms (3.51×) and 269±18 vs 955±15 ms (3.56×), output byte-identical. `main` compiles with zero deopts; `NewStruct`/`GetField`/`SetField` are helper arms (a field write never round-trips through `vm.stack`, and a read returns through a compiler stack slot), while the interpreter keeps the one field implementation (IC + probe). JIT one module per run (2026-12-07, branch `jit/direct-slot-access`, load average ~3): 200k daemons at `CHEZZI_THREADS=1` (`chezzi test --max-heap=8000000`, debug `--features jit`, `hyperfine -N --warmup 1 -m 8`) ran 6.76±0.15 s on `ab02c8e7` (one `Jit` per task `Vm`) and 5.71±0.22 s after the run shares one `SharedJit`, against 5.62±0.16 s with `CHEZZI_JIT=0`: the JIT on/off gap falls from 20% to 1.6%. In release (`hyperfine -N --warmup 2 -m 10`) old `ab02c8e7` JIT on is 2.524±0.046 s, new JIT on 2.268±0.029 s, `CHEZZI_JIT=0` 2.252±0.031 s: the on/off gap falls from 12% to under 1% (inside the run spread). The compiled benches did not move outside the run spread, both command orders (release `--features jit`, `hyperfine -N --warmup 3 -r 10`): `fib` 183.7±18.5 / 188.7±18.3 ms vs 547.8±26.5 / 556.6±12.7 interpreted (2.98×/2.95×), `loop` 315.7±10.0 / 330.4±18.3 vs 1787±17 / 1797±15 ms (5.66×/5.44×), `primes` 324.1±17.5 / 318.0±19.4 vs 1207±35 / 1209±23 ms (3.72×/3.80×), `struct` 255.1±18.0 / 255.9±20.0 vs 962.1±27.1 / 954.0±17.6 ms (3.77×/3.73×); output byte-identical. JIT list `for` + push/len (2026-12-07, branch `jit/direct-slot-access`, release `--features jit`, `hyperfine -N --warmup 3 -r 10`, load average 3.75): one binary, JIT on against `CHEZZI_JIT=0` on `list.chz` — 272.0±36.3 vs 817.7±13.3 ms (3.01±0.40×), output byte-identical (`1999999000000`). `main` compiles with zero deopts: the push/len loop lowers `NewList`/`CallMethod push`, the `for` lowers the list sequence; a non-list iterand deopts at `IterableToCursor`. JIT string interpolation + `join` (2026-12-07, same build): `str.chz` 218.5±20.9 vs 271.2±21.9 ms (1.24±0.16×), output byte-identical (`5888889`). The compiled loop interpolates and pushes; `ConstStr` goes through the interpreter's intern table, `ToStr`/`BuildStr` render hook-free scalars only, and `join`/`len` go through the method seam. No regression outside the run spread on `fib` 2.86±0.23×, `loop` 5.40±0.31×, `primes` 3.80±0.19×, `struct` 3.80±0.26×. JIT default on (2026-12-08, branch `jit/direct-slot-access`, plain `cargo build --release`, `hyperfine -N --warmup 3 -r 10`, load average ~0.5, both command orders): the same binary runs `fib.chz` compiled by default — 204.0±20.8 ms against `CHEZZI_JIT=0` 577.4±28.2 ms (2.83×) and, in the other order, 197.7±8.8 against 568.0±21.8 ms (2.87×), output byte-identical (`832040`). Before the flip the default binary ran the same bench in 519.8±19.4 ms. Binary size: 24.0 MB default (JIT) against 17.6 MB `--no-default-features` (+6.4 MB); the small build prints `832040` too. `chezzi`'s `default = ["jit"]` is the flip; `chezzi-vm` keeps the feature opt-in.
+JIT wave 2 (2026-12-08, branch `jit/direct-slot-access`, release `--features jit`, `hyperfine -N --warmup 3 -r 10`, load average ~1-3, one binary; base `e2766914`): four levers, each measured against the 2026-12-08 baseline above. **Cached string hash:** every map get/set on a `str` key re-hashed the bytes; the hash now lives in one `RCell<u64>` on the `ChzStr` variant (`hash + 1`, `0` = not computed), so every value and iteration order is unchanged. `map_str` was still interpreted here: 439.7 → 394.6 ms (−10.3%). **Map coverage:** `NewMap`, `SetIndex` and map `GetIndex` lower through `host_new_map`/`host_set_index`/`host_get_index` over the interpreter's one cores (`Vm::new_map`, `Vm::get_index`, `Vm::set_index`); a non-flat key or a struct receiver deopts *before* any user `hash`/`eq`/index hook runs, so no effect replays. `map` 272.9 → 173.3 ms (−36.5%), `map_str` 394.6 → 280.6 ms (−28.9%). **General `CallMethod`/`CallHook`:** `host_method` resolves through `Vm::method_entry` (the arm `do_method_call` uses) and direct-calls a pure compiled body through `call_compiled` (shared with `host_call`); a printing or heap-mutating callee deopts before it runs. `poly_method` 2490.4 → 1162 ms (−53.3%), one budget deopt in total (a nested compiled loop cannot yield at its back-edge and deopts once by design), then ≈1M compiled iterations. `unique` 163.8 → 111.4 ms (−32%) even though the work is native: its push loop now runs compiled and deopts only at the `unique` call. **`fib` call boundary:** a per-`Jit` resolved-callee cache per `Op::Call` site stores `(word, proto, home, entry, n_slots, effects)`; a hit skips the heap walk, arity check, entry lookup and effects scan, and a word match is re-validated against the live heap object (`(proto, home)`) because a swept slot can be reused. Paired against a base-commit build, both orders, `-r 20`: base 194.1±15.7 / 200.5±18.1 ms against 182.9±20.6 / 179.3±15.5 ms — **5.8–10.6%, about 8%, under the 10% target**. The residual is the virtual-frame setup (`gc_poll`, the depth guard, the slot fill, the prologue); a `CallProto` op is the next plan, not an improvisation.
 
 ### Ratio to CPython
-
-The last sweep with a CPython column ran on 2026-08-14 (§2c1 "eager `spawn` start"). Lower is better.
+The last sweep with a CPython column ran on 2026-12-08 (default build, JIT on; CPython 3.14.7, `benches/run.chz`). Lower is better; ten of the eleven hot protos compile (`empty` has none); `unique` compiles its push loop and deopts at the native `unique` call.
 
 | bench | Chezzi ms | CPython ms | Chezzi ÷ CPython |
 |---|---:|---:|---:|
-| `fib` | 381.0 | 134.3 | 2.84× |
-| `str` | 243.4 | 131.6 | 1.85× |
-| `primes` | 942.0 | 445.7 | 2.11× |
-| `loop` | 1481.1 | 1394.8 | 1.06× |
-| `list` | 574.9 | 255.3 | 2.25× |
-| `struct` | 639.9 | 264.9 | 2.42× |
-| `poly_method` | 1970.6 | 492.6 | 4.00× |
-| `map` | 232.3 | 134.9 | 1.72× |
-| `empty` | 3.8 | 14.9 | 3.9× faster |
+| `fib` | 179.3–182.9 | 158.9 | 1.13–1.15× |
+| `str` | 207.1 | 142.3 | 1.46× |
+| `primes` | 325.8 | 543.5 | 1.67× faster |
+| `loop` | 346.1 | 1558.8 | 4.50× faster |
+| `list` | 255.4 | 273.4 | 1.07× faster |
+| `struct` | 258.3 | 272.3 | 1.05× faster |
+| `poly_method` | 1162 | 541.4 | 2.15× |
+| `map` | 173.3 | 147.5 | 1.17× |
+| `map_str` | 280.6 | 135.2 | 2.08× |
+| `unique` | 111.4 | 93.3 | 1.19× |
+| `empty` | 8.7 | 16.7 | 1.92× faster |
 
-Two later ratios: `map_str` 2.54× whole program (TICKET-085, 2026-09-08; isolated map phase 5.48×) and
-`unique` 105.4 vs 81.7 ms, 1.29× (W8-34, 2026-08-29). The 2026-08-14 absolutes are lower than the
-2026-10-08 table (machine and load): compare ratios, not absolutes, across records.
+Compare ratios, not absolutes, across records (machine and load); the 2026-08-14 numbers are in git.
 
 ### Startup of `chezzi run`
 

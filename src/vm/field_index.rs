@@ -623,6 +623,40 @@ impl Vm {
         Ok(())
     }
 
+    /// Stack `[k0, v0, …, k(n-1), v(n-1)]` → `[map]`: the one `NewMap` rule, shared by the
+    /// interpreter's `Op::NewMap` arm and the JIT helper. Build an insertion-ordered hash map with
+    /// last-key-wins upsert. Phase 1 hashes every key while ALL operands are still rooted on the
+    /// stack (a struct key's `hash()` re-enters the VM and can GC); phase 2 dedups against the
+    /// half-built LOCAL map, which since M23 may dispatch a user `eq` (another re-entry) — both
+    /// phases read keys/values from the still-rooted stack, so the operands survive either
+    /// collection.
+    pub(super) fn new_map(&mut self, count: usize, span: Span) -> Result<(), RuntimeError> {
+        let at = self.stack.len() - 2 * count;
+        let mut hashes = Vec::with_capacity(count);
+        for j in 0..count {
+            let k = self.stack[at + 2 * j];
+            hashes.push(self.hash_value(k, span)?);
+            // Snapshot a struct/enum key (Go value-key model) and overwrite its still-rooted stack
+            // slot, so phase 2 stores the snapshot (a later mutation of the caller's original can't
+            // corrupt the map). Landing it in the rooted slot keeps it alive across the NEXT
+            // element's re-entrant `hash_value` GC; values (odd slots) are left by-reference.
+            let snap = self.snapshot_key(k);
+            self.stack[at + 2 * j] = snap;
+        }
+        let map = MapData::default();
+        for (j, &hk) in hashes.iter().enumerate() {
+            let (k, v) = (self.stack[at + 2 * j], self.stack[at + 2 * j + 1]);
+            let pos = self.map_slot(&map.entries, map.candidates(hk), k, span)?;
+            if pos.and_then(|p| map.set_value(p, v)).is_none() {
+                map.push(&self.heap, hk, k, v);
+            }
+        }
+        self.stack.truncate(at);
+        let h = self.heap.alloc(Obj::Map(map));
+        self.push(Value::obj(h));
+        Ok(())
+    }
+
     /// `flat` as for [`Vm::arith`].
     pub(super) fn set_index(&mut self, flat: bool, span: Span) -> Result<(), RuntimeError> {
         let val = self.pop();

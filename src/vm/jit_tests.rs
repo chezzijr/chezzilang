@@ -280,9 +280,9 @@ fn fib(n: int) -> int:
         return n
     return fib(n - 1) + fib(n - 2)
 
-fn uses_map() -> int:
-    m := {1: 2}
-    return 0
+fn uses_set() -> int:
+    s := {1, 2}
+    return s.len()
 
 print(fib(10))
 ";
@@ -295,8 +295,8 @@ print(fib(10))
     let ineligible = program
         .protos
         .iter()
-        .position(|p| p.name == "uses_map")
-        .expect("map proto");
+        .position(|p| p.name == "uses_set")
+        .expect("set proto");
     let root = Vm::new(Arc::clone(&program));
     let shared = Arc::clone(
         root.jit_shared
@@ -320,7 +320,7 @@ print(fib(10))
         first, second,
         "the second JIT compiled its own copy instead of sharing the run's entry"
     );
-    assert!(a.entry(ineligible).is_none(), "a map op refuses");
+    assert!(a.entry(ineligible).is_none(), "a set op refuses");
     assert!(
         b.entry(ineligible).is_none(),
         "the shared refusal is reused"
@@ -373,6 +373,209 @@ print(fib(10))
     );
 }
 
+/// Task 2: a map loop (`NewMap`, `SetIndex`, map `GetIndex`) compiles as one body and never
+/// deopts. The loop writes then reads the same keys, so a lost store or a wrong probe shows up.
+#[test]
+fn a_map_loop_compiles_with_zero_bails() {
+    let src = "\
+fn fill(n: int) -> int:
+    m: Map[int, int] = {}
+    i := 0
+    while i < n:
+        m[i] = i * 2
+        i += 1
+    total := 0
+    j := 0
+    while j < n:
+        total += m[j]
+        j += 1
+    return total + m[0]
+
+print(fill(1000))
+";
+    assert!(compiles(src, "fill"), "the map loop is not compiled");
+    let (interpreted, _, _) = run(src, false);
+    let (compiled, runs, bails) = run(src, true);
+    assert!(runs > 0, "the map loop did not reach the JIT");
+    // At ONE runner the back-edge tick can spend the reduction budget and deopt (the
+    // interpreter's own fairness rule); elsewhere a deopt is a bug.
+    if super::worker_count() > 1 {
+        assert_eq!(bails, 0, "the map loop deopted; it must run compiled");
+    }
+    assert_eq!(compiled, interpreted);
+    assert_eq!(String::from_utf8(compiled).unwrap(), "999000\n");
+}
+
+/// A missing map key faults through the helper's deopt: the interpreter must raise the identical
+/// `(message, span)` it raises with the JIT off.
+#[test]
+fn a_missing_map_key_deopts_to_the_same_fault() {
+    let src = "\
+fn lookup(m: Map[int, int], k: int) -> int:
+    return m[k]
+
+print(lookup({1: 2}, 9))
+";
+    let (interpreted, _) = run_err(src, false);
+    assert!(interpreted.is_some(), "a missing map key must fault");
+    let (compiled, _) = run_err(src, true);
+    assert_eq!(compiled, interpreted);
+}
+
+/// Task 3: a megamorphic protocol call site (`CallHook` -> user `area` methods across several
+/// struct layouts) compiles as one body and never deopts.
+#[test]
+fn poly_method_compiles_with_zero_bails() {
+    let src = "\
+protocol Shape:
+    fn area(self) -> int
+
+struct Sq(Shape):
+    s: int
+
+    fn area(self) -> int:
+        return self.s * self.s
+
+struct Rect(Shape):
+    w: int
+    h: int
+
+    fn area(self) -> int:
+        return self.w * self.h
+
+fn total_area(shapes: List[Shape]) -> int:
+    acc := 0
+    for s in shapes:
+        acc = acc + s.area()
+    return acc
+
+fn main():
+    shapes: List[Shape] = []
+    shapes.push(Sq(3))
+    shapes.push(Rect(2, 4))
+    total := 0
+    i := 0
+    while i < 10000:
+        total = total + total_area(shapes)
+        i += 1
+    print(total)
+
+main()
+";
+    assert!(
+        compiles(src, "total_area"),
+        "the method loop is not compiled"
+    );
+    let (interpreted, _, _) = run(src, false);
+    let (compiled, runs, bails) = run(src, true);
+    assert!(runs > 0, "the method loop did not reach the JIT");
+    // One deopt is the documented fairness rung, not a bug: `total_area` is entered as a NESTED
+    // compiled frame, and its hot back-edge cannot yield from there, so it deopts once and the
+    // interpreter re-enters it as a top-level compiled frame (`jit_back_edge`). Any second deopt
+    // means a method call is deopting on every loop.
+    assert!(
+        bails <= 1,
+        "the method loop deopted {bails} times; it must run compiled"
+    );
+    assert_eq!(compiled, interpreted);
+    assert_eq!(String::from_utf8(compiled).unwrap(), "170000\n");
+}
+
+/// A printing method is never run inside a compiled virtual frame: the helper deopts before it
+/// runs, so the interpreter performs each call exactly once (no replayed output), and the output
+/// matches the interpreter byte for byte.
+#[test]
+fn a_printing_method_deopts_and_prints_once() {
+    let src = "\
+struct P:
+    n: int
+
+    fn show(self) -> int:
+        print(\"show {self.n}\")
+        return self.n
+
+fn run(p: P, n: int) -> int:
+    total := 0
+    i := 0
+    while i < n:
+        total += p.show()
+        i += 1
+    return total
+
+print(run(P(3), 2))
+";
+    let (interpreted, _, _) = run(src, false);
+    let (compiled, _, bails) = run(src, true);
+    assert!(bails > 0, "the printing method must deopt");
+    assert_eq!(compiled, interpreted);
+    let out = String::from_utf8(compiled).unwrap();
+    assert_eq!(out.matches("show 3").count(), 2, "output replayed: {out}");
+}
+
+/// A method that faults is direct-called while pure; its fault deopts at the method op, and the
+/// interpreter raises the identical `(message, span)` it raises with the JIT off.
+#[test]
+fn a_struct_method_fault_deopts_and_matches_the_interpreter() {
+    let src = "\
+struct D:
+    n: int
+
+    fn div(self, k: int) -> int:
+        return self.n / k
+
+fn call(d: D, k: int) -> int:
+    return d.div(k)
+
+print(call(D(1), 0))
+";
+    let (interpreted, _) = run_err(src, false);
+    assert!(interpreted.is_some(), "dividing by zero must fault");
+    let (compiled, _) = run_err(src, true);
+    assert_eq!(compiled, interpreted);
+}
+
+/// Task 4: one `Call` site alternates two callees. A cache keyed on the site alone, or a stale
+/// callee word, would call the wrong function, so every iteration must return its own callee's
+/// value.
+#[test]
+fn a_call_site_with_two_callees_calls_the_right_one() {
+    let src = "\
+fn inc(x: int) -> int:
+    return x + 1
+
+fn dec(x: int) -> int:
+    return x - 1
+
+fn apply(f: fn(int) -> int, x: int) -> int:
+    return f(x)
+
+fn main():
+    total := 0
+    i := 0
+    while i < 10000:
+        total += apply(inc, i)
+        total += apply(dec, i)
+        i += 1
+    print(total)
+
+main()
+";
+    assert!(
+        compiles(src, "apply"),
+        "the alternating call site is not compiled"
+    );
+    let (interpreted, _, _) = run(src, false);
+    let (compiled, runs, bails) = run(src, true);
+    assert!(runs > 0, "the call site did not reach the JIT");
+    // At ONE runner the call tick charges the reduction budget and deopts at a spent budget (the
+    // interpreter's own fairness rule); elsewhere a deopt is a bug.
+    if super::worker_count() > 1 {
+        assert_eq!(bails, 0, "the alternating call site deopted");
+    }
+    assert_eq!(compiled, interpreted);
+    assert_eq!(String::from_utf8(compiled).unwrap(), "99990000\n");
+}
+
 /// Task 6's acceptance: `benches/chz/loop.chz` and `primes.chz` compile (loop's `main`, the
 /// whole `primes` inner loop). Compile-only; the parity gate runs the two benches on both
 /// engines, and the debug build makes 20M interpreted iterations a slow unit test.
@@ -384,6 +587,9 @@ fn the_hot_benches_compile() {
         ("primes.chz", &["is_prime", "main"][..]),
         ("struct.chz", &["main"][..]),
         ("str.chz", &["main"][..]),
+        ("map.chz", &["main"][..]),
+        ("map_str.chz", &["main"][..]),
+        ("poly_method.chz", &["total_area", "main"][..]),
     ] {
         let path = format!("{}/../../benches/chz/{file}", env!("CARGO_MANIFEST_DIR"));
         let src = std::fs::read_to_string(&path).expect("bench source");
@@ -423,9 +629,8 @@ fn shift(n: int) -> int:
 fn diff(a: Point, b: Point) -> int:
     return a.x - b.x
 
-# `NewMap` is refused, so this top-level proto stays interpreted and calls the two helpers below
-# through `do_call`; a compiled caller's direct call would be refused (the helpers write a field),
-# and the refusal would show up in `bails`.
+# The two helpers below are the subject: `shift` and `diff` must compile as whole bodies. The
+# top-level proto's own eligibility is not what this test pins.
 tag := \"jit\"
 print(tag.len())
 _m := {1: 2}

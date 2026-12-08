@@ -140,11 +140,7 @@ impl Vm {
             ValueView::Bool(b) => b as u64,
             ValueView::Nil => 0,
             ValueView::Obj(h) => match self.heap.get(h) {
-                Obj::Str(s) => {
-                    let mut hr = std::collections::hash_map::DefaultHasher::new();
-                    s.as_bytes().hash(&mut hr);
-                    hr.finish()
-                }
+                Obj::Str(s) => s.scalar_hash(),
                 // `bytes` is Hashable (immutable, value-compared). Hash the raw slice — mandatory so
                 // `Map[bytes, T]`/`Set[bytes]` keys distribute instead of all colliding on `0`.
                 Obj::Bytes(b) => {

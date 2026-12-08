@@ -8,8 +8,11 @@
 use std::mem;
 use std::sync::Arc;
 
-use super::jit::{BAIL_BASE, Effects, HALT, JIT_MAX_NEST, OK, POPPED_FALSE, POPPED_NOT_BOOL};
+use super::jit::{
+    BAIL_BASE, CallCache, Effects, HALT, JIT_MAX_NEST, OK, POPPED_FALSE, POPPED_NOT_BOOL,
+};
 use super::*;
+use crate::base::method_table::{MethodEntry, MethodId};
 
 /// `&mut vm.stack[base]`: the frame's slot 0. A cached pointer is valid only until the next push
 /// that can grow the buffer; compiled code re-derives it after every such helper call.
@@ -204,14 +207,19 @@ pub(super) extern "C" fn host_new_list(vm: *mut Vm, n: u64) -> u64 {
     OK
 }
 
-/// `CallMethod` through [`Vm::jit_native_method`]: the receiver and arguments are on `vm.stack`.
-/// Only the narrow builtin seam is admitted; anything else deopts at the call, and so does a
-/// method fault, because every admitted method faults before it mutates and the interpreter
-/// re-raises the same fault (with the op's own span) when it re-runs the instruction.
+/// `CallMethod` / `CallHook`: the receiver and arguments are on `vm.stack`. A user method is
+/// resolved through the ONE method table (`Vm::method_entry`, the arm `do_method_call` falls back
+/// to) and run through [`call_compiled`], so only a print-free, heap-pure compiled body is entered;
+/// anything else deopts BEFORE it runs. A builtin keeps the narrow `jit_native_method` seam. A
+/// method fault therefore never follows a visible effect, and the interpreter re-runs the op to
+/// raise the identical error at the same span. `hook_bit` is `Op::CallHook`'s hook bit, or 0 for a
+/// plain `CallMethod`.
+#[allow(clippy::too_many_arguments)]
 pub(super) extern "C" fn host_method(
     vm: *mut Vm,
     method: u64,
     argc: u64,
+    hook_bit: u64,
     line: u64,
     col: u64,
     file: u64,
@@ -224,23 +232,55 @@ pub(super) extern "C" fn host_method(
     }
     let at = vm.stack.len() - argc - 1;
     let recv = vm.stack[at];
-    let args: Vec<Value> = vm.stack[at + 1..].to_vec();
-    let span = crate::lexer::Span {
-        line: line as u32,
-        col: col as u32,
-        file: file as u32,
-    };
-    // `push` grows a list and `join` allocates; poll with the operands rooted on `vm.stack`.
-    vm.gc_poll();
-    vm.jit_gc_check();
-    let method = crate::base::method_table::MethodId(method as u32);
-    match vm.jit_native_method(recv, method, &args, span) {
-        Some(Ok(v)) => {
-            vm.stack.truncate(at);
-            write_out(out, v);
-            OK
+    let method = MethodId(method as u32);
+    let span = span_of(line, col, file);
+    // `Vm::call_hook` runs the ordinary method path only when the receiver is not a declared
+    // struct/enum, or is one whose type HAS the hook. Every other shape (a builtin grant, an
+    // intrinsic, an iterator that is its own cursor) belongs to the interpreter.
+    if hook_bit != 0 {
+        let declared = recv
+            .as_obj()
+            .is_some_and(|h| matches!(vm.heap.get(h), Obj::Struct { .. } | Obj::Enum { .. }));
+        if declared && !vm.hook_of_bit(recv, hook_bit as u32) {
+            return BAIL_BASE;
         }
-        Some(Err(_)) | None => BAIL_BASE,
+    }
+    match vm.method_entry(recv, method) {
+        MethodEntry::Proto { proto, home } => {
+            let total = argc + 1;
+            let pid = proto as ProtoId;
+            // A generator method allocates and yields; it has no body to enter here.
+            if vm.program.protos[pid].is_generator {
+                return BAIL_BASE;
+            }
+            let status = call_compiled(vm, pid, vm.module_obj(home as usize), at, total, at);
+            if status == OK {
+                // A compiled `Return` always pushes exactly one value.
+                match vm.stack.pop() {
+                    Some(v) => write_out(out, v),
+                    None => return BAIL_BASE,
+                }
+            }
+            status
+        }
+        MethodEntry::Native(_) => {
+            let args: Vec<Value> = vm.stack[at + 1..].to_vec();
+            // `push` grows a list and `join` allocates; poll with the operands rooted on `vm.stack`.
+            vm.gc_poll();
+            vm.jit_gc_check();
+            match vm.jit_native_method(recv, method, &args, span) {
+                Some(Ok(v)) => {
+                    vm.stack.truncate(at);
+                    write_out(out, v);
+                    OK
+                }
+                Some(Err(_)) | None => BAIL_BASE,
+            }
+        }
+        MethodEntry::Field(_)
+        | MethodEntry::FieldOr { .. }
+        | MethodEntry::Intrinsic(_)
+        | MethodEntry::Miss => BAIL_BASE,
     }
 }
 
@@ -359,28 +399,177 @@ pub(super) extern "C" fn host_list_clone(vm: *mut Vm, line: u64, col: u64, file:
     }
 }
 
-/// `GetIndex` on a list: the one `list_index` rule. Any error (a non-list receiver, a non-int key,
-/// an out-of-bounds index) deopts so the interpreter raises its own fault at this span.
+/// `NewMap`: the literal's `2n` operands are on `vm.stack` (the lowering synced them) and stay
+/// rooted across every phase-1 hash. Only a literal whose keys are all FLAT scalar keys is
+/// admitted here: a struct/enum key's `hash`/`eq` is user code that may print or mutate, so it
+/// deopts before any hook runs and the interpreter builds that literal once. The one
+/// [`Vm::new_map`] core consumes the operands and pushes the map; a fault leaves the stack as it
+/// found it so the interpreter re-runs the op at its own span and raises the identical error.
+pub(super) extern "C" fn host_new_map(vm: *mut Vm, n: u64, line: u64, col: u64, file: u64) -> u64 {
+    let vm = unsafe { &mut *vm };
+    let n = n as usize;
+    if vm.stack.len() / 2 < n {
+        return BAIL_BASE;
+    }
+    let at = vm.stack.len() - 2 * n;
+    for j in 0..n {
+        if !vm.is_flat_hash_key(vm.stack[at + 2 * j]) {
+            return BAIL_BASE;
+        }
+    }
+    vm.gc_poll();
+    vm.jit_gc_check();
+    match vm.new_map(n, span_of(line, col, file)) {
+        Ok(()) => OK,
+        Err(_) => BAIL_BASE,
+    }
+}
+
+/// Whether `get_index` on this receiver and key stays free of user code. A list/str/bytes/
+/// bytearray read is pure; a map read is pure only for a flat scalar key. A struct/enum receiver
+/// (its `index` hook) or a struct/enum key (its `hash`/`eq` hook) may print or mutate, so the
+/// helper deopts BEFORE the hook runs — the interpreter then runs the op once, so no effect can
+/// replay.
+fn is_pure_index_read(vm: &Vm, obj: Value, key: Value) -> bool {
+    match obj.as_obj() {
+        Some(h) => match vm.heap.get(h) {
+            Obj::List(_) | Obj::Bytes(_) | Obj::ByteArray(_) | Obj::Str(_) => true,
+            Obj::Map(_) => vm.is_flat_hash_key(key),
+            Obj::BigInt(_)
+            | Obj::FloatBox(_)
+            | Obj::Iter { .. }
+            | Obj::Tuple(_)
+            | Obj::Set(_)
+            | Obj::Struct { .. }
+            | Obj::Enum { .. }
+            | Obj::Cell(_)
+            | Obj::Func { .. }
+            | Obj::Closure { .. }
+            | Obj::Module(_)
+            | Obj::Native { .. }
+            | Obj::Builtin(_)
+            | Obj::Cffi(_)
+            | Obj::Ptr(_)
+            | Obj::Channel(_)
+            | Obj::Shared(_)
+            | Obj::RwShared(_)
+            | Obj::Atomic(_)
+            | Obj::AtomicInt(_)
+            | Obj::Socket(_)
+            | Obj::Listener(_)
+            | Obj::Writer(_)
+            | Obj::Reader(_)
+            | Obj::Generator(_) => false,
+        },
+        None => false,
+    }
+}
+
+/// The write sibling of [`is_pure_index_read`]: a list or bytearray store is pure, and a map store
+/// is pure only for a flat scalar key (no user `hash`/`eq`).
+fn is_pure_index_write(vm: &Vm, obj: Value, key: Value) -> bool {
+    match obj.as_obj() {
+        Some(h) => match vm.heap.get(h) {
+            Obj::List(_) | Obj::ByteArray(_) => true,
+            Obj::Map(_) => vm.is_flat_hash_key(key),
+            Obj::Str(_)
+            | Obj::Bytes(_)
+            | Obj::BigInt(_)
+            | Obj::FloatBox(_)
+            | Obj::Iter { .. }
+            | Obj::Tuple(_)
+            | Obj::Set(_)
+            | Obj::Struct { .. }
+            | Obj::Enum { .. }
+            | Obj::Cell(_)
+            | Obj::Func { .. }
+            | Obj::Closure { .. }
+            | Obj::Module(_)
+            | Obj::Native { .. }
+            | Obj::Builtin(_)
+            | Obj::Cffi(_)
+            | Obj::Ptr(_)
+            | Obj::Channel(_)
+            | Obj::Shared(_)
+            | Obj::RwShared(_)
+            | Obj::Atomic(_)
+            | Obj::AtomicInt(_)
+            | Obj::Socket(_)
+            | Obj::Listener(_)
+            | Obj::Writer(_)
+            | Obj::Reader(_)
+            | Obj::Generator(_) => false,
+        },
+        None => false,
+    }
+}
+
+/// `GetIndex`: the receiver and key are the top two `vm.stack` slots (the lowering synced them,
+/// so every operand below is rooted too). The one [`Vm::get_index`] core pops both and pushes the
+/// value; on a fault the helper restores the entry stack and deopts, so the interpreter raises
+/// its own fault at this span. Only a pure receiver/key shape is admitted (see
+/// [`is_pure_index_read`]).
 pub(super) extern "C" fn host_get_index(
     vm: *mut Vm,
-    obj: u64,
-    key: u64,
     line: u64,
     col: u64,
     file: u64,
     out: u64,
 ) -> u64 {
     let vm = unsafe { &mut *vm };
-    match vm.list_index(
-        Value::from_bits(obj),
-        Value::from_bits(key),
-        span_of(line, col, file),
-    ) {
-        Ok(v) => {
-            write_out(out, v);
-            OK
+    if vm.stack.len() < 2 {
+        return BAIL_BASE;
+    }
+    let at = vm.stack.len() - 2;
+    let (obj, key) = (vm.stack[at], vm.stack[at + 1]);
+    if !is_pure_index_read(vm, obj, key) {
+        return BAIL_BASE;
+    }
+    vm.gc_poll();
+    vm.jit_gc_check();
+    match vm.get_index(false, span_of(line, col, file)) {
+        Ok(()) => match vm.stack.pop() {
+            Some(v) => {
+                write_out(out, v);
+                OK
+            }
+            None => {
+                vm.stack.push(obj);
+                vm.stack.push(key);
+                BAIL_BASE
+            }
+        },
+        Err(_) => {
+            vm.stack.truncate(at);
+            vm.stack.extend_from_slice(&[obj, key]);
+            BAIL_BASE
         }
-        Err(_) => BAIL_BASE,
+    }
+}
+
+/// `SetIndex`: the receiver, key and value are the top three `vm.stack` slots. The one
+/// [`Vm::set_index`] core consumes them; a fault restores the entry stack and deopts, so the
+/// interpreter re-runs the identical store and raises its own fault. Only a pure receiver/key
+/// shape is admitted (see [`is_pure_index_write`]).
+pub(super) extern "C" fn host_set_index(vm: *mut Vm, line: u64, col: u64, file: u64) -> u64 {
+    let vm = unsafe { &mut *vm };
+    if vm.stack.len() < 3 {
+        return BAIL_BASE;
+    }
+    let at = vm.stack.len() - 3;
+    let (obj, key, val) = (vm.stack[at], vm.stack[at + 1], vm.stack[at + 2]);
+    if !is_pure_index_write(vm, obj, key) {
+        return BAIL_BASE;
+    }
+    vm.gc_poll();
+    vm.jit_gc_check();
+    match vm.set_index(false, span_of(line, col, file)) {
+        Ok(()) => OK,
+        Err(_) => {
+            vm.stack.truncate(at);
+            vm.stack.extend_from_slice(&[obj, key, val]);
+            BAIL_BASE
+        }
     }
 }
 
@@ -484,69 +673,19 @@ pub(super) extern "C" fn host_set_field(
     }
 }
 
-/// `Call` — run the callee directly when it is an eligible, print-free proto. The callee is the
-/// value under the arguments, so only the argument count and the caller's operand floor are needed.
-pub(super) extern "C" fn host_call(vm: *mut Vm, argc: u64, floor: u64) -> u64 {
-    let vm = unsafe { &mut *vm };
-    let (argc, floor) = (argc as usize, floor as usize);
-    if vm.stack.len() < floor + argc + 1 {
-        return BAIL_BASE;
-    }
-    let at = vm.stack.len() - argc;
-    let callee_idx = at - 1;
-    let callee = vm.stack[callee_idx];
-    let callee = match callee.as_obj() {
-        Some(h) => match vm.heap.get(h) {
-            Obj::Func { proto, home } => Some((*proto, *home)),
-            Obj::Str(_)
-            | Obj::Bytes(_)
-            | Obj::ByteArray(_)
-            | Obj::BigInt(_)
-            | Obj::FloatBox(_)
-            | Obj::Iter { .. }
-            | Obj::List(_)
-            | Obj::Tuple(_)
-            | Obj::Map(_)
-            | Obj::Set(_)
-            | Obj::Struct { .. }
-            | Obj::Enum { .. }
-            | Obj::Cell(_)
-            | Obj::Closure { .. }
-            | Obj::Module(_)
-            | Obj::Native { .. }
-            | Obj::Builtin(_)
-            | Obj::Cffi(_)
-            | Obj::Ptr(_)
-            | Obj::Channel(_)
-            | Obj::Shared(_)
-            | Obj::RwShared(_)
-            | Obj::Atomic(_)
-            | Obj::AtomicInt(_)
-            | Obj::Socket(_)
-            | Obj::Listener(_)
-            | Obj::Writer(_)
-            | Obj::Reader(_)
-            | Obj::Generator(_) => None,
-        },
-        None => None,
-    };
-    let Some((callee_pid, home)) = callee else {
-        return BAIL_BASE;
-    };
-    if vm.program.protos[callee_pid].arity != argc {
-        return BAIL_BASE;
-    }
-    // Any `Value` word may cross; the callee's arithmetic deopts on a non-int operand.
-    // The callee may not have been compiled yet: `entry` compiles it lazily against this VM's
-    // module. A refusal (ineligible) bails the caller; the interpreter then enters the callee's
-    // frame at `ip == 0` and compiles it on a later attempt.
-    let Some(ptr) = vm.jit.as_mut().and_then(|j| j.entry(callee_pid)) else {
-        return BAIL_BASE;
-    };
-    let effects = vm
-        .jit
-        .as_ref()
-        .map_or_else(Effects::default, |j| j.effects(callee_pid));
+/// The guard-and-call half of a direct call, with the callee's entry and effects already resolved
+/// (freshly, or from a call site's cache). Runs the body, then leaves its result on the stack.
+#[allow(clippy::too_many_arguments)]
+fn run_compiled(
+    vm: &mut Vm,
+    home: GcRef,
+    at: usize,
+    argc: usize,
+    operands_at: usize,
+    ptr: *const u8,
+    n_slots: usize,
+    effects: Effects,
+) -> u64 {
     // A callee that prints is never run in this virtual frame: if it deopted, the interpreter would
     // replay that output when it re-runs the call. Refusing here makes the interpreter perform the
     // call, so the callee gets its own frame and resumes at its failing op. `fib`/`is_prime` print
@@ -593,7 +732,6 @@ pub(super) extern "C" fn host_call(vm: *mut Vm, argc: u64, floor: u64) -> u64 {
     }
     vm.gc_poll();
     vm.jit_gc_check();
-    let n_slots = vm.program.protos[callee_pid].n_slots;
     while vm.stack.len() < at + n_slots {
         vm.stack.push(Value::nil());
     }
@@ -627,7 +765,7 @@ pub(super) extern "C" fn host_call(vm: *mut Vm, argc: u64, floor: u64) -> u64 {
     if status == OK
         && let Some(result) = vm.stack.pop()
     {
-        vm.stack.truncate(callee_idx);
+        vm.stack.truncate(operands_at);
         vm.stack.push(result);
     } else if status >= BAIL_BASE {
         // The callee deopted at its own op. Its slots and operand stack are discarded; the
@@ -635,6 +773,151 @@ pub(super) extern "C" fn host_call(vm: *mut Vm, argc: u64, floor: u64) -> u64 {
         vm.stack.truncate(at + argc);
     }
     status
+}
+
+/// Resolve `callee` to a compiled proto and run it: the arity check, the lazy compile and the
+/// effects read that [`run_compiled`] does not repeat.
+fn call_compiled(
+    vm: &mut Vm,
+    callee_pid: ProtoId,
+    home: GcRef,
+    at: usize,
+    argc: usize,
+    operands_at: usize,
+) -> u64 {
+    if vm.program.protos[callee_pid].arity != argc {
+        return BAIL_BASE;
+    }
+    // The callee may not have been compiled yet: `entry` compiles it lazily against this VM's
+    // module. A refusal (ineligible) bails the caller; the interpreter then enters the callee's
+    // frame at `ip == 0` and compiles it on a later attempt.
+    let Some(ptr) = vm.jit.as_mut().and_then(|j| j.entry(callee_pid)) else {
+        return BAIL_BASE;
+    };
+    let effects = vm
+        .jit
+        .as_ref()
+        .map_or_else(Effects::default, |j| j.effects(callee_pid));
+    run_compiled(
+        vm,
+        home,
+        at,
+        argc,
+        operands_at,
+        ptr,
+        vm.program.protos[callee_pid].n_slots,
+        effects,
+    )
+}
+
+/// `Call` — run the callee directly when it is an eligible, print-free proto. The callee is the
+/// value under the arguments; `site` keys the per-run resolved-callee cache. A hit skips the heap
+/// walk, the arity check, the entry lookup and the effects scan; the guards in [`run_compiled`] and
+/// the depth/reduction/GC checks still run. A swept callee slot can be reused, so a word match is
+/// re-validated against the live heap object's `(proto, home)` before the cached entry is trusted.
+pub(super) extern "C" fn host_call(vm: *mut Vm, argc: u64, floor: u64, site: u64) -> u64 {
+    let vm = unsafe { &mut *vm };
+    let (argc, floor, site) = (argc as usize, floor as usize, site as usize);
+    if vm.stack.len() < floor + argc + 1 {
+        return BAIL_BASE;
+    }
+    let at = vm.stack.len() - argc;
+    let callee_idx = at - 1;
+    let callee = vm.stack[callee_idx];
+    let word = callee.to_bits();
+
+    let mut hit = None;
+    if let Some(jit) = vm.jit.as_mut()
+        && let Some(cell) = jit.call_sites.get(site)
+        && cell.word == word
+        && let Some(h) = callee.as_obj()
+        && let Some(Obj::Func { proto, home }) = vm.heap.try_get(h)
+        && *proto == cell.pid
+        && home.0 == cell.home
+    {
+        hit = Some((
+            *home,
+            cell.ptr as *const u8,
+            cell.n_slots as usize,
+            cell.effects,
+        ));
+    }
+    if let Some((home, ptr, n_slots, effects)) = hit {
+        return run_compiled(vm, home, at, argc, callee_idx, ptr, n_slots, effects);
+    }
+
+    let callee = match callee.as_obj() {
+        Some(h) => match vm.heap.get(h) {
+            Obj::Func { proto, home } => Some((*proto, *home)),
+            Obj::Str(_)
+            | Obj::Bytes(_)
+            | Obj::ByteArray(_)
+            | Obj::BigInt(_)
+            | Obj::FloatBox(_)
+            | Obj::Iter { .. }
+            | Obj::List(_)
+            | Obj::Tuple(_)
+            | Obj::Map(_)
+            | Obj::Set(_)
+            | Obj::Struct { .. }
+            | Obj::Enum { .. }
+            | Obj::Cell(_)
+            | Obj::Closure { .. }
+            | Obj::Module(_)
+            | Obj::Native { .. }
+            | Obj::Builtin(_)
+            | Obj::Cffi(_)
+            | Obj::Ptr(_)
+            | Obj::Channel(_)
+            | Obj::Shared(_)
+            | Obj::RwShared(_)
+            | Obj::Atomic(_)
+            | Obj::AtomicInt(_)
+            | Obj::Socket(_)
+            | Obj::Listener(_)
+            | Obj::Writer(_)
+            | Obj::Reader(_)
+            | Obj::Generator(_) => None,
+        },
+        None => None,
+    };
+    let Some((callee_pid, home)) = callee else {
+        return BAIL_BASE;
+    };
+    if vm.program.protos[callee_pid].arity != argc {
+        return BAIL_BASE;
+    }
+    let Some(ptr) = vm.jit.as_mut().and_then(|j| j.entry(callee_pid)) else {
+        return BAIL_BASE;
+    };
+    let effects = vm
+        .jit
+        .as_ref()
+        .map_or_else(Effects::default, |j| j.effects(callee_pid));
+    // Publish the resolved callee for the next call at this site. Even a refused (printing or
+    // mutating) callee is cached: the hit path re-applies `run_compiled`'s effects gate.
+    if let Some(jit) = vm.jit.as_mut()
+        && let Some(cell) = jit.call_sites.get_mut(site)
+    {
+        *cell = CallCache {
+            word,
+            pid: callee_pid,
+            home: home.0,
+            ptr: ptr as usize,
+            n_slots: vm.program.protos[callee_pid].n_slots as u32,
+            effects,
+        };
+    }
+    run_compiled(
+        vm,
+        home,
+        at,
+        argc,
+        callee_idx,
+        ptr,
+        vm.program.protos[callee_pid].n_slots,
+        effects,
+    )
 }
 
 pub(super) extern "C" fn host_return(vm: *mut Vm, floor: u64) -> u64 {

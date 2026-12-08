@@ -102,6 +102,8 @@ struct Helpers {
     get_global: FuncId,
     new_struct: FuncId,
     new_list: FuncId,
+    new_map: FuncId,
+    set_index: FuncId,
     method: FuncId,
     iterable_to_cursor: FuncId,
     is_channel: FuncId,
@@ -161,6 +163,23 @@ pub(super) struct Effects {
 pub(super) struct Jit {
     shared: Arc<SharedJit>,
     funcs: Vec<FuncState>,
+    /// One resolved-callee cache per compiled `Op::Call` site (indexed by the site id the lowering
+    /// embeds). Per `Jit` = per `Vm`, so no locking: a `Jit` is never shared across threads. A hit
+    /// skips the callee's heap walk, arity check, entry lookup and effects scan.
+    pub(super) call_sites: Vec<CallCache>,
+}
+/// A resolved callee for one `Op::Call` site. `word` is the callee `Value` this entry was built
+/// from; it is only a fast reject — a swept slot can be reused, so a hit also re-reads the heap
+/// object at `word` and requires the same `(proto, home)` (see `host_call`). `ptr` is the
+/// compiled entry, valid for the run's module lifetime.
+#[derive(Clone, Copy, Default)]
+pub(super) struct CallCache {
+    pub(super) word: u64,
+    pub(super) pid: ProtoId,
+    pub(super) home: u32,
+    pub(super) ptr: usize,
+    pub(super) n_slots: u32,
+    pub(super) effects: Effects,
 }
 
 /// The per-run half of the JIT: the Cranelift module and the authoritative eligibility table.
@@ -174,6 +193,11 @@ pub(super) struct SharedJit {
     /// The program this table is for. Kept here so the table cannot outlive the proto metadata its
     /// compiled entry points were derived from.
     program: Arc<Program>,
+    /// `call_site_base[pid]` is the first call-site id of `pid`'s body; the ids are dense over the
+    /// program's `Op::Call` ops, so one `Jit`'s cache is a flat `Vec`.
+    call_site_base: Vec<usize>,
+    /// Total `Op::Call` ops in the program (the cache's length).
+    call_site_count: usize,
     state: Mutex<SharedState>,
     /// Test-only: `Jit::compile` calls for this run, one eligibility scan each. Proves a proto is
     /// scanned and compiled once even when several `Vm`s or threads ask for it.
@@ -213,8 +237,20 @@ unsafe impl Sync for SharedJit {}
 
 impl SharedJit {
     pub(super) fn new(program: Arc<Program>) -> SharedJit {
+        let mut call_site_base = Vec::with_capacity(program.protos.len());
+        let mut total = 0;
+        for proto in &program.protos {
+            call_site_base.push(total);
+            total += proto
+                .code
+                .iter()
+                .filter(|op| matches!(op, Op::Call(_)))
+                .count();
+        }
         SharedJit {
             program,
+            call_site_base,
+            call_site_count: total,
             state: Mutex::new(SharedState {
                 cranelift: None,
                 funcs: Vec::new(),
@@ -228,9 +264,11 @@ impl SharedJit {
 impl Jit {
     pub(super) fn new(shared: Arc<SharedJit>) -> Jit {
         let n_protos = shared.program.protos.len();
+        let n_sites = shared.call_site_count;
         Jit {
             shared,
             funcs: vec![FuncState::Unknown; n_protos],
+            call_sites: vec![CallCache::default(); n_sites],
         }
     }
 }
@@ -277,6 +315,11 @@ impl Cranelift {
         builder.symbol(
             "chezzi_jit_new_list",
             host_new_list as *const () as *const u8,
+        );
+        builder.symbol("chezzi_jit_new_map", host_new_map as *const () as *const u8);
+        builder.symbol(
+            "chezzi_jit_set_index",
+            host_set_index as *const () as *const u8,
         );
         builder.symbol("chezzi_jit_method", host_method as *const () as *const u8);
         builder.symbol(
@@ -343,7 +386,9 @@ impl Cranelift {
             get_global: declare_helper(&mut module, "chezzi_jit_get_global", 3),
             new_struct: declare_helper(&mut module, "chezzi_jit_new_struct", 4),
             new_list: declare_helper(&mut module, "chezzi_jit_new_list", 2),
-            method: declare_helper(&mut module, "chezzi_jit_method", 7),
+            new_map: declare_helper(&mut module, "chezzi_jit_new_map", 5),
+            set_index: declare_helper(&mut module, "chezzi_jit_set_index", 4),
+            method: declare_helper(&mut module, "chezzi_jit_method", 8),
             iterable_to_cursor: declare_helper(&mut module, "chezzi_jit_iterable_to_cursor", 3),
             is_channel: declare_helper(&mut module, "chezzi_jit_is_channel", 3),
             has_next_hook: declare_helper(&mut module, "chezzi_jit_has_next_hook", 3),
@@ -351,13 +396,13 @@ impl Cranelift {
             is_cursor: declare_helper(&mut module, "chezzi_jit_is_cursor", 3),
             list_clone: declare_helper(&mut module, "chezzi_jit_list_clone", 4),
             arr_len: declare_helper(&mut module, "chezzi_jit_arr_len", 3),
-            get_index: declare_helper(&mut module, "chezzi_jit_get_index", 7),
+            get_index: declare_helper(&mut module, "chezzi_jit_get_index", 5),
             const_str: declare_helper(&mut module, "chezzi_jit_const_str", 2),
             to_str: declare_helper(&mut module, "chezzi_jit_to_str", 4),
             build_str: declare_helper(&mut module, "chezzi_jit_build_str", 2),
             get_field: declare_helper(&mut module, "chezzi_jit_get_field", 6),
             set_field: declare_helper(&mut module, "chezzi_jit_set_field", 6),
-            call: declare_helper(&mut module, "chezzi_jit_call", 3),
+            call: declare_helper(&mut module, "chezzi_jit_call", 4),
             call_print: declare_helper(&mut module, "chezzi_jit_call_print", 5),
             poll: declare_helper(&mut module, "chezzi_jit_poll", 6),
             ret: declare_helper(&mut module, "chezzi_jit_return", 2),
@@ -382,6 +427,7 @@ impl Jit {
         let state = match self.funcs[pid] {
             FuncState::Compiled { .. } | FuncState::Ineligible => self.funcs[pid],
             FuncState::Unknown => {
+                let call_base = self.shared.call_site_base[pid];
                 let mut shared = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
                 if shared.funcs.is_empty() {
                     shared
@@ -394,10 +440,11 @@ impl Jit {
                         // every `Vm` because compiled code is program-derived and reentrant.
                         #[cfg(test)]
                         self.shared.scans.fetch_add(1, Ordering::Relaxed);
-                        let state = match Self::compile(program, pid, &mut shared.cranelift) {
-                            Ok((ptr, effects)) => FuncState::Compiled { ptr, effects },
-                            Err(_) => FuncState::Ineligible,
-                        };
+                        let state =
+                            match Self::compile(program, pid, &mut shared.cranelift, call_base) {
+                                Ok((ptr, effects)) => FuncState::Compiled { ptr, effects },
+                                Err(_) => FuncState::Ineligible,
+                            };
                         shared.funcs[pid] = state;
                         state
                     }
@@ -425,13 +472,11 @@ impl Jit {
         program: &Program,
         pid: ProtoId,
         cranelift: &mut Option<Box<Cranelift>>,
+        call_base: usize,
     ) -> Result<(*const u8, Effects), ()> {
         let proto = &program.protos[pid];
         let reachable = reachable_ips(proto).ok_or(())?;
-        if !reachable
-            .iter()
-            .all(|&ip| op_supported(&proto.code[ip], program))
-        {
+        if !reachable.iter().all(|&ip| op_supported(&proto.code[ip])) {
             return Err(());
         }
         // From here the proto compiles: build the Cranelift module (now, not at construction, so
@@ -580,6 +625,7 @@ impl Jit {
                 stack_pops: Vec::new(),
                 effects: &mut effects,
                 terminated: false,
+                call_next: call_base,
             };
             for &start_ip in &starts {
                 let block = blocks[&start_ip];
@@ -713,6 +759,8 @@ struct Lower<'a, 'b> {
     stack_pops: Vec<cranelift_codegen::ir::Value>,
     effects: &'a mut Effects,
     terminated: bool,
+    /// The next `Op::Call` site id this body embeds; starts at its proto's dense base.
+    call_next: usize,
 }
 
 impl Lower<'_, '_> {
@@ -921,6 +969,21 @@ impl Lower<'_, '_> {
                 self.bcx.switch_to_block(cont);
                 self.slot_base = self.derive_slot_base();
             }
+            Op::NewMap(n) => {
+                // The literal's operands are on `vm.stack`; the helper runs the interpreter's one
+                // `new_map` core and pushes the map. Only flat scalar keys are admitted (a
+                // struct/enum key's `hash`/`eq` is user code, so it deopts before any hook runs).
+                self.effects.mutates_heap = true;
+                self.sync();
+                let f = declare(self.module, self.bcx, self.helpers.new_map);
+                let n = self.bcx.ins().iconst(types::I64, *n as i64);
+                let line = self.bcx.ins().iconst(types::I64, span.line as i64);
+                let col = self.bcx.ins().iconst(types::I64, span.col as i64);
+                let file = self.bcx.ins().iconst(types::I64, span.file as i64);
+                let call = self.bcx.ins().call(f, &[self.vm, n, line, col, file]);
+                let status = self.bcx.inst_results(call)[0];
+                self.finish_synced_status(status, ip);
+            }
             Op::IterableToCursor => {
                 self.lower_word_helper(self.helpers.iterable_to_cursor, ip)?;
             }
@@ -962,30 +1025,39 @@ impl Lower<'_, '_> {
                 self.slot_base = self.derive_slot_base();
             }
             Op::GetIndex => {
-                // A pure list read. Any other receiver, a non-int key or an out-of-bounds index
-                // deopts so the interpreter raises its own fault at this op's span.
-                let key = self.pop();
-                let obj = self.pop();
+                // A list/str/bytes/bytearray read or a flat-key map read. Every operand is
+                // materialised first: a map read may poll and probe, and a struct receiver or key
+                // deopts before any user hook runs (`host_get_index`). The helper runs the one
+                // `Vm::get_index` core and restores the entry stack on a fault, so the deopt only
+                // resumes the interpreter at this op with its identical error.
+                self.sync();
                 let f = declare(self.module, self.bcx, self.helpers.get_index);
                 let line = self.bcx.ins().iconst(types::I64, span.line as i64);
                 let col = self.bcx.ins().iconst(types::I64, span.col as i64);
                 let file = self.bcx.ins().iconst(types::I64, span.file as i64);
                 let out = self.out_slot();
-                let call = self
-                    .bcx
-                    .ins()
-                    .call(f, &[self.vm, obj, key, line, col, file, out]);
+                let call = self.bcx.ins().call(f, &[self.vm, line, col, file, out]);
                 let status = self.bcx.inst_results(call)[0];
-                let bad = self
-                    .bcx
-                    .ins()
-                    .icmp_imm_s(IntCC::NotEqual, status, OK as i64);
-                self.guard(bad, ip);
+                self.finish_synced_status(status, ip);
                 let word = self
                     .bcx
                     .ins()
                     .load(types::I64, MemFlagsData::trusted(), out, 0);
                 self.vst.push(word);
+            }
+            Op::SetIndex => {
+                // Stack-neutral: the helper consumes the receiver/key/value with the one
+                // `Vm::set_index` core; on a fault it restores them and deopts so the interpreter
+                // re-runs the identical store and raises its own error.
+                self.effects.mutates_heap = true;
+                self.sync();
+                let f = declare(self.module, self.bcx, self.helpers.set_index);
+                let line = self.bcx.ins().iconst(types::I64, span.line as i64);
+                let col = self.bcx.ins().iconst(types::I64, span.col as i64);
+                let file = self.bcx.ins().iconst(types::I64, span.file as i64);
+                let call = self.bcx.ins().call(f, &[self.vm, line, col, file]);
+                let status = self.bcx.inst_results(call)[0];
+                self.finish_synced_status(status, ip);
             }
             Op::ConstStr(s) => {
                 // The literal's address keys the interpreter's interning table, so a compiled push
@@ -1234,11 +1306,14 @@ impl Lower<'_, '_> {
                 self.slot_base = self.derive_slot_base();
             }
             Op::Call(argc) => {
-                // The callee and its arguments must be on `vm.stack` for the helper to see.
+                // The callee and its arguments must be on `vm.stack` for the helper to see. The
+                // site id keys the per-run resolved-callee cache.
                 self.sync();
+                let site = self.bcx.ins().iconst(types::I64, self.call_next as i64);
+                self.call_next += 1;
                 let f = declare(self.module, self.bcx, self.helpers.call);
                 let argc = self.bcx.ins().iconst(types::I64, *argc as i64);
-                let call = self.bcx.ins().call(f, &[self.vm, argc, self.floor]);
+                let call = self.bcx.ins().call(f, &[self.vm, argc, self.floor, site]);
                 let status = self.bcx.inst_results(call)[0];
                 let ok = self.bcx.ins().icmp_imm_s(IntCC::Equal, status, OK as i64);
                 let halt = self.bcx.ins().icmp_imm_s(IntCC::Equal, status, HALT as i64);
@@ -1300,50 +1375,12 @@ impl Lower<'_, '_> {
                 self.terminated = true;
             }
             Op::CallMethod { method, argc, .. } => {
-                if self.program.methods.name(*method) == crate::base::hooks::Hook::Next.method() {
-                    // D4 — the generic `for`'s lazy step. It is admitted so a proto with the
-                    // protocol prologue compiles, but a struct iterator or cursor deopts here and
-                    // the interpreter drives the rest of the loop.
-                    self.plain_bail(ip);
-                } else {
-                    // The admitted methods mutate the receiver (`push`) or allocate (`join`), so a
-                    // proto that contains one is never direct-called: a deopt in such a callee
-                    // would replay the mutation when the interpreter re-runs the caller's `Call`.
-                    self.effects.mutates_heap = true;
-                    // The helper reads the receiver and arguments off `vm.stack`, where `sync`
-                    // roots them across its GC poll.
-                    self.sync();
-                    let f = declare(self.module, self.bcx, self.helpers.method);
-                    let method = self.bcx.ins().iconst(types::I64, method.0 as i64);
-                    let argc = self.bcx.ins().iconst(types::I64, *argc as i64);
-                    let line = self.bcx.ins().iconst(types::I64, span.line as i64);
-                    let col = self.bcx.ins().iconst(types::I64, span.col as i64);
-                    let file = self.bcx.ins().iconst(types::I64, span.file as i64);
-                    let out = self.out_slot();
-                    let call = self
-                        .bcx
-                        .ins()
-                        .call(f, &[self.vm, method, argc, line, col, file, out]);
-                    let status = self.bcx.inst_results(call)[0];
-                    let bad = self
-                        .bcx
-                        .ins()
-                        .icmp_imm_s(IntCC::NotEqual, status, OK as i64);
-                    // On a deopt the helper left `[recv, args…]` untouched, which is this op's
-                    // entry stack, so `bail_now` is enough.
-                    let deopt = self.bcx.create_block();
-                    let cont = self.bcx.create_block();
-                    self.bcx.ins().brif(bad, deopt, &[], cont, &[]);
-                    self.bcx.switch_to_block(deopt);
-                    self.bail_now(ip);
-                    self.bcx.switch_to_block(cont);
-                    self.slot_base = self.derive_slot_base();
-                    let word = self
-                        .bcx
-                        .ins()
-                        .load(types::I64, MemFlagsData::trusted(), out, 0);
-                    self.vst.push(word);
-                }
+                self.lower_method(*method, *argc, None, ip, span)?;
+            }
+            Op::CallHook {
+                hook, method, argc, ..
+            } => {
+                self.lower_method(*method, *argc, Some(*hook), ip, span)?;
             }
             Op::Return => {
                 self.sync();
@@ -1390,7 +1427,6 @@ impl Lower<'_, '_> {
             | Op::JumpIfTrueKeep(_)
             | Op::PushHandler(_)
             | Op::PopHandler
-            | Op::CallHook { .. }
             | Op::CallStatic { .. }
             | Op::CallStaticDyn { .. }
             | Op::CallBuiltin(..)
@@ -1408,7 +1444,6 @@ impl Lower<'_, '_> {
             | Op::JsonToValue
             | Op::ErrorOrigin
             | Op::NewTuple(_)
-            | Op::NewMap(_)
             | Op::NewSet(_)
             | Op::NewCell
             | Op::CellLoad
@@ -1421,7 +1456,6 @@ impl Lower<'_, '_> {
             | Op::MakeCffi(_)
             | Op::MakeClosure(..)
             | Op::SliceRange
-            | Op::SetIndex
             | Op::Dup
             | Op::Dup2
             | Op::ToStrFmt(_)
@@ -1444,6 +1478,55 @@ impl Lower<'_, '_> {
                 self.plain_bail(ip);
             }
         }
+        Ok(())
+    }
+
+    /// Lower one `CallMethod` (`hook: None`) or `CallHook`. The receiver and arguments are
+    /// materialised on `vm.stack`, so the helper both roots them across its GC poll and leaves a
+    /// deopt this op's entry stack unchanged. A user method's compiled body is admitted by
+    /// `call_compiled`'s effects gate; a builtin only through the narrow `jit_native_method` seam.
+    fn lower_method(
+        &mut self,
+        method: crate::base::method_table::MethodId,
+        argc: usize,
+        hook: Option<crate::base::hooks::Hook>,
+        ip: usize,
+        span: crate::lexer::Span,
+    ) -> Result<(), ()> {
+        if self.program.methods.name(method) == crate::base::hooks::Hook::Next.method() {
+            // The generic `for`'s lazy step. It is admitted so a proto with the protocol prologue
+            // compiles, but a struct iterator, cursor or channel deopts here and the interpreter
+            // drives the rest of the loop.
+            self.plain_bail(ip);
+            return Ok(());
+        }
+        // The one helper-admitted native that changes reachable heap is `push`. A proto whose body
+        // may run it is never direct-called: a deopt there would replay the push. Every other
+        // admitted shape (a pure compiled body, `len`, `join`) leaves no reachable effect.
+        self.effects.mutates_heap |= self.program.methods.name(method) == "push";
+        self.sync();
+        let f = declare(self.module, self.bcx, self.helpers.method);
+        let method = self.bcx.ins().iconst(types::I64, method.0 as i64);
+        let argc = self.bcx.ins().iconst(types::I64, argc as i64);
+        let hook = self
+            .bcx
+            .ins()
+            .iconst(types::I64, hook.map_or(0, |h| h.bit()) as i64);
+        let line = self.bcx.ins().iconst(types::I64, span.line as i64);
+        let col = self.bcx.ins().iconst(types::I64, span.col as i64);
+        let file = self.bcx.ins().iconst(types::I64, span.file as i64);
+        let out = self.out_slot();
+        let call = self
+            .bcx
+            .ins()
+            .call(f, &[self.vm, method, argc, hook, line, col, file, out]);
+        let status = self.bcx.inst_results(call)[0];
+        self.finish_synced_status(status, ip);
+        let word = self
+            .bcx
+            .ins()
+            .load(types::I64, MemFlagsData::trusted(), out, 0);
+        self.vst.push(word);
         Ok(())
     }
 
@@ -1689,7 +1772,7 @@ fn reachable_ips(proto: &crate::base::op::Proto) -> Option<HashSet<usize>> {
 
 /// The one op set the spike lowers. Everything else (mutation of globals, hooks, containers,
 /// floats, builtins) is a deterministic refusal.
-fn op_supported(op: &Op, program: &Program) -> bool {
+fn op_supported(op: &Op) -> bool {
     use crate::base::op::BinKind;
     matches!(
         op,
@@ -1718,8 +1801,10 @@ fn op_supported(op: &Op, program: &Program) -> bool {
             | Op::GetGlobalSlot(_)
             | Op::NewStruct(..)
             | Op::NewList(_)
+            | Op::NewMap(_)
             | Op::GetField { .. }
             | Op::SetField { .. }
+            | Op::SetIndex
             | Op::Call(_)
             | Op::CallPrint(_)
             | Op::Return
@@ -1752,14 +1837,7 @@ fn op_supported(op: &Op, program: &Program) -> bool {
                     | BinKind::Gt
                     | BinKind::GtEq
             )
-    ) || matches!(
-        op,
-        Op::CallMethod { method, argc, .. }
-            if matches!(
-                (program.methods.name(*method), argc),
-                ("push", 1) | ("len", 0) | ("join", 1)
-            ) || (*argc == 0 && program.methods.name(*method) == crate::base::hooks::Hook::Next.method())
-    )
+    ) || matches!(op, Op::CallMethod { .. } | Op::CallHook { .. })
 }
 
 impl Vm {

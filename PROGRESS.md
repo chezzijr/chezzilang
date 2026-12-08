@@ -147,10 +147,11 @@ plain `cargo build`/`cargo build --release` of the `chezzi` crate enables its `j
 default build. The interpreter remains the engine of record. The Cranelift JIT (`chezzi-vm`'s optional `jit` feature,
 owner approved 2026-12-05) compiles mutable locals, `ConstInt`/`Nil`/bools, `Add`/`Sub`/`Mul`/
 `Div`/`Mod`, the ordered compares and int `Eq`, `AsBool`, forward/backward jumps (a back-edge runs
-the interpreter's checkpoint), `GetGlobalSlot`, `NewStruct`/`NewList`/`GetField`/`SetField` (helper
-arms that call the interpreter's one implementation), a narrow `CallMethod` (`List.push`/`List.len`,
-`Str.len`/`Str.join`; admitted by name and argc, resolved through the runtime receiver's method-table
-entry), `Call` to any eligible proto, `CallPrint`/`Pop`
+the interpreter's checkpoint), `GetGlobalSlot`, `NewStruct`/`NewList`/`NewMap`/`GetField`/`SetField`/
+`SetIndex` (helper arms that call the interpreter's one implementation), any `CallMethod`/`CallHook`
+site (a user or protocol-dispatched method direct-called when print-free and heap-pure, a narrow
+builtin seam, everything else deopts before it runs), `Call` to any eligible proto (through a
+per-site resolved-callee cache), `CallPrint`/`Pop`
 and `Return`; anything else is refused. A **deopt** resumes at the failing op with its exact entry stack
 (no restart, no replayed side effect), and a reduction yield re-enters a compiled loop at its header.
 A **direct call** carries the callee's home module, restores its argument words when the callee
@@ -172,7 +173,7 @@ compiles and scans each proto once (release: old `ab02c8e7` JIT on 2.524±0.046 
 2.268±0.029 s, `CHEZZI_JIT=0` 2.252±0.031 s on 200k daemons at `CHEZZI_THREADS=1`; the debug A/B
 was 20% over before sharing and 1.6% after). **Owner decision
 2026-12-07 (D3 reopened): the JIT is the default engine** (+6 MB binary, 24.0 MB against 17.6 MB;
-6 of 11 benches compiled). Measured 2026-12-08, release `hyperfine -N --warmup 3 -r 10` on
+wave 1 compiled 6 of 11 benches). Measured 2026-12-08, release `hyperfine -N --warmup 3 -r 10` on
 `fib.chz`: default 204.0±20.8 ms against `CHEZZI_JIT=0` 577.4±28.2 ms (2.83×), both command orders,
 byte-identical `832040`; the pre-flip default binary ran 519.8±19.4 ms. `--no-default-features` is the
 documented small build. Direct slot access
@@ -195,7 +196,13 @@ interpreter's cores, so `list.chz` compiles and runs 3.0× the interpreter. A no
 at `IterableToCursor`; the lazy protocol ops lower to a plain deopt. String interpolation
 (`ConstStr` through the interpreter's intern table, `ToStr`/`BuildStr` for hook-free scalars) and
 `str.chz` landed too: 1.24× the interpreter, no bench regressed outside the spread. Wave 1b is
-complete; `fib`'s call boundary is the next JIT cost.
+complete. Wave 2 (2026-12-08): a one-word cached `str` hash (invisible to every hash value), map
+ops (`NewMap`/`SetIndex`/map `GetIndex` over `Vm::new_map`/`set_index`/`get_index`), general
+`CallMethod`/`CallHook` (resolution through `Vm::method_entry`, direct-call only a pure compiled
+callee), and a per-call-site resolved-callee cache validated against the live heap object. `map`
+273→173 ms, `map_str` 440→281 ms, `poly_method` 2490→1162 ms, `unique` 164→111 ms (its push loop now
+compiles); `fib` 194-200→179-183 ms, under its 10% target, so the next `fib` cost is a `CallProto`
+op (its own plan). One budget deopt after a nested compiled loop's back-edge is by design.
 
 Bug-hunt waves 16 to 23 (JIT sweeps #1 to #8) were not clean. Their findings traced to a few
 families (names, blocking, declarations, identity) where one fact had several deciders kept in sync

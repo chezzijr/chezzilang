@@ -1,0 +1,51 @@
+# tests/chz/spec/jit_method_call_test.chz — JIT wave 2, Task 3: a general `CallMethod`/`CallHook`.
+# Each plain fn below is a compiled proto under the parity gate: a protocol-dispatched struct method
+# across two layouts, a native method, and a method that prints (the helper deopts BEFORE it runs,
+# so the interpreter prints each call exactly once). The `test fn` bodies stay interpreted.
+
+protocol Shape:
+    fn area(self) -> int
+
+struct Sq(Shape):
+    s: int
+
+    fn area(self) -> int:
+        return self.s * self.s
+
+struct Rect(Shape):
+    w: int
+    h: int
+
+    fn area(self) -> int:
+        return self.w * self.h
+
+fn total_area(shapes: List[Shape]) -> int:
+    acc := 0
+    for s in shapes:
+        acc = acc + s.area()
+    return acc
+
+test fn protocol_dispatch_over_two_layouts():
+    shapes: List[Shape] = [Sq(3), Rect(2, 4)]
+    assert total_area(shapes) == 17
+
+fn native_push_and_len() -> int:
+    xs := [1, 2, 3]
+    xs.push(4)
+    return xs.len()
+
+test fn a_native_method_runs_inside_the_helper():
+    assert native_push_and_len() == 4
+
+struct P:
+    n: int
+
+    fn show(self) -> int:
+        print("show {self.n}")
+        return self.n
+
+fn print_twice(p: P) -> int:
+    return p.show() + p.show()
+
+test fn a_printing_method_prints_once_per_call():
+    assert print_twice(P(3)) == 6

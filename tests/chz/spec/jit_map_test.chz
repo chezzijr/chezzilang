@@ -1,0 +1,71 @@
+# tests/chz/spec/jit_map_test.chz — JIT wave 2, Task 2: `NewMap`, `SetIndex` and map
+# `GetIndex` compile as one body. Every helper below is a plain fn, so its body is a compiled
+# proto under the parity gate; the `test fn` bodies stay interpreted (they contain `assert`).
+# The missing-key cell proves a helper fault deopts to the interpreter's identical error.
+
+fn sum_int_map(n: int) -> int:
+    m: Map[int, int] = {}
+    i := 0
+    while i < n:
+        m[i] = i * 2
+        i += 1
+    total := 0
+    j := 0
+    while j < n:
+        total += m[j]
+        j += 1
+    return total
+
+test fn int_key_inserts_and_lookups():
+    assert sum_int_map(1000) == 999000
+    assert sum_int_map(0) == 0
+
+fn str_key_upsert() -> int:
+    m: Map[str, int] = {"a": 1}
+    m["b"] = 2
+    m["a"] = m["a"] + 10
+    return m["a"] + m["b"]
+
+test fn str_key_get_and_set():
+    assert str_key_upsert() == 13
+
+fn map_inside_a_list() -> int:
+    ms: List[Map[int, int]] = []
+    ms.push({1: 10})
+    ms[0][1] = ms[0][1] + 5
+    return ms[0][1]
+
+test fn a_map_stored_in_a_list():
+    assert map_inside_a_list() == 15
+
+fn lookup(m: Map[int, int], k: int) -> int:
+    return m[k]
+
+test fn a_missing_key_faults():
+    r := recover:
+        lookup({1: 2}, 9)
+    match r:
+        ?_: assert false, "a missing map key must fault"
+        !e: assert "key not found: 9" in e.error()
+
+# A struct key's `hash` is user code: the helper refuses that literal and the interpreter builds
+# it, so the compiled caller and the interpreter agree.
+
+import Eq, Hashable from std.cmp
+
+struct Key(Eq, Hashable):
+    n: int
+
+    fn hash(self) -> int:
+        return self.n
+
+    fn eq(self, other: Key) -> bool:
+        return self.n == other.n
+
+fn struct_key_set() -> int:
+    m: Map[Key, int] = {Key(1): 10}
+    m[Key(1)] = m[Key(1)] + 5
+    return m[Key(1)]
+
+test fn a_struct_key_falls_back_to_the_interpreter():
+    assert struct_key_set() == 15

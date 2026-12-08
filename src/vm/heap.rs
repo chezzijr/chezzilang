@@ -838,6 +838,16 @@ impl Heap {
             .expect("dangling GcRef (object was collected while still reachable)")
     }
 
+    /// The object at `h` if that slot is still live (`Some`), or `None` when a sweep freed it.
+    /// Unlike [`get`](Heap::get) this makes no reachability claim: it is for a handle held OUTSIDE
+    /// the GC roots (a cached call-site entry), which a collection may have swept. Slots are never
+    /// removed, so the read itself is in bounds.
+    #[inline]
+    #[cfg(feature = "jit")]
+    pub(super) fn try_get(&self, h: GcRef) -> Option<&Obj> {
+        self.core.get(h).obj.as_ref()
+    }
+
     /// The `&mut Obj` of an object that this call allocated and has not published: no other
     /// thread holds its `GcRef` yet (it is in no object, global, stack or channel another thread
     /// reads). The key-snapshot rebuild uses it to fill or replace a placeholder they

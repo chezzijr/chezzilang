@@ -310,38 +310,7 @@ impl Vm {
                 let h = self.heap.alloc(Obj::Tuple(items));
                 self.push(Value::obj(h));
             }
-            Op::NewMap(n) => {
-                // Build an insertion-ordered hash map with last-key-wins upsert. Phase 1 hashes
-                // every key while ALL operands are still rooted on the stack (a struct key's hash()
-                // re-enters the VM and can GC); phase 2 dedups against the half-built LOCAL map,
-                // which since M23 may dispatch a user `eq` (another re-entry) — both phases read
-                // keys/values from the still-rooted stack, so the operands survive either collection.
-                let count = *n;
-                let at = self.stack.len() - 2 * count;
-                let mut hashes = Vec::with_capacity(count);
-                for j in 0..count {
-                    let k = self.stack[at + 2 * j];
-                    hashes.push(self.hash_value(k, span)?);
-                    // Snapshot a struct/enum key (Go value-key model) and overwrite its
-                    // still-rooted stack slot, so phase 2 stores the snapshot (a later mutation of
-                    // the caller's original can't corrupt the map). Landing it in the rooted slot
-                    // keeps it alive across the NEXT element's re-entrant `hash_value` GC; values
-                    // (odd slots) are left by-reference.
-                    let snap = self.snapshot_key(k);
-                    self.stack[at + 2 * j] = snap;
-                }
-                let map = MapData::default();
-                for (j, &hk) in hashes.iter().enumerate() {
-                    let (k, v) = (self.stack[at + 2 * j], self.stack[at + 2 * j + 1]);
-                    let pos = self.map_slot(&map.entries, map.candidates(hk), k, span)?;
-                    if pos.and_then(|p| map.set_value(p, v)).is_none() {
-                        map.push(&self.heap, hk, k, v);
-                    }
-                }
-                self.stack.truncate(at);
-                let h = self.heap.alloc(Obj::Map(map));
-                self.push(Value::obj(h));
-            }
+            Op::NewMap(n) => self.new_map(*n, span)?,
             Op::NewSet(n) => {
                 // Insertion-ordered hash set, dedup keeping first occurrence. Same two-phase rooting
                 // as NewMap (elements stay rooted on the stack across BOTH the re-entrant `hash`
