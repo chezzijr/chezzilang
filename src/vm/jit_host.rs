@@ -263,12 +263,12 @@ pub(super) extern "C" fn host_method(
             }
             status
         }
-        MethodEntry::Native(_) => {
+        MethodEntry::Native(arm) => {
             let args: Vec<Value> = vm.stack[at + 1..].to_vec();
             // `push` grows a list and `join` allocates; poll with the operands rooted on `vm.stack`.
             vm.gc_poll();
             vm.jit_gc_check();
-            match vm.jit_native_method(recv, method, &args, span) {
+            match vm.jit_native_method(recv, arm, &args, span) {
                 Some(Ok(v)) => {
                     vm.stack.truncate(at);
                     write_out(out, v);

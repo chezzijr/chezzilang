@@ -150,6 +150,34 @@ fn every_lowered_op_family_compiles_and_matches() {
     }
 }
 
+/// The JIT's native-method seam resolves one entry per call. `host_method` matched the
+/// `MethodEntry::Native` arm, then passed only `(recv, method)` to `jit_native_method`, which
+/// resolved the same entry again: every `push`/`len`/`join` paid two table reads.
+#[test]
+fn a_native_method_resolves_once_per_call() {
+    let src = "\
+fn op(n: int) -> int:
+    xs: List[int] = []
+    i := 0
+    while i < n:
+        xs.push(i)
+        i += 1
+    return xs.len()
+print(op(5))
+";
+    use crate::vm::method_call::METHOD_ENTRY_CALLS;
+    METHOD_ENTRY_CALLS.with(|c| c.set(0));
+    let (out, runs, bails) = run(src, true);
+    let calls = METHOD_ENTRY_CALLS.with(|c| c.get());
+    assert!(runs > 0, "compiled code never ran");
+    assert_eq!(
+        bails, 0,
+        "a deopt would re-run the calls in the interpreter"
+    );
+    assert_eq!(out, b"5\n");
+    assert_eq!(calls, 6, "5 pushes + 1 len, one resolution each");
+}
+
 /// C1 — a callee that writes a parameter leaves the mutated word in its slot. A deopt must
 /// restore the argument the interpreter re-reads when it re-runs the `Call`.
 #[test]

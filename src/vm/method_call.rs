@@ -5,6 +5,15 @@ use super::builtins::DrainThen;
 use super::compare::CmpThen;
 use super::shared_methods::RwCall;
 use super::*;
+
+// One resolution per method call is the invariant; the JIT seam once resolved twice (the
+// `MethodEntry::Native` arm was matched, then only `(recv, method)` was passed on and matched
+// again). Tests read this to prove it.
+#[cfg(test)]
+thread_local! {
+    pub(super) static METHOD_ENTRY_CALLS: std::cell::Cell<u32> =
+        const { std::cell::Cell::new(0) };
+}
 #[cfg(feature = "jit")]
 use crate::base::builtin_method::{ListMethod, StrMethod};
 use crate::base::hooks::Hook;
@@ -361,22 +370,20 @@ impl Vm {
         ))
     }
 
-    /// The JIT's narrow method seam: resolve `recv`'s method-table entry and run only the
-    /// whitelisted core methods (`List.push`/`List.len`, `Str.len`/`Str.join`). `None` means the
-    /// call is outside the seam, so compiled code deopts and the interpreter dispatches it. An
-    /// `Err` is the method's own fault: every admitted method faults before it mutates, so the
-    /// caller may deopt and let the interpreter raise the same fault at the same span.
+    /// The JIT's narrow method seam: run only the whitelisted core methods
+    /// (`List.push`/`List.len`, `Str.len`/`Str.join`) on an entry the caller already resolved.
+    /// `None` means the call is outside the seam, so compiled code deopts and the interpreter
+    /// dispatches it. An `Err` is the method's own fault: every admitted method faults before it
+    /// mutates, so the caller may deopt and let the interpreter raise the same fault at the same
+    /// span.
     #[cfg(feature = "jit")]
     pub(super) fn jit_native_method(
         &mut self,
         recv: Value,
-        method: MethodId,
+        arm: NativeArm,
         args: &[Value],
         span: Span,
     ) -> Option<Result<Value, RuntimeError>> {
-        let MethodEntry::Native(arm) = self.method_entry(recv, method) else {
-            return None;
-        };
         let admitted = match arm {
             NativeArm::List(ListMethod::Push) => args.len() == 1,
             NativeArm::List(ListMethod::Len) => args.is_empty(),
@@ -535,6 +542,8 @@ impl Vm {
     /// The method-table entry of `method` on `recv`'s row: a fixed row for every kind but a
     /// struct (its `tid`'s row) and an enum (its variant's enum's row).
     pub(super) fn method_entry(&self, recv: Value, method: MethodId) -> MethodEntry {
+        #[cfg(test)]
+        METHOD_ENTRY_CALLS.with(|c| c.set(c.get() + 1));
         let table = &self.program.methods;
         let row = match recv.view() {
             ValueView::Int(_) => MethodRow::Int,
