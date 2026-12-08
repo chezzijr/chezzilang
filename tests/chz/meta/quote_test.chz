@@ -1,0 +1,54 @@
+# M2: `@quote:` lowers to `std.meta` values, and holes splice an expression or a literal.
+
+import std.meta
+
+@macro
+fn quoted() -> std.meta.Expr:
+    return @quote: 1 + 2
+
+fn spliced_ident() -> std.meta.Expr:
+    x := std.meta.ident("x")
+    return @quote: $(x) + 1
+
+fn spliced_literal() -> std.meta.Expr:
+    return @quote: [$(1), 2]
+
+fn spliced_list() -> std.meta.Expr:
+    xs := [std.meta.ident("a"), std.meta.ident("b")]
+    return @quote: [$(xs...), 3]
+
+fn spliced_str_callee() -> std.meta.Expr:
+    return @quote: $("f")(1, 2)
+
+fn braced_string() -> std.meta.Expr:
+    return @quote: "a{{b}}c"
+
+test fn quote_round_trips_to_source():
+    assert quoted().to_source() == "1 + 2"
+
+test fn quote_splices_an_identifier():
+    assert spliced_ident().to_source() == "x + 1"
+
+test fn quote_splices_a_literal():
+    assert spliced_literal().to_source() == "[1, 2]"
+
+test fn quote_splices_a_spread_list():
+    assert spliced_list().to_source() == "[a, b, 3]"
+
+test fn quote_splices_a_str_literal_in_a_name_position():
+    assert spliced_str_callee().to_source() == "f(1, 2)"
+
+test fn quote_re_escapes_a_literal_brace():
+    # `{`/`}` are interpolation markers in a plain string: the rendered literal must double them so
+    # the text reads back as the same value.
+    assert braced_string().to_source() == "\"a{{{{b}}}}c\""
+
+test fn quote_value_is_inspectable_data():
+    e := quoted()
+    match e.kind:
+        std.meta.ExprKind.Binary(op, l, r):
+            assert op == "+"
+            assert l.to_source() == "1"
+            assert r.to_source() == "2"
+        _:
+            panic("expected a Binary quote")

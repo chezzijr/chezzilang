@@ -1,0 +1,481 @@
+//! Quote lowering — `@quote:` becomes ordinary `std.meta` value construction (plan M2).
+//!
+//! The quote body is DATA, not code: this pass turns each captured node into a call that builds a
+//! [`std.meta.Expr`] (`Expr(span, kind)`, `ExprKind.Int(1)`, …) and each `$(e)` hole into the
+//! expression `e` itself (a hole is an `Expr` the macro already has) or, for a literal hole, a
+//! literal node with that hole's own span. The result is plain AST, so the checker types it and the
+//! compiler emits it like any other call — there is no separate quote typing and no second parser.
+//!
+//! Where the constructor NAMES come from is the module's own import of `std.meta`: an un-aliased
+//! `import std.meta` gives `std.meta.Expr`; `import std.meta as meta` gives `meta.Expr`; a
+//! from-import that binds all three names gives the bare bound names. A quote in a module with no
+//! such import is a resolve error at the `@` — a quote cannot be quietly unshadowable without an
+//! import to name the types it builds.
+//!
+//! Scope (M2): EXPRESSION quotes only. A statement list, a member (`fn …`) or an unsupported node
+//! kind is refused with a clear error, never faked. Spans: literal quote nodes carry the quote's
+//! own span; a spliced hole keeps its own.
+
+use crate::ast::{Expr, ExprKind, Import, Quote, Stmt, StmtKind};
+use crate::lexer::Span;
+use crate::resolver::ResolveError;
+
+/// The spellings that name `Expr`, `Span` and `ExprKind` in the module being lowered.
+pub(super) struct MetaAccess {
+    expr: String,
+    span: String,
+    kind: String,
+}
+
+/// Which names this module's `std.meta` import gives the three types a lowered quote builds.
+///
+/// A module import (aliased or not) wins over a from-import because it is the shorter spelling and
+/// the one the error message recommends. `None` means the module does not import `std.meta` at all.
+pub(super) fn meta_access(stmts: &[Stmt]) -> Option<MetaAccess> {
+    for s in stmts {
+        let StmtKind::Import(import) = &s.kind else {
+            continue;
+        };
+        // `import std.meta` / `import std.meta as m`, and the namespace spelling
+        // `import meta from std` (the resolver expands it to the module import for the graph).
+        let bound = match import {
+            Import::Module { path, alias, .. }
+                if path == &["std".to_string(), "meta".to_string()] =>
+            {
+                Some(alias.clone().unwrap_or_else(|| "std.meta".to_string()))
+            }
+            Import::From { path, names, .. } if path == &["std".to_string()] => names
+                .iter()
+                .find(|(n, _)| n == "meta")
+                .map(|(n, a)| a.clone().unwrap_or_else(|| n.clone())),
+            Import::Module { .. } | Import::From { .. } | Import::Variants { .. } => None,
+        };
+        if let Some(prefix) = bound {
+            return Some(MetaAccess {
+                expr: format!("{prefix}.Expr"),
+                span: format!("{prefix}.Span"),
+                kind: format!("{prefix}.ExprKind"),
+            });
+        }
+    }
+    // A from-import. The three names may be split across several `from std.meta` imports.
+    let mut bound: Vec<(&str, String)> = Vec::new();
+    for s in stmts {
+        if let StmtKind::Import(Import::From { path, names, .. }) = &s.kind
+            && path == &["std".to_string(), "meta".to_string()]
+        {
+            for (n, a) in names {
+                bound.push((n.as_str(), a.clone().unwrap_or_else(|| n.clone())));
+            }
+        }
+    }
+    let find = |want: &str| {
+        bound
+            .iter()
+            .find(|(n, _)| *n == want)
+            .map(|(_, a)| a.clone())
+    };
+    if let (Some(expr), Some(span), Some(kind)) = (find("Expr"), find("Span"), find("ExprKind")) {
+        return Some(MetaAccess { expr, span, kind });
+    }
+    None
+}
+
+/// Lower one `@quote:` expression to the AST that builds its `std.meta.Expr` value.
+pub(super) fn lower_quote(quote: Quote, access: Option<&MetaAccess>) -> Result<Expr, ResolveError> {
+    let Some(access) = access else {
+        return Err(err(
+            quote.span,
+            "an `@quote:` needs `import std.meta` (or `import Expr, Span, ExprKind from std.meta`) \
+             in this module: the quote builds the syntax types it names"
+                .to_string(),
+        ));
+    };
+    let span = quote.span;
+    let mut body = quote.body;
+    if body.len() != 1 {
+        return Err(err(
+            span,
+            "an `@quote:` body must be one expression; quoting a statement list or a member is not \
+             implemented yet"
+                .to_string(),
+        ));
+    }
+    match body.pop().map(|s| s.kind) {
+        Some(StmtKind::Expr(e)) => lower(e, Pos::Expr, access),
+        Some(_) => Err(err(
+            span,
+            "an `@quote:` body must be one expression; quoting a statement or a member is not \
+             implemented yet"
+                .to_string(),
+        )),
+        None => Err(err(span, "an `@quote:` needs an expression".to_string())),
+    }
+}
+
+/// Where a hole sits. It only changes how a *literal* hole is read: a string splice in a name
+/// position becomes an identifier, everywhere else a string literal (plan: position-typed holes).
+#[derive(Clone, Copy, PartialEq)]
+enum Pos {
+    Expr,
+    Name,
+}
+
+fn lower(e: Expr, pos: Pos, a: &MetaAccess) -> Result<Expr, ResolveError> {
+    let span = e.span;
+    // The refusal names WHICH node is uncapturable; computed before the kind is moved.
+    let refused = kind_name(&e.kind);
+    let kind = match e.kind {
+        ExprKind::Int(n) => some(a, span, "Int", vec![int_lit(n, span)]),
+        ExprKind::Float(f) => some(a, span, "Float", vec![float_lit(f, span)]),
+        ExprKind::Str(s) | ExprKind::RawStr(s) => some(a, span, "Str", vec![str_lit(s, span)]),
+        ExprKind::Bool(b) => some(a, span, "Bool", vec![bool_lit(b, span)]),
+        ExprKind::NoneLit => some(a, span, "NoneLit", vec![]),
+        ExprKind::Ident(n) => some(a, span, "Ident", vec![str_lit(n, span)]),
+        ExprKind::List(items, _) => some(a, span, "List", vec![list_value(items, span, a)?]),
+        ExprKind::Tuple(items) => some(a, span, "Tuple", vec![list_value(items, span, a)?]),
+        ExprKind::Map(pairs) => {
+            let mut flat = Vec::with_capacity(pairs.len() * 2);
+            for (k, v) in pairs {
+                flat.push(k);
+                flat.push(v);
+            }
+            some(a, span, "Map", vec![list_value(flat, span, a)?])
+        }
+        ExprKind::Binary { op, lhs, rhs } => some(
+            a,
+            span,
+            "Binary",
+            vec![
+                str_lit(binary_text(op), span),
+                lower(*lhs, Pos::Expr, a)?,
+                lower(*rhs, Pos::Expr, a)?,
+            ],
+        ),
+        ExprKind::Unary { op, expr } => some(
+            a,
+            span,
+            "Unary",
+            vec![str_lit(unary_text(op), span), lower(*expr, Pos::Expr, a)?],
+        ),
+        // `callee(args)`: positional args only in M2. A named argument or a type application needs
+        // a wider meta vocabulary than the kind enum has today, so it is refused, not lost.
+        ExprKind::Call {
+            callee,
+            args,
+            named,
+            type_args,
+            bracket,
+        } if named.is_empty() && type_args.is_empty() && bracket.is_none() => some(
+            a,
+            span,
+            "Call",
+            vec![lower(*callee, Pos::Name, a)?, list_value(args, span, a)?],
+        ),
+        ExprKind::Field { obj, name, .. } => some(
+            a,
+            span,
+            "Field",
+            vec![lower(*obj, Pos::Expr, a)?, str_lit(name, span)],
+        ),
+        ExprKind::Index { obj, index, types } if types.is_empty() => match index {
+            Some(ix) => some(
+                a,
+                span,
+                "Index",
+                vec![lower(*obj, Pos::Expr, a)?, lower(*ix, Pos::Expr, a)?],
+            ),
+            None => return Err(unsupported(span, "a type application")),
+        },
+        ExprKind::Try(inner) => some(a, span, "Try", vec![lower(*inner, Pos::Expr, a)?]),
+        ExprKind::Hole {
+            expr,
+            spread: false,
+        } => return hole(*expr, pos, a),
+        ExprKind::Hole { spread: true, .. } => {
+            return Err(err(
+                span,
+                "`$(xs...)` spreads only inside a list, tuple, map or call argument list"
+                    .to_string(),
+            ));
+        }
+        // Everything else has no meta representation in this build; the error names it.
+        ExprKind::Interp(_)
+        | ExprKind::Bytes(_)
+        | ExprKind::Pass
+        | ExprKind::Compare { .. }
+        | ExprKind::Range { .. }
+        | ExprKind::Set(_)
+        | ExprKind::Comprehension { .. }
+        | ExprKind::Call { .. }
+        | ExprKind::Index { .. }
+        | ExprKind::OptChain { .. }
+        | ExprKind::NullCoalesce { .. }
+        | ExprKind::Closure { .. }
+        | ExprKind::Match { .. }
+        | ExprKind::IfElse { .. }
+        | ExprKind::Recover(..)
+        | ExprKind::ElseGuard { .. }
+        | ExprKind::Quote(_)
+        | ExprKind::MacroCall { .. } => return Err(unsupported(span, refused)),
+    };
+    Ok(expr_node(span, kind, a))
+}
+
+/// One `$(e)` hole: a literal becomes a literal NODE (so `$(1)` is an `Int` quote and `$(x)` in a
+/// callee position is an `Ident`); anything else is already an `Expr` value in the macro's scope
+/// and splices as itself.
+fn hole(e: Expr, pos: Pos, a: &MetaAccess) -> Result<Expr, ResolveError> {
+    let span = e.span;
+    let kind = match e.kind {
+        ExprKind::Int(n) => some(a, span, "Int", vec![int_lit(n, span)]),
+        ExprKind::Float(f) => some(a, span, "Float", vec![float_lit(f, span)]),
+        ExprKind::Str(s) | ExprKind::RawStr(s) if pos == Pos::Name => {
+            some(a, span, "Ident", vec![str_lit(s, span)])
+        }
+        ExprKind::Str(s) | ExprKind::RawStr(s) => some(a, span, "Str", vec![str_lit(s, span)]),
+        ExprKind::Bool(b) => some(a, span, "Bool", vec![bool_lit(b, span)]),
+        ExprKind::NoneLit => some(a, span, "NoneLit", vec![]),
+        // The hole's expression is an `Expr` the macro built; splice the value itself.
+        ExprKind::Ident(_)
+        | ExprKind::Interp(_)
+        | ExprKind::Bytes(_)
+        | ExprKind::Pass
+        | ExprKind::Quote(_)
+        | ExprKind::Hole { .. }
+        | ExprKind::MacroCall { .. }
+        | ExprKind::List(..)
+        | ExprKind::Tuple(_)
+        | ExprKind::Map(_)
+        | ExprKind::Set(_)
+        | ExprKind::Comprehension { .. }
+        | ExprKind::Unary { .. }
+        | ExprKind::Binary { .. }
+        | ExprKind::Compare { .. }
+        | ExprKind::Range { .. }
+        | ExprKind::Call { .. }
+        | ExprKind::Field { .. }
+        | ExprKind::Index { .. }
+        | ExprKind::Try(_)
+        | ExprKind::OptChain { .. }
+        | ExprKind::NullCoalesce { .. }
+        | ExprKind::Closure { .. }
+        | ExprKind::Match { .. }
+        | ExprKind::IfElse { .. }
+        | ExprKind::Recover(..)
+        | ExprKind::ElseGuard { .. } => return Ok(e),
+    };
+    Ok(expr_node(span, kind, a))
+}
+
+/// A `List[Expr]` value for a list/tuple/map/argument list, flattening `$(xs...)` spreads into
+/// `[…] + xs + […]` (list `+` concatenates).
+fn list_value(items: Vec<Expr>, span: Span, a: &MetaAccess) -> Result<Expr, ResolveError> {
+    if !items
+        .iter()
+        .any(|i| matches!(i.kind, ExprKind::Hole { spread: true, .. }))
+    {
+        let mut lowered = Vec::with_capacity(items.len());
+        for item in items {
+            lowered.push(lower(item, Pos::Expr, a)?);
+        }
+        return Ok(Expr::new(ExprKind::List(lowered, None), span));
+    }
+    let mut out: Option<Expr> = None;
+    let mut chunk: Vec<Expr> = Vec::new();
+    let flush = |chunk: &mut Vec<Expr>, out: &mut Option<Expr>| {
+        if chunk.is_empty() {
+            return;
+        }
+        let lit = Expr::new(ExprKind::List(std::mem::take(chunk), None), span);
+        *out = Some(match out.take() {
+            None => lit,
+            Some(prev) => Expr::new(
+                ExprKind::Binary {
+                    op: crate::ast::BinaryOp::Add,
+                    lhs: Box::new(prev),
+                    rhs: Box::new(lit),
+                },
+                span,
+            ),
+        });
+    };
+    for item in items {
+        if matches!(item.kind, ExprKind::Hole { spread: true, .. }) {
+            let ExprKind::Hole { expr, spread: true } = item.kind else {
+                unreachable!("checked above")
+            };
+            flush(&mut chunk, &mut out);
+            out = Some(match out.take() {
+                None => *expr,
+                Some(prev) => Expr::new(
+                    ExprKind::Binary {
+                        op: crate::ast::BinaryOp::Add,
+                        lhs: Box::new(prev),
+                        rhs: expr,
+                    },
+                    span,
+                ),
+            });
+        } else {
+            chunk.push(lower(item, Pos::Expr, a)?);
+        }
+    }
+    flush(&mut chunk, &mut out);
+    Ok(out.unwrap_or_else(|| Expr::new(ExprKind::List(Vec::new(), None), span)))
+}
+
+// ----- AST builders -------------------------------------------------------------------------
+
+/// The `ExprKind` value for a captured node (`ExprKind.Int(1)`, …).
+fn some(a: &MetaAccess, span: Span, variant: &str, args: Vec<Expr>) -> Expr {
+    call(&format!("{}.{}", a.kind, variant), args, span)
+}
+
+/// `Expr(span, kind)` — one captured node.
+fn expr_node(span: Span, kind: Expr, a: &MetaAccess) -> Expr {
+    let span_value = call(
+        &a.span,
+        vec![
+            int_lit(i64::from(span.line), span),
+            int_lit(i64::from(span.col), span),
+        ],
+        span,
+    );
+    call(&a.expr, vec![span_value, kind], span)
+}
+
+fn call(path: &str, args: Vec<Expr>, span: Span) -> Expr {
+    Expr::new(
+        ExprKind::Call {
+            callee: Box::new(dotted(path, span)),
+            args,
+            named: Vec::new(),
+            type_args: Vec::new(),
+            bracket: None,
+        },
+        span,
+    )
+}
+
+/// `a.b.c` as the `Field` chain every name walker already understands.
+fn dotted(path: &str, span: Span) -> Expr {
+    let mut parts = path.split('.');
+    let first = parts.next().unwrap_or(path);
+    let mut e = Expr::new(ExprKind::Ident(first.to_string()), span);
+    for part in parts {
+        e = Expr::new(
+            ExprKind::Field {
+                obj: Box::new(e),
+                name: part.to_string(),
+                name_span: span,
+            },
+            span,
+        );
+    }
+    e
+}
+
+fn int_lit(n: i64, span: Span) -> Expr {
+    Expr::new(ExprKind::Int(n), span)
+}
+
+fn float_lit(f: f64, span: Span) -> Expr {
+    Expr::new(ExprKind::Float(f), span)
+}
+
+fn str_lit(s: String, span: Span) -> Expr {
+    Expr::new(ExprKind::Str(s), span)
+}
+
+fn bool_lit(b: bool, span: Span) -> Expr {
+    Expr::new(ExprKind::Bool(b), span)
+}
+
+fn binary_text(op: crate::ast::BinaryOp) -> String {
+    use crate::ast::BinaryOp::*;
+    match op {
+        Add => "+",
+        Sub => "-",
+        Mul => "*",
+        Div => "/",
+        Mod => "%",
+        Lt => "<",
+        LtEq => "<=",
+        Gt => ">",
+        GtEq => ">=",
+        Eq => "==",
+        NotEq => "!=",
+        And => "and",
+        Or => "or",
+        BitAnd => "&",
+        BitOr => "|",
+        BitXor => "^",
+        Shl => "<<",
+        Shr => ">>",
+        In => "in",
+    }
+    .to_string()
+}
+
+fn unary_text(op: crate::ast::UnaryOp) -> String {
+    use crate::ast::UnaryOp::*;
+    match op {
+        Neg => "-",
+        Not => "not ",
+        ErrVal => "!",
+        Wrap => "?",
+    }
+    .to_string()
+}
+
+fn unsupported(span: Span, what: &str) -> ResolveError {
+    err(
+        span,
+        format!("an `@quote:` cannot capture {what} yet (M2 captures expressions only)"),
+    )
+}
+
+/// The one name each uncapturable node reports, so the refusal says WHICH thing is unsupported.
+fn kind_name(k: &ExprKind) -> &'static str {
+    match k {
+        ExprKind::Interp(_) => "an interpolated string",
+        ExprKind::Bytes(_) => "a byte-string literal",
+        ExprKind::Pass => "`pass`",
+        ExprKind::Compare { .. } => "a chained comparison",
+        ExprKind::Range { .. } => "a range",
+        ExprKind::Set(_) => "a set literal",
+        ExprKind::Comprehension { .. } => "a comprehension",
+        ExprKind::Call { .. } => "a call with named or type arguments",
+        ExprKind::Index { .. } => "a type application",
+        ExprKind::OptChain { .. } => "an optional chain (`?.`)",
+        ExprKind::NullCoalesce { .. } => "a null-coalesce (`??`)",
+        ExprKind::Closure { .. } => "a closure",
+        ExprKind::Match { .. } => "a match expression",
+        ExprKind::IfElse { .. } => "an if-else expression",
+        ExprKind::Recover(..) => "a `recover:` block",
+        ExprKind::ElseGuard { .. } => "an `else` guard",
+        ExprKind::Quote(_) => "a nested quote",
+        ExprKind::Hole { .. } => "a hole",
+        ExprKind::MacroCall { .. } => "a macro call",
+        // Captured nodes are matched above; these arms exist only so the match stays exhaustive.
+        ExprKind::Int(_)
+        | ExprKind::Float(_)
+        | ExprKind::Str(_)
+        | ExprKind::RawStr(_)
+        | ExprKind::Bool(_)
+        | ExprKind::NoneLit
+        | ExprKind::Ident(_)
+        | ExprKind::List(..)
+        | ExprKind::Tuple(_)
+        | ExprKind::Map(_)
+        | ExprKind::Unary { .. }
+        | ExprKind::Binary { .. }
+        | ExprKind::Field { .. }
+        | ExprKind::Try(_) => "this node",
+    }
+}
+
+fn err(span: Span, message: String) -> ResolveError {
+    super::err(span, message)
+}

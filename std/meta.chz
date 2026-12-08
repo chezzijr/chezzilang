@@ -1,0 +1,156 @@
+# std.meta — compile-time syntax values for `@quote:` and the macro runner.
+#
+# A macro sees code as ordinary data through these types: `@quote: 1 + 2` builds an `Expr` whose
+# `kind` is `ExprKind.Binary("+", Expr(1), Expr(2))`, and `to_source()` renders it back to text.
+# `$(…)` holes inside a quote evaluate their expression at macro-run time and splice that `Expr`
+# (or literal) into the tree. Everything here is PURE DATA — no handles, no engine types — so a
+# macro value can be printed, compared and (unlike a native handle) inspected by ordinary code.
+#
+# Kind variants not listed here are not capturable yet: the quote lowering refuses them with a
+# compile error instead of faking them. `Other(text)` is the catch-all a future lowering may emit so
+# a new AST node never breaks a macro's exhaustive match.
+
+# A source position. `file` is deliberately absent: the experiment is single-module (plan D7).
+struct Span:
+    line: int
+    col: int
+
+    fn to_source(self) -> str:
+        return "{self.line}:{self.col}"
+
+# The expression kinds a quote can capture. Keep `Other` LAST: it is the catch-all.
+enum ExprKind:
+    Int(int)
+    Float(float)
+    Str(str)
+    Bool(bool)
+    NoneLit
+    Ident(str)
+    List(List[Expr])
+    Tuple(List[Expr])
+    # Flattened key/value pairs: `{k: v}` is `Map([k, v])`. A list (not a map) keeps source order
+    # and needs no `Hashable` key type at macro-run time.
+    Map(List[Expr])
+    Call(Expr, List[Expr])
+    Field(Expr, str)
+    Index(Expr, Expr)
+    # The operator is its source spelling (`+`, `and`, `==`, …), not a numbering: a macro can print
+    # and compare it without knowing this module's enum layout.
+    Binary(str, Expr, Expr)
+    Unary(str, Expr)
+    Try(Expr)
+    Other(str)
+
+struct Expr:
+    span: Span
+    kind: ExprKind
+
+    fn to_source(self) -> str:
+        return render(self.kind)
+
+# `@quote: …` node → rendered source. A nested `Binary`/`Unary` is parenthesized so the text parses
+# back with the same shape; every other group is already atomic (literals, calls, fields, lists).
+fn render(k: ExprKind) -> str:
+    match k:
+        ExprKind.Int(n):
+            return "{n}"
+        ExprKind.Float(f):
+            return "{f}"
+        ExprKind.Str(s):
+            return quote_str(s)
+        ExprKind.Bool(b):
+            if b:
+                return "true"
+            return "false"
+        ExprKind.NoneLit:
+            return "None"
+        ExprKind.Ident(n):
+            return n
+        ExprKind.List(xs):
+            return "[" + join_exprs(xs) + "]"
+        ExprKind.Tuple(xs):
+            # A one-element tuple is `(x,)`; `(x)` re-parses as a parenthesized expression.
+            if xs.len() == 1:
+                return "(" + render(xs[0].kind) + ",)"
+            return "(" + join_exprs(xs) + ")"
+        ExprKind.Map(xs):
+            return "{{" + join_entries(xs) + "}}"
+        ExprKind.Call(c, args):
+            return group(c) + "(" + join_exprs(args) + ")"
+        ExprKind.Field(o, n):
+            return group(o) + "." + n
+        ExprKind.Index(o, i):
+            return group(o) + "[" + render(i.kind) + "]"
+        ExprKind.Binary(op, l, r):
+            return group(l) + " " + op + " " + group(r)
+        ExprKind.Unary(op, e):
+            return op + group(e)
+        ExprKind.Try(e):
+            return group(e) + "?"
+        ExprKind.Other(s):
+            return s
+
+fn group(e: Expr) -> str:
+    match e.kind:
+        ExprKind.Binary(_, _, _):
+            return "(" + render(e.kind) + ")"
+        ExprKind.Unary(_, _):
+            return "(" + render(e.kind) + ")"
+        _:
+            return render(e.kind)
+
+fn join_exprs(xs: List[Expr]) -> str:
+    out := ""
+    first := true
+    for x in xs:
+        if not first:
+            out = out + ", "
+        first = false
+        out = out + render(x.kind)
+    return out
+
+# Flattened `{k: v}` pairs, two elements at a time.
+fn join_entries(xs: List[Expr]) -> str:
+    out := ""
+    i := 0
+    while i + 1 < xs.len():
+        if i > 0:
+            out = out + ", "
+        out = out + render(xs[i].kind) + ": " + render(xs[i + 1].kind)
+        i = i + 2
+    return out
+
+fn quote_str(s: str) -> str:
+    escaped := s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t")
+    # `{`/`}` open an interpolation hole in a normal string literal, so they must be doubled for the
+    # rendered text to read back as the same literal.
+    escaped = escaped.replace("{{", "{{{{").replace("}}", "}}}}")
+    return "\"" + escaped + "\""
+
+# ----- helpers a macro calls ---------------------------------------------------------------
+
+# A synthesized identifier. Its span is `0:0`: it has no source position.
+fn ident(name: str) -> Expr:
+    return Expr(Span(0, 0), ExprKind.Ident(name))
+
+_GENSYM_COUNTER := 0
+
+# A fresh identifier per call: `prefix$<n>`. The `$` makes it unspellable in Chezzi source, so a
+# generated local can never capture a name the user wrote.
+#
+# SINGLE-TASK ONLY: the counter is an ordinary global (load/add/store), and the macro runner that
+# calls this runs one macro at a time. Two TASKS calling `gensym` concurrently can read the same
+# count and mint the same name; this helper is for compile time, not a runtime API.
+fn gensym(prefix: str) -> Expr:
+    _GENSYM_COUNTER = _GENSYM_COUNTER + 1
+    return Expr(Span(0, 0), ExprKind.Ident(prefix + "$" + "{_GENSYM_COUNTER}"))
+
+# The same expression carrying a different span (diagnostics point at the caller's source).
+fn with_span(e: Expr, s: Span) -> Expr:
+    return Expr(s, e.kind)
+
+# Abort compilation with `msg` at `span`. A macro calls this in return position, so `T` is the
+# enclosing function's return type. Until the macro runner lands (M3) this is a runtime panic the
+# runner will translate into a compile error.
+fn compile_error[T](msg: str, span: Span) -> T:
+    panic(msg + " (" + span.to_source() + ")")

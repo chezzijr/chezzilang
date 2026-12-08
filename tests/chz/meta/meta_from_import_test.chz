@@ -1,0 +1,11 @@
+# M2: a quote resolves `std.meta` through from-imports, even when the three names are split across
+# two `from std.meta` statements.
+
+import Expr from std.meta
+import Span, ExprKind from std.meta
+
+fn quoted() -> Expr:
+    return @quote: 1 + 2
+
+test fn split_from_imports_name_the_quote_types():
+    assert quoted().to_source() == "1 + 2"

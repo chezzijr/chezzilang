@@ -23,6 +23,8 @@ use crate::base::provider_name::{Slot, provider_label, provider_name};
 use crate::resolver::{ModuleGraph, ResolveError};
 use std::collections::HashMap;
 
+mod quote;
+
 /// How an omitted argument is materialised at a call site.
 ///
 /// The split is the whole of W7-51: a **self-contained literal** is cheap and context-free, so it is
@@ -364,11 +366,13 @@ pub fn run(graph: &mut ModuleGraph) -> Result<(), ResolveError> {
     // W7-51 — every non-inline default becomes a zero-arg `fn` in the module that DECLARES it.
     synthesize_providers(graph);
     for mi in 0..graph.modules.len() {
+        let meta = quote::meta_access(&graph.modules[mi].ast.stmts);
         let mut walker = Walker {
             depth: 0,
             fn_depth: 0,
             builds_range: false,
             counting_iterand: false,
+            meta,
             skipped_fns: graph.fn_skips(&graph.modules[mi]),
             skips_native_bodies: graph.skips_prelude_native_bodies(&graph.modules[mi]),
         };
@@ -390,11 +394,13 @@ pub fn run_standalone(module: &mut Module) -> Result<(), ResolveError> {
     // the test's lexer stamped; there is only one module, so any value is unique by construction.
     let file = module.stmts.first().map_or(0, |s| s.span.file);
     synthesize_providers_into(&mut module.stmts, file);
+    let meta = quote::meta_access(&module.stmts);
     let mut walker = Walker {
         depth: 0,
         fn_depth: 0,
         builds_range: false,
         counting_iterand: false,
+        meta,
         skipped_fns: crate::resolver::SkippedFns::default(),
         skips_native_bodies: false,
     };
@@ -861,6 +867,9 @@ struct Walker {
     /// Set by the `For` arm just before it walks its iterand: that iterand is a counting loop
     /// ([`crate::ast::counting_range`]), so the `Range` arm must not record a use.
     counting_iterand: bool,
+    /// How this module's imports spell `std.meta`'s `Expr`/`Span`/`ExprKind` (`None` = no such
+    /// import). Read by the `@quote:` lowering; see [`quote`].
+    meta: Option<quote::MetaAccess>,
     /// TICKET-265 — this module's [`ModuleGraph::fn_skips`]. The checker and the compiler skip those
     /// bodies, so a range literal inside one records no `Range` use.
     skipped_fns: crate::resolver::SkippedFns,
@@ -1130,6 +1139,16 @@ impl Walker {
     }
 
     fn walk_expr_inner(&mut self, expr: &mut Expr) -> Result<(), ResolveError> {
+        // A quote is DATA: lower it to `std.meta` value construction BEFORE the ordinary walk, so
+        // the rest of this function (and every later phase) sees plain calls and the holes inside
+        // them are normalized like any other expression. After this, no `Quote` node survives.
+        if matches!(expr.kind, ExprKind::Quote(_)) {
+            let ExprKind::Quote(q) = std::mem::replace(&mut expr.kind, ExprKind::Pass) else {
+                unreachable!("checked above")
+            };
+            let lowered = quote::lower_quote(*q, self.meta.as_ref())?;
+            *expr = lowered;
+        }
         // Recurse into children first, so nested calls are normalized regardless of this node.
         match &mut expr.kind {
             ExprKind::Unary { expr: inner, .. } => self.walk_expr(inner)?,
@@ -1192,8 +1211,9 @@ impl Walker {
                 self.walk_expr(value)?;
                 self.walk_block(body)?;
             }
-            // The macro surface is inert in M1: a hole's expression and a call's arguments are
-            // walked (they are ordinary children), a quote body is data and is left untouched.
+            // The macro surface: holes and macro-call arguments are ordinary children; a quote was
+            // already lowered at the top of this function, so this arm is unreachable in practice
+            // and stays only to keep the match exhaustive.
             ExprKind::Hole { expr, .. } => self.walk_expr(expr)?,
             ExprKind::MacroCall { args, .. } => {
                 for arg in args.iter_mut() {
@@ -2062,4 +2082,32 @@ mod tests {
     }
 
     // ===== variadic collapse =====
+
+    // ===== quote lowering =====
+
+    #[test]
+    fn a_quote_without_a_meta_import_is_refused() {
+        let e = crate::compiler::compile_source(
+            "fn f() -> int:\n    x := @quote: 1 + 2\n    print(x)\n",
+        )
+        .expect_err("a quote must name the types it builds");
+        assert!(
+            e.message.contains("import std.meta"),
+            "message names the missing import: {}",
+            e.message
+        );
+    }
+
+    #[test]
+    fn a_member_quote_is_refused_in_m2() {
+        let e = crate::compiler::compile_source(
+            "import std.meta\nfn f() -> std.meta.Expr:\n    return @quote:\n        fn g() -> int:\n            return 1\n",
+        )
+        .expect_err("M2 captures expressions only");
+        assert!(
+            e.message.contains("one expression"),
+            "message says what is supported: {}",
+            e.message
+        );
+    }
 }

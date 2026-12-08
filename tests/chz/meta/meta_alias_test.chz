@@ -1,0 +1,10 @@
+# M2: a quote resolves `std.meta` through the module spellings — here the namespace form
+# `import meta from std` (the resolver expands it to `import std.meta as meta`).
+
+import meta from std
+
+fn quoted() -> meta.Expr:
+    return @quote: 1 + 2
+
+test fn the_std_namespace_import_names_the_quote_types():
+    assert quoted().to_source() == "1 + 2"
