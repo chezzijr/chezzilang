@@ -223,7 +223,7 @@ fn pair(a: Shape, b: Shape) -> int:
 fn op() -> int:
     a: Shape = Sq(3)
     b: Shape = Rect(2, 4)
-    return pair(a, b) + pair(a, b)
+    return pair(a, b) + pair(b, a)
 
 print(op())
 ";
@@ -236,7 +236,9 @@ print(op())
     );
     assert_eq!(compiled, interpreted);
     assert_eq!(compiled, b"34\n");
-    assert_eq!(calls, 2, "one resolution per shape, four calls");
+    // The swapped second call makes EACH `area()` site see both shapes: a cache keyed by the method
+    // alone would run the wrong body and change the sum. Two shapes at two sites resolve four times.
+    assert_eq!(calls, 4, "one resolution per (site, shape)");
 }
 
 /// C1 — a callee that writes a parameter leaves the mutated word in its slot. A deopt must
