@@ -365,6 +365,9 @@ impl Checker {
                 | ExprKind::Match { .. }
                 | ExprKind::IfElse { .. }
                 | ExprKind::Recover(..)
+                | ExprKind::Quote(_)
+                | ExprKind::Hole { .. }
+                | ExprKind::MacroCall { .. }
                 | ExprKind::ElseGuard { .. } => (format!("the `{t}` value here"), "…".to_string()),
             },
             ExprKind::Int(_)
@@ -395,6 +398,9 @@ impl Checker {
             | ExprKind::Match { .. }
             | ExprKind::IfElse { .. }
             | ExprKind::Recover(..)
+            | ExprKind::Quote(_)
+            | ExprKind::Hole { .. }
+            | ExprKind::MacroCall { .. }
             | ExprKind::ElseGuard { .. } => (format!("the `{t}` value here"), "…".to_string()),
         };
         self.warn(

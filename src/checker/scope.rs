@@ -412,6 +412,9 @@ impl Checker {
             | ExprKind::Match { .. }
             | ExprKind::IfElse { .. }
             | ExprKind::Recover(..)
+            | ExprKind::Quote(_)
+            | ExprKind::Hole { .. }
+            | ExprKind::MacroCall { .. }
             | ExprKind::ElseGuard { .. } => None,
         }
     }
@@ -469,6 +472,9 @@ impl Checker {
             | ExprKind::Match { .. }
             | ExprKind::IfElse { .. }
             | ExprKind::Recover(..)
+            | ExprKind::Quote(_)
+            | ExprKind::Hole { .. }
+            | ExprKind::MacroCall { .. }
             | ExprKind::ElseGuard { .. } => None,
         }
     }

@@ -279,6 +279,8 @@ impl Parser {
             | Token::Newline
             | Token::Indent
             | Token::Dedent
+            | Token::At
+            | Token::Dollar
             | Token::Eof => None,
         };
         let result = if let Some(op) = op {
@@ -542,6 +544,8 @@ impl Parser {
                 | Token::Newline
                 | Token::Indent
                 | Token::Dedent
+                | Token::At
+                | Token::Dollar
                 | Token::Eof => break,
             };
         }
@@ -856,6 +860,8 @@ impl Parser {
             Token::False => ExprKind::Bool(false),
             Token::NoneKw => ExprKind::NoneLit,
             Token::SelfKw => ExprKind::Ident(crate::lexer::SELF_KW.to_string()),
+            Token::At => self.parse_macro_or_quote(span)?,
+            Token::Dollar => self.parse_quote_hole(span)?,
             Token::Ident(name) => ExprKind::Ident(name),
             Token::LParen => {
                 // `()` is an error; `(e)` is grouping; `(e,)` and `(e1, e2, …)` are tuples.
@@ -1227,6 +1233,8 @@ fn infix_op(tok: &Token) -> Option<(InfixOp, u8, u8)> {
         | Token::Newline
         | Token::Indent
         | Token::Dedent
+        | Token::At
+        | Token::Dollar
         | Token::Eof => return None,
     };
     Some((op, l, l + 1))

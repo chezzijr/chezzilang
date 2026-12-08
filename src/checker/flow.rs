@@ -153,6 +153,9 @@ pub(super) fn stmt(s: &Stmt, diverges: &dyn Fn(&Expr) -> bool) -> Flow {
             | ExprKind::Closure { .. }
             | ExprKind::Match { .. }
             | ExprKind::IfElse { .. }
+            | ExprKind::Quote(_)
+            | ExprKind::Hole { .. }
+            | ExprKind::MacroCall { .. }
             | ExprKind::Recover(..) => Flow::NEXT,
         },
         StmtKind::Assign { .. }

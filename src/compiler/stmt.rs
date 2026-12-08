@@ -530,6 +530,9 @@ impl Compiler {
             | ExprKind::Match { .. }
             | ExprKind::IfElse { .. }
             | ExprKind::Recover(..)
+            | ExprKind::Quote(_)
+            | ExprKind::Hole { .. }
+            | ExprKind::MacroCall { .. }
             | ExprKind::ElseGuard { .. } => {
                 // The parser admits only places (`ExprKind::is_place`); a tuple is split above.
                 return Err(CompileError {

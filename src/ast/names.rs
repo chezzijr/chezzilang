@@ -18,6 +18,9 @@ pub fn dotted_path(e: &Expr) -> Option<String> {
             | ExprKind::Bool(_)
             | ExprKind::NoneLit
             | ExprKind::Pass
+            | ExprKind::Quote(_)
+            | ExprKind::Hole { .. }
+            | ExprKind::MacroCall { .. }
             | ExprKind::List(..)
             | ExprKind::Tuple(_)
             | ExprKind::Map(_)
@@ -51,6 +54,9 @@ pub fn dotted_path(e: &Expr) -> Option<String> {
         | ExprKind::Bool(_)
         | ExprKind::NoneLit
         | ExprKind::Pass
+        | ExprKind::Quote(_)
+        | ExprKind::Hole { .. }
+        | ExprKind::MacroCall { .. }
         | ExprKind::List(..)
         | ExprKind::Tuple(_)
         | ExprKind::Map(_)

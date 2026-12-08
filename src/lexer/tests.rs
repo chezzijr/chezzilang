@@ -2092,3 +2092,24 @@ fn operand_keywords_are_the_keywords_that_end_an_operand() {
         assert!(!is_operand_keyword(&t), "{t:?} is not an operand keyword");
     }
 }
+
+/// The macro surface adds two punctuation tokens. `$` is a plain token at lex time; whether it is
+/// legal depends on parser context (only inside `@quote:`), so a lone `$` must NOT be a lex error.
+#[test]
+fn at_and_dollar_lex_as_punctuation() {
+    assert_eq!(
+        kinds("@macro $(x) $name\n"),
+        vec![
+            Token::At,
+            Token::Ident("macro".into()),
+            Token::Dollar,
+            Token::LParen,
+            Token::Ident("x".into()),
+            Token::RParen,
+            Token::Dollar,
+            Token::Ident("name".into()),
+            Token::Newline,
+            Token::Eof
+        ]
+    );
+}

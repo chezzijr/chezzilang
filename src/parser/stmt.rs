@@ -175,6 +175,8 @@ impl Parser {
             | Token::Newline
             | Token::Indent
             | Token::Dedent
+            | Token::At
+            | Token::Dollar
             | Token::Eof => return None,
         };
         Some(item)
@@ -183,6 +185,26 @@ impl Parser {
     /// `<topLevelStmt>`: an `<item>` at an item keyword, else a `<stmt>`. Charges `depth` like
     /// `parse_stmt`, so a method body nests exactly as deep as it did before the split.
     fn parse_item(&mut self) -> PResult<Stmt> {
+        if self.at_item_attribute() {
+            let span = self.cur_span();
+            let attrs = self.parse_attrs()?;
+            if !self.check(&Token::Fn) {
+                return Err(self.err(
+                    "this experiment supports attributes only on `fn` declarations".to_string(),
+                ));
+            }
+            self.depth += 1;
+            if self.depth > MAX_DEPTH {
+                return Err(self.err("statement nested too deeply".to_string()));
+            }
+            let mut decl = self.parse_fn(true, false)?;
+            self.depth -= 1;
+            decl.attrs = attrs;
+            return Ok(Stmt {
+                kind: StmtKind::Fn(decl),
+                span,
+            });
+        }
         let Some((_, parse)) = Self::item_keyword(self.peek()) else {
             return self.parse_stmt();
         };
@@ -300,6 +322,8 @@ impl Parser {
             | Token::Newline
             | Token::Indent
             | Token::Dedent
+            | Token::At
+            | Token::Dollar
             | Token::Eof => return None,
         };
         Some(parse)
@@ -474,6 +498,8 @@ impl Parser {
             | Token::Newline
             | Token::Indent
             | Token::Dedent
+            | Token::At
+            | Token::Dollar
             | Token::Eof => {
                 let k = self.parse_simple_stmt()?;
                 self.expect_stmt_end()?;
@@ -716,6 +742,8 @@ impl Parser {
             | Token::Newline
             | Token::Indent
             | Token::Dedent
+            | Token::At
+            | Token::Dollar
             | Token::Eof => return Ok(StmtKind::Expr(expr)),
         };
         // only an assignable place — a name, field, or index — can be on the left of `= += -=`

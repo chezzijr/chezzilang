@@ -263,6 +263,9 @@ impl Compiler {
             | ExprKind::Match { .. }
             | ExprKind::IfElse { .. }
             | ExprKind::Recover(..)
+            | ExprKind::Quote(_)
+            | ExprKind::Hole { .. }
+            | ExprKind::MacroCall { .. }
             | ExprKind::ElseGuard { .. } => return Ok(false),
         }
         // A type member, a native ctor or a module member is receiverless; a value's member (a
@@ -439,6 +442,9 @@ impl Compiler {
             | ExprKind::Match { .. }
             | ExprKind::IfElse { .. }
             | ExprKind::Recover(..)
+            | ExprKind::Quote(_)
+            | ExprKind::Hole { .. }
+            | ExprKind::MacroCall { .. }
             | ExprKind::ElseGuard { .. } => None,
         })
     }

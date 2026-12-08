@@ -31,6 +31,9 @@ pub struct ListedProtocol {
 #[derive(Debug, Clone, PartialEq, borsh::BorshSerialize, borsh::BorshDeserialize)]
 pub struct MethodSig {
     pub name: String,
+    /// Attributes on the line(s) above the signature (`@generated_by(m)`). Empty when there are
+    /// none.
+    pub attrs: Vec<Attr>,
     /// Source span of the method-NAME token. Diagnostic-only (the LSP marks it `function` and a
     /// default's declaration-site hover); runtime-inert, like [`FnDecl::name_span`].
     pub name_span: Span,

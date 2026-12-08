@@ -86,6 +86,9 @@ pub(super) fn aliases_operand(kind: &ExprKind) -> OperandAlias {
         | ExprKind::Match { .. }
         | ExprKind::IfElse { .. }
         | ExprKind::Recover(..)
+        | ExprKind::Quote(_)
+        | ExprKind::Hole { .. }
+        | ExprKind::MacroCall { .. }
         | ExprKind::ElseGuard { .. } => OperandAlias::Holds,
     }
 }
@@ -248,6 +251,9 @@ pub(super) fn place_base<'a>(
         | ExprKind::Match { .. }
         | ExprKind::IfElse { .. }
         | ExprKind::Recover(..)
+        | ExprKind::Quote(_)
+        | ExprKind::Hole { .. }
+        | ExprKind::MacroCall { .. }
         | ExprKind::ElseGuard { .. } => (expr, 0),
     }
 }
@@ -284,6 +290,9 @@ pub(super) fn method_call_parts(expr: &Expr) -> Option<(&Expr, &str)> {
         | ExprKind::Match { .. }
         | ExprKind::IfElse { .. }
         | ExprKind::Recover(..)
+        | ExprKind::Quote(_)
+        | ExprKind::Hole { .. }
+        | ExprKind::MacroCall { .. }
         | ExprKind::ElseGuard { .. } => None,
     }
 }
@@ -320,6 +329,9 @@ fn field_parts(expr: &Expr) -> Option<(&Expr, &str)> {
         | ExprKind::Match { .. }
         | ExprKind::IfElse { .. }
         | ExprKind::Recover(..)
+        | ExprKind::Quote(_)
+        | ExprKind::Hole { .. }
+        | ExprKind::MacroCall { .. }
         | ExprKind::ElseGuard { .. } => None,
     }
 }
@@ -357,6 +369,9 @@ pub(super) fn place_parent(expr: &Expr) -> Option<(&Expr, bool)> {
         | ExprKind::Match { .. }
         | ExprKind::IfElse { .. }
         | ExprKind::Recover(..)
+        | ExprKind::Quote(_)
+        | ExprKind::Hole { .. }
+        | ExprKind::MacroCall { .. }
         | ExprKind::ElseGuard { .. } => None,
     }
 }

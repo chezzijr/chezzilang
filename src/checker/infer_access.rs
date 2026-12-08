@@ -884,6 +884,9 @@ impl Checker {
             | ExprKind::Match { .. }
             | ExprKind::IfElse { .. }
             | ExprKind::Recover(..)
+            | ExprKind::Quote(_)
+            | ExprKind::Hole { .. }
+            | ExprKind::MacroCall { .. }
             | ExprKind::ElseGuard { .. } => {}
         }
         crate::desugar::lower_carrier_option(&mut c);

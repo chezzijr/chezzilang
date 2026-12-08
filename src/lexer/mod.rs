@@ -136,6 +136,13 @@ pub enum Token {
     DotDotEq,  // ..= (inclusive range, e.g. 0..=10)
     DotDotDot, // ... (variadic param marker, e.g. `...args: T`)
 
+    // --- macro surface ---
+    /// `@` — starts an attribute (`@macro`, `@generated_by(m)`), a quote (`@quote:`), or a macro
+    /// call (`@name(args)`). Which one is the parser's decision.
+    At,
+    /// `$` — starts a quote hole: `$(expr)`, `$(xs...)`, `$name`. Legal only inside `@quote:`.
+    Dollar,
+
     // --- layout (the interesting part) ---
     Newline, // end of a logical line
     Indent,  // increase in indentation
@@ -572,6 +579,11 @@ pub const NONE: &str = "None";
 /// one owner of the fact that no declaration takes the name.
 pub const SELF_KW: &str = "Self";
 
+/// The name after `@` that opens a quote (`@quote:`). Not a reserved keyword: it is recognized only
+/// in the `@…` position, where a user macro/attribute named `quote` would shadow it, so the spelling
+/// is reserved after `@` (a bare `quote` name is unaffected).
+pub const QUOTE_KW: &str = "quote";
+
 /// The single source of truth for the language's keyword surface: every reserved word paired with
 /// the [`Token`] it lexes to. `keyword()` looks itself up here, and the editor tooling (the VSCode
 /// TextMate grammar generator and the LSP semantic-token lengths) derives the keyword set from this
@@ -739,6 +751,8 @@ impl Token {
             DotDot => "..",
             DotDotEq => "..=",
             DotDotDot => "...",
+            At => "@",
+            Dollar => "$",
             Int(_) | IntMinMagnitude | Float(_) | Str(_) | Bytes(_) | RawStr(_) | Ident(_) | Fn
             | Return | If | Else | Elif | For | While | In | Break | Continue | Pass | Struct
             | Enum | Protocol | Type | Match | Recover | Defer | Assert | Test | Spawn
@@ -1112,6 +1126,11 @@ impl Lexer {
             let indent = lead.iter().all(|&c| c == ' ').then_some(lead.len() as u32);
             let c = self.advance();
             let kind = match c {
+                // `@` and `$` are the macro surface: `@macro` / `@generated_by(…)` attributes,
+                // `@quote:` and `@name(…)` calls, and `$(…)` / `$name` quote holes. Both are plain
+                // tokens here; the parser decides whether the position allows them.
+                '@' => Token::At,
+                '$' => Token::Dollar,
                 // single- and two-char operators (LEARN: match_char does the 2-char lookahead)
                 '+' => {
                     if self.match_char('=') {
@@ -2254,7 +2273,7 @@ fn ends_operand(t: &Token, before: bool) -> bool {
         | Gt | GtEq | PlusEq | MinusEq | StarEq | SlashEq | PercentEq | AmpEq | PipeEq
         | CaretEq | ShlEq | ShrEq | Arrow | QuestionDot | QuestionQuestion | Bang | Amp | Caret
         | BitOr | Shl | Shr | LParen | LBracket | LBrace | Comma | Colon | Dot | DotDot
-        | DotDotEq | DotDotDot | Newline | Indent | Dedent | Eof => false,
+        | DotDotEq | DotDotDot | At | Dollar | Newline | Indent | Dedent | Eof => false,
     }
 }
 

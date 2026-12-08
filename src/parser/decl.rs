@@ -68,6 +68,7 @@ impl Parser {
             && matches!(body.as_slice(), [s] if matches!(s.kind, StmtKind::Expr(_)));
         Ok(FnDecl {
             name,
+            attrs: Vec::new(),
             name_span,
             type_params,
             where_bounds,
@@ -231,6 +232,7 @@ impl Parser {
         };
         Ok(MethodSig {
             name,
+            attrs: Vec::new(),
             name_span,
             params,
             ret,
@@ -295,10 +297,12 @@ impl Parser {
         // A protocol body line is an `fn` signature (required or a default body).
         // The protocols it builds on go in the header, never in the body.
         while !self.check(&Token::Dedent) && !self.check(&Token::Eof) {
-            if !self.check(&Token::Fn) {
+            if !self.check(&Token::Fn) && !self.at_attribute() {
                 return Err(self.err(PROTOCOL_BODY_LINE.to_string()));
             }
-            let sig = self.parse_fn_sig()?;
+            let attrs = self.parse_attrs()?;
+            let mut sig = self.parse_fn_sig()?;
+            sig.attrs = attrs;
             // A default body owns its terminator (an inline statement's NEWLINE or the block's
             // DEDENT); only a body-less signature still needs the line ending.
             if sig.body.is_none() {
@@ -550,6 +554,7 @@ impl Parser {
             self.expect_member_end("native struct field", &fname)?;
             fields.push(Field {
                 name: fname,
+                attrs: Vec::new(),
                 name_span: fname_span,
                 ty,
                 default: None,
@@ -644,6 +649,7 @@ impl Parser {
             self.expect_member_end("enum variant", &vname)?;
             variants.push(Variant {
                 name: vname,
+                attrs: Vec::new(),
                 name_span: vname_span,
                 payload,
             });
@@ -857,13 +863,22 @@ impl Parser {
             });
         }
         while !self.check(&Token::Dedent) && !self.check(&Token::Eof) {
+            let attrs = if self.at_attribute() {
+                self.parse_attrs()?
+            } else {
+                Vec::new()
+            };
             if self.check(&Token::Fn) {
                 // Methods accept default params (like free fns); the desugar pass fills omitted args
                 // / reorders named args at method call sites and rejects param-referencing defaults.
-                methods.push(self.parse_fn(true, true)?);
+                let mut method = self.parse_fn(true, true)?;
+                method.attrs = attrs;
+                methods.push(method);
             } else if self.check(&Token::Test) {
                 // `test fn name(self)` — a suite test method.
-                methods.push(self.parse_test_fn(true, true)?);
+                let mut method = self.parse_test_fn(true, true)?;
+                method.attrs = attrs;
+                methods.push(method);
             } else {
                 let fname_span = self.cur_span();
                 let fname = self.expect_ident()?;
@@ -887,6 +902,7 @@ impl Parser {
                 }
                 fields.push(Field {
                     name: fname,
+                    attrs,
                     name_span: fname_span,
                     ty,
                     default,
@@ -950,6 +966,11 @@ impl Parser {
         let mut misplaced = None;
         self.skip_newlines();
         while !self.check(&Token::Dedent) && !self.check(&Token::Eof) {
+            let attrs = if self.at_attribute() {
+                self.parse_attrs()?
+            } else {
+                Vec::new()
+            };
             if self.check(&Token::Pass) {
                 // Unlike struct/protocol, a sole `pass` is not an empty enum body.
                 misplaced.get_or_insert(self.err(EMPTY_ENUM.to_string()));
@@ -958,7 +979,9 @@ impl Parser {
             } else if self.check(&Token::Fn) {
                 // Methods accept default params (like free fns / struct methods); the desugar pass
                 // fills omitted args / reorders named args at method call sites by method name.
-                methods.push(self.parse_fn(true, true)?);
+                let mut method = self.parse_fn(true, true)?;
+                method.attrs = attrs;
+                methods.push(method);
             } else if self.check(&Token::Test) {
                 // Enum test *suites* are not supported: the compiler/test-runner build SuiteInfo +
                 // discovery only for structs, so an enum `test fn` would silently never run (a
@@ -993,6 +1016,7 @@ impl Parser {
                 self.expect_member_end("enum variant", &vname)?;
                 variants.push(Variant {
                     name: vname,
+                    attrs,
                     name_span: vname_span,
                     payload,
                 });

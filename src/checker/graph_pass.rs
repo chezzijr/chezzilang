@@ -115,6 +115,7 @@ impl Checker {
                 }
                 let decl = FnDecl {
                     name: m.name.clone(),
+                    attrs: Vec::new(),
                     name_span: m.name_span,
                     type_params: Vec::new(),
                     where_bounds: Vec::new(),

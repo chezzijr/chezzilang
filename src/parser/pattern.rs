@@ -215,6 +215,8 @@ impl Parser {
                         | Token::Newline
                         | Token::Indent
                         | Token::Dedent
+                        | Token::At
+                        | Token::Dollar
                         | Token::Eof => break,
                     }
                     self.advance();
@@ -323,6 +325,8 @@ impl Parser {
             | Token::Newline
             | Token::Indent
             | Token::Dedent
+            | Token::At
+            | Token::Dollar
             | Token::Eof => {}
         }
         // Span of the binding-name token (used only when this resolves to a bare-ident binding,

@@ -30,5 +30,6 @@ fn parse_ok(src: &str) -> Module {
 mod const_enum_holes;
 mod decls_targets;
 mod exprs_stmts;
+mod macros;
 mod pipe_tuples_defaults;
 mod review_panel;

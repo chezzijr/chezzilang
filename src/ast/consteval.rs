@@ -229,6 +229,9 @@ pub fn eval_noting(
         | ExprKind::Bool(_)
         | ExprKind::NoneLit
         | ExprKind::Pass
+        | ExprKind::Quote(_)
+        | ExprKind::Hole { .. }
+        | ExprKind::MacroCall { .. }
         | ExprKind::Ident(_)
         | ExprKind::List(..)
         | ExprKind::Tuple(_)

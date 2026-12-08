@@ -185,6 +185,9 @@ impl Scan {
                     | ExprKind::Match { .. }
                     | ExprKind::IfElse { .. }
                     | ExprKind::Recover(..)
+                    | ExprKind::Quote(_)
+                    | ExprKind::Hole { .. }
+                    | ExprKind::MacroCall { .. }
                     | ExprKind::ElseGuard { .. } => self.expr(target),
                 }
             }
@@ -313,6 +316,11 @@ impl Scan {
             | ExprKind::Bool(_)
             | ExprKind::NoneLit
             | ExprKind::Pass => {}
+            // A hole's inner expression and a macro call's arguments are read; a quote body is data
+            // and names inside it are not uses of the enclosing function's bindings.
+            ExprKind::Hole { expr, .. } => self.expr(expr),
+            ExprKind::MacroCall { args, .. } => args.iter().for_each(|a| self.expr(a)),
+            ExprKind::Quote(_) => {}
             ExprKind::List(es, _) | ExprKind::Tuple(es) | ExprKind::Set(es) => {
                 es.iter().for_each(|x| self.expr(x))
             }

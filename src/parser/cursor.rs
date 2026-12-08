@@ -180,6 +180,8 @@ impl Parser {
             | Token::Newline
             | Token::Indent
             | Token::Dedent
+            | Token::At
+            | Token::Dollar
             | Token::Eof => return None,
         };
         let mut depth: usize = 0;
@@ -329,6 +331,8 @@ impl Parser {
             | t @ Token::Newline
             | t @ Token::Indent
             | t @ Token::Dedent
+            | t @ Token::At
+            | t @ Token::Dollar
             | t @ Token::Eof => Err(self.keyword_name_error(t).unwrap_or_else(|| {
                 self.err(format!(
                     "expected identifier, found {}",
@@ -461,6 +465,8 @@ impl Parser {
             | Token::Newline
             | Token::Indent
             | Token::Dedent
+            | Token::At
+            | Token::Dollar
             | Token::Eof => {
                 Err(self.err(format!("expected integer, found {}", describe(self.peek()))))
             }
@@ -586,6 +592,8 @@ impl Parser {
                 | Token::Newline
                 | Token::Indent
                 | Token::Dedent
+                | Token::At
+                | Token::Dollar
                 | Token::Eof => unreachable!(),
             },
             Token::Int(_)
@@ -679,6 +687,8 @@ impl Parser {
             | Token::Newline
             | Token::Indent
             | Token::Dedent
+            | Token::At
+            | Token::Dollar
             | Token::Eof => Err(self.err(format!(
                 "expected string literal, found {}",
                 describe(self.peek())
@@ -964,7 +974,9 @@ impl Parser {
                 | Token::Dot
                 | Token::DotDot
                 | Token::DotDotEq
-                | Token::DotDotDot => i += 1,
+                | Token::DotDotDot
+                | Token::At
+                | Token::Dollar => i += 1,
             }
         }
         false
@@ -1071,7 +1083,9 @@ pub(super) fn describe(tok: &Token) -> String {
         | other @ BitOr
         | other @ Shl
         | other @ Shr
-        | other @ DotDotDot => match other.lexeme() {
+        | other @ DotDotDot
+        | other @ At
+        | other @ Dollar => match other.lexeme() {
             Some(l) => return format!("'{l}'"),
             None => return format!("'{}'", format!("{other:?}").to_lowercase()),
         },

@@ -185,6 +185,9 @@ impl Checker {
             | ExprKind::OptChain { .. }
             | ExprKind::NullCoalesce { .. }
             | ExprKind::Recover(..)
+            | ExprKind::Quote(_)
+            | ExprKind::Hole { .. }
+            | ExprKind::MacroCall { .. }
             | ExprKind::ElseGuard { .. } => {}
         }
     }

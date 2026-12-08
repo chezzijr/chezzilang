@@ -432,6 +432,8 @@ fn token_at(source: &str, line0: usize, char_col: usize) -> Option<(u32, u32)> {
             | other @ Token::DotDot
             | other @ Token::DotDotEq
             | other @ Token::DotDotDot
+            | other @ Token::At
+            | other @ Token::Dollar
             | other @ Token::Newline
             | other @ Token::Indent
             | other @ Token::Dedent
@@ -646,6 +648,8 @@ fn semantic_tokens_inner(source: &str) -> Vec<SemTok> {
             | other @ Token::DotDot
             | other @ Token::DotDotEq
             | other @ Token::DotDotDot
+            | other @ Token::At
+            | other @ Token::Dollar
             | other @ Token::Newline
             | other @ Token::Indent
             | other @ Token::Dedent
@@ -1040,6 +1044,9 @@ fn overlay_expr(expr: &crate::ast::Expr, map: &mut std::collections::HashMap<(us
                 | ExprKind::Match { .. }
                 | ExprKind::IfElse { .. }
                 | ExprKind::Recover(..)
+                | ExprKind::Quote(_)
+                | ExprKind::Hole { .. }
+                | ExprKind::MacroCall { .. }
                 | ExprKind::ElseGuard { .. } => overlay_expr(callee, map),
             }
             for a in args {
@@ -1066,6 +1073,15 @@ fn overlay_expr(expr: &crate::ast::Expr, map: &mut std::collections::HashMap<(us
         | ExprKind::NoneLit
         | ExprKind::Pass
         | ExprKind::Ident(_) => {}
+        // A hole's expression and a macro call's arguments are ordinary children; a quote body is
+        // data and gets no semantic overlay in M1.
+        ExprKind::Hole { expr, .. } => overlay_expr(expr, map),
+        ExprKind::MacroCall { args, .. } => {
+            for a in args {
+                overlay_expr(a, map);
+            }
+        }
+        ExprKind::Quote(_) => {}
         // Interpolation fragments are ordinary expressions — color them like any other child.
         ExprKind::Interp(chunks) => {
             for c in chunks {

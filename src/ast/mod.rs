@@ -10,8 +10,14 @@ pub use crate::lexer::Span;
 mod carrier_temp;
 pub mod codec;
 pub mod consteval;
+mod expr_kind;
 mod names;
 mod protocol;
+
+pub use expr_kind::{
+    BinaryOp, CompClause, CompKind, MatchExprArm, OptCall, TypeApplication, UnaryOp,
+    type_application,
+};
 
 pub use carrier_temp::CarrierTemp;
 pub use names::{dotted_path, is_private_name, private_name, unprivate};
@@ -493,10 +499,27 @@ impl AssignOp {
     }
 }
 
+/// An attribute on a declaration or member: `@macro` (no args) or `@generated_by(derive_schema)`
+/// (one or more expression args). Attributes are line-scoped in M1: `@name` and an optional
+/// `(args)` list, then the line end, then the declaration it decorates.
+#[derive(Debug, Clone, PartialEq, borsh::BorshSerialize, borsh::BorshDeserialize)]
+pub struct Attr {
+    pub name: String,
+    /// Source span of the attribute-NAME token (after the `@`). Diagnostic-only.
+    pub name_span: Span,
+    /// Parenthesized arguments, in source order. Empty for a bare `@name`.
+    pub args: Vec<Expr>,
+    /// Span of the `@` that opens the attribute.
+    pub span: Span,
+}
+
 /// A function definition — used both for top-level `fn`s and `struct` methods.
 #[derive(Debug, Clone, PartialEq, borsh::BorshSerialize, borsh::BorshDeserialize)]
 pub struct FnDecl {
     pub name: String,
+    /// Attributes written on the line(s) above the `fn` (`@macro`, `@generated_by(m)`). Empty when
+    /// there are none. M1 stores them; the expansion runner (M3) reads them.
+    pub attrs: Vec<Attr>,
     /// Source span of the function-NAME token. Diagnostic metadata for editor tooling (the LSP
     /// semantic-token overlay marks the decl name `function`), AND, since W13-21, the compiler reads
     /// it into `FnComp::decl_span`/`Proto::decl_span`: it is the coordinate a manifest entrypoint's
@@ -599,6 +622,8 @@ impl FnDecl {
 #[derive(Debug, Clone, PartialEq, borsh::BorshSerialize, borsh::BorshDeserialize)]
 pub struct Field {
     pub name: String,
+    /// Attributes on the line(s) above the field (`@skip`). Empty when there are none.
+    pub attrs: Vec<Attr>,
     /// Source span of the field-NAME token. Diagnostic-only (LSP overlay marks struct field decls
     /// `property`); runtime-inert, like `ExprKind::Field.name_span`.
     pub name_span: Span,
@@ -610,6 +635,8 @@ pub struct Field {
 #[derive(Debug, Clone, PartialEq, borsh::BorshSerialize, borsh::BorshDeserialize)]
 pub struct Variant {
     pub name: String,
+    /// Attributes on the line(s) above the variant (`@skip`). Empty when there are none.
+    pub attrs: Vec<Attr>,
     /// Source span of the variant-NAME token. Diagnostic-only (the editor records a decl-site hover
     /// here showing the variant's ctor signature); runtime-inert — never read by
     /// desugar/compiler/vm, exactly like `Field.name_span` / `FnDecl.name_span`. Synthesized
@@ -1171,6 +1198,18 @@ pub struct Expr {
     pub id: NodeId,
 }
 
+/// An `@quote:` fragment. `body` is the quoted block: an inline quote (`@quote: expr`) is one
+/// `StmtKind::Expr` statement; an indented quote is a statement list (so a nested `fn` — a
+/// statement — is how a generated method is quoted). Field/item member quotes need the member
+/// grammar and are M2+. Position-typed: whether the quote is an `Expr` quote or a `Member` quote is
+/// decided by the macro's return type and the hole position (M2), not by a separate grammar.
+#[derive(Debug, Clone, PartialEq, borsh::BorshSerialize, borsh::BorshDeserialize)]
+pub struct Quote {
+    pub body: Block,
+    /// Span of the `@` that opens the quote.
+    pub span: Span,
+}
+
 /// One piece of an interpolated string literal ([`ExprKind::Interp`]): either literal text or a
 /// `{expr}` / `{expr:spec}` fragment (the format spec is parsed at compile time; `None` for a bare
 /// `{expr}`). The third field holds the spec's nested `{expr}` fields (`{s:<{w}}`, `{x:.{p}f}`), width
@@ -1217,6 +1256,23 @@ pub enum ExprKind {
     /// stays statement-only everywhere else (`StmtKind::Pass`). Types as `Ty::Nil`, lowers to
     /// `Op::Nil` — a leaf, byte-identical at runtime to any other nil-valued expression.
     Pass,
+    /// `@quote: …` — a compile-time quote. The body is parsed with the ordinary statement and
+    /// expression grammar (holes become [`ExprKind::Hole`]) but is not resolved or checked as
+    /// ordinary code (M1: typed transparently; M2 lowers it to `std.meta` data).
+    Quote(Box<Quote>),
+    /// One quote hole: `$(expr)`, `$(xs...)` (`spread = true`), or the `$name` sugar. Legal only
+    /// inside an `@quote:` body; the parser rejects it elsewhere on the `$`.
+    Hole {
+        expr: Box<Expr>,
+        spread: bool,
+    },
+    /// `@name(args…)` — a macro call in expression position. Parsed in M1; expanded from M3.
+    MacroCall {
+        name: String,
+        /// Source span of the macro NAME token (after the `@`). Diagnostic-only.
+        name_span: Span,
+        args: Vec<Expr>,
+    },
     Ident(String),
     /// `[a, b, c]` — plus the node's ORIGIN, which is `None` for every list the user wrote and
     /// `Some(callee_key_span)` for the ONE synthesized list in the compiler: the variadic argument
@@ -1388,252 +1444,6 @@ pub enum ExprKind {
     },
 }
 
-impl ExprKind {
-    /// THE one owner of "is this expression a place `=` can store into" (a name, a field, an index,
-    /// or a parenthesized tuple of places, `a, (b.f, c[0]) = t`). The parser admits only places; the
-    /// checker and compiler never decide it again. `listed` is true when `e` is a comma list the
-    /// statement wrote without outer parentheses (U9: no outer parentheses): a tuple at the top takes
-    /// it, a parenthesized top-level tuple `(a, b) = t` does not. A nested tuple always takes parentheses.
-    pub fn is_place(&self, listed: bool) -> bool {
-        match self {
-            ExprKind::Ident(_)
-            | ExprKind::Field { .. }
-            | ExprKind::Index { index: Some(_), .. } => true,
-            ExprKind::Tuple(elems) => listed && elems.iter().all(|el| el.kind.is_place(true)),
-            ExprKind::Index { index: None, .. }
-            | ExprKind::Int(_)
-            | ExprKind::Float(_)
-            | ExprKind::Str(_)
-            | ExprKind::Interp(_)
-            | ExprKind::Bytes(_)
-            | ExprKind::RawStr(_)
-            | ExprKind::Bool(_)
-            | ExprKind::NoneLit
-            | ExprKind::Pass
-            | ExprKind::List(..)
-            | ExprKind::Map(_)
-            | ExprKind::Set(_)
-            | ExprKind::Comprehension { .. }
-            | ExprKind::Unary { .. }
-            | ExprKind::Binary { .. }
-            | ExprKind::Compare { .. }
-            | ExprKind::Range { .. }
-            | ExprKind::Call { .. }
-            | ExprKind::Try(_)
-            | ExprKind::OptChain { .. }
-            | ExprKind::NullCoalesce { .. }
-            | ExprKind::Closure { .. }
-            | ExprKind::Match { .. }
-            | ExprKind::IfElse { .. }
-            | ExprKind::Recover(..)
-            | ExprKind::ElseGuard { .. } => false,
-        }
-    }
-
-    /// Whether this expression can head a type application `head[T]`: a bare name, or a member
-    /// access that is not a tuple index (`a.0`). Every other kind answers `false`.
-    pub fn is_named_head(&self) -> bool {
-        match self {
-            ExprKind::Ident(_) => true,
-            ExprKind::Field { name, .. } => !is_tuple_index(name),
-            ExprKind::Int(_)
-            | ExprKind::Float(_)
-            | ExprKind::Str(_)
-            | ExprKind::Interp(_)
-            | ExprKind::Bytes(_)
-            | ExprKind::RawStr(_)
-            | ExprKind::Bool(_)
-            | ExprKind::NoneLit
-            | ExprKind::Pass
-            | ExprKind::List(..)
-            | ExprKind::Tuple(_)
-            | ExprKind::Map(_)
-            | ExprKind::Set(_)
-            | ExprKind::Comprehension { .. }
-            | ExprKind::Unary { .. }
-            | ExprKind::Binary { .. }
-            | ExprKind::Compare { .. }
-            | ExprKind::Range { .. }
-            | ExprKind::Call { .. }
-            | ExprKind::Index { .. }
-            | ExprKind::Try(_)
-            | ExprKind::OptChain { .. }
-            | ExprKind::NullCoalesce { .. }
-            | ExprKind::Closure { .. }
-            | ExprKind::Match { .. }
-            | ExprKind::IfElse { .. }
-            | ExprKind::Recover(..)
-            | ExprKind::ElseGuard { .. } => false,
-        }
-    }
-
-    /// The name when this expression is a bare identifier. Every other kind answers `None`.
-    pub fn as_ident(&self) -> Option<&String> {
-        match self {
-            ExprKind::Ident(n) => Some(n),
-            ExprKind::Int(_)
-            | ExprKind::Float(_)
-            | ExprKind::Str(_)
-            | ExprKind::Interp(_)
-            | ExprKind::Bytes(_)
-            | ExprKind::RawStr(_)
-            | ExprKind::Bool(_)
-            | ExprKind::NoneLit
-            | ExprKind::Pass
-            | ExprKind::List(..)
-            | ExprKind::Tuple(_)
-            | ExprKind::Map(_)
-            | ExprKind::Set(_)
-            | ExprKind::Comprehension { .. }
-            | ExprKind::Unary { .. }
-            | ExprKind::Binary { .. }
-            | ExprKind::Compare { .. }
-            | ExprKind::Range { .. }
-            | ExprKind::Call { .. }
-            | ExprKind::Field { .. }
-            | ExprKind::Index { .. }
-            | ExprKind::Try(_)
-            | ExprKind::OptChain { .. }
-            | ExprKind::NullCoalesce { .. }
-            | ExprKind::Closure { .. }
-            | ExprKind::Match { .. }
-            | ExprKind::IfElse { .. }
-            | ExprKind::Recover(..)
-            | ExprKind::ElseGuard { .. } => None,
-        }
-    }
-}
-
-/// The call part of an optional-chained method call `obj?.name(args)` — see [`ExprKind::OptChain`].
-#[derive(Debug, Clone, PartialEq, borsh::BorshSerialize, borsh::BorshDeserialize)]
-pub struct OptCall {
-    pub args: Vec<Expr>,
-    pub named: Vec<(String, Expr)>,
-    pub type_args: Vec<Type>,
-    /// The one-arg bracket's expression reading, as [`ExprKind::Call`]'s `bracket`
-    /// (`r?.fs[k](10)` indexes then calls when `fs` is data, TICKET-210). With no `type_args` the
-    /// bracket is no type list (`r?.fs[0](10)`): desugar indexes then calls, as after `.`.
-    pub bracket: Option<Box<Expr>>,
-}
-
-/// One arm of an expression-position `match`: `pattern [if guard]: value-expr`.
-#[derive(Debug, Clone, PartialEq, borsh::BorshSerialize, borsh::BorshDeserialize)]
-pub struct MatchExprArm {
-    /// Source position of the arm's first pattern token. Diagnostic-only: the checker reports
-    /// arm-level pattern errors here. Runtime-inert; never read by desugar/compiler/vm.
-    pub span: Span,
-    pub pattern: Pattern,
-    /// Optional `if <expr>` guard — see [`MatchArm::guard`].
-    pub guard: Option<Expr>,
-    pub body: Expr,
-}
-
-/// Which collection a comprehension builds.
-#[derive(Debug, Clone, Copy, PartialEq, borsh::BorshSerialize, borsh::BorshDeserialize)]
-pub enum CompKind {
-    List,
-    Set,
-    Map,
-}
-
-/// One `for` clause of a comprehension: `for <target> in <iter> [if <guard>]…`. `target` is one binding
-/// (or a tuple pattern for `for k, (a, b) in m`). `guards` holds zero or more `if` filters that
-/// follow this clause (Python allows an `if` after any clause, and even a chain — all must pass).
-/// The clause's `target` names are in scope for every later clause's `iter`/`guards` and for the
-/// element/key expressions.
-#[derive(Debug, Clone, PartialEq, borsh::BorshSerialize, borsh::BorshDeserialize)]
-pub struct CompClause {
-    pub target: Pattern,
-    pub iter: Box<Expr>,
-    pub guards: Vec<Expr>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, borsh::BorshSerialize, borsh::BorshDeserialize)]
-pub enum UnaryOp {
-    Neg,    // -x
-    Not,    // not x
-    ErrVal, // !x -- an error value of the expected `T!E` (TICKET-227)
-    Wrap,   // ?x -- a present/success value of the expected `T?` / `T!E` (TICKET-227)
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, borsh::BorshSerialize, borsh::BorshDeserialize)]
-pub enum BinaryOp {
-    Add,
-    Sub,
-    Mul,
-    Div,
-    Mod,
-    Lt,
-    LtEq,
-    Gt,
-    GtEq,
-    Eq,
-    NotEq,
-    And,
-    Or,
-    // Bitwise (int-only) — gap #13.
-    BitAnd, // &
-    BitOr,  // |
-    BitXor, // ^
-    Shl,    // <<
-    Shr,    // >>
-    /// `x in xs` — membership test (list/set element, map KEY, str substring). Always yields `bool`.
-    In,
-}
-
-/// A type application `head[T…]`: the head expression, its type arguments, and the span the
-/// arguments' diagnostics anchor on.
-pub struct TypeApplication<'a> {
-    pub head: &'a Expr,
-    pub args: Vec<Type>,
-    /// The index reading's span when the bracket has one, else the node's span, so a one-arg
-    /// diagnostic keeps its column.
-    pub args_span: Span,
-}
-
-/// THE one syntactic answer to "is `e` a type application, with which head and type arguments":
-/// an `Index` whose bracket parsed as a type list. What the head denotes is the checker's question.
-pub fn type_application(e: &Expr) -> Option<TypeApplication<'_>> {
-    match &e.kind {
-        ExprKind::Index { obj, index, types } if !types.is_empty() => Some(TypeApplication {
-            head: obj,
-            args: types.clone(),
-            args_span: index.as_ref().map_or(e.span, |i| i.span),
-        }),
-        ExprKind::Int(_)
-        | ExprKind::Float(_)
-        | ExprKind::Str(_)
-        | ExprKind::Interp(_)
-        | ExprKind::Bytes(_)
-        | ExprKind::RawStr(_)
-        | ExprKind::Bool(_)
-        | ExprKind::NoneLit
-        | ExprKind::Pass
-        | ExprKind::Ident(_)
-        | ExprKind::List(..)
-        | ExprKind::Tuple(_)
-        | ExprKind::Map(_)
-        | ExprKind::Set(_)
-        | ExprKind::Comprehension { .. }
-        | ExprKind::Unary { .. }
-        | ExprKind::Binary { .. }
-        | ExprKind::Compare { .. }
-        | ExprKind::Range { .. }
-        | ExprKind::Call { .. }
-        | ExprKind::Field { .. }
-        | ExprKind::Index { .. }
-        | ExprKind::Try(_)
-        | ExprKind::OptChain { .. }
-        | ExprKind::NullCoalesce { .. }
-        | ExprKind::Closure { .. }
-        | ExprKind::Match { .. }
-        | ExprKind::IfElse { .. }
-        | ExprKind::Recover(..)
-        | ExprKind::ElseGuard { .. } => None,
-    }
-}
-
-/// Every `recover:` and `else:` block in expression `e`, in source order, not inside a nested
 /// closure (a closure is its own frame). The blocks' own statements are not walked; see
 /// [`stmt_blocks`].
 fn expr_recover_blocks<'a>(e: &'a Expr, out: &mut Vec<&'a Block>) {
@@ -1648,6 +1458,11 @@ fn expr_recover_blocks<'a>(e: &'a Expr, out: &mut Vec<&'a Block>) {
         | ExprKind::NoneLit
         | ExprKind::Pass
         | ExprKind::Ident(_) => {}
+        // A hole's inner expression and a macro call's arguments are ordinary children. A quote
+        // body is DATA (it is not evaluated here), so it contributes no `recover:` block.
+        ExprKind::Hole { expr, .. } => expr_recover_blocks(expr, out),
+        ExprKind::MacroCall { args, .. } => args.iter().for_each(go),
+        ExprKind::Quote(_) => {}
         // An interpolation fragment is an ordinary expression, so walk it like any other child.
         // (No fragment can currently hold a `recover:` — the first `:` at hole depth starts the
         // spec — so this arm is a structural completeness guard, not a live path.)
@@ -2115,6 +1930,9 @@ pub fn id_width(kind: &ExprKind) -> u32 {
         | ExprKind::Bool(_)
         | ExprKind::NoneLit
         | ExprKind::Pass
+        | ExprKind::Quote(_)
+        | ExprKind::Hole { .. }
+        | ExprKind::MacroCall { .. }
         | ExprKind::Ident(_)
         | ExprKind::List(..)
         | ExprKind::Tuple(_)
@@ -2150,6 +1968,13 @@ fn ids_in_expr(e: &mut Expr, f: &mut dyn FnMut(&mut NodeId, Span, u32)) {
         | ExprKind::NoneLit
         | ExprKind::Pass
         | ExprKind::Ident(_) => {}
+        ExprKind::Hole { expr, .. } => go(expr, f),
+        ExprKind::MacroCall { args, .. } => {
+            for a in args {
+                go(a, f);
+            }
+        }
+        ExprKind::Quote(q) => ids_in_block(&mut q.body, f),
         ExprKind::Interp(chunks) => {
             for c in chunks {
                 if let Chunk::Expr(x, _, nested) = c {

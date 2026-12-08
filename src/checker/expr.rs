@@ -1355,6 +1355,9 @@ impl Checker {
             | ExprKind::Match { .. }
             | ExprKind::IfElse { .. }
             | ExprKind::Recover(..)
+            | ExprKind::Quote(_)
+            | ExprKind::Hole { .. }
+            | ExprKind::MacroCall { .. }
             | ExprKind::ElseGuard { .. } => false,
         }
     }
@@ -1421,6 +1424,9 @@ fn type_apply_param_head(obj: &Expr) -> Option<String> {
         | ExprKind::Match { .. }
         | ExprKind::IfElse { .. }
         | ExprKind::Recover(..)
+        | ExprKind::Quote(_)
+        | ExprKind::Hole { .. }
+        | ExprKind::MacroCall { .. }
         | ExprKind::ElseGuard { .. } => None,
     }
 }

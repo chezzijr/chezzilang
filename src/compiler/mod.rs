@@ -922,6 +922,7 @@ impl Compiler {
                 }
                 let decl = FnDecl {
                     name: format!("{name}.{}", m.name),
+                    attrs: Vec::new(),
                     name_span: m.name_span,
                     type_params: Vec::new(),
                     where_bounds: Vec::new(),

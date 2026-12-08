@@ -249,6 +249,9 @@ pub fn witness_key_span(callee: &Expr, call_span: Span) -> Span {
         | ExprKind::Match { .. }
         | ExprKind::IfElse { .. }
         | ExprKind::Recover(..)
+        | ExprKind::Quote(_)
+        | ExprKind::Hole { .. }
+        | ExprKind::MacroCall { .. }
         | ExprKind::ElseGuard { .. } => call_span,
     }
 }

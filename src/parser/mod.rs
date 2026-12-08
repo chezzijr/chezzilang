@@ -275,6 +275,9 @@ struct Parser {
     /// A hole has been parsed on this parser. A depth error after that says so: a hole spends the
     /// same budget as the code around it, and a bare "too deeply" would not tell the user why.
     hole_parsed: bool,
+    /// How many `@quote:` bodies enclose the current position. A `$` hole is legal only when this
+    /// is non-zero; a nested quote is rejected in M1.
+    quote_depth: usize,
 }
 
 impl Parser {
@@ -299,6 +302,7 @@ impl Parser {
             native_enums,
             bang_eq: None,
             hole_parsed: false,
+            quote_depth: 0,
         }
     }
 
@@ -402,6 +406,7 @@ mod cursor;
 mod decl;
 mod expr;
 mod interp;
+mod macro_surface;
 mod pattern;
 mod stmt;
 #[cfg(test)]

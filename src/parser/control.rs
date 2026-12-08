@@ -381,6 +381,8 @@ impl Parser {
             | t @ Token::Newline
             | t @ Token::Indent
             | t @ Token::Dedent
+            | t @ Token::At
+            | t @ Token::Dollar
             | t @ Token::Eof => {
                 return Err(self
                     .keyword_name_error(t)

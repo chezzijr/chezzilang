@@ -284,6 +284,9 @@ impl Checker {
                 | ExprKind::Match { .. }
                 | ExprKind::IfElse { .. }
                 | ExprKind::Recover(..)
+                | ExprKind::Quote(_)
+                | ExprKind::Hole { .. }
+                | ExprKind::MacroCall { .. }
                 | ExprKind::ElseGuard { .. } => match self
                     .resolutions
                     .get(&(self.graph_module_idx, callee.id.0))
@@ -328,6 +331,9 @@ impl Checker {
             | ExprKind::Match { .. }
             | ExprKind::IfElse { .. }
             | ExprKind::Recover(..)
+            | ExprKind::Quote(_)
+            | ExprKind::Hole { .. }
+            | ExprKind::MacroCall { .. }
             | ExprKind::ElseGuard { .. } => Fresh::Marked,
         };
         // A carrier wrap is one more object around the value. The compiler emits it from this

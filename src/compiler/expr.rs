@@ -47,6 +47,16 @@ impl Compiler {
             ExprKind::Float(x) => fc.emit(Op::ConstFloat(*x), expr.span),
             ExprKind::Bool(b) => fc.emit(if *b { Op::True } else { Op::False }, expr.span),
             ExprKind::Pass => fc.emit(Op::Nil, expr.span),
+            // M1 parses the macro surface but cannot lower it: a quote is not a runtime value, and a
+            // macro call is not expanded. Refuse at compile time instead of silently emitting nil.
+            ExprKind::Quote(_) | ExprKind::Hole { .. } | ExprKind::MacroCall { .. } => {
+                return Err(CompileError {
+                    message: "the macro surface parses but is not lowered yet (M1 experiment): \
+                              `@quote:`, `$` holes and `@name(…)` calls need the M2/M3 expansion pass"
+                        .to_string(),
+                    span: expr.span,
+                });
+            }
             ExprKind::NoneLit => {
                 if let Resolution::Variant { enum_key, variant } = self.resolution(expr)?.clone() {
                     self.emit_new_enum(fc, &enum_key, &variant, 0, expr.span);

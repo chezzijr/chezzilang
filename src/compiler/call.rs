@@ -742,6 +742,9 @@ impl Compiler {
                 | ExprKind::Match { .. }
                 | ExprKind::IfElse { .. }
                 | ExprKind::Recover(..)
+                | ExprKind::Quote(_)
+                | ExprKind::Hole { .. }
+                | ExprKind::MacroCall { .. }
                 | ExprKind::ElseGuard { .. } => Err(CompileError {
                     message: "internal: a synthesized node has no name resolution".to_string(),
                     span: e.span,

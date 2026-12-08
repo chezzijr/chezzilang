@@ -106,6 +106,9 @@ fn is_inline_default(e: &Expr) -> bool {
         | ExprKind::Match { .. }
         | ExprKind::IfElse { .. }
         | ExprKind::Recover(..)
+        | ExprKind::Quote(_)
+        | ExprKind::Hole { .. }
+        | ExprKind::MacroCall { .. }
         | ExprKind::ElseGuard { .. } => false,
     }
 }
@@ -418,6 +421,7 @@ fn provider_fn(
     Stmt {
         kind: StmtKind::Fn(crate::ast::FnDecl {
             name,
+            attrs: Vec::new(),
             name_span: span,
             type_params,
             where_bounds: Vec::new(),
@@ -713,6 +717,12 @@ fn walk_idents_and_types(e: &Expr, f: &mut impl FnMut(&str), tf: &mut impl FnMut
         | ExprKind::Bool(_)
         | ExprKind::NoneLit
         | ExprKind::Pass => {}
+        // A hole's inner expression and a macro call's arguments are live; a quote body is data.
+        ExprKind::Hole { expr, .. } => walk_idents_and_types(expr, f, tf),
+        ExprKind::MacroCall { args, .. } => {
+            args.iter().for_each(|a| walk_idents_and_types(a, f, tf))
+        }
+        ExprKind::Quote(_) => {}
         // A fragment identifier IS a reference (`"{a}"` reads `a`), so descend.
         ExprKind::Interp(chunks) => chunks.iter().for_each(|c| {
             if let Chunk::Expr(e, _, fields) = c {
@@ -1182,6 +1192,15 @@ impl Walker {
                 self.walk_expr(value)?;
                 self.walk_block(body)?;
             }
+            // The macro surface is inert in M1: a hole's expression and a call's arguments are
+            // walked (they are ordinary children), a quote body is data and is left untouched.
+            ExprKind::Hole { expr, .. } => self.walk_expr(expr)?,
+            ExprKind::MacroCall { args, .. } => {
+                for arg in args.iter_mut() {
+                    self.walk_expr(arg)?;
+                }
+            }
+            ExprKind::Quote(_) => {}
             ExprKind::Comprehension {
                 key, elem, clauses, ..
             } => {
@@ -1459,6 +1478,9 @@ fn lower_carrier_option_as(expr: &mut Expr, void: bool) {
         | other @ ExprKind::Match { .. }
         | other @ ExprKind::IfElse { .. }
         | other @ ExprKind::Recover(..)
+        | other @ ExprKind::Quote(_)
+        | other @ ExprKind::Hole { .. }
+        | other @ ExprKind::MacroCall { .. }
         | other @ ExprKind::ElseGuard { .. } => other, // unreachable: caller guards on the two carrier kinds
     };
 }

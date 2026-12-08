@@ -142,6 +142,11 @@ fn symbol(tok: &Token) -> &'static str {
         Token::DotDot => "DOTDOT",
         Token::DotDotEq => "DOTDOTEQ",
         Token::DotDotDot => "DOTDOTDOT",
+        // Not in the grammar yet: the macro surface is an experiment and `grammar.bnf` gains the
+        // terminals only when the surface is final (plan M1). Unique names so a drift check that
+        // starts using them fails loudly rather than aliasing an existing terminal.
+        Token::At => "AT",
+        Token::Dollar => "DOLLAR",
         Token::Newline => "NEWLINE",
         Token::Indent => "INDENT",
         Token::Dedent => "DEDENT",
@@ -225,6 +230,12 @@ fn token_classes_from_source() -> BTreeSet<String> {
         // terminal — `symbol()` folds it into `INT`, so it never appears as its own terminal in
         // grammar.bnf. Skip it here so the bidirectional terminals⇔classes check stays exact.
         if name == "IntMinMagnitude" {
+            continue;
+        }
+        // The macro surface is an experiment (plan `2026-12-08-macro-experiment`): `@` and `$` are
+        // parsed, but `grammar.bnf` gains their terminals only when that surface is final (M8).
+        // Keep them out of the canonical class set until then, exactly like a value carve-out.
+        if name == "At" || name == "Dollar" {
             continue;
         }
         if name.chars().next().is_some_and(|c| c.is_ascii_uppercase()) {
@@ -458,6 +469,13 @@ fn parser_rules_match_fns() {
         // single `<expr>` on the surrounding parser; the lexer found the hole, so the grammar has no
         // rule for it beyond `<expr>` itself.
         "parse_hole",
+        // The macro surface (plan `2026-12-08-macro-experiment`) has no grammar rule until the
+        // surface is final (M8): attributes, `@quote:` bodies, `$` holes and `@name(…)` calls are
+        // parsed by these helpers, all of which are structural over the existing `<expr>`/`<block>`.
+        "parse_attrs",
+        "parse_macro_or_quote",
+        "parse_quote_body",
+        "parse_quote_hole",
     ]
     .into_iter()
     .collect();
