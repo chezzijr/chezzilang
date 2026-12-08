@@ -48,8 +48,9 @@ From a fresh-dev audit (2026-06-23). None of these blocks an app, but each is a 
 
 ## Tooling (ecosystem)
 
-No `chezzi repl`, no `chezzi fmt`, no package manager or registry, no debugger, no doc comments or
-docgen. The LSP exists (`src/bin/chezzi-lsp.rs`). Details: [`roadmap.md` §3](../design/roadmap.md#3-language-and-tooling-gaps).
+No `chezzi repl`, no `chezzi fmt`, no registry (packages come from git upstream), no debugger, no
+doc comments or docgen. The LSP exists (`src/bin/chezzi-lsp.rs`). Details:
+[`roadmap.md` §3](../design/roadmap.md#3-language-and-tooling-gaps).
 
 ## Performance
 

@@ -808,7 +808,33 @@ fn run_file(
     opts: &RunOpts,
     seen_warnings: &mut std::collections::HashSet<String>,
 ) -> Result<(Vec<Outcome>, usize, usize), Box<FileError>> {
-    let graph = crate::resolver::build_graph(file).map_err(|e| FileError {
+    // A test file in a project sees the same dependencies `run` does; a standalone file keeps the
+    // old single-root graph. `load` never fetches, so an unfetched dependency is a file error.
+    let root = crate::resolver::find_root(file);
+    let package_set = match crate::packages::load_project(&root) {
+        Ok(set) => set,
+        Err(msg) => {
+            return Err(Box::new(FileError {
+                rendered: msg.clone(),
+                message: msg,
+                file: Some(
+                    crate::lexer::display_path(file)
+                        .to_string_lossy()
+                        .into_owned(),
+                ),
+                line: None,
+                col: None,
+                help: None,
+                captured_out: Vec::new(),
+                captured_err: Vec::new(),
+            }));
+        }
+    };
+    let build = match package_set {
+        Some(set) => crate::resolver::build_graph_with_root_and_packages(file, root, set),
+        None => crate::resolver::build_graph(file),
+    };
+    let graph = build.map_err(|e| FileError {
         rendered: e.to_string(),
         message: e.message.clone(),
         file: e
