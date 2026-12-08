@@ -148,7 +148,8 @@ default build. The interpreter remains the engine of record. The Cranelift JIT (
 owner approved 2026-12-05) compiles mutable locals, `ConstInt`/`Nil`/bools, `Add`/`Sub`/`Mul`/
 `Div`/`Mod`, the ordered compares and int `Eq`, `AsBool`, forward/backward jumps (a back-edge runs
 the interpreter's checkpoint), `GetGlobalSlot`, `NewStruct`/`NewList`/`NewMap`/`GetField`/`SetField`/
-`SetIndex` (helper arms that call the interpreter's one implementation), any `CallMethod`/`CallHook`
+`SetIndex` (helper arms that call the interpreter's one implementation; a map literal sets no heap
+effect, so a pure map-building proto stays direct-callable), any `CallMethod`/`CallHook`
 site (a user or protocol-dispatched method direct-called when print-free and heap-pure, a narrow
 builtin seam, everything else deopts before it runs), `Call` to any eligible proto (through a
 per-site resolved-callee cache), `CallPrint`/`Pop`

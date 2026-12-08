@@ -422,6 +422,29 @@ print(lookup({1: 2}, 9))
     assert_eq!(compiled, interpreted);
 }
 
+/// A map literal allocates a fresh map and writes nothing reachable, so a pure map-building callee
+/// is direct-called: the caller's `Call` must not deopt on a `NewMap` effect.
+#[test]
+fn a_map_literal_callee_is_direct_called() {
+    let src = "\
+fn build(k: int, v: int) -> Map[int, int]:
+    return {k: v}
+
+fn use() -> int:
+    m := build(7, 9)
+    return m[7]
+
+print(use())
+";
+    assert!(compiles(src, "build"), "the map builder is not compiled");
+    let (interpreted, _, _) = run(src, false);
+    let (compiled, runs, bails) = run(src, true);
+    assert!(runs > 0, "the call chain never entered compiled code");
+    assert_eq!(bails, 0, "a pure map-building callee must be direct-called");
+    assert_eq!(compiled, interpreted);
+    assert_eq!(String::from_utf8(compiled).unwrap(), "9\n");
+}
+
 /// Task 3: a megamorphic protocol call site (`CallHook` -> user `area` methods across several
 /// struct layouts) compiles as one body and never deopts.
 #[test]

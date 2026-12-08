@@ -141,9 +141,10 @@ pub(super) struct Effects {
     pub(super) writes_param: bool,
     /// A reachable op prints. Such a proto is never direct-called: a deopt would replay its output.
     pub(super) prints: bool,
-    /// A reachable op may write or allocate reachable heap state. A lowered `CallMethod` sets it
-    /// conservatively for the whole seam (`push` writes; `len`/`join` are admitted through it too).
-    /// Such a proto is never direct-called: a deopt
+    /// A reachable op may write reachable heap state. A lowered `CallMethod` sets it only when the
+    /// site's method name is `push` (`len`/`join` allocate but write nothing reachable, and a fresh
+    /// allocation replays harmlessly); a helper arm that writes (`SetField`, `SetIndex`) sets it
+    /// directly. Such a proto is never direct-called: a deopt
     /// returns to the caller's `Call`, whose interpreter frame re-runs the call, so a write the
     /// callee already performed would happen twice. Nothing can restore a heap write (unlike a
     /// saved argument word), so the safe set of direct-callable protos is the side-effect-free one.
@@ -973,7 +974,8 @@ impl Lower<'_, '_> {
                 // The literal's operands are on `vm.stack`; the helper runs the interpreter's one
                 // `new_map` core and pushes the map. Only flat scalar keys are admitted (a
                 // struct/enum key's `hash`/`eq` is user code, so it deopts before any hook runs).
-                self.effects.mutates_heap = true;
+                // No `mutates_heap`: a literal allocates a fresh map and writes nothing reachable,
+                // so a deopt never replays it and a pure map-building proto stays direct-callable.
                 self.sync();
                 let f = declare(self.module, self.bcx, self.helpers.new_map);
                 let n = self.bcx.ins().iconst(types::I64, *n as i64);
