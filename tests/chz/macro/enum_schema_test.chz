@@ -1,0 +1,258 @@
+# M6: `derive_schema` handles an ENUM too: unit and single-payload variants, decoded from a
+# document and encoded back through the same `Shape`/`Value` scaffolding as M5.
+
+import std.meta
+import Item from std.meta
+import std.json
+import Shape, ShapeVariant, Value, value_of, json_of_value from std.experiment
+
+protocol Schema:
+    @generated_by(derive_schema)
+    fn shape() -> Shape
+    @generated_by(derive_schema)
+    fn build(v: Value) -> Self!
+    @generated_by(derive_schema)
+    fn dump(self) -> Value
+
+enum Status(Schema):
+    Active
+    Suspended(int)
+
+# ----- the macro -----------------------------------------------------------------------------
+
+fn str_expr(s: str) -> std.meta.Expr:
+    return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Str(s))
+
+# `Shape`/`ShapeField`/`ShapeVariant` nodes are built as data, because a runtime `str` hole in an
+# ARGUMENT position is not auto-wrapped as a literal (only a literal hole is).
+
+fn variant_shape(v: std.meta.Variant) -> std.meta.Expr:
+    parts: List[std.meta.Expr] = []
+    for p in v.payload:
+        parts.push(str_expr(p.text))
+    name := str_expr(v.name)
+    return @quote: ShapeVariant($(name), [$(parts...)])
+
+fn shape_of_struct(s: std.meta.Struct) -> std.meta.Expr:
+    parts: List[std.meta.Expr] = []
+    for f in s.fields:
+        head := str_expr(f.name)
+        ty := str_expr(f.ty.text)
+        part := @quote: ShapeField($(head), $(ty))
+        parts.push(part)
+    name := str_expr(s.name)
+    return @quote: Shape($(name), [$(parts...)], [])
+
+fn shape_of_enum(e: std.meta.Enum) -> std.meta.Expr:
+    parts: List[std.meta.Expr] = []
+    for v in e.variants:
+        parts.push(variant_shape(v))
+    name := str_expr(e.name)
+    return @quote: Shape($(name), [], [$(parts...)])
+
+# `v.field("id")?.as_int()?` — see the struct test: no optional chaining in a quote, so the
+# inner `?` is parenthesized.
+fn read_field(v: std.meta.Expr, key: str, ty: str, span: std.meta.Span) -> std.meta.Expr:
+    match ty:
+        "int":
+            return @quote: ($(v).field($(str_expr(key)))?).as_int()?
+        "float":
+            return @quote: ($(v).field($(str_expr(key)))?).as_float()?
+        "str":
+            return @quote: ($(v).field($(str_expr(key)))?).as_str()?
+        "bool":
+            return @quote: ($(v).field($(str_expr(key)))?).as_bool()?
+        _:
+            return std.meta.compile_error("derive_schema: unsupported type '" + ty + "'", span)
+
+# `?Type.Variant` (unit) or `?Type.Variant(arg)` (payload): the generated value is `Self!`.
+fn variant_value(ty: str, variant: str, args: List[std.meta.Expr]) -> std.meta.Expr:
+    head := std.meta.Expr(
+        std.meta.Span(0, 0), std.meta.ExprKind.Field(std.meta.ident(ty), variant)
+    )
+    inner := head
+    if args.len() > 0:
+        inner = std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Call(head, args))
+    return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Unary("?", inner))
+
+fn unknown_variant() -> std.meta.Expr:
+    return std.meta.Expr(
+        std.meta.Span(0, 0),
+        std.meta.ExprKind.Unary("!", str_expr("unknown variant for this type")),
+    )
+
+fn build_of_struct(s: std.meta.Struct, sig: std.meta.Member) -> std.meta.Expr:
+    v := std.meta.ident(sig.params[0].name)
+    reads: List[std.meta.Expr] = []
+    for f in s.fields:
+        reads.push(read_field(v, f.name, f.ty.text, f.span))
+    return @quote: ?$(std.meta.ident(s.name))($(reads...))
+
+fn build_of_enum(e: std.meta.Enum, sig: std.meta.Member) -> std.meta.Expr:
+    v := std.meta.ident(sig.params[0].name)
+    tag := @quote: $(v).tag()
+    arms: List[std.meta.Arm] = []
+    for variant in e.variants:
+        args: List[std.meta.Expr] = []
+        if variant.payload.len() > 1:
+            return std.meta.compile_error(
+                "derive_schema: more than one payload is not supported yet (" + variant.name + ")",
+                variant.span,
+            )
+        if variant.payload.len() == 1:
+            p := variant.payload[0]
+            args.push(read_field(v, variant.name, p.text, variant.span))
+        body := variant_value(e.name, variant.name, args)
+        arms.push(std.meta.Arm(std.meta.Pat.Str(variant.name), body))
+    arms.push(std.meta.Arm(std.meta.Pat.Wild, unknown_variant()))
+    return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Match(tag, arms))
+
+fn value_wrap(ty: str, access: std.meta.Expr, span: std.meta.Span) -> std.meta.Expr:
+    match ty:
+        "int":
+            return @quote: Value.Int($(access))
+        "float":
+            return @quote: Value.Float($(access))
+        "str":
+            return @quote: Value.Str($(access))
+        "bool":
+            return @quote: Value.Bool($(access))
+        _:
+            return std.meta.compile_error("dump: unsupported type '" + ty + "'", span)
+
+fn self_field(name: str) -> std.meta.Expr:
+    return std.meta.Expr(
+        std.meta.Span(0, 0), std.meta.ExprKind.Field(std.meta.ident("self"), name)
+    )
+
+fn dump_of_struct(s: std.meta.Struct) -> std.meta.Expr:
+    flat: List[std.meta.Expr] = []
+    for f in s.fields:
+        flat.push(str_expr(f.name))
+        flat.push(value_wrap(f.ty.text, self_field(f.name), f.span))
+    obj := std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Map(flat))
+    return @quote: Value.Obj($(obj))
+
+# `match self: Active: Value.Str("Active") Suspended(n): Value.Obj({"Suspended": Value.Int(n)})`
+fn dump_of_enum(e: std.meta.Enum) -> std.meta.Expr:
+    arms: List[std.meta.Arm] = []
+    for variant in e.variants:
+        if variant.payload.len() == 0:
+            unit := @quote: Value.Str($(str_expr(variant.name)))
+            arms.push(std.meta.Arm(std.meta.Pat.Variant(e.name, variant.name, []), unit))
+        else:
+            bind := "value"
+            p := variant.payload[0]
+            inner := value_wrap(p.text, std.meta.ident(bind), variant.span)
+            key := str_expr(variant.name)
+            flat: List[std.meta.Expr] = [key, inner]
+            obj := std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Map(flat))
+            wrapped := @quote: Value.Obj($(obj))
+            bindings: List[str] = [bind]
+            arms.push(std.meta.Arm(std.meta.Pat.Variant(e.name, variant.name, bindings), wrapped))
+    return std.meta.Expr(
+        std.meta.Span(0, 0), std.meta.ExprKind.Match(std.meta.ident("self"), arms)
+    )
+
+@macro
+fn derive_schema(sig: std.meta.Member, item: Item) -> std.meta.Expr:
+    match item:
+        Item.Struct(s):
+            match sig.name:
+                "shape":
+                    return shape_of_struct(s)
+                "build":
+                    return build_of_struct(s, sig)
+                "dump":
+                    return dump_of_struct(s)
+                _:
+                    return std.meta.compile_error(
+                        "no generated member '" + sig.name + "'", sig.span
+                    )
+        Item.Enum(e):
+            match sig.name:
+                "shape":
+                    return shape_of_enum(e)
+                "build":
+                    return build_of_enum(e, sig)
+                "dump":
+                    return dump_of_enum(e)
+                _:
+                    return std.meta.compile_error(
+                        "no generated member '" + sig.name + "'", sig.span
+                    )
+
+# ----- the library code this module calls ----------------------------------------------------
+
+fn decode[T: Schema](s: str) -> T!:
+    return T.build(value_of(json.parse(s)?)?)
+
+fn encode[T: Schema](v: T) -> str!:
+    return ?json.stringify(json_of_value(v.dump())?)
+
+# ----- tests ---------------------------------------------------------------------------------
+
+test fn a_generated_shape_describes_the_enum():
+    assert Status.shape().to_source() == "enum Status(Active, Suspended(int))"
+
+test fn decode_builds_a_unit_variant():
+    match decode[Status]('"Active"'):
+        ?s:
+            assert s == Status.Active
+        !e:
+            assert false
+
+test fn decode_builds_a_payload_variant():
+    match decode[Status](r"""{"Suspended": 3}"""):
+        ?s:
+            match s:
+                Status.Active:
+                    assert false
+                Status.Suspended(n):
+                    assert n == 3
+        !e:
+            assert false
+
+test fn an_enum_round_trips_through_encode_and_decode():
+    for v in [Status.Active, Status.Suspended(9)]:
+        match encode[Status](v):
+            ?text:
+                match decode[Status](text):
+                    ?back:
+                        assert back == v
+                    !e:
+                        assert false
+            !e:
+                assert false
+
+test fn an_unknown_variant_is_a_decode_error():
+    match decode[Status]('"Paused"'):
+        ?s:
+            assert false
+        !e:
+            assert e.error().contains("unknown variant")
+
+test fn dump_names_the_variant():
+    match Status.Suspended(4).dump():
+        Value.Obj(m):
+            match m.get("Suspended"):
+                ?v:
+                    match v.as_int():
+                        ?n:
+                            assert n == 4
+                        !e:
+                            assert false
+                None:
+                    assert false
+        Value.Null:
+            assert false
+        Value.Bool(_):
+            assert false
+        Value.Int(_):
+            assert false
+        Value.Float(_):
+            assert false
+        Value.Str(_):
+            assert false
+        Value.Arr(_):
+            assert false

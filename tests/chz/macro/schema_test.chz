@@ -2,6 +2,7 @@
 # generated `T.build` call, and a struct round-trips through `json.encode` → `decode`.
 
 import std.meta
+import Item from std.meta
 import std.json
 import Shape, ShapeField, Value, value_of from std.experiment
 
@@ -33,7 +34,7 @@ fn struct_shape(s: std.meta.Struct) -> std.meta.Expr:
     parts: List[std.meta.Expr] = []
     for f in s.fields:
         parts.push(shape_field(f))
-    return @quote: Shape($(str_expr(s.name)), [$(parts...)])
+    return @quote: Shape($(str_expr(s.name)), [$(parts...)], [])
 
 # `(v.field("id")?).as_int()?` — the inner `?` propagates a missing field, the outer one a wrong
 # kind, so `build` reports a bad document instead of faulting. The parentheses are load-bearing:
@@ -93,16 +94,24 @@ fn struct_dump(s: std.meta.Struct) -> std.meta.Expr:
     return @quote: Value.Obj($(obj))
 
 @macro
-fn derive_schema(sig: std.meta.Member, item: std.meta.Struct) -> std.meta.Expr:
-    match sig.name:
-        "shape":
-            return struct_shape(item)
-        "build":
-            return struct_build(item, sig)
-        "dump":
-            return struct_dump(item)
-        _:
-            return std.meta.compile_error("no generated member '" + sig.name + "'", sig.span)
+fn derive_schema(sig: std.meta.Member, item: Item) -> std.meta.Expr:
+    match item:
+        Item.Struct(s):
+            match sig.name:
+                "shape":
+                    return struct_shape(s)
+                "build":
+                    return struct_build(s, sig)
+                "dump":
+                    return struct_dump(s)
+                _:
+                    return std.meta.compile_error(
+                        "no generated member '" + sig.name + "'", sig.span
+                    )
+        Item.Enum(_):
+            return std.meta.compile_error(
+                "derive_schema handles structs only in this module", sig.span
+            )
 
 # ----- the library code the success test calls -----------------------------------------------
 

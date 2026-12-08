@@ -131,6 +131,27 @@ enum Value:
             Value.Obj(_):
                 return !"expected a bool, found object"
 
+    # The variant tag a document names: a unit variant is the bare string, a payload variant an
+    # object with the variant as its one key. Anything else is `""`, so no variant matches.
+    fn tag(self) -> str:
+        match self:
+            Value.Str(s):
+                return s
+            Value.Obj(m):
+                for k, _ in m:
+                    return k
+                return ""
+            Value.Null:
+                return ""
+            Value.Bool(_):
+                return ""
+            Value.Int(_):
+                return ""
+            Value.Float(_):
+                return ""
+            Value.Arr(_):
+                return ""
+
 # One field of a derived `Shape`: its name and its declared type as source text.
 struct ShapeField:
     name: str
@@ -139,16 +160,56 @@ struct ShapeField:
     fn to_source(self) -> str:
         return self.name + ": " + self.ty
 
-# What a derived `shape()` returns: the struct's name and its fields, in declaration order.
+# One variant of a derived enum `Shape`: its name and its positional payload types as text.
+struct ShapeVariant:
+    name: str
+    payload: List[str]
+
+    fn to_source(self) -> str:
+        if self.payload.len() == 0:
+            return self.name
+        return self.name + "(" + ", ".join(self.payload) + ")"
+
+# What a derived `shape()` returns: the type's name, its struct fields (empty for an enum) and its
+# enum variants (empty for a struct), in declaration order.
 struct Shape:
     name: str
     fields: List[ShapeField]
+    variants: List[ShapeVariant]
 
     fn to_source(self) -> str:
+        if self.variants.len() > 0:
+            parts: List[str] = []
+            for v in self.variants:
+                parts.push(v.to_source())
+            return "enum " + self.name + "(" + ", ".join(parts) + ")"
         parts: List[str] = []
         for f in self.fields:
             parts.push(f.to_source())
         return self.name + "(" + ", ".join(parts) + ")"
+
+fn json_of_value(v: Value) -> json.Json!:
+    match v:
+        Value.Null:
+            return ?json.Json.Null
+        Value.Bool(b):
+            return ?json.Json.Bool(b)
+        Value.Int(n):
+            return ?json.Json.Int(n)
+        Value.Float(f):
+            return ?json.Json.Num(f)
+        Value.Str(s):
+            return ?json.Json.Str(s)
+        Value.Arr(xs):
+            out: List[json.Json] = []
+            for x in xs:
+                out.push(json_of_value(x)?)
+            return ?json.Json.Arr(out)
+        Value.Obj(m):
+            out: Map[str, json.Json] = {}
+            for k, v in m:
+                out[k] = json_of_value(v)?
+            return ?json.Json.Obj(out)
 
 # `std.json`'s tree as a `Value`. Every JSON shape maps one-to-one; the only failing case is a
 # defect in the parser, so the `!` channel carries it rather than a panic.

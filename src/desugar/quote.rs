@@ -39,13 +39,13 @@ pub(super) fn meta_access(stmts: &[Stmt]) -> Option<MetaAccess> {
     })
 }
 
-/// This module's spelling of one `std.meta` member: `std.meta.Struct` for a module import (aliased
-/// or not), `meta.Struct` for `import meta from std`, or `Struct` for a from-import. `None` when the
-/// module does not bind it.
+/// The module prefix this module's `std.meta` import gives it: `std.meta`, or an `as` alias, or the
+/// `meta` bound by `import meta from std`. `None` when the module does not import `std.meta` that way
+/// (a plain from-import of members is not a prefix).
 ///
 /// The one owner of that spelling: quote lowering and the `@generated_by` driver both read it, so
-/// they cannot disagree about which import wins. A module import wins over a from-import.
-pub fn meta_member_name(stmts: &[Stmt], member: &str) -> Option<String> {
+/// they cannot disagree about which import wins.
+pub fn meta_prefix(stmts: &[Stmt]) -> Option<String> {
     for s in stmts {
         let StmtKind::Import(import) = &s.kind else {
             continue;
@@ -54,21 +54,24 @@ pub fn meta_member_name(stmts: &[Stmt], member: &str) -> Option<String> {
             Import::Module { path, alias, .. }
                 if path == &["std".to_string(), "meta".to_string()] =>
             {
-                return Some(format!(
-                    "{}.{member}",
-                    alias.clone().unwrap_or_else(|| "std.meta".to_string())
-                ));
+                return Some(alias.clone().unwrap_or_else(|| "std.meta".to_string()));
             }
             Import::From { path, names, .. } if path == &["std".to_string()] => {
                 if let Some((_, a)) = names.iter().find(|(n, _)| n == "meta") {
-                    return Some(format!(
-                        "{}.{member}",
-                        a.clone().unwrap_or_else(|| "meta".to_string())
-                    ));
+                    return Some(a.clone().unwrap_or_else(|| "meta".to_string()));
                 }
             }
             Import::Module { .. } | Import::From { .. } | Import::Variants { .. } => {}
         }
+    }
+    None
+}
+
+/// This module's spelling of one `std.meta` member: `<prefix>.Struct` when the module imports
+/// `std.meta` as a module, else the name a from-import binds. `None` when the module binds neither.
+pub fn meta_member_name(stmts: &[Stmt], member: &str) -> Option<String> {
+    if let Some(prefix) = meta_prefix(stmts) {
+        return Some(format!("{prefix}.{member}"));
     }
     // A from-import. The names may be split across several `from std.meta` imports.
     for s in stmts {

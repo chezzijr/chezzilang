@@ -209,6 +209,13 @@ struct MetaNames<'a> {
     span: Span,
 }
 
+/// Which declaration a generated-member job derives for.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Target {
+    Struct(usize),
+    Enum(usize),
+}
+
 /// Expand every `@generated_by(m)` protocol member.
 ///
 /// For each struct in the entry module that lists the protocol and has no method of the
@@ -222,16 +229,44 @@ fn expand_generated_members(graph: &mut ModuleGraph, entry: usize) -> Result<(),
     if marked.is_empty() {
         return Ok(());
     }
-    // Plan the jobs: a struct that lists the protocol and lacks the member. The first marked
-    // member of a name wins, so two protocols cannot both splice the same method.
-    let mut jobs: Vec<(usize, usize)> = Vec::new();
-    let mut planned: HashSet<(usize, String)> = HashSet::new();
+    // Plan the jobs: a struct or enum that lists the protocol and lacks the member. The first
+    // marked member of a name wins, so two protocols cannot both splice the same method.
+    let mut jobs: Vec<(Target, usize)> = Vec::new();
+    let mut planned: HashSet<(Target, String)> = HashSet::new();
     for (idx, stmt) in graph.modules[entry].ast.stmts.iter().enumerate() {
-        let StmtKind::Struct {
-            protocols, methods, ..
-        } = &stmt.kind
-        else {
-            continue;
+        let (target, protocols, methods) = match &stmt.kind {
+            StmtKind::Struct {
+                protocols, methods, ..
+            } => (Target::Struct(idx), protocols, methods),
+            StmtKind::Enum {
+                protocols, methods, ..
+            } => (Target::Enum(idx), protocols, methods),
+            StmtKind::Let { .. }
+            | StmtKind::Assign { .. }
+            | StmtKind::Fn(_)
+            | StmtKind::Protocol { .. }
+            | StmtKind::TypeAlias { .. }
+            | StmtKind::If { .. }
+            | StmtKind::For { .. }
+            | StmtKind::While { .. }
+            | StmtKind::Match { .. }
+            | StmtKind::Return(_)
+            | StmtKind::Yield(_)
+            | StmtKind::Defer(_)
+            | StmtKind::Parallel { .. }
+            | StmtKind::Spawn(_)
+            | StmtKind::Wait { .. }
+            | StmtKind::Break
+            | StmtKind::Continue
+            | StmtKind::Pass
+            | StmtKind::Import(_)
+            | StmtKind::Extern { .. }
+            | StmtKind::Native(_)
+            | StmtKind::NativeStruct { .. }
+            | StmtKind::NativeEnum { .. }
+            | StmtKind::NativeType { .. }
+            | StmtKind::Assert { .. }
+            | StmtKind::Expr(_) => continue,
         };
         for (j, g) in marked.iter().enumerate() {
             if !lists_protocol(protocols, &g.protocol) {
@@ -250,39 +285,42 @@ fn expand_generated_members(graph: &mut ModuleGraph, entry: usize) -> Result<(),
                     ),
                 ));
             }
-            if planned.insert((idx, g.sig.name.clone())) {
-                jobs.push((idx, j));
+            let key = match target {
+                Target::Struct(i) => (Target::Struct(i), g.sig.name.clone()),
+                Target::Enum(i) => (Target::Enum(i), g.sig.name.clone()),
+            };
+            if planned.insert(key) {
+                jobs.push((target, j));
             }
         }
     }
     if jobs.is_empty() {
         return Ok(());
     }
-    // Run every job against the untouched graph first: running borrows the graph, so the struct
+    // Run every job against the untouched graph first: running borrows the graph, so the item
     // cannot be mutated while its macro runs. Splice after all runs.
-    let generated: Vec<(usize, FnDecl)> = {
+    let generated: Vec<(Target, FnDecl)> = {
         let names = MetaNames {
             stmts: &graph.modules[entry].ast.stmts,
             span: marked[0].sig.name_span,
         };
-        let mut out: Vec<(usize, FnDecl)> = Vec::new();
-        for (idx, j) in jobs {
+        let mut out: Vec<(Target, FnDecl)> = Vec::new();
+        for (target, j) in jobs {
             let g = &marked[j];
-            let (struct_name, fields, struct_span) = {
-                let StmtKind::Struct {
-                    name,
-                    fields,
-                    name_span,
-                    ..
-                } = &graph.modules[entry].ast.stmts[idx].kind
-                else {
-                    unreachable!("a job holds a struct index")
-                };
-                (name.clone(), fields.clone(), *name_span)
+            let item = match target {
+                Target::Struct(idx) => {
+                    let (name, fields, span) = struct_decl(&graph.modules[entry], idx);
+                    let view = struct_view(&name, &fields, span, &names)?;
+                    names.item("Struct", view, span)?
+                }
+                Target::Enum(idx) => {
+                    let (name, variants, span) = enum_decl(&graph.modules[entry], idx);
+                    let view = enum_view(&name, &variants, span, &names)?;
+                    names.item("Enum", view, span)?
+                }
             };
-            let item = struct_view(&struct_name, &fields, struct_span, &names)?;
             let sig = member_view(&g.sig, &names)?;
-            let driver = format!("$macro_gen_{idx}_{}", g.sig.name);
+            let driver = format!("$macro_gen_{}_{}", driver_tag(target), g.sig.name);
             let body = run_macro(
                 graph,
                 entry,
@@ -292,16 +330,68 @@ fn expand_generated_members(graph: &mut ModuleGraph, entry: usize) -> Result<(),
                 vec![sig, item],
                 &driver,
             )?;
-            out.push((idx, generated_method(&g.sig, body)));
+            out.push((target, generated_method(&g.sig, body)));
         }
         out
     };
-    for (idx, decl) in generated {
-        if let StmtKind::Struct { methods, .. } = &mut graph.modules[entry].ast.stmts[idx].kind {
-            methods.push(decl);
+    for (target, decl) in generated {
+        match target {
+            Target::Struct(idx) => {
+                if let StmtKind::Struct { methods, .. } =
+                    &mut graph.modules[entry].ast.stmts[idx].kind
+                {
+                    methods.push(decl);
+                }
+            }
+            Target::Enum(idx) => {
+                if let StmtKind::Enum { methods, .. } =
+                    &mut graph.modules[entry].ast.stmts[idx].kind
+                {
+                    methods.push(decl);
+                }
+            }
         }
     }
     Ok(())
+}
+
+fn driver_tag(target: Target) -> String {
+    match target {
+        Target::Struct(i) => format!("s{i}"),
+        Target::Enum(i) => format!("e{i}"),
+    }
+}
+
+fn struct_decl(
+    module: &crate::resolver::LoadedModule,
+    idx: usize,
+) -> (String, Vec<crate::ast::Field>, Span) {
+    let StmtKind::Struct {
+        name,
+        fields,
+        name_span,
+        ..
+    } = &module.ast.stmts[idx].kind
+    else {
+        unreachable!("a struct job holds a struct index")
+    };
+    (name.clone(), fields.clone(), *name_span)
+}
+
+fn enum_decl(
+    module: &crate::resolver::LoadedModule,
+    idx: usize,
+) -> (String, Vec<crate::ast::Variant>, Span) {
+    let StmtKind::Enum {
+        name,
+        variants,
+        name_span,
+        ..
+    } = &module.ast.stmts[idx].kind
+    else {
+        unreachable!("an enum job holds an enum index")
+    };
+    (name.clone(), variants.clone(), *name_span)
 }
 
 /// The `@generated_by` members a module's protocol declarations mark.
@@ -381,6 +471,39 @@ impl<'a> MetaNames<'a> {
             )
         })
     }
+
+    /// Wrap a concrete view as `Item.Struct(view)` / `Item.Enum(view)`.
+    ///
+    /// Deliberately a VARIANT CONSTRUCTOR, not a call to a helper fn in `std.meta`: a synthesized
+    /// call to a module FUNCTION in the driver node compiles as a module-member read (the checker
+    /// records `ModuleMember`, and no module object holds a fn), so it would fault at run time with
+    /// "None is not callable". A variant constructor resolves structurally, like `Struct(...)`.
+    /// [`runner_module`] guarantees the bare `Item` binding.
+    fn item(&self, variant: &str, view: Expr, span: Span) -> Result<Expr, ResolveError> {
+        if !binds_bare_meta(self.stmts, "Item") {
+            return Err(err(
+                self.span,
+                "a `@generated_by` macro that takes `Item` must import it: add `import Item from \
+                 std.meta` to this module"
+                    .to_string(),
+            ));
+        }
+        Ok(ctor(&format!("Item.{variant}"), vec![view], span))
+    }
+}
+
+/// Does the module bind `member` as a BARE name from `std.meta` (`import Item from std.meta`)? A
+/// module import (`import std.meta`) gives only the qualified `${prefix}.Item`, which the driver
+/// cannot use for a variant path.
+fn binds_bare_meta(stmts: &[Stmt], member: &str) -> bool {
+    stmts.iter().any(|s| {
+        matches!(
+            &s.kind,
+            StmtKind::Import(Import::From { path, names, .. })
+                if path == &["std".to_string(), "meta".to_string()]
+                    && names.iter().any(|(n, a)| n == member && a.is_none())
+        )
+    })
 }
 
 /// `std.meta.Struct(name, [fields], span)` for a struct declaration.
@@ -409,6 +532,40 @@ fn struct_view(
     let strukt = names.get("Struct")?;
     Ok(ctor(
         &strukt,
+        vec![str_lit(name, span), list, span_value(span, names)?],
+        span,
+    ))
+}
+
+/// `std.meta.Enum(name, [variants], span)` for an enum declaration.
+fn enum_view(
+    name: &str,
+    variants: &[crate::ast::Variant],
+    span: Span,
+    names: &MetaNames,
+) -> Result<Expr, ResolveError> {
+    let mut variant_values = Vec::with_capacity(variants.len());
+    for v in variants {
+        let mut payload = Vec::with_capacity(v.payload.len());
+        for t in &v.payload {
+            payload.push(type_expr(t, v.name_span, names)?);
+        }
+        let payload = Expr::new(ExprKind::List(payload, None), v.name_span);
+        let variant = names.get("Variant")?;
+        variant_values.push(ctor(
+            &variant,
+            vec![
+                str_lit(&v.name, v.name_span),
+                payload,
+                span_value(v.name_span, names)?,
+            ],
+            v.name_span,
+        ));
+    }
+    let list = Expr::new(ExprKind::List(variant_values, None), span);
+    let enm = names.get("Enum")?;
+    Ok(ctor(
+        &enm,
         vec![str_lit(name, span), list, span_value(span, names)?],
         span,
     ))
@@ -1345,6 +1502,14 @@ impl<'a> Wire<'a> {
                 }
             }
             "try" => ExprKind::Try(Box::new(self.expr()?)),
+            "match" => {
+                let scrutinee = self.expr()?;
+                let arms = self.arms()?;
+                ExprKind::Match {
+                    scrutinee: Box::new(scrutinee),
+                    arms,
+                }
+            }
             "other" => {
                 let text = self.wire()?;
                 return Err(format!(
@@ -1378,6 +1543,79 @@ impl<'a> Wire<'a> {
             out.push(self.expr()?);
         }
         Ok(out)
+    }
+
+    /// `(arm <pat> <expr>)` repeated `count` times.
+    fn arms(&mut self) -> Result<Vec<crate::ast::MatchExprArm>, String> {
+        let n: usize = self
+            .word()?
+            .parse()
+            .map_err(|_| "malformed arm count in macro result".to_string())?;
+        if n > self.bytes.len() {
+            return Err("malformed arm count in macro result".to_string());
+        }
+        let mut out = Vec::with_capacity(n);
+        for _ in 0..n {
+            self.ws();
+            self.expect(b'(')?;
+            let word = self.word()?;
+            if word != "arm" {
+                return Err(format!(
+                    "malformed match arm: expected `arm`, found `{word}`"
+                ));
+            }
+            let pattern = self.pattern()?;
+            let body = self.expr()?;
+            self.ws();
+            self.expect(b')')?;
+            out.push(crate::ast::MatchExprArm {
+                span: body.span,
+                pattern,
+                guard: None,
+                body,
+            });
+        }
+        Ok(out)
+    }
+
+    /// `(variant |Name| count |b|…)`, `(strpat |s|)` or `(wild)`.
+    fn pattern(&mut self) -> Result<Pattern, String> {
+        self.ws();
+        self.expect(b'(')?;
+        let word = self.word()?.to_string();
+        let span = Span {
+            line: 0,
+            col: 0,
+            file: self.file,
+        };
+        let pattern = match word.as_str() {
+            "variant" => {
+                let enum_name = self.wire()?;
+                let name = self.wire()?;
+                let n: usize = self
+                    .word()?
+                    .parse()
+                    .map_err(|_| "malformed binding count in macro result".to_string())?;
+                let mut bindings = Vec::with_capacity(n);
+                for _ in 0..n {
+                    let binding = self.wire()?;
+                    bindings.push(Pattern::Ident(binding, span, NodeId::fresh()));
+                }
+                Pattern::Variant {
+                    name,
+                    id: NodeId::fresh(),
+                    bindings,
+                    enum_name: (!enum_name.is_empty()).then_some(enum_name),
+                    module_name: None,
+                }
+            }
+            "strpat" => Pattern::Literal(crate::ast::LitPattern::Str(self.wire()?)),
+            "wild" => Pattern::Wildcard,
+            other => return Err(format!("unknown match pattern `{other}` in macro result")),
+        };
+        self.ws();
+        self.expect(b')')?;
+        Ok(pattern)
     }
 }
 

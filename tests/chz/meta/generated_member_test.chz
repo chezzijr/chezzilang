@@ -1,6 +1,7 @@
 # M4: a macro reads a struct through item views and `@generated_by` splices the member it derives.
 
 import std.meta
+import Item from std.meta
 
 protocol Described:
     @generated_by(derive_describe)
@@ -11,16 +12,18 @@ struct User(Described):
     name: str
 
 @macro
-fn derive_describe(sig: std.meta.Member, item: std.meta.Struct) -> std.meta.Expr:
+fn derive_describe(sig: std.meta.Member, item: Item) -> std.meta.Expr:
     if sig.name != "describe":
         return std.meta.compile_error("no generated member '" + sig.name + "'", sig.span)
-    parts := ""
-    for f in item.fields:
-        if parts != "":
-            parts = parts + ", "
-        parts = parts + f.to_source()
-    text := item.name + "(" + parts + ")"
-    return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Str(text))
+    parts: List[str] = []
+    match item:
+        Item.Struct(s):
+            for f in s.fields:
+                parts.push(f.to_source())
+            text := s.name + "(" + ", ".join(parts) + ")"
+            return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Str(text))
+        Item.Enum(_):
+            return std.meta.compile_error("@generated_by(derive_describe) needs a struct", sig.span)
 
 test fn a_generated_static_member_is_callable():
     assert User.describe() == "User(id: int, name: str)"

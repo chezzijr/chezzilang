@@ -184,11 +184,11 @@ fn a_fieldless_struct_does_not_need_the_field_view() {
     let dir = crate::test_support::TmpDir::new();
     let entry = dir.write(
         "main.chz",
-        "import Span, Struct, Member, TypeExpr, Expr, ExprKind from std.meta\n\
+        "import Item, Member, Struct, TypeExpr, Span, Expr, ExprKind from std.meta\n\
          protocol P:\n    @generated_by(m)\n    fn f() -> int\n\
          struct S(P):\n    fn g() -> int:\n        return 1\n\
          @macro\n\
-         fn m(sig: Member, item: Struct) -> Expr:\n    return Expr(Span(0, 0), ExprKind.Int(1))\n",
+         fn m(sig: Member, item: Item) -> Expr:\n    return Expr(Span(0, 0), ExprKind.Int(1))\n",
     );
     super::build_graph(&entry, None, None).expect("a fieldless item builds no Field");
 }

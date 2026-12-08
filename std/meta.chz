@@ -39,6 +39,9 @@ enum ExprKind:
     Binary(str, Expr, Expr)
     Unary(str, Expr)
     Try(Expr)
+    # `match scrutinee: pat: body …` — arms in source order, no guards. Added in M6 because a
+    # generated enum `dump` must branch on `self`'s variant, and a body is always ONE expression.
+    Match(Expr, List[Arm])
     Other(str)
 
 struct Expr:
@@ -56,6 +59,22 @@ struct Expr:
         return "(" + tag(self.kind) + " " + "{self.span.line}:{self.span.col}" + payload(self.kind) + ")"
 
 # ----- item views (M4): a macro reads a declaration as pure data ----------------------------
+
+# A pattern a generated `match` arm can use. Deliberately tiny: the derive needs a variant (with
+# bindings), a string literal and the catch-all, so that is all M6 can express.
+enum Pat:
+    # `Enum.Variant(a, b)` / qualified unit `Enum.Variant`: the enum name, the variant name and
+    # its binding names, in order. The enum name is required: a bare variant name is not a legal
+    # pattern in a module that did not import the variants.
+    Variant(str, str, List[str])
+    # A `str` literal arm (`"Red":`).
+    Str(str)
+    Wild
+
+# One `match` arm: a pattern and its body expression.
+struct Arm:
+    pat: Pat
+    body: Expr
 
 # A type as written in source: its text plus a span. `to_source()` is the text itself; the view is
 # deliberately flat (no structural type enum yet), so a macro that needs the head name can split
@@ -103,6 +122,34 @@ struct Struct:
     fn to_source(self) -> str:
         return "struct " + self.name
 
+# One enum variant: its name, its positional payload types and the span of the name.
+struct Variant:
+    name: str
+    payload: List[TypeExpr]
+    span: Span
+
+    fn to_source(self) -> str:
+        if self.payload.len() == 0:
+            return self.name
+        parts: List[str] = []
+        for p in self.payload:
+            parts.push(p.to_source())
+        return self.name + "(" + ", ".join(parts) + ")"
+
+# An enum declaration as a macro sees it: its name, its variants and the span of its name.
+struct Enum:
+    name: str
+    variants: List[Variant]
+    span: Span
+
+    fn to_source(self) -> str:
+        return "enum " + self.name
+
+# The declaration a `@generated_by` macro is deriving for: `Struct(s)` or `Enum(e)`.
+enum Item:
+    Struct(Struct)
+    Enum(Enum)
+
 # `@quote: …` node → rendered source. A nested `Binary`/`Unary` is parenthesized so the text parses
 # back with the same shape; every other group is already atomic (literals, calls, fields, lists).
 fn render(k: ExprKind) -> str:
@@ -142,8 +189,25 @@ fn render(k: ExprKind) -> str:
             return op + group(e)
         ExprKind.Try(e):
             return group(e) + "?"
+        ExprKind.Match(scrut, arms):
+            out := "match " + render(scrut.kind) + ":"
+            for a in arms:
+                out = out + " case " + pat_source(a.pat) + ": " + render(a.body.kind)
+            return out
         ExprKind.Other(s):
             return s
+
+fn pat_source(p: Pat) -> str:
+    match p:
+        Pat.Variant(enm, name, bindings):
+            head := enm + "." + name
+            if bindings.len() == 0:
+                return head
+            return head + "(" + ", ".join(bindings) + ")"
+        Pat.Str(s):
+            return "\"" + s + "\""
+        Pat.Wild:
+            return "_"
 
 fn group(e: Expr) -> str:
     match e.kind:
@@ -216,6 +280,8 @@ fn tag(k: ExprKind) -> str:
             return "unary"
         ExprKind.Try(_):
             return "try"
+        ExprKind.Match(_, _):
+            return "match"
         ExprKind.Other(_):
             return "other"
 
@@ -253,8 +319,25 @@ fn payload(k: ExprKind) -> str:
             return " " + wire(op) + " " + e.encode()
         ExprKind.Try(e):
             return " " + e.encode()
+        ExprKind.Match(scrut, arms):
+            out := " " + scrut.encode() + " {arms.len()}"
+            for a in arms:
+                out = out + " (arm " + enc_pat(a.pat) + " " + a.body.encode() + ")"
+            return out
         ExprKind.Other(s):
             return " " + wire(s)
+
+fn enc_pat(p: Pat) -> str:
+    match p:
+        Pat.Variant(enm, name, bindings):
+            out := "(variant " + wire(enm) + " " + wire(name) + " {bindings.len()}"
+            for b in bindings:
+                out = out + " " + wire(b)
+            return out + ")"
+        Pat.Str(s):
+            return "(strpat " + wire(s) + ")"
+        Pat.Wild:
+            return "(wild)"
 
 fn enc_list(xs: List[Expr]) -> str:
     return "{xs.len()}" + enc_tail(xs)
