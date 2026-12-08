@@ -2297,6 +2297,12 @@ impl Vm {
             // back-edge). The charge lands at the back-edge, so a body longer than one budget
             // overruns it by at most its own length.
             let cost = (ip - target + 1).clamp(1, u32::MAX as usize) as u32;
+            // The deterministic step budget (macro sandbox) charges the same op count, for the
+            // same reason: compiled ops never reach the interpreter's per-op charge.
+            if !self.charge_fuel(u64::from(cost)) {
+                self.jit_halt = Some(self.fuel_err(span));
+                return HALT;
+            }
             if self.reds < cost {
                 // Saturate: the dispatcher's own `reds == 0` check is what yields the fiber.
                 self.reds = 0;

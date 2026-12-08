@@ -67,6 +67,9 @@ impl Vm {
         // interpolates `timeout_ms`, so a worker left at the `Vm::new` default `0` would render a
         // spawned-task timeout as "(0ms)" (reads as "off").
         worker.set_timeout(self.timeout_ms);
+        // …and the deterministic step budget (the macro sandbox's fuel), SHARED rather than
+        // copied: a spawned fiber or a compiled loop spends the same allowance, never a fresh one.
+        worker.set_fuel_shared(self.fuel.clone());
         // Workers run on the pool too, so a nested `parallel:` inside a task recurses onto threads
         // (and a worker's `recv` blocks on the condvar, not a fiber). B3.3-threads.
         // M3.1 — and the run's one module table and fn-value table, so the worker reads the

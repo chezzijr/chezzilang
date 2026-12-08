@@ -288,6 +288,7 @@ impl Vm {
             quiesce: Arc::new(crate::vm::quiesce::QuiesceState::default()),
             timeout_ms: 0,
             deadline: None,
+            fuel: None,
             back_edge_tick: 0,
             deferring: 0,
             drains: Vec::new(),
@@ -1409,6 +1410,46 @@ impl Vm {
     /// Thread an already-armed absolute deadline onto this VM (an M:N worker inherits the parent's).
     pub(super) fn set_deadline(&mut self, dl: Option<std::time::Instant>) {
         self.deadline = dl;
+    }
+
+    /// Arm a deterministic step budget: the run hard-aborts once it has dispatched `steps` VM ops
+    /// (interpreter ops, and compiled back-edges charged by their op count). Unlike `--timeout`
+    /// this is exact and reproducible, so the macro expander can bound a macro's execution without
+    /// a clock. Shared with every worker the run spawns ([`Vm::spawn_worker`] clones the `Arc`).
+    pub fn set_fuel(&mut self, steps: u64) {
+        self.fuel = Some(Arc::new(AtomicU64::new(steps)));
+    }
+
+    /// Thread the run's shared fuel budget onto a worker VM (an M:N worker inherits the parent's).
+    pub(super) fn set_fuel_shared(&mut self, fuel: Option<Arc<AtomicU64>>) {
+        self.fuel = fuel;
+    }
+
+    /// Charge `n` ops against the fuel. `true` = still within budget (or unarmed), `false` = the
+    /// budget is spent and the caller must raise [`Vm::fuel_err`]. Unarmed runs pay one branch;
+    /// an armed run one relaxed CAS.
+    #[inline]
+    pub(super) fn charge_fuel(&self, n: u64) -> bool {
+        let Some(fuel) = &self.fuel else {
+            return true;
+        };
+        fuel.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |left| {
+            left.checked_sub(n)
+        })
+        .is_ok()
+    }
+
+    /// The fuel cap's hard halt. It carries the `timed_out` resource-cap marker (see
+    /// [`RuntimeError::is_timed_out`]) so `recover:` cannot swallow it and a macro cannot outrun
+    /// its budget by catching the abort.
+    #[cold]
+    #[inline(never)]
+    pub(super) fn fuel_err(&self, span: Span) -> RuntimeError {
+        plain_err(
+            "exceeded the step budget (fuel limit reached)".to_string(),
+            span,
+        )
+        .timed_out()
     }
 
     /// Arm the per-test wall-clock deadline for the test about to run: `now + timeout_ms`, or `None`

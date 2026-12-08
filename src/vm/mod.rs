@@ -42,7 +42,7 @@ use heap::{
 use op::{CapEntry, CapSrc, NO_IC, Op, Program, ProtoId, TID_NONE, WaitMeta};
 use quiesce::RunHalt;
 use std::os::fd::AsRawFd;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use value::{GcRef, Value, ValueView};
 
@@ -75,7 +75,9 @@ use crate::{lexer, parser};
 /// (bucket `TimedOut`). The abort site differs (a back-edge deadline check, not a GC boundary), but
 /// the recover-bypass is identical: the `run_until` Err funnel bypasses `recover:` whenever it is set.
 /// A wall-clock trip is non-deterministic, so this is always `false` off the `chezzi test --timeout`
-/// path — which is the only place that sets a deadline at all.
+/// path — which is the only place that sets a deadline at all. The deterministic FUEL cap
+/// ([`Vm::fuel`], armed only by the macro expander) reuses this marker for its own hard halt: it is
+/// the same "resource cap, never catchable" class, and its message names the step budget instead.
 ///
 /// A deadlock is no marker on the error: it is the run's latched [`quiesce::RunHalt::Deadlock`],
 /// and its report is the run's listing ([`Vm::take_listing`]), which a driver attaches
@@ -1394,6 +1396,13 @@ pub struct Vm {
     /// cap-off run does ZERO added `Instant::now()` calls on the hottest dispatch path. Threaded onto
     /// M:N workers as the SAME absolute instant, so a spawned task shares the parent's deadline.
     deadline: Option<std::time::Instant>,
+    /// A deterministic step budget for a run that must be bounded exactly (the macro expander's
+    /// sandbox), or `None` (the default: one branch per dispatched op, no atomic). It is SHARED
+    /// (`Arc`), not copied, with every worker of the run ([`Vm::spawn_worker`]), so a spawned fiber
+    /// or a compiled loop charges the same allowance instead of multiplying it. Charged one unit per
+    /// interpreter op ([`Vm::run_until`]'s dispatch safepoint) and by op count per compiled
+    /// back-edge ([`Vm::jit_back_edge`]). Exhaustion is a resource-cap hard halt ([`Vm::fuel_err`]).
+    fuel: Option<Arc<AtomicU64>>,
     /// A wrapping counter throttling the SAMPLED rungs of the two CPU-side checkpoints to one in 1024,
     /// shared by both (it is a sampler, not a position — an interleaved loop and HOF simply sample more
     /// often, which is harmless):

@@ -74,11 +74,16 @@ fn an_unknown_operator_is_refused() {
 
 /// Resolve + expand `src` as an entry file on disk (the production path) and return the message.
 fn expand_err(src: &str) -> String {
+    expand_res(src).message
+}
+
+/// Resolve + expand `src` and return the error (for tests that assert its span).
+fn expand_res(src: &str) -> crate::resolver::ResolveError {
     let dir = crate::test_support::TmpDir::new();
     let entry = dir.write("main.chz", src);
     match super::build_graph(&entry, None, None, None) {
         Ok(_) => panic!("expected an expansion error"),
-        Err(e) => e.message,
+        Err(e) => e,
     }
 }
 
@@ -102,6 +107,45 @@ fn an_expansion_error_points_at_the_call_site() {
         (3, 6),
         "span must be the macro name at the call site"
     );
+}
+
+#[test]
+fn an_infinite_macro_stops_at_the_fuel_limit() {
+    let e = expand_err(
+        "import std.meta\n@macro\nfn forever() -> std.meta.Expr:\n    n := 0\n    while true:\n        n = n + 1\n    return @quote: n\nprint(@forever())\n",
+    );
+    assert!(e.contains("step budget"), "{e}");
+}
+
+#[test]
+fn a_compile_error_points_at_the_span_it_names() {
+    // The field `bad` is on line 7, column 5: a bad generated field type must error THERE, not on
+    // the protocol member that triggered the derive.
+    let src = "import std.meta\nimport Item from std.meta\nprotocol P:\n    @generated_by(m)\n    fn f() -> int\nstruct S(P):\n    bad: int\n@macro\nfn m(sig: std.meta.Member, item: Item) -> std.meta.Expr:\n    match item:\n        Item.Struct(s):\n            return std.meta.compile_error(\"bad field\", s.fields[0].span)\n        Item.Enum(_):\n            return std.meta.compile_error(\"bad item\", sig.span)\n";
+    let e = expand_res(src);
+    assert!(e.message.contains("bad field"), "{}", e.message);
+    assert_eq!((e.span.line, e.span.col), (7, 5), "the field's own span");
+}
+
+#[test]
+fn a_compile_error_without_a_real_span_points_at_the_invocation() {
+    // `Span(0, 0)` is a synthesized span; the diagnostic falls back to the call.
+    let src = "import std.meta\n@macro\nfn m() -> std.meta.Expr:\n    return std.meta.compile_error(\"no span\", std.meta.Span(0, 0))\nprint(@m())\n";
+    let e = expand_res(src);
+    assert!(e.message.contains("no span"), "{}", e.message);
+    assert_eq!(e.span.line, 5, "falls back to the invocation's line");
+}
+
+#[test]
+fn a_binder_named_like_a_meta_import_does_not_break_the_quote() {
+    // The runner spells std.meta as `$meta`, which no Chezzi binding can shadow.
+    let dir = crate::test_support::TmpDir::new();
+    let entry = dir.write(
+        "main.chz",
+        "import Expr, Span, ExprKind from std.meta\n@macro\nfn m(Span: int) -> Expr:\n    return @quote: 1 + 2\nprint(@m(1))\n",
+    );
+    super::build_graph(&entry, None, None)
+        .expect("a binder named like a meta import must not shadow the runner's alias");
 }
 
 #[test]

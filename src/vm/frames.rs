@@ -458,6 +458,14 @@ impl Vm {
             };
             let op = &proto_ref.code[ip];
             let span = proto_ref.lines[ip];
+            // The deterministic step budget (the macro sandbox's fuel), when an embedder armed
+            // one: one unit per dispatched op, shared by every worker of this run. It is a
+            // resource cap like `--timeout`, so a spent budget is handed to the same fault funnel
+            // (hard halts bypass `recover:` there); unarmed runs pay one inline branch.
+            if !self.charge_fuel(1) {
+                let rte = self.fuel_err(span);
+                self.on_step_fault(base_level, rte)?;
+            }
             // M19 Phase 7 — inline the hottest opcodes here so they skip the per-op `self.step(op, span)`
             // call + its big match jump-table; the long tail delegates to `step`. The inlined arms call
             // the SAME helpers as `step` (or copy its 1–3-line body verbatim), so there is one source of

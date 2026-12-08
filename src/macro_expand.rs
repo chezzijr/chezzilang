@@ -15,7 +15,8 @@
 //! Sandbox (M3, syntactic): a reachable macro fn may not reference `std.io`/`std.net`/`std.os`/
 //! `std.time`/`std.rand`/`std.process`/`std.fs`/`std.ffi`/`std.uuid`/`std.datetime`/`std.crypto`/
 //! `std.log`/`std.request` or the universe `print`. Macros are pure; `compile_error` (a `panic`) is
-//! how one reports failure. A VM step limit is M7.
+//! how one reports failure. A VM fuel budget (`MACRO_FUEL`, M7) bounds a runaway macro's steps; it
+//! is a hard halt, so `recover:` cannot swallow it.
 //!
 //! Scope: ONE module (plan D7). A `MacroCall` in another user module is refused by name. A macro may
 //! not call another macro (macro-generated macros are a non-goal).
@@ -25,9 +26,10 @@ use crate::ast::{
     Span, Stmt, StmtKind, Type, Variadic, visit_expr_all, visit_exprs_in_block,
     visit_exprs_in_block_all,
 };
+use crate::base::module_id::ResolvedImport;
 use crate::native::HostConfig;
 use crate::resolver::{ModuleGraph, ResolveError};
-use crate::vm::{RunOutputRaw, on_vm_stack, run_built};
+use crate::vm::{RunOutputRaw, on_vm_stack, run_built_with_fuel};
 use std::collections::{HashMap, HashSet};
 
 /// std modules a macro may not reach: they observe or mutate the world, which a compile-time macro
@@ -37,11 +39,25 @@ const BANNED_MODULES: &[&str] = &[
     "request",
 ];
 
+/// VM ops one macro run may spend before the sandbox aborts it (plan M7's fuel limit). Measured:
+/// the experiment's `derive_schema` costs ~1.4k ops per field (a 600-field struct fits in 1M, a
+/// 700-field one does not), so the cap is set to fit thousands of fields. It is a fuse for a
+/// runaway loop, not a budget to tune. The VM charges one unit per dispatched op (and per compiled
+/// back-edge op), shared across the run.
+const MACRO_FUEL: u64 = 10_000_000;
+
+/// The alias the runner gives `std.meta`: a `$` name cannot be written in Chezzi source, so no
+/// parameter or local of a macro can shadow the syntax constructors a lowered `@quote:` builds with
+/// (plan M7 hygiene, D22).
+const META_ALIAS: &str = "$meta";
+
 /// `pub fn expand` — rewrite every `MacroCall` in `graph`'s entry module, in source order, until none
 /// remain, after expanding every `@generated_by` protocol member. Runs before desugar, so the
 /// spliced AST is desugared/checked like written code.
 pub fn expand(graph: &mut ModuleGraph) -> Result<(), ResolveError> {
     let entry = graph.modules.len().saturating_sub(1);
+    // Before anything reads the module: give its quotes an unshadowable spelling of std.meta.
+    bind_meta_alias(graph, entry);
     refuse_cross_module_calls(graph, entry)?;
     refuse_nested_macros(&mut graph.modules[entry].ast.stmts)?;
     expand_generated_members(graph, entry)?;
@@ -857,6 +873,64 @@ fn run_macro(
     decode(&text, call_span, macro_name).map_err(|message| err(call_span, message))
 }
 
+/// Bind `std.meta` under [`META_ALIAS`] in `entry`'s module, when it has a `@quote:` to lower.
+///
+/// A lowered quote spells its constructors with this module's `std.meta` import, and a parameter or
+/// local named `Expr`, `Span`, `ExprKind`, `std` or `meta` would shadow it, making the quote build
+/// from the wrong value. `$meta` is unspellable in Chezzi source, so nothing can shadow it. The
+/// alias is prepended (the first matching import wins) and paired with the resolved import the
+/// checker binds names from. The macro runner inherits it: its module is a clone of this one.
+fn bind_meta_alias(graph: &mut ModuleGraph, entry: usize) {
+    if graph.modules[entry].ast.stmts.iter().any(|s| {
+        matches!(&s.kind, StmtKind::Import(Import::Module { alias: Some(a), .. }) if a == META_ALIAS)
+    }) {
+        return;
+    }
+    if !contains_quote(&mut graph.modules[entry].ast.stmts) {
+        return;
+    }
+    let Some(meta) = graph
+        .modules
+        .iter()
+        .find(|m| m.dotted == ["std".to_string(), "meta".to_string()])
+        .map(|m| m.id.clone())
+    else {
+        // No `std.meta` in the graph: no quote can lower (it would need the import anyway).
+        return;
+    };
+    // A synthesized span: it must not pair with any real import statement (the checker pairs a
+    // from-import with its resolved imports BY SPAN, so reusing a neighbour's span would bind this
+    // alias twice).
+    let span = Span::default();
+    let import = Import::Module {
+        path: vec!["std".to_string(), "meta".to_string()],
+        alias: Some(META_ALIAS.to_string()),
+        name_span: span,
+    };
+    graph.modules[entry].ast.stmts.insert(
+        0,
+        Stmt {
+            kind: StmtKind::Import(import.clone()),
+            span,
+        },
+    );
+    graph.modules[entry].imports.push(ResolvedImport {
+        target: meta,
+        import,
+        span,
+    });
+}
+
+/// Whether the module contains a `@quote:` anywhere (the only thing that spells meta names).
+fn contains_quote(stmts: &mut [Stmt]) -> bool {
+    let mut found = false;
+    visit_exprs_in_block_all(stmts, &mut |e| {
+        found |= matches!(e.kind, ExprKind::Quote(_));
+        !found
+    });
+    found
+}
+
 /// Build the throwaway entry module: imports + type declarations + the macro's reachable fns + the
 /// driver.
 fn runner_module(
@@ -1262,19 +1336,25 @@ fn run_runner(
     let driver = driver.to_string();
     let graph = runner.clone();
     let out: RunOutputRaw = on_vm_stack(move || {
-        run_built(
+        run_built_with_fuel(
             || crate::compiler::compile_graph(&graph),
             HostConfig::default(),
             Some(&driver),
             false,
+            Some(MACRO_FUEL),
         )
     });
     let (stdout, _stderr, result, _code) = out;
     if let Err(e) = result {
-        return Err(err(
-            span,
-            format!("macro `@{macro_name}` failed while running: {}", e.message),
-        ));
+        // A deliberate `compile_error(msg, span)` carries the span it named in the panic text; a
+        // real panic or a sandbox abort is reported at the invocation.
+        return match compile_error_at(&e.message, span) {
+            Some((at, message)) => Err(err(at, message)),
+            None => Err(err(
+                span,
+                format!("macro `@{macro_name}` failed while running: {}", e.message),
+            )),
+        };
     }
     let text = String::from_utf8_lossy(&stdout);
     // The wire form is the driver's LAST emitted line (a macro may not print, but tolerate a stray
@@ -1295,6 +1375,32 @@ fn run_runner(
 }
 
 // ----- decoding the wire form ----------------------------------------------------------
+
+/// std.meta's `compile_error` panic prefix: `[compile_error] <line>:<col> <message>`.
+const COMPILE_ERROR_MARK: &str = "[compile_error] ";
+
+/// The span and message a `compile_error` panic carries, or `None` for any other panic.
+///
+/// A Chezzi panic has no structured payload, so the requested span travels in the message text
+/// (std/meta.chz's `compile_error` is the only writer of this prefix). `fallback` is the invocation
+/// span: a synthesized `Span(0, 0)` points nowhere, so that diagnostic goes to the invocation.
+fn compile_error_at(message: &str, fallback: Span) -> Option<(Span, String)> {
+    let rest = message.strip_prefix(COMPILE_ERROR_MARK)?;
+    let (pos, text) = rest.split_once(' ')?;
+    let (line, col) = pos.split_once(':')?;
+    let line: u32 = line.parse().ok()?;
+    let col: u32 = col.parse().ok()?;
+    let span = if line == 0 && col == 0 {
+        fallback
+    } else {
+        Span {
+            line,
+            col,
+            file: fallback.file,
+        }
+    };
+    Some((span, text.to_string()))
+}
 
 /// One expression kind's payload, decoded into an `ExprKind` (children are already decoded).
 fn decode(text: &str, span: Span, macro_name: &str) -> Result<Expr, String> {

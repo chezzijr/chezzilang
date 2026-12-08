@@ -403,6 +403,19 @@ pub fn run_built(
     entry_fn: Option<&str>,
     stress: bool,
 ) -> RunOutputRaw {
+    run_built_with_fuel(make, cfg, entry_fn, stress, None)
+}
+
+/// [`run_built`] with a deterministic step budget (`fuel`): the run hard-aborts once it has
+/// dispatched `fuel` VM ops. The macro expander arms it so a runaway macro terminates without a
+/// clock. `None` is exactly [`run_built`].
+pub fn run_built_with_fuel(
+    make: impl FnOnce() -> Result<Program, crate::base::op::CompileError>,
+    cfg: crate::native::HostConfig,
+    entry_fn: Option<&str>,
+    stress: bool,
+    fuel: Option<u64>,
+) -> RunOutputRaw {
     let program = match make() {
         Ok(p) => p,
         Err(e) => {
@@ -425,6 +438,10 @@ pub fn run_built(
     vm.host = cfg;
     // `Vm::new` already set it from `CHEZZI_GC_STRESS`.
     vm.gc_stress |= stress;
+    // The deterministic step budget, when the embedder armed one (the macro expander).
+    if let Some(steps) = fuel {
+        vm.set_fuel(steps);
+    }
     // On a clean finish, gracefully reap any Executor never explicitly shut down (C5 / A2). A
     // deadlock verdict still drains, so finished jobs' buffered output reaches the sink (TICKET-195);
     // skipped on any other fault (the program is already erroring) and on a hard `std.os.exit`

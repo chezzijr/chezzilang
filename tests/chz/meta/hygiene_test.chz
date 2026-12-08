@@ -1,0 +1,39 @@
+# M7: the runner spells `std.meta` as an unspellable `$meta` alias, so a macro's own bindings can
+# never shadow the names a lowered `@quote:` builds with. Before M7 these failed, or (in a nested
+# frame) silently built the wrong value.
+
+import Expr, Span, ExprKind from std.meta
+
+fn int_expr(n: int) -> Expr:
+    return Expr(Span(0, 0), ExprKind.Int(n))
+
+@macro
+fn params_named_like_imports(Span: int, Expr: int, ExprKind: int) -> Expr:
+    return @quote: 1 + 2
+
+test fn a_param_named_like_a_meta_import_does_not_shadow_a_quote():
+    assert @params_named_like_imports(10, 20, 30) == 3
+
+@macro
+fn hole_only(e: Expr, Span: int) -> Expr:
+    return @quote: $(e)
+
+test fn a_hole_only_quote_with_a_shadowing_param():
+    assert @hole_only(5, 1) == 5
+
+@macro
+fn nested_fn() -> Expr:
+    fn inner(Span: int) -> Expr:
+        return @quote: 2 + 3
+    return inner(1)
+
+test fn a_nested_fn_param_named_like_a_meta_import_does_not_shadow_a_quote():
+    assert @nested_fn() == 5
+
+@macro
+fn closure_param() -> Expr:
+    f := fn(Span: int) -> int: Span + 1
+    return @quote: 1 + $(int_expr(f(1)))
+
+test fn a_closure_param_named_like_a_meta_import_does_not_shadow_a_quote():
+    assert @closure_param() == 3

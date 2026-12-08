@@ -165,3 +165,22 @@ test fn a_missing_field_is_a_decode_error():
             assert false
         !e:
             assert e.error().contains("missing field 'admin'")
+
+# A field named `v` collides with the generated `build`'s own parameter (`v: Value`): the body reads
+# `v.field("v")`, so the local and the field never capture each other.
+struct Point(Schema):
+    v: int
+    x: int
+
+test fn a_field_named_like_the_generated_parameter_still_round_trips():
+    match decode[Point](r"""{"v": 1, "x": 2}"""):
+        ?p:
+            assert p.v == 1
+            assert p.x == 2
+            match decode[Point](json.encode(p)):
+                ?back:
+                    assert back == p
+                !e:
+                    assert false
+        !e:
+            assert false

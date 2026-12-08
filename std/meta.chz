@@ -388,7 +388,8 @@ fn with_span(e: Expr, s: Span) -> Expr:
     return Expr(s, e.kind)
 
 # Abort compilation with `msg` at `span`. A macro calls this in return position, so `T` is the
-# enclosing function's return type. Until the macro runner lands (M3) this is a runtime panic the
-# runner will translate into a compile error.
+# enclosing function's return type. The runner turns the panic into a compile error AT `span` (the
+# `[compile_error]` prefix is how it reads the span back out of a panic message); a `Span(0, 0)` is
+# synthesized and the error lands on the invocation instead.
 fn compile_error[T](msg: str, span: Span) -> T:
-    panic(msg + " (" + span.to_source() + ")")
+    panic("[compile_error] {span.line}:{span.col} {msg}")
