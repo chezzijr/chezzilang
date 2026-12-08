@@ -518,7 +518,7 @@ impl Vm {
             // Body in an `#[inline(never)]` helper so `step`'s frame stays small (the deep-recursion
             // depth-guard test overflows in debug if `step` grows — see commit 1450077).
             Op::ToStrFmt(spec) => self.op_to_str_fmt(spec, span)?,
-            Op::BuildStr(n) => self.build_str(*n, 0, String::new(), span)?,
+            Op::BuildStr(n) => self.build_str(*n, 0, String::with_capacity(32), span)?,
             Op::ListClone => {
                 // Snapshot a `for` iterand into an index-iterable list (a body that mutates the
                 // source does not disturb iteration). `builtin_items` holds the rows.

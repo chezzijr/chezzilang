@@ -733,7 +733,9 @@ impl Vm {
     #[cfg(feature = "jit")]
     pub(super) fn build_str_scalars(&mut self, n: usize) -> Option<()> {
         let at = self.stack.len().checked_sub(n)?;
-        let mut out = String::new();
+        // Most interpolations render a few short scalars; one small allocation beats the 8 -> 16
+        // growth a fresh `String` does for an 11-byte result.
+        let mut out = String::with_capacity(32);
         for i in 0..n {
             if !self.render_scalar(&mut out, self.stack[at + i]) {
                 return None;

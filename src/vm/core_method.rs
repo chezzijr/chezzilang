@@ -532,38 +532,56 @@ impl Vm {
                                 span,
                             ));
                         };
-                        let Obj::List(items) = self.heap.get(lh) else {
-                            return Err(self.err(
-                                format!(
-                                    "join() expects a list of str, got {}",
-                                    self.type_name(args[0])
-                                ),
-                                span,
-                            ));
+                        // One borrow of the list for the whole join (no clone of its words), and the
+                        // output is sized once from the parts' lengths, so the buffer never grows.
+                        let total = {
+                            let Obj::List(items) = self.heap.get(lh) else {
+                                return Err(self.err(
+                                    format!(
+                                        "join() expects a list of str, got {}",
+                                        self.type_name(args[0])
+                                    ),
+                                    span,
+                                ));
+                            };
+                            let mut total = 0usize;
+                            let mut bad = None;
+                            for item in items.iter() {
+                                let Some(ih) = item.as_obj() else {
+                                    bad = Some(item);
+                                    break;
+                                };
+                                let Obj::Str(part) = self.heap.get(ih) else {
+                                    bad = Some(item);
+                                    break;
+                                };
+                                total += part.len();
+                            }
+                            if let Some(item) = bad {
+                                return Err(self.err(
+                                    format!(
+                                        "join() expects a list of str, got an element of type {}",
+                                        self.type_name(item)
+                                    ),
+                                    span,
+                                ));
+                            }
+                            total
                         };
-                        let mut out = String::new();
-                        for (i, item) in items.to_vec().into_iter().enumerate() {
-                            let Some(ih) = item.as_obj() else {
-                                return Err(self.err(
-                                    format!(
-                                        "join() expects a list of str, got an element of type {}",
-                                        self.type_name(item)
-                                    ),
-                                    span,
-                                ));
-                            };
-                            let Obj::Str(part) = self.heap.get(ih) else {
-                                return Err(self.err(
-                                    format!(
-                                        "join() expects a list of str, got an element of type {}",
-                                        self.type_name(item)
-                                    ),
-                                    span,
-                                ));
-                            };
+                        let Obj::List(items) = self.heap.get(lh) else {
+                            unreachable!("join() list was checked above")
+                        };
+                        let count = items.len();
+                        let mut out =
+                            String::with_capacity(total + s.len() * count.saturating_sub(1));
+                        for (i, item) in items.iter().enumerate() {
                             if i > 0 {
                                 out.push_str(&s);
                             }
+                            let ih = item.as_obj().expect("join() element was checked above");
+                            let Obj::Str(part) = self.heap.get(ih) else {
+                                unreachable!("join() element was checked above")
+                            };
                             out.push_str(part);
                         }
                         Ok(self.alloc_str(out))
