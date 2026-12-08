@@ -83,6 +83,22 @@ fn an_unknown_macro_is_refused_by_name() {
 }
 
 #[test]
+fn an_expansion_error_points_at_the_call_site() {
+    let dir = crate::test_support::TmpDir::new();
+    let entry = dir.write("main.chz", "import std.meta\nprint(\n    @nope())\n");
+    let e = match super::build_graph(&entry, None, None) {
+        Ok(_) => panic!("expected an expansion error"),
+        Err(e) => e,
+    };
+    assert!(e.message.contains("unknown macro"), "{}", e.message);
+    assert_eq!(
+        (e.span.line, e.span.col),
+        (3, 6),
+        "span must be the macro name at the call site"
+    );
+}
+
+#[test]
 fn a_plain_function_is_not_a_macro() {
     let e = expand_err(
         "import std.meta\nfn f() -> std.meta.Expr:\n    return @quote: 1\nprint(@f())\n",
@@ -110,6 +126,18 @@ fn a_macro_may_not_use_std_io() {
 fn a_macro_without_the_meta_import_is_refused() {
     let e = expand_err("@macro\nfn m() -> int:\n    x := @quote: 1\n    return 1\nprint(@m())\n");
     assert!(e.contains("import std.meta"), "{e}");
+}
+
+#[test]
+fn many_independent_call_sites_are_not_a_runaway() {
+    let dir = crate::test_support::TmpDir::new();
+    let mut src =
+        String::from("import std.meta\n@macro\nfn m() -> std.meta.Expr:\n    return @quote: 1\n");
+    for i in 0..70 {
+        src.push_str(&format!("x{i} := @m()\n"));
+    }
+    let entry = dir.write("main.chz", &src);
+    super::build_graph(&entry, None, None).expect("70 one-shot expansions must succeed");
 }
 
 #[test]

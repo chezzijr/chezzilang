@@ -45,3 +45,28 @@ BOUND := @three()
 
 test fn a_macro_call_in_a_top_level_binding_expands():
     assert BOUND == 3
+
+CONST := 5
+
+fn make_three() -> std.meta.Expr:
+    return @quote: 1 + 2
+
+@macro
+fn from_binding() -> std.meta.Expr:
+    n := CONST
+    if n != 5:
+        panic("bad binding")
+    return make_three()
+
+fn lit4() -> std.meta.Expr:
+    return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Int(4))
+
+@macro
+fn via_hole() -> std.meta.Expr:
+    return @quote: $(lit4()) + 1
+
+test fn a_macro_may_read_a_module_binding():
+    assert @from_binding() == 3
+
+test fn a_helper_called_only_in_a_hole_is_kept():
+    assert @via_hole() == 5

@@ -5,35 +5,36 @@
 //! throwaway program and run on the existing VM (plan D5), then its returned `std.meta.Expr` is
 //! decoded back into AST and spliced over the call site.
 //!
-//! The throwaway program is the real module graph with its entry module reduced to what the macro
-//! needs — imports, type declarations, top-level bindings, and the fns reachable from the macro by
-//! a same-module call — plus one synthesized driver `fn` that calls the macro and prints the wire
-//! form of its result ([`std.meta` `Expr.encode`](std/meta.chz)). Running it therefore touches no
-//! user top-level code and no user I/O.
+//! The throwaway program is a REDUCED copy of the module graph: every user module keeps only its
+//! imports and type declarations (no methods, no field/param defaults, no top-level bindings), the
+//! entry module additionally keeps the fns reachable from the macro by a same-module call, and one
+//! synthesized driver `fn` calls the macro and prints the wire form of its result
+//! ([`std.meta` `Expr.encode`](std/meta.chz)). Std modules are kept whole (trusted library code).
+//! Running it therefore executes no user top-level code and no user method.
 //!
 //! Sandbox (M3, syntactic): a reachable macro fn may not reference `std.io`/`std.net`/`std.os`/
-//! `std.time`/`std.rand`/`std.process`/`std.fs`/`std.ffi` or call the universe `print`. Macros are
-//! pure; `compile_error` (a `panic`) is how one reports failure. A runtime step limit is M7.
+//! `std.time`/`std.rand`/`std.process`/`std.fs`/`std.ffi`/`std.uuid`/`std.datetime`/`std.crypto`/
+//! `std.log`/`std.request` or the universe `print`. Macros are pure; `compile_error` (a `panic`) is
+//! how one reports failure. A VM step limit is M7.
 //!
 //! Scope: ONE module (plan D7). A `MacroCall` in another user module is refused by name. A macro may
 //! not call another macro (macro-generated macros are a non-goal).
 
 use crate::ast::{
-    Attr, Expr, ExprKind, FnDecl, Import, MacroCallInfo, NodeId, Param, Quote, Span, Stmt,
-    StmtKind, visit_exprs, visit_exprs_in_block,
+    Attr, Expr, ExprKind, FnDecl, Import, MacroCallInfo, NodeId, Param, Pattern, Quote, Span, Stmt,
+    StmtKind, visit_expr_all, visit_exprs_in_block, visit_exprs_in_block_all,
 };
 use crate::native::HostConfig;
 use crate::resolver::{ModuleGraph, ResolveError};
 use crate::vm::{RunOutputRaw, on_vm_stack, run_built};
 use std::collections::{HashMap, HashSet};
 
-/// How many macro calls one program may expand before the fixpoint is declared runaway. The step
-/// budget inside a macro's own body is M7; this one bounds the expansion loop itself.
-const MAX_EXPANSIONS: usize = 64;
-
 /// std modules a macro may not reach: they observe or mutate the world, which a compile-time macro
 /// must not do (the experiment's purity rule).
-const BANNED_MODULES: &[&str] = &["io", "net", "os", "time", "rand", "process", "fs", "ffi"];
+const BANNED_MODULES: &[&str] = &[
+    "io", "net", "os", "time", "rand", "process", "fs", "ffi", "uuid", "datetime", "crypto", "log",
+    "request",
+];
 
 /// `pub fn expand` — rewrite every `MacroCall` in `graph`'s entry module, in source order, until none
 /// remain. Runs before desugar, so the spliced AST is desugared/checked like written code.
@@ -41,21 +42,21 @@ pub fn expand(graph: &mut ModuleGraph) -> Result<(), ResolveError> {
     let entry = graph.modules.len().saturating_sub(1);
     refuse_cross_module_calls(graph, entry)?;
     refuse_nested_macros(&mut graph.modules[entry].ast.stmts)?;
-    let mut expansions = 0usize;
+    // Each expansion removes one call site and splices a node with no macro call in it (the wire
+    // form has no macro tag), so the loop is bounded by the call sites present at the start. The
+    // `+ 64` is a fuse against a future macro-returning-macro feature, not the normal budget.
+    let mut budget = count_calls(&mut graph.modules[entry].ast.stmts) + 64;
     loop {
         let Some(call) = first_call(&mut graph.modules[entry].ast.stmts) else {
             return Ok(());
         };
-        if expansions >= MAX_EXPANSIONS {
+        if budget == 0 {
             return Err(err(
                 call.span,
-                format!(
-                    "macro expansion did not finish within {MAX_EXPANSIONS} calls; a macro cannot \
-                     expand to another call of itself"
-                ),
+                "macro expansion did not terminate: the expansion budget was exhausted".to_string(),
             ));
         }
-        expansions += 1;
+        budget -= 1;
         let value = run_and_decode(graph, entry, &call)?;
         replace_by_id(&mut graph.modules[entry].ast.stmts, call.id, value);
     }
@@ -149,6 +150,18 @@ fn first_call(stmts: &mut [Stmt]) -> Option<MacroCallInfo> {
     found
 }
 
+/// How many `MacroCall` nodes the tree holds.
+fn count_calls(stmts: &mut [Stmt]) -> usize {
+    let mut n = 0;
+    visit_exprs_in_block(stmts, &mut |e| {
+        if matches!(e.kind, ExprKind::MacroCall { .. }) {
+            n += 1;
+        }
+        true
+    });
+    n
+}
+
 /// Replace the expression whose id is `id` with `value`.
 fn replace_by_id(stmts: &mut [Stmt], id: NodeId, value: Expr) -> bool {
     let mut done = false;
@@ -175,6 +188,15 @@ fn run_and_decode(
 ) -> Result<Expr, ResolveError> {
     let driver = format!("$macro_run_{}", call.id.0);
     let mut runner = graph.clone();
+    // A user module other than the entry never runs its top level or its methods: reduce it to
+    // imports + type declarations, so expansion cannot observe or mutate the world through it.
+    for (idx, module) in runner.modules.iter_mut().enumerate() {
+        if idx == entry || module.is_std() {
+            continue;
+        }
+        let stmts = std::mem::take(&mut module.ast.stmts);
+        module.ast.stmts = reduce(stmts, &Kept::default());
+    }
     let stmts = std::mem::take(&mut runner.modules[entry].ast.stmts);
     runner.modules[entry].ast.stmts = runner_module(stmts, call, &driver)?;
     crate::desugar::run(&mut runner).map_err(|e| err(call.span, e.message))?;
@@ -182,76 +204,23 @@ fn run_and_decode(
     decode(&text, call).map_err(|message| err(call.span, message))
 }
 
-/// Build the throwaway entry module: imports + declarations + the macro's reachable fns + the driver.
+/// Build the throwaway entry module: imports + type declarations + the macro's reachable fns + the
+/// driver.
 fn runner_module(
     stmts: Vec<Stmt>,
     call: &MacroCallInfo,
     driver: &str,
 ) -> Result<Vec<Stmt>, ResolveError> {
     find_macro(&stmts, &call.name, call.name_span)?;
-    let reachable = reachable_fns(&stmts, &call.name);
-    sandbox_check(&stmts, &reachable)?;
-    let mut out: Vec<Stmt> = Vec::with_capacity(stmts.len());
-    for stmt in stmts {
-        let keep = if let StmtKind::Fn(decl) = &stmt.kind {
-            reachable.contains(&decl.name)
-        } else {
-            // Imports and type-level declarations are needed by whatever the macro reaches. A
-            // top-level binding may feed a helper (`COUNTER := 0`); its initializer is macro state,
-            // not the user program's side effects. Executable top-level statements are dropped.
-            matches!(
-                &stmt.kind,
-                StmtKind::Import(_)
-                    | StmtKind::Struct { .. }
-                    | StmtKind::Enum { .. }
-                    | StmtKind::Protocol { .. }
-                    | StmtKind::TypeAlias { .. }
-                    | StmtKind::Native(_)
-                    | StmtKind::NativeStruct { .. }
-                    | StmtKind::NativeEnum { .. }
-                    | StmtKind::NativeType { .. }
-                    | StmtKind::Extern { .. }
-                    | StmtKind::Let { .. }
-            )
-        };
-        if keep {
-            // A top-level binding whose initializer is a macro call belongs to the user program, not
-            // to the macro's environment; drop it from the runner copy (it expands in the real one).
-            let mut stmt = stmt;
-            if let StmtKind::Let { value, .. } = &mut stmt.kind
-                && expr_has_call(value)
-            {
-                continue;
-            }
-            out.push(stmt);
-        }
-    }
-    // The runner compiles the kept AST, so no `MacroCall` may survive in it:
-    // - a helper calling a macro is macro-generated macros (a non-goal) — refused by name;
-    // - a call in a type's method, a protocol default or a top-level binding is USER code that the
-    //   macro does not need — dropped from the runner copy (it expands normally in the real module).
+    let kept = reachable(&stmts, &call.name);
+    sandbox_check(&stmts, &kept)?;
+    let mut out = reduce(stmts, &kept);
+    // The runner compiles the kept AST, so no `MacroCall` may survive in it. A kept helper calling a
+    // macro is macro-generated macros, a stated non-goal.
     for stmt in out.iter_mut() {
-        let mut bad: Option<MacroCallInfo> = None;
-        if let StmtKind::Fn(decl) = &mut stmt.kind {
-            if reachable.contains(&decl.name) {
-                bad = first_call(&mut decl.body);
-            }
-        } else if let StmtKind::Struct { methods, .. } | StmtKind::Enum { methods, .. } =
-            &mut stmt.kind
+        if let StmtKind::Fn(decl) = &mut stmt.kind
+            && let Some(inner) = first_call(&mut decl.body)
         {
-            methods.retain_mut(|m| first_call(&mut m.body).is_none());
-        } else if let StmtKind::NativeStruct { bodied_methods, .. } = &mut stmt.kind {
-            bodied_methods.retain_mut(|m| first_call(&mut m.body).is_none());
-        } else if let StmtKind::Protocol { methods, .. } = &mut stmt.kind {
-            for m in methods.iter_mut() {
-                if let Some(body) = &mut m.body
-                    && first_call(body).is_some()
-                {
-                    m.body = None;
-                }
-            }
-        }
-        if let Some(inner) = bad {
             return Err(err(
                 inner.span,
                 format!(
@@ -264,6 +233,59 @@ fn runner_module(
     }
     out.push(driver_stmt(&call.name, &call.args, call.span, driver)?);
     Ok(out)
+}
+
+/// Reduce one module to what a macro runner may compile and initialize: imports, type declarations
+/// with methods/defaults cleared, and the reachable top-level fns with param defaults cleared. Every
+/// executable piece (top-level bindings and statements, methods, protocol bodies) is dropped, so no
+/// user code runs during expansion. Std modules are never reduced.
+fn reduce(stmts: Vec<Stmt>, kept: &Kept) -> Vec<Stmt> {
+    stmts
+        .into_iter()
+        .filter_map(|mut stmt| {
+            if let StmtKind::Import(_) = &stmt.kind {
+                return Some(stmt);
+            }
+            if let StmtKind::Struct {
+                fields, methods, ..
+            } = &mut stmt.kind
+            {
+                for f in fields.iter_mut() {
+                    f.default = None;
+                }
+                methods.clear();
+                return Some(stmt);
+            }
+            if let StmtKind::Enum { methods, .. } = &mut stmt.kind {
+                methods.clear();
+                return Some(stmt);
+            }
+            if let StmtKind::Protocol { methods, .. } = &mut stmt.kind {
+                for m in methods.iter_mut() {
+                    m.body = None;
+                }
+                return Some(stmt);
+            }
+            if let StmtKind::TypeAlias { .. } = &stmt.kind {
+                return Some(stmt);
+            }
+            if let StmtKind::Fn(decl) = &mut stmt.kind
+                && kept.fns.contains(&decl.name)
+            {
+                for p in decl.params.iter_mut() {
+                    p.default = None;
+                }
+                return Some(stmt);
+            }
+            if let StmtKind::Let { target, .. } = &stmt.kind
+                && let Pattern::Ident(n, _, _) = target
+                && kept.lets.contains(n)
+            {
+                return Some(stmt);
+            }
+            None
+        })
+        .collect()
 }
 
 fn find_macro<'a>(stmts: &'a [Stmt], name: &str, span: Span) -> Result<&'a FnDecl, ResolveError> {
@@ -292,69 +314,106 @@ fn find_macro<'a>(stmts: &'a [Stmt], name: &str, span: Span) -> Result<&'a FnDec
     Ok(decl)
 }
 
-/// Does this expression contain an unexpanded `MacroCall` anywhere in its subtree?
-fn expr_has_call(e: &mut Expr) -> bool {
-    let mut found = false;
-    visit_exprs(e, &mut |x| {
-        if matches!(x.kind, ExprKind::MacroCall { .. }) {
-            found = true;
-            false
-        } else {
-            true
-        }
-    });
-    found
+/// What the runner must keep from the entry module: the fns reachable from the macro and the
+/// module-level bindings they (or the macro's `$(…)` holes) reference, transitively.
+#[derive(Default)]
+struct Kept {
+    fns: HashSet<String>,
+    lets: HashSet<String>,
 }
 
-/// Names of same-module top-level fns reachable from `root` by a bare-name call.
-fn reachable_fns(stmts: &[Stmt], root: &str) -> HashSet<String> {
-    let tops: HashMap<String, usize> = stmts
-        .iter()
-        .enumerate()
-        .filter_map(|(i, s)| {
-            if let StmtKind::Fn(d) = &s.kind {
-                Some((d.name.clone(), i))
-            } else {
-                None
-            }
-        })
-        .collect();
-    let mut seen: HashSet<String> = HashSet::new();
-    let mut work = vec![root.to_string()];
-    // `stmts` is borrowed immutably here; `visit_exprs` wants `&mut`. The call graph is read from a
-    // clone of each body, which keeps that boundary honest and costs one copy per fn visited.
-    while let Some(name) = work.pop() {
-        if !seen.insert(name.clone()) {
-            continue;
-        }
-        let Some(&idx) = tops.get(&name) else {
-            continue;
-        };
-        let StmtKind::Fn(decl) = &stmts[idx].kind else {
-            continue;
-        };
-        let mut body = decl.body.clone();
-        let mut called: Vec<String> = Vec::new();
-        visit_exprs_in_block(&mut body, &mut |e| {
-            if let ExprKind::Call { callee, .. } = &e.kind
-                && let ExprKind::Ident(n) = &callee.kind
-                && tops.contains_key(n)
+/// The macro's own body, its quote holes, and every kept helper/binding it reaches, by name.
+///
+/// Over-approximating is deliberate and safe: a local that shadows a module-level name keeps one
+/// extra decl (never drops a needed one). Kept bindings are sandbox-scanned too, so a world-touching
+/// initializer is still refused.
+fn reachable(stmts: &[Stmt], root: &str) -> Kept {
+    let mut top_fns: HashMap<String, usize> = HashMap::new();
+    let mut top_lets: HashMap<String, usize> = HashMap::new();
+    for (i, s) in stmts.iter().enumerate() {
+        if let StmtKind::Fn(d) = &s.kind {
+            top_fns.insert(d.name.clone(), i);
+        } else if let StmtKind::Let { .. } = &s.kind {
+            // A destructuring let binds no single name; only named bindings can be referenced.
+            if let StmtKind::Let { target, .. } = &s.kind
+                && let Pattern::Ident(n, _, _) = target
             {
-                called.push(n.clone());
-            }
-            true
-        });
-        for n in called {
-            if !seen.contains(&n) {
-                work.push(n);
+                top_lets.insert(n.clone(), i);
             }
         }
     }
-    seen
+    let mut kept = Kept {
+        fns: HashSet::new(),
+        lets: HashSet::new(),
+    };
+    // `false` = fn, `true` = module-level binding.
+    let mut work: Vec<(bool, String)> = vec![(false, root.to_string())];
+    while let Some((is_let, name)) = work.pop() {
+        if is_let {
+            if !kept.lets.insert(name.clone()) {
+                continue;
+            }
+            let Some(&idx) = top_lets.get(&name) else {
+                continue;
+            };
+            let StmtKind::Let { value, .. } = &stmts[idx].kind else {
+                continue;
+            };
+            let mut value = value.clone();
+            collect_refs(&mut value, &top_fns, &top_lets, &mut work);
+        } else {
+            if !kept.fns.insert(name.clone()) {
+                continue;
+            }
+            let Some(&idx) = top_fns.get(&name) else {
+                continue;
+            };
+            let StmtKind::Fn(decl) = &stmts[idx].kind else {
+                continue;
+            };
+            let mut body = decl.body.clone();
+            // Quote bodies and holes are entered: a `$(helper(x))` hole runs at macro time.
+            visit_exprs_in_block_all(&mut body, &mut |e| {
+                collect_ident_refs(e, &top_fns, &top_lets, &mut work);
+                true
+            });
+        }
+    }
+    kept
+}
+
+/// Queue the top-level fn/binding names `e` mentions.
+fn collect_ident_refs(
+    e: &mut Expr,
+    top_fns: &HashMap<String, usize>,
+    top_lets: &HashMap<String, usize>,
+    work: &mut Vec<(bool, String)>,
+) {
+    if let ExprKind::Ident(n) = &e.kind {
+        if top_fns.contains_key(n) {
+            work.push((false, n.clone()));
+        }
+        if top_lets.contains_key(n) {
+            work.push((true, n.clone()));
+        }
+    }
+}
+
+/// Queue the names a whole expression subtree mentions, quote content included.
+fn collect_refs(
+    e: &mut Expr,
+    top_fns: &HashMap<String, usize>,
+    top_lets: &HashMap<String, usize>,
+    work: &mut Vec<(bool, String)>,
+) {
+    visit_expr_all(e, &mut |x| {
+        collect_ident_refs(x, top_fns, top_lets, work);
+        true
+    });
 }
 
 /// Refuse any reachable macro code that names a banned std module, or calls `print`.
-fn sandbox_check(stmts: &[Stmt], reachable: &HashSet<String>) -> Result<(), ResolveError> {
+fn sandbox_check(stmts: &[Stmt], kept: &Kept) -> Result<(), ResolveError> {
     let mut banned: Vec<(String, String)> = Vec::new();
     for stmt in stmts {
         let StmtKind::Import(import) = &stmt.kind else {
@@ -388,9 +447,11 @@ fn sandbox_check(stmts: &[Stmt], reachable: &HashSet<String>) -> Result<(), Reso
     let mut offender: Option<(Span, String)> = None;
     for stmt in stmts {
         let keep = if let StmtKind::Fn(decl) = &stmt.kind {
-            reachable.contains(&decl.name)
+            kept.fns.contains(&decl.name)
+        } else if let StmtKind::Let { target, .. } = &stmt.kind {
+            matches!(target, Pattern::Ident(n, _, _) if kept.lets.contains(n))
         } else {
-            matches!(&stmt.kind, StmtKind::Let { .. })
+            continue;
         };
         if !keep {
             continue;
@@ -417,6 +478,16 @@ fn sandbox_check(stmts: &[Stmt], reachable: &HashSet<String>) -> Result<(), Reso
             } else {
                 None
             };
+            if let ExprKind::Ident(n) = &e.kind
+                && n == "print"
+            {
+                offender = Some((
+                    e.span,
+                    "a macro may not print: it must be pure (use `compile_error` to report failure)"
+                        .to_string(),
+                ));
+                return false;
+            }
             if let Some(head) = head
                 && let Some((_, module)) = banned.iter().find(|(b, _)| b == head)
             {
@@ -426,16 +497,6 @@ fn sandbox_check(stmts: &[Stmt], reachable: &HashSet<String>) -> Result<(), Reso
                         "a macro may not use `{module}`: macros run sandboxed (no I/O, time, \
                          randomness, processes, networking or FFI)"
                     ),
-                ));
-                return false;
-            }
-            if let ExprKind::Call { callee, .. } = &e.kind
-                && matches!(&callee.kind, ExprKind::Ident(n) if n == "print")
-            {
-                offender = Some((
-                    e.span,
-                    "a macro may not print: it must be pure (use `compile_error` to report failure)"
-                        .to_string(),
                 ));
                 return false;
             }
@@ -453,7 +514,7 @@ fn is_banned(path: &[String]) -> bool {
 }
 
 fn module_name(path: &[String]) -> &'static str {
-    // Only called for a banned `path == ["std", member]`; leak-free: the strings are static.
+    // Only called for `is_banned(path)`; the match is exhaustive over `BANNED_MODULES`.
     match path.get(1).map(String::as_str) {
         Some("io") => "std.io",
         Some("net") => "std.net",
@@ -463,7 +524,12 @@ fn module_name(path: &[String]) -> &'static str {
         Some("process") => "std.process",
         Some("fs") => "std.fs",
         Some("ffi") => "std.ffi",
-        _ => "a banned std module",
+        Some("uuid") => "std.uuid",
+        Some("datetime") => "std.datetime",
+        Some("crypto") => "std.crypto",
+        Some("log") => "std.log",
+        Some(_) => "std.request",
+        None => "a banned std module",
     }
 }
 

@@ -64,14 +64,14 @@ fn editor_graph(
     use crate::resolver;
     let root = resolver::find_root(path);
     if let Ok(Some(set)) = crate::packages::load_project(&root) {
-        return resolver::build_graph_with_entry_source_and_root_and_packages(
+        return crate::macro_expand::build_graph(
             path,
             Some(source.to_string()),
             Some(root),
-            set,
+            Some(set),
         );
     }
-    resolver::build_graph_with_entry_source(path, Some(source.to_string()))
+    crate::macro_expand::build_graph(path, Some(source.to_string()), None, None)
 }
 
 fn diagnostics_inner(path: &Path, source: &str) -> Vec<Diag> {

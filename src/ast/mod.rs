@@ -23,7 +23,7 @@ pub use expr_kind::{
 pub use carrier_temp::CarrierTemp;
 pub use names::{dotted_path, is_private_name, private_name, unprivate};
 pub use protocol::{Bound, ListedProtocol, MethodSig};
-pub use visit::{visit_exprs, visit_exprs_in_block};
+pub use visit::{visit_expr_all, visit_exprs, visit_exprs_in_block, visit_exprs_in_block_all};
 
 /// A whole parsed source file: a flat sequence of top-level statements.
 #[derive(Debug, Clone, PartialEq, borsh::BorshSerialize, borsh::BorshDeserialize)]
