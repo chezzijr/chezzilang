@@ -22,8 +22,8 @@ thread_local! {
 }
 
 /// Max UTF-8 byte length stored inline. Chosen so `size_of::<Obj>()` is unchanged (the `Str`
-/// variant stays far smaller than `Module`/`Closure`). 22 bytes + a 1-byte length tag packs the
-/// inline arm into 24 bytes.
+/// variant stays far smaller than `Module`/`Closure`). 22 bytes + a 1-byte length tag + the 8-byte
+/// cached-hash word packs the inline arm into 32 bytes.
 pub const INLINE_CAP: usize = 22;
 
 /// Storage for a Chezzi string value: inline for short strings, heap-boxed for the rest.
