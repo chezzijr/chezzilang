@@ -207,7 +207,10 @@ callee), and a per-call-site resolved-callee cache validated against the live he
 273→173 ms, `map_str` 440→281 ms, `poly_method` 2490→1162 ms, `unique` 164→111 ms (its push loop now
 compiles); `fib` 194-200→179-183 ms, under its 10% target. A `CallProto` ceiling spike then removed
 the hit path's live-heap re-validation and measured only ~0.4% (no gain), so the next `fib` cost is
-the virtual-frame setup, not the call op. One budget deopt after a nested compiled loop's back-edge
+the virtual-frame setup and the callee's `GetGlobal` load, not the call op. A method-path plan then
+cut the method path itself: one resolution per native method, a per-shape entry cache at each
+`CallMethod` site (`poly_method` 878→805 ms), a direct compiled map get (`map_str` 242→226 ms) and
+sized strings (`str` 187→177 ms); `unique` is now ahead of CPython here. One budget deopt after a nested compiled loop's back-edge
 is by design.
 
 Bug-hunt waves 16 to 23 (JIT sweeps #1 to #8) were not clean. Their findings traced to a few

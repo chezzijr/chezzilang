@@ -91,19 +91,19 @@ JIT struct coverage (2026-12-06, branch `jit/direct-slot-access` + wave 1a, rele
 JIT wave 2 (2026-12-08, branch `jit/direct-slot-access`, release `--features jit`, `hyperfine -N --warmup 3 -r 10`, load average ~1-3, one binary; base `e2766914`): four levers, each measured against the 2026-12-08 baseline above. **Cached string hash:** every map get/set on a `str` key re-hashed the bytes; the hash now lives in one `RCell<u64>` on the `ChzStr` variant (`hash + 1`, `0` = not computed), so every value and iteration order is unchanged. `map_str` was still interpreted here: 439.7 → 394.6 ms (−10.3%). **Map coverage:** `NewMap`, `SetIndex` and map `GetIndex` lower through `host_new_map`/`host_set_index`/`host_get_index` over the interpreter's one cores (`Vm::new_map`, `Vm::get_index`, `Vm::set_index`); a non-flat key or a struct receiver deopts *before* any user `hash`/`eq`/index hook runs, so no effect replays. `map` 272.9 → 173.3 ms (−36.5%), `map_str` 394.6 → 280.6 ms (−28.9%). **General `CallMethod`/`CallHook`:** `host_method` resolves through `Vm::method_entry` (the arm `do_method_call` uses) and direct-calls a pure compiled body through `call_compiled` (shared with `host_call`); a printing or heap-mutating callee deopts before it runs. `poly_method` 2490.4 → 1162 ms (−53.3%), one budget deopt in total (a nested compiled loop cannot yield at its back-edge and deopts once by design), then ≈1M compiled iterations. `unique` 163.8 → 111.4 ms (−32%) even though the work is native: its push loop now runs compiled and deopts only at the `unique` call. **`fib` call boundary:** a per-`Jit` resolved-callee cache per `Op::Call` site stores `(word, proto, home, entry, n_slots, effects)`; a hit skips the heap walk, arity check, entry lookup and effects scan, and a word match is re-validated against the live heap object (`(proto, home)`) because a swept slot can be reused. Paired against a base-commit build, both orders, `-r 20`: base 194.1±15.7 / 200.5±18.1 ms against 182.9±20.6 / 179.3±15.5 ms — **5.8–10.6%, about 8%, under the 10% target**. The residual is the virtual-frame setup (`gc_poll`, the depth guard, the slot fill, the prologue) and the callee's `GetGlobal` load, not the hit path: a 2026-12-08 throwaway patch that trusted the cached cell without re-validating the live callee measured `fib` 186.9±17.8 against 186.3±18.8 ms (`-r 20`; 309.5±10.3 against 308.3±18.6 ms pinned to one core, `-r 40`), i.e. about 0.4% (≈0.25 ns of ~67 ns per call), so hit-path validation is not a 10% lever.
 
 ### Ratio to CPython
-The last sweep with a CPython column ran on 2026-12-08 (default build, JIT on; CPython 3.14.7, `benches/run.chz`). Lower is better; ten of the eleven hot protos compile (`empty` has none); `unique` compiles its push loop and deopts at the native `unique` call.
+The last sweep with a CPython column ran on 2026-12-08 (default build, JIT on; CPython 3.14.7, `benches/run.chz`). Lower is better; ten of the eleven hot protos compile (`empty` has none); `unique` compiles its push loop and deopts at the native `unique` call. `poly_method`, `map_str` and `str` were re-measured after the method-path plan (paired, same box; see the wave-2 record).
 
 | bench | Chezzi ms | CPython ms | Chezzi ÷ CPython |
 |---|---:|---:|---:|
 | `fib` | 179.3–182.9 | 158.9 | 1.13–1.15× |
-| `str` | 207.1 | 142.3 | 1.46× |
+| `str` | 177.4 | 142.3 | 1.25× |
 | `primes` | 325.8 | 543.5 | 1.67× faster |
 | `loop` | 346.1 | 1558.8 | 4.50× faster |
 | `list` | 255.4 | 273.4 | 1.07× faster |
 | `struct` | 258.3 | 272.3 | 1.05× faster |
-| `poly_method` | 1162 | 541.4 | 2.15× |
+| `poly_method` | 1024 | 541.4 | 1.89× |
 | `map` | 173.3 | 147.5 | 1.17× |
-| `map_str` | 280.6 | 135.2 | 2.08× |
+| `map_str` | 226.0 | 135.2 | 1.67× |
 | `unique` | 111.4 | 93.3 | 1.19× |
 | `empty` | 8.7 | 16.7 | 1.92× faster |
 
