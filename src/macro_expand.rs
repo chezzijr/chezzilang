@@ -856,6 +856,7 @@ fn run_macro(
     driver: &str,
 ) -> Result<Expr, ResolveError> {
     let mut runner = graph.clone();
+    let foreign = foreign_calls(graph, entry);
     // A user module other than the entry never runs its top level or its methods: reduce it to
     // imports + type declarations, so expansion cannot observe or mutate the world through it.
     for (idx, module) in runner.modules.iter_mut().enumerate() {
@@ -866,9 +867,25 @@ fn run_macro(
         module.ast.stmts = reduce(stmts, &Kept::default());
     }
     let stmts = std::mem::take(&mut runner.modules[entry].ast.stmts);
-    runner.modules[entry].ast.stmts =
-        runner_module(stmts, macro_name, name_span, &args, call_span, driver)?;
+    runner.modules[entry].ast.stmts = runner_module(
+        stmts, macro_name, name_span, &args, call_span, driver, &foreign,
+    )?;
     crate::desugar::run(&mut runner).map_err(|e| err(call_span, e.message))?;
+    // The runner used to go straight from desugar to compile, but `compile_graph` assumes a checked
+    // graph: an undefined name or a type error in a helper panicked the compiler or carried a bad
+    // value into the wire decode. Check it like any other module first. Errors in the entry module
+    // win, so a diagnostic points at the user's helper, not at synthesized runner code.
+    if let Err(errs) = crate::checker::check_graph(&runner) {
+        let entry_file = runner.modules[entry].file;
+        let first = errs
+            .iter()
+            .find(|e| e.span.file == entry_file)
+            .or_else(|| errs.first());
+        return Err(match first {
+            Some(e) => err(e.span, e.message.clone()),
+            None => err(call_span, format!("macro `@{macro_name}` did not check")),
+        });
+    }
     let text = run_runner(&runner, driver, macro_name, call_span)?;
     decode(&text, call_span, macro_name).map_err(|message| err(call_span, message))
 }
@@ -940,10 +957,11 @@ fn runner_module(
     args: &[Expr],
     span: Span,
     driver: &str,
+    foreign: &Foreign,
 ) -> Result<Vec<Stmt>, ResolveError> {
     find_macro(&stmts, macro_name, name_span)?;
     let kept = reachable(&stmts, macro_name);
-    sandbox_check(&stmts, &kept)?;
+    sandbox_check(&stmts, &kept, foreign)?;
     let mut out = reduce(stmts, &kept);
     // The runner compiles the kept AST, so no `MacroCall` may survive in it. A kept helper calling a
     // macro is macro-generated macros, a stated non-goal.
@@ -977,16 +995,26 @@ fn reduce(stmts: Vec<Stmt>, kept: &Kept) -> Vec<Stmt> {
                 return Some(stmt);
             }
             if let StmtKind::Struct {
-                fields, methods, ..
+                protocols,
+                fields,
+                methods,
+                ..
             } = &mut stmt.kind
             {
+                // The runner keeps no methods, so it cannot satisfy a protocol; drop the listings
+                // too or the checker would report every derived member missing.
+                protocols.clear();
                 for f in fields.iter_mut() {
                     f.default = None;
                 }
                 methods.clear();
                 return Some(stmt);
             }
-            if let StmtKind::Enum { methods, .. } = &mut stmt.kind {
+            if let StmtKind::Enum {
+                protocols, methods, ..
+            } = &mut stmt.kind
+            {
+                protocols.clear();
                 methods.clear();
                 return Some(stmt);
             }
@@ -1142,8 +1170,79 @@ fn collect_refs(
     });
 }
 
+/// The functions a macro helper may not call because they live in another user module: expansion is
+/// single-module (plan D7), and the runner keeps only the entry module's fns. Collected from the
+/// resolved imports so a type imported from another module is still allowed (only fn CALLS refuse).
+#[derive(Default)]
+struct Foreign {
+    /// `import lib` / `import l from lib`: module binding → (dotted path, its top-level fn names).
+    modules: HashMap<String, (String, HashSet<String>)>,
+    /// `import f from lib`: fn binding → (dotted path, the fn's own name).
+    fns: HashMap<String, (String, String)>,
+}
+
+fn foreign_calls(graph: &ModuleGraph, entry: usize) -> Foreign {
+    let mut out = Foreign::default();
+    for ri in &graph.modules[entry].imports {
+        let Some(target) = graph.modules.iter().find(|m| m.id == ri.target) else {
+            continue;
+        };
+        if target.is_std() {
+            continue;
+        }
+        let dotted = target.dotted.join(".");
+        let fns: HashSet<String> = target
+            .ast
+            .stmts
+            .iter()
+            .filter_map(|s| {
+                if let StmtKind::Fn(decl) = &s.kind {
+                    Some(decl.name.clone())
+                } else {
+                    None
+                }
+            })
+            .collect();
+        match &ri.import {
+            Import::Module { alias, path, .. } => {
+                let bound = alias
+                    .clone()
+                    .or_else(|| path.last().cloned())
+                    .unwrap_or_default();
+                out.modules.insert(bound, (dotted, fns));
+            }
+            Import::From { names, .. } => {
+                for (name, alias) in names {
+                    let bound = alias.clone().unwrap_or_else(|| name.clone());
+                    if fns.contains(name) {
+                        out.fns.insert(bound, (dotted.clone(), name.clone()));
+                    }
+                }
+            }
+            Import::Variants { .. } => {}
+        }
+    }
+    out
+}
+
+/// The `(module, fn)` a call names when it targets another user module, if any.
+fn foreign_call(callee: &Expr, foreign: &Foreign) -> Option<(String, String)> {
+    if let ExprKind::Ident(n) = &callee.kind {
+        return foreign.fns.get(n).cloned();
+    }
+    let ExprKind::Field { obj, name, .. } = &callee.kind else {
+        return None;
+    };
+    let ExprKind::Ident(m) = &obj.kind else {
+        return None;
+    };
+    let (module, fns) = foreign.modules.get(m)?;
+    fns.contains(name.as_str())
+        .then(|| (module.clone(), name.clone()))
+}
+
 /// Refuse any reachable macro code that names a banned std module, or calls `print`.
-fn sandbox_check(stmts: &[Stmt], kept: &Kept) -> Result<(), ResolveError> {
+fn sandbox_check(stmts: &[Stmt], kept: &Kept, foreign: &Foreign) -> Result<(), ResolveError> {
     let mut banned: Vec<(String, String)> = Vec::new();
     for stmt in stmts {
         let StmtKind::Import(import) = &stmt.kind else {
@@ -1208,6 +1307,18 @@ fn sandbox_check(stmts: &[Stmt], kept: &Kept) -> Result<(), ResolveError> {
             } else {
                 None
             };
+            if let ExprKind::Call { callee, .. } = &e.kind
+                && let Some((module, name)) = foreign_call(callee, foreign)
+            {
+                offender = Some((
+                    e.span,
+                    format!(
+                        "a macro helper may not call `{module}.{name}`: a macro may call only \
+                         functions in its own module (or std)"
+                    ),
+                ));
+                return false;
+            }
             if let ExprKind::Ident(n) = &e.kind
                 && n == "print"
             {

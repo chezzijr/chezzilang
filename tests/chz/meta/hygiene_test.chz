@@ -3,19 +3,22 @@
 # frame) silently built the wrong value.
 
 import Expr, Span, ExprKind from std.meta
+import std.meta
 
 fn int_expr(n: int) -> Expr:
     return Expr(Span(0, 0), ExprKind.Int(n))
 
 @macro
-fn params_named_like_imports(Span: int, Expr: int, ExprKind: int) -> Expr:
+fn params_named_like_imports(
+    Span: std.meta.Expr, Expr: std.meta.Expr, ExprKind: std.meta.Expr
+) -> Expr:
     return @quote: 1 + 2
 
 test fn a_param_named_like_a_meta_import_does_not_shadow_a_quote():
     assert @params_named_like_imports(10, 20, 30) == 3
 
 @macro
-fn hole_only(e: Expr, Span: int) -> Expr:
+fn hole_only(e: Expr, Span: std.meta.Expr) -> Expr:
     return @quote: $(e)
 
 test fn a_hole_only_quote_with_a_shadowing_param():

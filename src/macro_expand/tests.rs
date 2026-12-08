@@ -142,7 +142,7 @@ fn a_binder_named_like_a_meta_import_does_not_break_the_quote() {
     let dir = crate::test_support::TmpDir::new();
     let entry = dir.write(
         "main.chz",
-        "import Expr, Span, ExprKind from std.meta\n@macro\nfn m(Span: int) -> Expr:\n    return @quote: 1 + 2\nprint(@m(1))\n",
+        "import Expr, Span, ExprKind from std.meta\n@macro\nfn m(Span: Expr) -> Expr:\n    return @quote: 1 + 2\nprint(@m(1))\n",
     );
     super::build_graph(&entry, None, None)
         .expect("a binder named like a meta import must not shadow the runner's alias");
@@ -246,6 +246,75 @@ fn a_generic_protocol_is_refused_with_a_clear_error() {
          fn m(sig: std.meta.Member, item: std.meta.Struct) -> std.meta.Expr:\n    return @quote: 1\n",
     );
     assert!(e.contains("generic protocol"), "{e}");
+}
+
+// ----- a macro helper's body is checked (M9) ------------------------------------------------
+
+#[test]
+fn a_helper_with_an_undefined_name_is_refused_at_the_helper() {
+    // The runner used to compile the helper unchecked, so `nope()` panicked the compiler with
+    // "global 'nope' has no slot". It must be a normal undefined-name error on the helper's line.
+    let src = "import std.meta\n\
+               fn bad() -> int:\n    return nope()\n\
+               @macro\n\
+               fn m() -> std.meta.Expr:\n    return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Int(bad()))\n\
+               print(@m())\n";
+    let e = expand_res(src);
+    assert!(e.message.contains("unknown name"), "{}", e.message);
+    assert!(e.message.contains("nope"), "{}", e.message);
+    assert_eq!(e.span.line, 3, "the helper's own line");
+}
+
+#[test]
+fn a_helper_with_a_type_error_is_refused_before_it_runs() {
+    // `-> int` returning a str used to compile into the VM and surface as "malformed integer in
+    // macro result" at the call site.
+    let src = "import std.meta\n\
+               fn bad() -> int:\n    return \"not an int\"\n\
+               @macro\n\
+               fn m() -> std.meta.Expr:\n    return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Int(bad()))\n\
+               print(@m())\n";
+    let e = expand_res(src);
+    assert!(!e.message.contains("malformed integer"), "{}", e.message);
+    assert!(!e.message.contains("failed while running"), "{}", e.message);
+    assert_eq!(e.span.line, 3, "the helper's own line");
+}
+
+#[test]
+fn a_helper_may_not_call_a_user_method() {
+    // `reduce` clears user methods, so the runner has none. The refusal must name the method, not
+    // fault at run time with a bare "has no method".
+    let src = "import std.meta\n\
+               struct Box:\n    v: int\n\n    fn doubled(self) -> int:\n        return self.v * 2\n\
+               fn via(b: Box) -> int:\n    return b.doubled()\n\
+               @macro\n\
+               fn m() -> std.meta.Expr:\n    return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Int(via(Box(21))))\n\
+               print(@m())\n";
+    let e = expand_res(src);
+    assert!(e.message.contains("doubled"), "{}", e.message);
+    assert!(!e.message.contains("failed while running"), "{}", e.message);
+    assert_eq!(e.span.line, 8, "the helper's call");
+}
+
+#[test]
+fn a_helper_may_not_call_a_function_from_another_module() {
+    // Used to panic the compiler with "global 'double' has no slot".
+    let dir = crate::test_support::TmpDir::new();
+    dir.write("lib.chz", "fn double(n: int) -> int:\n    return n * 2\n");
+    let entry = dir.write(
+        "main.chz",
+        "import std.meta\nimport double from lib\n\
+         @macro\n\
+         fn m() -> std.meta.Expr:\n    return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Int(double(4)))\n\
+         print(@m())\n",
+    );
+    let e = match super::build_graph(&entry, None, None) {
+        Ok(_) => panic!("expected a refusal"),
+        Err(e) => e,
+    };
+    assert!(e.message.contains("its own module"), "{}", e.message);
+    assert!(e.message.contains("double"), "{}", e.message);
+    assert_eq!(e.span.line, 5, "the helper's call");
 }
 
 // ----- view rendering -----------------------------------------------------------------------

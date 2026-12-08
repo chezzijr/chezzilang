@@ -43,7 +43,7 @@ struct Order(Audited):
     total: int
 
 @macro
-fn derive_audit(sig: std.meta.Member, item: std.meta.Struct) -> std.meta.Expr:
+fn derive_audit(sig: std.meta.Member, item: std.meta.Item) -> std.meta.Expr:
     if sig.ret.text != "None":
         return std.meta.compile_error("a void member has the None return view", sig.span)
     return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.NoneLit)
