@@ -21,8 +21,9 @@
 //! not call another macro (macro-generated macros are a non-goal).
 
 use crate::ast::{
-    Attr, Expr, ExprKind, FnDecl, Import, MacroCallInfo, NodeId, Param, Pattern, Quote, Span, Stmt,
-    StmtKind, visit_expr_all, visit_exprs_in_block, visit_exprs_in_block_all,
+    Attr, Expr, ExprKind, FnDecl, Import, MacroCallInfo, MethodSig, NodeId, Param, Pattern, Quote,
+    Span, Stmt, StmtKind, Type, Variadic, visit_expr_all, visit_exprs_in_block,
+    visit_exprs_in_block_all,
 };
 use crate::native::HostConfig;
 use crate::resolver::{ModuleGraph, ResolveError};
@@ -37,11 +38,13 @@ const BANNED_MODULES: &[&str] = &[
 ];
 
 /// `pub fn expand` — rewrite every `MacroCall` in `graph`'s entry module, in source order, until none
-/// remain. Runs before desugar, so the spliced AST is desugared/checked like written code.
+/// remain, after expanding every `@generated_by` protocol member. Runs before desugar, so the
+/// spliced AST is desugared/checked like written code.
 pub fn expand(graph: &mut ModuleGraph) -> Result<(), ResolveError> {
     let entry = graph.modules.len().saturating_sub(1);
     refuse_cross_module_calls(graph, entry)?;
     refuse_nested_macros(&mut graph.modules[entry].ast.stmts)?;
+    expand_generated_members(graph, entry)?;
     // Each expansion removes one call site and splices a node with no macro call in it (the wire
     // form has no macro tag), so the loop is bounded by the call sites present at the start. The
     // `+ 64` is a fuse against a future macro-returning-macro feature, not the normal budget.
@@ -98,6 +101,14 @@ fn refuse_cross_module_calls(graph: &mut ModuleGraph, entry: usize) -> Result<()
                 call.span,
                 "`@macro` expansion is single-module in this build: a macro call must live in the \
                  module that defines the macro"
+                    .to_string(),
+            ));
+        }
+        if let Some(g) = marked_members(&module.ast.stmts)?.first() {
+            return Err(err(
+                g.attr_span,
+                "`@generated_by` expansion is single-module in this build: the marked protocol \
+                 must live in the module that lists it"
                     .to_string(),
             ));
         }
@@ -179,6 +190,433 @@ fn replace_by_id(stmts: &mut [Stmt], id: NodeId, value: Expr) -> bool {
     done
 }
 
+// ----- generated members: `@generated_by` -----------------------------------------------
+
+/// One marked protocol member to derive: its protocol, the protocol's type-parameter names, the
+/// signature, the macro, and the span of the `@generated_by` attribute.
+struct GenMember {
+    protocol: String,
+    type_params: Vec<String>,
+    sig: MethodSig,
+    macro_name: String,
+    attr_span: Span,
+}
+
+/// The module's `std.meta` spellings, resolved on demand: a job only needs the constructors it
+/// actually builds (a fieldless struct never builds a `Field`).
+struct MetaNames<'a> {
+    stmts: &'a [Stmt],
+    span: Span,
+}
+
+/// Expand every `@generated_by(m)` protocol member.
+///
+/// For each struct in the entry module that lists the protocol and has no method of the
+/// member's name, `m` runs with the member signature and the struct item as `std.meta` values.
+/// The expression it returns becomes the body of a real method on the struct, so the checker
+/// sees an ordinary implementation and the protocol conformance is unchanged. A user-written
+/// method of the same name wins (plan D8). Only a directly listed protocol triggers; the parent
+/// chain is a productionization item.
+fn expand_generated_members(graph: &mut ModuleGraph, entry: usize) -> Result<(), ResolveError> {
+    let marked = marked_members(&graph.modules[entry].ast.stmts)?;
+    if marked.is_empty() {
+        return Ok(());
+    }
+    // Plan the jobs: a struct that lists the protocol and lacks the member. The first marked
+    // member of a name wins, so two protocols cannot both splice the same method.
+    let mut jobs: Vec<(usize, usize)> = Vec::new();
+    let mut planned: HashSet<(usize, String)> = HashSet::new();
+    for (idx, stmt) in graph.modules[entry].ast.stmts.iter().enumerate() {
+        let StmtKind::Struct {
+            protocols, methods, ..
+        } = &stmt.kind
+        else {
+            continue;
+        };
+        for (j, g) in marked.iter().enumerate() {
+            if !lists_protocol(protocols, &g.protocol) {
+                continue;
+            }
+            if methods.iter().any(|m| m.name == g.sig.name) {
+                continue;
+            }
+            if !g.type_params.is_empty() {
+                return Err(err(
+                    g.sig.name_span,
+                    format!(
+                        "`@generated_by` does not support the generic protocol `{}` yet: its \
+                         generated signature would carry unbound type parameters",
+                        g.protocol
+                    ),
+                ));
+            }
+            if planned.insert((idx, g.sig.name.clone())) {
+                jobs.push((idx, j));
+            }
+        }
+    }
+    if jobs.is_empty() {
+        return Ok(());
+    }
+    // Run every job against the untouched graph first: running borrows the graph, so the struct
+    // cannot be mutated while its macro runs. Splice after all runs.
+    let generated: Vec<(usize, FnDecl)> = {
+        let names = MetaNames {
+            stmts: &graph.modules[entry].ast.stmts,
+            span: marked[0].sig.name_span,
+        };
+        let mut out: Vec<(usize, FnDecl)> = Vec::new();
+        for (idx, j) in jobs {
+            let g = &marked[j];
+            let (struct_name, fields, struct_span) = {
+                let StmtKind::Struct {
+                    name,
+                    fields,
+                    name_span,
+                    ..
+                } = &graph.modules[entry].ast.stmts[idx].kind
+                else {
+                    unreachable!("a job holds a struct index")
+                };
+                (name.clone(), fields.clone(), *name_span)
+            };
+            let item = struct_view(&struct_name, &fields, struct_span, &names)?;
+            let sig = member_view(&g.sig, &names)?;
+            let driver = format!("$macro_gen_{idx}_{}", g.sig.name);
+            let body = run_macro(
+                graph,
+                entry,
+                &g.macro_name,
+                g.sig.name_span,
+                g.sig.name_span,
+                vec![sig, item],
+                &driver,
+            )?;
+            out.push((idx, generated_method(&g.sig, body)));
+        }
+        out
+    };
+    for (idx, decl) in generated {
+        if let StmtKind::Struct { methods, .. } = &mut graph.modules[entry].ast.stmts[idx].kind {
+            methods.push(decl);
+        }
+    }
+    Ok(())
+}
+
+/// The `@generated_by` members a module's protocol declarations mark.
+fn marked_members(stmts: &[Stmt]) -> Result<Vec<GenMember>, ResolveError> {
+    let mut marked = Vec::new();
+    for stmt in stmts {
+        let StmtKind::Protocol {
+            name,
+            type_params,
+            methods,
+            ..
+        } = &stmt.kind
+        else {
+            continue;
+        };
+        for m in methods {
+            let Some(attr) = m.attrs.iter().find(|a| a.name == "generated_by") else {
+                continue;
+            };
+            marked.push(GenMember {
+                protocol: name.clone(),
+                type_params: type_params.iter().map(|t| t.name.clone()).collect(),
+                sig: m.clone(),
+                macro_name: generated_macro_name(attr)?,
+                attr_span: attr.span,
+            });
+        }
+    }
+    Ok(marked)
+}
+
+/// The macro named by `@generated_by(m)`: exactly one bare name.
+fn generated_macro_name(attr: &Attr) -> Result<String, ResolveError> {
+    match attr.args.as_slice() {
+        [] => Err(err(
+            attr.name_span,
+            "`@generated_by` needs a macro name: `@generated_by(derive_x)`".to_string(),
+        )),
+        [arg] => {
+            if let ExprKind::Ident(n) = &arg.kind {
+                Ok(n.clone())
+            } else {
+                Err(err(
+                    arg.span,
+                    "`@generated_by` takes a top-level macro name (cross-module macros are out \
+                     of scope)"
+                        .to_string(),
+                ))
+            }
+        }
+        _ => Err(err(
+            attr.span,
+            "`@generated_by` takes exactly one macro name".to_string(),
+        )),
+    }
+}
+
+/// Does a type's protocol list name the entry module's `name`?
+///
+/// Only the exact source spelling matches. A module-qualified `lib.P` is another module's protocol
+/// (the checker resolves it through the import, `src/checker/setup.rs`), and parent-protocol
+/// triggering is a productionization item.
+fn lists_protocol(protocols: &[crate::ast::ListedProtocol], name: &str) -> bool {
+    protocols.iter().any(|p| p.bound.name == name)
+}
+
+impl<'a> MetaNames<'a> {
+    /// This module's spelling of one `std.meta` member, or a resolve error naming the import.
+    fn get(&self, member: &str) -> Result<String, ResolveError> {
+        crate::desugar::meta_member_name(self.stmts, member).ok_or_else(|| {
+            err(
+                self.span,
+                format!(
+                    "`@generated_by` needs `{member}` from `std.meta`: add `import std.meta` \
+                     (or import `{member}` from std.meta) to this module"
+                ),
+            )
+        })
+    }
+}
+
+/// `std.meta.Struct(name, [fields], span)` for a struct declaration.
+fn struct_view(
+    name: &str,
+    fields: &[crate::ast::Field],
+    span: Span,
+    names: &MetaNames,
+) -> Result<Expr, ResolveError> {
+    let mut field_values = Vec::with_capacity(fields.len());
+    for f in fields {
+        // `Field` is only spelled when a field is actually built.
+        let field = names.get("Field")?;
+        let ty = type_expr(&f.ty, f.name_span, names)?;
+        field_values.push(ctor(
+            &field,
+            vec![
+                str_lit(&f.name, f.name_span),
+                ty,
+                span_value(f.name_span, names)?,
+            ],
+            f.name_span,
+        ));
+    }
+    let list = Expr::new(ExprKind::List(field_values, None), span);
+    let strukt = names.get("Struct")?;
+    Ok(ctor(
+        &strukt,
+        vec![str_lit(name, span), list, span_value(span, names)?],
+        span,
+    ))
+}
+
+/// `std.meta.Member(name, ret, span)` for a protocol member signature.
+fn member_view(sig: &MethodSig, names: &MetaNames) -> Result<Expr, ResolveError> {
+    let ret = type_expr_opt(sig.ret.as_ref(), sig.name_span, names)?;
+    let member = names.get("Member")?;
+    Ok(ctor(
+        &member,
+        vec![
+            str_lit(&sig.name, sig.name_span),
+            ret,
+            span_value(sig.name_span, names)?,
+        ],
+        sig.name_span,
+    ))
+}
+
+fn type_expr(t: &Type, span: Span, names: &MetaNames) -> Result<Expr, ResolveError> {
+    let text = type_source(t);
+    let ty = names.get("TypeExpr")?;
+    Ok(ctor(
+        &ty,
+        vec![str_lit(&text, span), span_value(span, names)?],
+        span,
+    ))
+}
+
+fn type_expr_opt(t: Option<&Type>, span: Span, names: &MetaNames) -> Result<Expr, ResolveError> {
+    match t {
+        Some(t) => type_expr(t, span, names),
+        // A member with no return type is void: spell it as the void type, like `Type::Nil`.
+        None => {
+            let ty = names.get("TypeExpr")?;
+            Ok(ctor(
+                &ty,
+                vec![str_lit("None", span), span_value(span, names)?],
+                span,
+            ))
+        }
+    }
+}
+
+/// The method a `@generated_by` member becomes: the protocol's own signature with the macro's
+/// expression as its body. A void member evaluates the expression as a statement; every other
+/// member returns it.
+fn generated_method(sig: &MethodSig, body: Expr) -> FnDecl {
+    let span = sig.name_span;
+    let stmt = match sig.ret {
+        Some(_) => Stmt {
+            kind: StmtKind::Return(Some(body)),
+            span,
+        },
+        None => Stmt {
+            kind: StmtKind::Expr(body),
+            span,
+        },
+    };
+    FnDecl {
+        name: sig.name.clone(),
+        attrs: Vec::new(),
+        name_span: span,
+        type_params: Vec::new(),
+        where_bounds: Vec::new(),
+        params: sig.params.clone(),
+        ret: sig.ret.clone(),
+        body: vec![stmt],
+        is_generator: false,
+        is_test: false,
+        inline_expr_body: false,
+        doc: None,
+    }
+}
+
+// ----- rendering views to std.meta constructor calls ---------------------------------------
+
+/// `a.b.c(args)`.
+fn ctor(path: &str, args: Vec<Expr>, span: Span) -> Expr {
+    Expr::new(
+        ExprKind::Call {
+            callee: Box::new(dotted(path, span)),
+            args,
+            named: Vec::new(),
+            type_args: Vec::new(),
+            bracket: None,
+        },
+        span,
+    )
+}
+
+/// `a.b.c` as the `Field` chain every name walker already understands.
+fn dotted(path: &str, span: Span) -> Expr {
+    let mut parts = path.split('.');
+    let first = parts.next().unwrap_or(path);
+    let mut e = Expr::new(ExprKind::Ident(first.to_string()), span);
+    for part in parts {
+        e = Expr::new(
+            ExprKind::Field {
+                obj: Box::new(e),
+                name: part.to_string(),
+                name_span: span,
+            },
+            span,
+        );
+    }
+    e
+}
+
+fn str_lit(s: &str, span: Span) -> Expr {
+    Expr::new(ExprKind::Str(s.to_string()), span)
+}
+
+fn int_lit(n: i64, span: Span) -> Expr {
+    Expr::new(ExprKind::Int(n), span)
+}
+
+fn span_value(span: Span, names: &MetaNames) -> Result<Expr, ResolveError> {
+    let span_ty = names.get("Span")?;
+    Ok(ctor(
+        &span_ty,
+        vec![
+            int_lit(i64::from(span.line), span),
+            int_lit(i64::from(span.col), span),
+        ],
+        span,
+    ))
+}
+
+/// A type annotation as source text (the `TypeExpr` view's payload).
+fn type_source(t: &Type) -> String {
+    match t {
+        Type::Named { name, .. } => name.clone(),
+        Type::Qualified { module, name, args } => {
+            let head = format!("{module}.{name}");
+            if args.is_empty() {
+                head
+            } else {
+                format!("{head}[{}]", type_list(args))
+            }
+        }
+        // `T?` / `T!` / `T!E` are stored as the private carriers `$Option` / `$Result`; print the
+        // surface spelling a user wrote and the parser reads back.
+        Type::Generic(head, args, _)
+            if crate::ast::unprivate(head) == "Option" && args.len() == 1 =>
+        {
+            format!("{}?", postfix_base(&args[0]))
+        }
+        Type::Generic(head, args, _)
+            if crate::ast::unprivate(head) == "Result" && args.len() == 1 =>
+        {
+            format!("{}!", postfix_base(&args[0]))
+        }
+        Type::Generic(head, args, _)
+            if crate::ast::unprivate(head) == "Result" && args.len() == 2 =>
+        {
+            format!("{}!{}", postfix_base(&args[0]), type_source(&args[1]))
+        }
+        Type::Generic(head, args, _) => format!("{head}[{}]", type_list(args)),
+        Type::Func {
+            params,
+            ret,
+            labels,
+            variadic,
+        } => {
+            let mut parts: Vec<String> = params
+                .iter()
+                .enumerate()
+                .map(|(i, p)| {
+                    let text = type_source(p);
+                    match labels.get(i).and_then(|l| l.as_ref()) {
+                        Some(label) => format!("{label}: {text}"),
+                        None => text,
+                    }
+                })
+                .collect();
+            match variadic {
+                Variadic::No => {}
+                Variadic::Pack => {
+                    if let Some(last) = parts.last_mut() {
+                        *last = format!("...{last}");
+                    }
+                }
+                Variadic::C => parts.push("...".to_string()),
+            }
+            format!("fn({}) -> {}", parts.join(", "), type_source(ret))
+        }
+        Type::Tuple(ts) => format!("({})", type_list(ts)),
+        Type::Nil(_) => "None".to_string(),
+    }
+}
+
+/// A type in the operand position of a postfix `?`/`!`: a func or tuple needs parentheses to keep
+/// the postfix outside it.
+fn postfix_base(t: &Type) -> String {
+    match t {
+        Type::Func { .. } | Type::Tuple(_) => format!("({})", type_source(t)),
+        Type::Named { .. } | Type::Qualified { .. } | Type::Generic(..) | Type::Nil(_) => {
+            type_source(t)
+        }
+    }
+}
+
+fn type_list(ts: &[Type]) -> String {
+    ts.iter().map(type_source).collect::<Vec<_>>().join(", ")
+}
+
 // ----- running one macro ---------------------------------------------------------------
 
 fn run_and_decode(
@@ -186,7 +624,49 @@ fn run_and_decode(
     entry: usize,
     call: &MacroCallInfo,
 ) -> Result<Expr, ResolveError> {
+    // A macro call's arguments are source expressions: each is captured as a syntax value.
+    let args: Vec<Expr> = call
+        .args
+        .clone()
+        .into_iter()
+        .map(|arg| {
+            Expr::new(
+                ExprKind::Quote(Box::new(Quote {
+                    body: vec![Stmt {
+                        kind: StmtKind::Expr(arg.clone()),
+                        span: arg.span,
+                    }],
+                    span: arg.span,
+                })),
+                arg.span,
+            )
+        })
+        .collect();
     let driver = format!("$macro_run_{}", call.id.0);
+    run_macro(
+        graph,
+        entry,
+        &call.name,
+        call.name_span,
+        call.span,
+        args,
+        &driver,
+    )
+}
+
+/// Run `macro_name` with `args` (already `std.meta` VALUES, not source expressions) and decode its
+/// returned syntax value. The `@generated_by` expander passes compiler-built views; a `@macro`
+/// call passes quoted source.
+#[allow(clippy::too_many_arguments)]
+fn run_macro(
+    graph: &ModuleGraph,
+    entry: usize,
+    macro_name: &str,
+    name_span: Span,
+    call_span: Span,
+    args: Vec<Expr>,
+    driver: &str,
+) -> Result<Expr, ResolveError> {
     let mut runner = graph.clone();
     // A user module other than the entry never runs its top level or its methods: reduce it to
     // imports + type declarations, so expansion cannot observe or mutate the world through it.
@@ -198,21 +678,25 @@ fn run_and_decode(
         module.ast.stmts = reduce(stmts, &Kept::default());
     }
     let stmts = std::mem::take(&mut runner.modules[entry].ast.stmts);
-    runner.modules[entry].ast.stmts = runner_module(stmts, call, &driver)?;
-    crate::desugar::run(&mut runner).map_err(|e| err(call.span, e.message))?;
-    let text = run_runner(&runner, &driver, call)?;
-    decode(&text, call).map_err(|message| err(call.span, message))
+    runner.modules[entry].ast.stmts =
+        runner_module(stmts, macro_name, name_span, &args, call_span, driver)?;
+    crate::desugar::run(&mut runner).map_err(|e| err(call_span, e.message))?;
+    let text = run_runner(&runner, driver, macro_name, call_span)?;
+    decode(&text, call_span, macro_name).map_err(|message| err(call_span, message))
 }
 
 /// Build the throwaway entry module: imports + type declarations + the macro's reachable fns + the
 /// driver.
 fn runner_module(
     stmts: Vec<Stmt>,
-    call: &MacroCallInfo,
+    macro_name: &str,
+    name_span: Span,
+    args: &[Expr],
+    span: Span,
     driver: &str,
 ) -> Result<Vec<Stmt>, ResolveError> {
-    find_macro(&stmts, &call.name, call.name_span)?;
-    let kept = reachable(&stmts, &call.name);
+    find_macro(&stmts, macro_name, name_span)?;
+    let kept = reachable(&stmts, macro_name);
     sandbox_check(&stmts, &kept)?;
     let mut out = reduce(stmts, &kept);
     // The runner compiles the kept AST, so no `MacroCall` may survive in it. A kept helper calling a
@@ -231,7 +715,7 @@ fn runner_module(
             ));
         }
     }
-    out.push(driver_stmt(&call.name, &call.args, call.span, driver)?);
+    out.push(driver_stmt(macro_name, args, span, driver));
     Ok(out)
 }
 
@@ -533,32 +1017,14 @@ fn module_name(path: &[String]) -> &'static str {
     }
 }
 
-/// The synthesized driver: `fn <name>(): print(<macro>(<quoted arg>…).encode())`.
-fn driver_stmt(
-    macro_name: &str,
-    args: &[Expr],
-    span: Span,
-    driver: &str,
-) -> Result<Stmt, ResolveError> {
-    let quoted: Vec<Expr> = args
-        .iter()
-        .map(|arg| {
-            Expr::new(
-                ExprKind::Quote(Box::new(Quote {
-                    body: vec![Stmt {
-                        kind: StmtKind::Expr(arg.clone()),
-                        span: arg.span,
-                    }],
-                    span: arg.span,
-                })),
-                arg.span,
-            )
-        })
-        .collect();
+/// The synthesized driver: `fn <name>(): print(<macro>(<arg>…).encode())`. `args` are already
+/// `std.meta` values: a quoted source expression for a `@macro` call, or a compiler-built view for
+/// `@generated_by`.
+fn driver_stmt(macro_name: &str, args: &[Expr], span: Span, driver: &str) -> Stmt {
     let call = Expr::new(
         ExprKind::Call {
             callee: Box::new(Expr::new(ExprKind::Ident(macro_name.to_string()), span)),
-            args: quoted,
+            args: args.to_vec(),
             named: Vec::new(),
             type_args: Vec::new(),
             bracket: None,
@@ -592,7 +1058,7 @@ fn driver_stmt(
         },
         span,
     );
-    Ok(Stmt {
+    Stmt {
         kind: StmtKind::Fn(FnDecl {
             name: driver.to_string(),
             attrs: Vec::<Attr>::new(),
@@ -611,14 +1077,15 @@ fn driver_stmt(
             doc: None,
         }),
         span,
-    })
+    }
 }
 
 /// Compile and run the runner program; return its captured stdout.
 fn run_runner(
     runner: &ModuleGraph,
     driver: &str,
-    call: &MacroCallInfo,
+    macro_name: &str,
+    span: Span,
 ) -> Result<String, ResolveError> {
     let driver = driver.to_string();
     let graph = runner.clone();
@@ -633,8 +1100,8 @@ fn run_runner(
     let (stdout, _stderr, result, _code) = out;
     if let Err(e) = result {
         return Err(err(
-            call.span,
-            format!("macro `@{}` failed while running: {}", call.name, e.message),
+            span,
+            format!("macro `@{macro_name}` failed while running: {}", e.message),
         ));
     }
     let text = String::from_utf8_lossy(&stdout);
@@ -648,8 +1115,8 @@ fn run_runner(
         .to_string();
     if line.is_empty() {
         return Err(err(
-            call.span,
-            format!("macro `@{}` returned no value", call.name),
+            span,
+            format!("macro `@{macro_name}` returned no value"),
         ));
     }
     Ok(line)
@@ -658,18 +1125,19 @@ fn run_runner(
 // ----- decoding the wire form ----------------------------------------------------------
 
 /// One expression kind's payload, decoded into an `ExprKind` (children are already decoded).
-fn decode(text: &str, call: &MacroCallInfo) -> Result<Expr, String> {
+fn decode(text: &str, span: Span, macro_name: &str) -> Result<Expr, String> {
     let mut d = Wire {
         bytes: text.as_bytes(),
         pos: 0,
-        call,
+        file: span.file,
+        macro_name,
     };
     let expr = d.expr()?;
     d.ws();
     if d.pos != d.bytes.len() {
         return Err(format!(
-            "macro `@{}` returned trailing data at byte {}",
-            call.name, d.pos
+            "macro `@{macro_name}` returned trailing data at byte {}",
+            d.pos
         ));
     }
     Ok(expr)
@@ -678,7 +1146,8 @@ fn decode(text: &str, call: &MacroCallInfo) -> Result<Expr, String> {
 struct Wire<'a> {
     bytes: &'a [u8],
     pos: usize,
-    call: &'a MacroCallInfo,
+    file: u32,
+    macro_name: &'a str,
 }
 
 impl<'a> Wire<'a> {
@@ -737,7 +1206,7 @@ impl<'a> Wire<'a> {
                 .parse()
                 .map_err(|_| format!("malformed span column `{col}`"))?,
             // The experiment is single-module; every decoded node belongs to the call site's file.
-            file: self.call.span.file,
+            file: self.file,
         })
     }
 
@@ -865,7 +1334,7 @@ impl<'a> Wire<'a> {
                 let text = self.wire()?;
                 return Err(format!(
                     "macro `@{}` returned an opaque node `{text}`, which this build cannot splice",
-                    self.call.name
+                    self.macro_name
                 ));
             }
             other => return Err(format!("unknown node tag `{other}` in macro result")),

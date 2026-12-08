@@ -55,6 +55,44 @@ struct Expr:
     fn encode(self) -> str:
         return "(" + tag(self.kind) + " " + "{self.span.line}:{self.span.col}" + payload(self.kind) + ")"
 
+# ----- item views (M4): a macro reads a declaration as pure data ----------------------------
+
+# A type as written in source: its text plus a span. `to_source()` is the text itself; the view is
+# deliberately flat (no structural type enum yet), so a macro that needs the head name can split
+# the text on '['.
+struct TypeExpr:
+    text: str
+    span: Span
+
+    fn to_source(self) -> str:
+        return self.text
+
+# One struct field: its name, its declared type and the span of the field's name.
+struct Field:
+    name: str
+    ty: TypeExpr
+    span: Span
+
+    fn to_source(self) -> str:
+        return self.name + ": " + self.ty.to_source()
+
+# One protocol member signature as a macro sees it: the name, the return type and the span.
+# Parameters are not exposed yet (M5): a body-only macro is spliced under this very signature, so
+# it can name them from the declaration it is generating for, and no M4 test reads them.
+struct Member:
+    name: str
+    ret: TypeExpr
+    span: Span
+
+# A struct declaration as a macro sees it: its name, its fields and the span of its name.
+struct Struct:
+    name: str
+    fields: List[Field]
+    span: Span
+
+    fn to_source(self) -> str:
+        return "struct " + self.name
+
 # `@quote: …` node → rendered source. A nested `Binary`/`Unary` is parenthesized so the text parses
 # back with the same shape; every other group is already atomic (literals, calls, fields, lists).
 fn render(k: ExprKind) -> str:

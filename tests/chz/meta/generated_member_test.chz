@@ -1,0 +1,49 @@
+# M4: a macro reads a struct through item views and `@generated_by` splices the member it derives.
+
+import std.meta
+
+protocol Described:
+    @generated_by(derive_describe)
+    fn describe() -> str
+
+struct User(Described):
+    id: int
+    name: str
+
+@macro
+fn derive_describe(sig: std.meta.Member, item: std.meta.Struct) -> std.meta.Expr:
+    if sig.name != "describe":
+        return std.meta.compile_error("no generated member '" + sig.name + "'", sig.span)
+    parts := ""
+    for f in item.fields:
+        if parts != "":
+            parts = parts + ", "
+        parts = parts + f.to_source()
+    text := item.name + "(" + parts + ")"
+    return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Str(text))
+
+test fn a_generated_static_member_is_callable():
+    assert User.describe() == "User(id: int, name: str)"
+
+struct Custom(Described):
+    fn describe() -> str:
+        return "custom"
+
+test fn a_user_written_member_wins():
+    assert Custom.describe() == "custom"
+
+protocol Audited:
+    @generated_by(derive_audit)
+    fn audit()
+
+struct Order(Audited):
+    total: int
+
+@macro
+fn derive_audit(sig: std.meta.Member, item: std.meta.Struct) -> std.meta.Expr:
+    if sig.ret.text != "None":
+        return std.meta.compile_error("a void member has the None return view", sig.span)
+    return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.NoneLit)
+
+test fn a_void_generated_member_is_callable():
+    Order.audit()

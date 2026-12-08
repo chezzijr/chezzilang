@@ -32,51 +32,52 @@ pub(super) struct MetaAccess {
 /// A module import (aliased or not) wins over a from-import because it is the shorter spelling and
 /// the one the error message recommends. `None` means the module does not import `std.meta` at all.
 pub(super) fn meta_access(stmts: &[Stmt]) -> Option<MetaAccess> {
+    Some(MetaAccess {
+        expr: meta_member_name(stmts, "Expr")?,
+        span: meta_member_name(stmts, "Span")?,
+        kind: meta_member_name(stmts, "ExprKind")?,
+    })
+}
+
+/// This module's spelling of one `std.meta` member: `std.meta.Struct` for a module import (aliased
+/// or not), `meta.Struct` for `import meta from std`, or `Struct` for a from-import. `None` when the
+/// module does not bind it.
+///
+/// The one owner of that spelling: quote lowering and the `@generated_by` driver both read it, so
+/// they cannot disagree about which import wins. A module import wins over a from-import.
+pub fn meta_member_name(stmts: &[Stmt], member: &str) -> Option<String> {
     for s in stmts {
         let StmtKind::Import(import) = &s.kind else {
             continue;
         };
-        // `import std.meta` / `import std.meta as m`, and the namespace spelling
-        // `import meta from std` (the resolver expands it to the module import for the graph).
-        let bound = match import {
+        match import {
             Import::Module { path, alias, .. }
                 if path == &["std".to_string(), "meta".to_string()] =>
             {
-                Some(alias.clone().unwrap_or_else(|| "std.meta".to_string()))
+                return Some(format!(
+                    "{}.{member}",
+                    alias.clone().unwrap_or_else(|| "std.meta".to_string())
+                ));
             }
-            Import::From { path, names, .. } if path == &["std".to_string()] => names
-                .iter()
-                .find(|(n, _)| n == "meta")
-                .map(|(n, a)| a.clone().unwrap_or_else(|| n.clone())),
-            Import::Module { .. } | Import::From { .. } | Import::Variants { .. } => None,
-        };
-        if let Some(prefix) = bound {
-            return Some(MetaAccess {
-                expr: format!("{prefix}.Expr"),
-                span: format!("{prefix}.Span"),
-                kind: format!("{prefix}.ExprKind"),
-            });
+            Import::From { path, names, .. } if path == &["std".to_string()] => {
+                if let Some((_, a)) = names.iter().find(|(n, _)| n == "meta") {
+                    return Some(format!(
+                        "{}.{member}",
+                        a.clone().unwrap_or_else(|| "meta".to_string())
+                    ));
+                }
+            }
+            Import::Module { .. } | Import::From { .. } | Import::Variants { .. } => {}
         }
     }
-    // A from-import. The three names may be split across several `from std.meta` imports.
-    let mut bound: Vec<(&str, String)> = Vec::new();
+    // A from-import. The names may be split across several `from std.meta` imports.
     for s in stmts {
         if let StmtKind::Import(Import::From { path, names, .. }) = &s.kind
             && path == &["std".to_string(), "meta".to_string()]
+            && let Some((_, a)) = names.iter().find(|(n, _)| n == member)
         {
-            for (n, a) in names {
-                bound.push((n.as_str(), a.clone().unwrap_or_else(|| n.clone())));
-            }
+            return Some(a.clone().unwrap_or_else(|| member.to_string()));
         }
-    }
-    let find = |want: &str| {
-        bound
-            .iter()
-            .find(|(n, _)| *n == want)
-            .map(|(_, a)| a.clone())
-    };
-    if let (Some(expr), Some(span), Some(kind)) = (find("Expr"), find("Span"), find("ExprKind")) {
-        return Some(MetaAccess { expr, span, kind });
     }
     None
 }

@@ -18,10 +18,16 @@ fn call() -> MacroCallInfo {
     }
 }
 
+/// Decode `text` as macro `m`'s result at the [`call`] site.
+fn decode_at(text: &str) -> Result<Expr, String> {
+    let c = call();
+    decode(text, c.span, &c.name)
+}
+
 #[test]
 fn decodes_a_binary_and_keeps_every_span() {
     let text = "(binary 4:20 |+| (int 4:20 1) (ident 4:24 |x|))";
-    let e = decode(text, &call()).expect("decodes");
+    let e = decode_at(text).expect("decodes");
     let ExprKind::Binary { op, lhs, rhs } = &e.kind else {
         panic!("expected Binary")
     };
@@ -34,7 +40,7 @@ fn decodes_a_binary_and_keeps_every_span() {
 
 #[test]
 fn decodes_an_escaped_string() {
-    let e = decode("(str 1:2 |a\\|b\\n|)", &call()).expect("decodes");
+    let e = decode_at("(str 1:2 |a\\|b\\n|)").expect("decodes");
     let ExprKind::Str(s) = &e.kind else {
         panic!("expected Str")
     };
@@ -44,7 +50,7 @@ fn decodes_an_escaped_string() {
 #[test]
 fn decodes_nested_lists_and_calls() {
     let text = "(call 1:1 (ident 1:1 |f|) 2 (int 1:3 1) (list 1:5 1 (int 1:6 2)))";
-    let e = decode(text, &call()).expect("decodes");
+    let e = decode_at(text).expect("decodes");
     let ExprKind::Call { args, .. } = &e.kind else {
         panic!("expected Call")
     };
@@ -54,13 +60,13 @@ fn decodes_nested_lists_and_calls() {
 
 #[test]
 fn trailing_data_is_refused() {
-    let e = decode("(int 1:1 1) junk", &call()).expect_err("trailing data");
+    let e = decode_at("(int 1:1 1) junk").expect_err("trailing data");
     assert!(e.contains("trailing data"), "{e}");
 }
 
 #[test]
 fn an_unknown_operator_is_refused() {
-    let e = decode("(binary 1:1 |@| (int 1:1 1) (int 1:1 2))", &call()).expect_err("bad op");
+    let e = decode_at("(binary 1:1 |@| (int 1:1 1) (int 1:1 2))").expect_err("bad op");
     assert!(e.contains("unknown binary operator"), "{e}");
 }
 
@@ -149,6 +155,120 @@ fn a_macro_call_in_another_module_is_refused() {
     );
     let entry = dir.write("main.chz", "import lib\n");
     let e = match super::build_graph(&entry, None, None, None) {
+        Ok(_) => panic!("expected a cross-module refusal"),
+        Err(e) => e.message,
+    };
+    assert!(e.contains("single-module"), "{e}");
+}
+
+// ----- @generated_by refusals ---------------------------------------------------------------
+
+#[test]
+fn generated_by_needs_a_macro_name() {
+    let e = expand_err("import std.meta\nprotocol P:\n    @generated_by\n    fn f() -> int\n");
+    assert!(e.contains("needs a macro name"), "{e}");
+}
+
+#[test]
+fn generated_by_without_the_meta_import_is_refused() {
+    let e = expand_err(
+        "protocol P:\n    @generated_by(m)\n    fn f() -> int\n\
+         struct S(P):\n    fn g() -> int:\n        return 1\n",
+    );
+    assert!(e.contains("from `std.meta`"), "{e}");
+}
+
+#[test]
+fn a_fieldless_struct_does_not_need_the_field_view() {
+    // Only the views a job actually builds are required: `Field` is not imported here.
+    let dir = crate::test_support::TmpDir::new();
+    let entry = dir.write(
+        "main.chz",
+        "import Span, Struct, Member, TypeExpr, Expr, ExprKind from std.meta\n\
+         protocol P:\n    @generated_by(m)\n    fn f() -> int\n\
+         struct S(P):\n    fn g() -> int:\n        return 1\n\
+         @macro\n\
+         fn m(sig: Member, item: Struct) -> Expr:\n    return Expr(Span(0, 0), ExprKind.Int(1))\n",
+    );
+    super::build_graph(&entry, None, None).expect("a fieldless item builds no Field");
+}
+
+#[test]
+fn a_generic_protocol_is_refused_with_a_clear_error() {
+    let e = expand_err(
+        "import std.meta\nprotocol P[T]:\n    @generated_by(m)\n    fn f() -> T\n\
+         struct S(P[int]):\n    fn g() -> int:\n        return 1\n\
+         @macro\n\
+         fn m(sig: std.meta.Member, item: std.meta.Struct) -> std.meta.Expr:\n    return @quote: 1\n",
+    );
+    assert!(e.contains("generic protocol"), "{e}");
+}
+
+// ----- view rendering -----------------------------------------------------------------------
+
+#[test]
+fn a_type_view_is_the_surface_spelling() {
+    use crate::ast::private_name;
+    let option = |t: Type| Type::Generic(private_name("Option"), vec![t], Span::default());
+    let result = |t: Type| Type::Generic(private_name("Result"), vec![t], Span::default());
+    let cases: &[(Type, &str)] = &[
+        (Type::named("int"), "int"),
+        (option(Type::named("str")), "str?"),
+        (option(option(Type::named("int"))), "int??"),
+        (result(Type::named("int")), "int!"),
+        (
+            Type::Generic(
+                private_name("Result"),
+                vec![Type::named("int"), Type::named("str")],
+                Span::default(),
+            ),
+            "int!str",
+        ),
+        (
+            Type::Generic(
+                "List".to_string(),
+                vec![option(Type::named("str"))],
+                Span::default(),
+            ),
+            "List[str?]",
+        ),
+        (
+            Type::Func {
+                params: vec![Type::named("int")],
+                ret: Box::new(Type::named("str")),
+                labels: vec![Some("x".to_string())],
+                variadic: Variadic::No,
+            },
+            "fn(x: int) -> str",
+        ),
+        (
+            Type::Tuple(vec![Type::named("int"), Type::named("str")]),
+            "(int, str)",
+        ),
+        (Type::Nil(Span::default()), "None"),
+        (
+            Type::Qualified {
+                module: "lib".to_string(),
+                name: "P".to_string(),
+                args: vec![Type::named("int")],
+            },
+            "lib.P[int]",
+        ),
+    ];
+    for (ty, want) in cases {
+        assert_eq!(&type_source(ty), want);
+    }
+}
+
+#[test]
+fn generated_by_in_another_module_is_refused() {
+    let dir = crate::test_support::TmpDir::new();
+    dir.write(
+        "lib.chz",
+        "protocol P:\n    @generated_by(m)\n    fn f() -> int\n",
+    );
+    let entry = dir.write("main.chz", "import lib\n");
+    let e = match super::build_graph(&entry, None, None) {
         Ok(_) => panic!("expected a cross-module refusal"),
         Err(e) => e.message,
     };

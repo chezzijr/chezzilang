@@ -24,6 +24,7 @@ use crate::resolver::{ModuleGraph, ResolveError};
 use std::collections::HashMap;
 
 mod quote;
+pub use quote::meta_member_name;
 
 /// How an omitted argument is materialised at a call site.
 ///
