@@ -42,7 +42,8 @@
 //! would re-run the whole call. A reduction yield re-enters the compiled loop at its header. The
 //! interpreter therefore stays the engine of record for every input the spike does not cover.
 //!
-//! The `jit` feature is off the default build. With it on, eligible protos compile and run; a test
+//! The `jit` feature is off by default in the `chezzi-vm` library and on in the `chezzi` CLI's
+//! default build. With it on, eligible protos compile and run; a test
 //! that needs the interpreter clears `Vm::jit_enabled`. One Cranelift module and eligibility table
 //! serves the whole run ([`SharedJit`]): the root `Vm` makes it, every worker clones the `Arc`, and
 //! each `Vm` keeps a lock-free local copy of the entry table for its per-call lookup. Why each

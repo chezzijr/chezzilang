@@ -139,10 +139,12 @@ The checker has a non-fatal warning channel (`Severity::Warning`, `"severity"` i
 Test totals change with each ticket. Read the live counts from `cargo test` and
 `chezzi test tests/chz`, not from prose.
 
-## Current phase: JIT entry gate passed (ABI frozen, 2026-12-05)
+## Current phase: JIT on by default (2026-12-08)
 
-The bounded W25 sweep and the ABI freeze are done (DEC-301). The interpreter remains the engine of
-record until the JIT is byte-identical. The Cranelift JIT (`chezzi-vm`'s optional `jit` feature,
+The bounded W25 sweep and the ABI freeze are done (DEC-301). The JIT is the CLI's default engine: a
+plain `cargo build`/`cargo build --release` of the `chezzi` crate enables its `jit` feature, while
+`--no-default-features` builds the interpreter alone. `CHEZZI_JIT=0` still runs the interpreter on a
+default build. The interpreter remains the engine of record. The Cranelift JIT (`chezzi-vm`'s optional `jit` feature,
 owner approved 2026-12-05) compiles mutable locals, `ConstInt`/`Nil`/bools, `Add`/`Sub`/`Mul`/
 `Div`/`Mod`, the ordered compares and int `Eq`, `AsBool`, forward/backward jumps (a back-edge runs
 the interpreter's checkpoint), `GetGlobalSlot`, `NewStruct`/`NewList`/`GetField`/`SetField` (helper
@@ -157,8 +159,9 @@ call; the interpreter performs that call in
 its own frame, so no output and no heap write replays); a nested loop back-edge deopts when the
 reduction budget is spent.
 The parity gate (`tests/jit_parity.rs`) runs both engines over `tests/chz` and the CPython corpus at
-the default worker count and `CHEZZI_THREADS=2`; `CHEZZI_JIT=0` runs the interpreter on a feature
-build. The feature is off the default build. A run with ONE runner charges a direct call one
+the default worker count and `CHEZZI_THREADS=2`; `CHEZZI_JIT=0` runs the interpreter on a default
+build. The root `chezzi` crate defaults `jit` on (`default = ["jit"]`); the `chezzi-vm` library keeps
+it opt-in for a direct embedder. A run with ONE runner charges a direct call one
 reduction unit (a call chain has no back-edge, so a loop-free compiled recursion would otherwise
 never yield to a queued `Executor` job's `os.exit`; with more runners an idle worker takes that work,
 and charging unconditionally cost `fib` 2.77×→1.56×). Compiled calls nest on the host Rust stack, so
@@ -168,8 +171,11 @@ stack. The Cranelift ISA, module and eligibility table are built once per run, n
 compiles and scans each proto once (release: old `ab02c8e7` JIT on 2.524±0.046 s, new JIT on
 2.268±0.029 s, `CHEZZI_JIT=0` 2.252±0.031 s on 200k daemons at `CHEZZI_THREADS=1`; the debug A/B
 was 20% over before sharing and 1.6% after). **Owner decision
-2026-12-07: the JIT stays opt-in** (+6 MB default binary, 6 of 11 benches compiled); revisit
-after wave 1b ([`roadmap.md`](docs/design/roadmap.md)). Direct slot access
+2026-12-07 (D3 reopened): the JIT is the default engine** (+6 MB binary, 24.0 MB against 17.6 MB;
+6 of 11 benches compiled). Measured 2026-12-08, release `hyperfine -N --warmup 3 -r 10` on
+`fib.chz`: default 204.0±20.8 ms against `CHEZZI_JIT=0` 577.4±28.2 ms (2.83×), both command orders,
+byte-identical `832040`; the pre-flip default binary ran 519.8±19.4 ms. `--no-default-features` is the
+documented small build. Direct slot access
 landed (2026-12-06): a straight-line
 run keeps its operands in SSA, a local is a native load/store through a re-derived
 `&mut stack[base]`, and only a safepoint or deopt touches `vm.stack`. `fib`, `loop` and `primes` are
@@ -179,8 +185,9 @@ word, the int-only prologue/call gate is gone, and the saved direct-call argumen
 inline ints) are GC roots. Arithmetic still deopts on a non-int or boxed int. Coverage wave 1a
 landed (2026-12-06): `struct.chz` compiles with zero deopts and runs 3.5-3.6× the interpreter's speed;
 `NewStruct`/`GetField`/`SetField` call the interpreter's field cores, so the inline cache and every
-fault stay one implementation. The CI `jit` job now runs the feature clippy, the parity gate and a
-release build on every push/PR, so a red gate blocks a merge. Wave 1b started (2026-12-07): the
+fault stay one implementation. The CI `jit` job keeps the explicit feature check (clippy, parity,
+release) and a new `interpreter` job lints, tests and builds `--no-default-features`, so a red gate or
+a rotted interpreter build blocks a merge. Wave 1b started (2026-12-07): the
 builtin method seam admits `List.push`/`List.len` and `Str.len`/`Str.join` (one implementation with
 the interpreter's `core_method_as`) plus `NewList`, and the list `for` sequence
 (`IterableToCursor`, the kind tests, `ListClone`/`ArrLen`/`GetIndex`) lowers through the
@@ -344,7 +351,9 @@ Rules for counting:
   family, not on a non-zero finding count.
 - Findings in `std.*`, `std.net`, FFI, diagnostic wording, the LSP and perf are out of W25's scope.
   The JIT does not compile them.
-- The JIT is off by default behind a flag. Its correctness oracle is the interpreter against the JIT,
+- The JIT is the CLI's default engine; `CHEZZI_JIT=0` runs the interpreter and
+  `--no-default-features` builds the interpreter alone. Its correctness oracle is the interpreter
+  against the JIT,
   byte-identical on `tests/chz` and the CPython differential corpus at the default worker count and
   at `CHEZZI_THREADS=2`. A JIT bug is fixed in the JIT; an interpreter bug is fixed in the
   interpreter. The CPython differential stays the semantic oracle.
@@ -394,10 +403,11 @@ output, or that holds at one worker count only, is a bug.
   the longest stop-the-world pause is bounded at 100 ms until concurrent mark
   (`heap_stats_report_stw_pause`, design: [`docs/design/go-shared-heap.md`](docs/design/go-shared-heap.md)).
 - **Next:** the JIT entry rule holds (DEC-301; W25 met and ABI revision 1 frozen 2026-12-05). The
-  Cranelift JIT compiles the `loop`/`fib`/`primes` integer slice (Tasks 4–6); direct slot access
-  landed (2026-12-06: SSA operands and native slot loads/stores) and so did the `struct` family
-  (`NewStruct`/`GetField`/`SetField`, 3.5-3.6×). The parity gate is green; it is still not the default.
-  The CI `jit` job runs the parity gate, so a default switch cannot land on a red gate. Wave 1b
+  Cranelift JIT is the CLI's default engine (2026-12-08); it compiles the `loop`/`fib`/`primes`
+  integer slice, direct slot access landed (SSA operands and native slot loads/stores) and so did the
+  `struct` family (`NewStruct`/`GetField`/`SetField`, 3.5-3.6×). The parity gate is green and runs in
+  the default `cargo test`; the nextest ticket gate skips it (its 123-145 s cells). The interpreter
+  stays the engine of record. Wave 1b
   (`list`, string interpolation, method dispatch) landed 2026-12-07; next is `fib`'s call boundary.
   String concat and `split` builder remain. Register VM and
   generational GC have low return: GC is at most about 11% of runtime.

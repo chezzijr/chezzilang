@@ -5,10 +5,10 @@
 //! DEC-301 Task 5 — the JIT parity gate.
 //!
 //! Runs the interpreter and the JIT on the same inputs and compares **raw bytes** (stdout,
-//! stderr, exit code). The JIT may become the default engine only when this gate is green at the
-//! default worker count and at `CHEZZI_THREADS=2`.
+//! stderr, exit code). The JIT is the default engine because this gate is green at the default
+//! worker count and at `CHEZZI_THREADS=2`.
 //!
-//! Two engines, one binary: a `--features jit` build starts with the JIT on, and `CHEZZI_JIT=0`
+//! Two engines, one binary: the default build starts with the JIT on, and `CHEZZI_JIT=0`
 //! runs the interpreter (the one runtime override in `src/vm/exec.rs`). The CPython differential
 //! engine is pulled in by `#[path]`, exactly as `tests/difftest.rs` does, so the generated corpus
 //! is the same one the semantic oracle uses.
@@ -136,11 +136,17 @@ fn the_chz_suite_matches_at_two_workers() {
     assert_suite(Some("2"));
 }
 
+/// The parity run's private scratch dir, one per test process: two concurrent gates share `/tmp`,
+/// and the same seed name would otherwise tear one run's generated program under the other.
+fn scratch_dir() -> PathBuf {
+    std::env::temp_dir().join(format!("chezzi-jit-parity-{}", std::process::id()))
+}
+
 /// One generated program on both engines, raw bytes.
 fn assert_seed(seed: u64, threads: Option<&str>, tag: &str) {
     let program = gen_program(seed, Features::full());
     let src = emit_chezzi::emit(&program);
-    let dir = std::env::temp_dir().join("chezzi-jit-parity");
+    let dir = scratch_dir();
     std::fs::create_dir_all(&dir).expect("create temp dir");
     let path = dir.join(format!("seed_{seed}_{tag}.chz"));
     std::fs::write(&path, src.as_bytes()).expect("write generated program");
@@ -245,7 +251,7 @@ fn the_hot_benches_match_on_both_engines() {
 /// until this test's timeout.
 #[test]
 fn a_nested_compiled_loop_yields_to_a_sibling_on_one_worker() {
-    let dir = std::env::temp_dir().join("chezzi-jit-parity");
+    let dir = scratch_dir();
     std::fs::create_dir_all(&dir).expect("create temp dir");
     let path = dir.join("nested_spin.chz");
     let src = "\

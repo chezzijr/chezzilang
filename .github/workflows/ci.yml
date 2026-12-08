@@ -16,6 +16,8 @@ env:
   RUST_BACKTRACE: 1
 
 jobs:
+  # The default feature set includes the JIT (`chezzi`'s `default = ["jit"]`), so this job lints,
+  # tests and builds the fast CLI, parity gate included.
   test:
     name: clippy + test + build
     runs-on: ubuntu-latest
@@ -43,10 +45,9 @@ jobs:
       - name: Release build (VM is only fast optimized)
         run: cargo build --release
 
-  # The JIT is off the default build, so the job above compiles the parity gate out. This job is
-  # the one that proves a default-eligible JIT sweep is byte-identical to the interpreter: the
-  # interpreter stays the engine of record. Make this job a required status check so a red
-  # parity gate blocks a merge.
+  # The default feature set now includes the JIT, so the job above already runs the parity gate.
+  # This job stays as the explicit `--features jit` check (the same configuration, spelled out) and
+  # keeps the required status check name stable.
   jit:
     name: jit feature (clippy + parity + release)
     runs-on: ubuntu-latest
@@ -74,3 +75,30 @@ jobs:
 
       - name: Release build with the jit feature
         run: cargo build --release --features jit
+
+  # The small interpreter-only build: no cranelift dependency, no JIT. This job keeps that
+  # configuration linted, tested and built, so `--no-default-features` cannot rot.
+  interpreter:
+    name: interpreter-only (clippy + test + release)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Cache cargo registry + build
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: interpreter-only
+
+      - name: Clippy without default features (deny warnings)
+        run: cargo clippy --no-default-features --all-targets -- -D warnings
+
+      - name: Test without default features
+        run: cargo test --no-default-features
+
+      - name: Release build without default features
+        run: cargo build --release --no-default-features

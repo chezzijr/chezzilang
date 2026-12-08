@@ -145,8 +145,8 @@ at every instruction.
 - **Cross-task stdout order is nondeterministic** (one `print` = one locked, line-atomic write); the
   line *set*, the exit code and whether a `defer` ran are guaranteed.
 
-**Still deferred:** macros, a package registry, and a native backend (a Cranelift AOT/JIT is the
-stretch end-game). Dynamic C-ABI FFI (`extern "lib":`) is partly shipped; see
+**Still deferred:** macros, a package registry, and a native (AOT) backend; the Cranelift method
+JIT is the CLI's default engine since 2026-12-08. Dynamic C-ABI FFI (`extern "lib":`) is partly shipped; see
 [Native FFI](04-semantics.md#native-ffi) and the open design in
 [`ffi-and-packaging.md`](../../design/ffi-and-packaging.md).
 

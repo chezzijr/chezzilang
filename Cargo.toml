@@ -46,10 +46,15 @@ tower-lsp = { version = "0.20", optional = true }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-std", "sync"], optional = true }
 
 [features]
+# The Cranelift JIT is the CLI's default engine: a plain `cargo build` is the fast build. The small
+# interpreter-only binary is `--no-default-features`; `CHEZZI_JIT=0` is the run-time override.
+default = ["jit"]
+
 # Build the LSP server: `cargo build --features lsp --bin chezzi-lsp`.
 lsp = ["dep:tower-lsp", "dep:tokio"]
 
-# DEC-301 Task 4 — forward the VM's optional Cranelift JIT to the CLI. Off by default.
+# DEC-301 Task 4 — forward the VM's optional Cranelift JIT to the CLI. On by default here; the
+# `chezzi-vm` library keeps it opt-in so an embedder that links the VM directly stays small.
 jit = ["chezzi-vm/jit"]
 
 # The LSP server binary is excluded from the default build — it needs the `lsp` feature's heavy async

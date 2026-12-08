@@ -66,19 +66,25 @@ cargo install --path . --features lsp --bin chezzi-lsp        # editor LSP serve
 cargo build --features lsp --bin chezzi-lsp                    # …or build in place → target/debug/chezzi-lsp (off the default build)
 UPDATE_EDITOR_ASSETS=1 cargo test --test editor_tmlanguage    # regenerate the VSCode TextMate grammar (single-sourced from the lexer)
 
-# Optional Cranelift JIT (DEC-301 Tasks 4-5; off the default build and the default engine).
-cargo build --features jit         # adds cranelift-* to chezzi-vm behind the `jit` feature
-cargo run --features jit -- run fib.chz   # compile eligible protos; anything else falls back
+# Cranelift JIT (DEC-301; the `chezzi` crate's default engine since 2026-12-08).
+cargo build --release                # includes the JIT; `CHEZZI_JIT=0` runs the interpreter
+cargo build --release --no-default-features   # the small interpreter-only binary (~17.6 MB)
+cargo test --no-default-features     # the interpreter-only suite (the parity gate compiles out)
+cargo run -- run fib.chz             # compile eligible protos; anything else falls back
 cargo test -p chezzi-vm --features jit --lib jit::tests  # fib parity, non-int bail, defer trampoline
 cargo test --features jit --test jit_parity  # both engines on tests/chz + the CPython corpus, default and T=2
-# ^ `CHEZZI_JIT=0` runs the interpreter on a feature build. Plain `cargo test` compiles the gate out,
-#   so only the command above runs it. The debug suite reads CHEZZI_TEST_DEBUG_BINARY=1.
+# ^ the root crate defaults `jit` on, so plain `cargo test` runs the parity gate too. The pipeline's
+#   `cargo nextest run` skips `binary(jit_parity)` (its chz-suite cells take 123-145 s); run the
+#   command above for the gate. `chezzi-vm` keeps the feature opt-in for a library embedder. The
+#   debug suite reads CHEZZI_TEST_DEBUG_BINARY=1.
 ```
 
-CI (`.github/workflows/ci.yml`) runs two jobs: `test` is the default-feature clippy + `cargo test` +
-conformance + release build; `jit` is the same clippy with `--features jit`, the parity gate above,
-and a `--release --features jit` build. The `jit` job runs on every push/PR; branch protection
-must require it for a red parity gate to block a merge.
+CI (`.github/workflows/ci.yml`) runs three jobs. `test` is the default-feature clippy + `cargo test`
+(now with the JIT and the parity gate) + conformance + release build; `jit` spells the same
+configuration out with `--features jit` (feature clippy, parity gate, release build) and keeps the
+required status check name; `interpreter` runs clippy, `cargo test` and a release build with
+`--no-default-features`, so the small build is still gated. All run on every push/PR; branch
+protection must require them for a red gate to block a merge.
 
 > Flags go **before** the file path; anything after the file is passed to the program.
 > `chezzi run` with NO file argument runs the project manifest's `[project] entrypoint` (a dotted
