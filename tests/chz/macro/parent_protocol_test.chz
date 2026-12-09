@@ -1,0 +1,117 @@
+# T31 (coverage 9.4): a generated PARENT-protocol member. The checker forces a type to list every
+# parent (`src/checker/hoist.rs` supertrait rule), so a generated parent member triggers from the
+# type's own listing — no transitive closure walk exists. Two defects are pinned here:
+#   1. the runner's INTERNAL check graph must stay supertrait-consistent when it drops a listing
+#      whose member is mid-splice (dropping the parent but keeping the child tripped the parent
+#      rule on a program that is fine);
+#   2. the type's protocol LIST order decides a same-name member (`planned` dedupe), not module
+#      declaration order.
+
+import std.meta
+import Item from std.meta
+
+# ----- derive macros --------------------------------------------------------------------------
+
+fn str_expr(s: str) -> std.meta.Expr:
+    return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Str(s))
+
+fn int_expr(n: int) -> std.meta.Expr:
+    return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Int(n))
+
+@macro
+fn derive_tag(sig: std.meta.Member, item: Item) -> std.meta.Expr:
+    return str_expr("tagged")
+
+@macro
+fn derive_one(sig: std.meta.Member, item: Item) -> std.meta.Expr:
+    return int_expr(1)
+
+@macro
+fn derive_two(sig: std.meta.Member, item: Item) -> std.meta.Expr:
+    return int_expr(2)
+
+@macro
+fn derive_a(sig: std.meta.Member, item: Item) -> std.meta.Expr:
+    return str_expr("a")
+
+@macro
+fn derive_b(sig: std.meta.Member, item: Item) -> std.meta.Expr:
+    return str_expr("b")
+
+@macro
+fn derive_c(sig: std.meta.Member, item: Item) -> std.meta.Expr:
+    return str_expr("c")
+
+# ----- 1. a generated member on a listed PARENT -----------------------------------------------
+
+protocol Base:
+    @generated_by(derive_tag)
+    fn tag() -> str
+
+protocol Schema(Base):
+    fn shape() -> str
+
+# Both protocols are listed (the checker requires it); `shape` is user-written, `tag` comes from
+# the parent's derive. The macro's check graph used to drop the Base listing mid-splice while
+# keeping Schema, so the parent rule fired: "'BothListed' lists Schema, which needs Base".
+struct BothListed(Base, Schema):
+    n: int
+    fn shape() -> str:
+        return "shaped"
+
+test fn a_generated_parent_member_is_callable():
+    assert BothListed.tag() == "tagged"
+    assert BothListed.shape() == "shaped"
+
+# ----- 2. first LISTED wins, not first declared -----------------------------------------------
+
+# P2 is declared BEFORE P1, but the type lists P1 first, so P1's derive supplies the body.
+protocol P2:
+    @generated_by(derive_two)
+    fn which() -> int
+
+protocol P1:
+    @generated_by(derive_one)
+    fn which() -> int
+
+struct User(P1, P2):
+    n: int
+
+test fn the_first_listed_protocol_wins_a_shared_member():
+    assert User.which() == 1
+
+# ----- 3. a two-level chain, every level listed ----------------------------------------------
+
+protocol C:
+    @generated_by(derive_c)
+    fn c_member() -> str
+
+protocol B(C):
+    @generated_by(derive_b)
+    fn b_member() -> str
+
+protocol A(B):
+    @generated_by(derive_a)
+    fn a_member() -> str
+
+# The checker forces every level to be listed; the convention is parent first. A same-name member
+# across a chain cannot exist: a child that embeds a protocol declaring it is a checker conflict
+# ("method ... conflicts with embedded protocol requirement"). First-listed-wins is therefore the
+# unrelated-listing case, pinned above.
+struct Chain(C, B, A):
+    n: int
+
+test fn every_listed_level_generates_its_member():
+    assert Chain.c_member() == "c"
+    assert Chain.b_member() == "b"
+    assert Chain.a_member() == "a"
+
+# ----- 4. a user-written member still wins ---------------------------------------------------
+
+struct Custom(Base):
+    n: int
+    fn tag() -> str:
+        return "custom"
+
+test fn a_user_written_member_wins_over_the_generated_parent():
+    assert Custom.tag() == "custom"

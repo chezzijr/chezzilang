@@ -259,6 +259,33 @@ fn an_expansion_error_points_at_the_call_site() {
 }
 
 #[test]
+fn a_cyclic_embed_chain_terminates_and_is_rejected_cleanly() {
+    // Two protocols embed each other and one type lists both, each marking a generated member.
+    // Expansion's listing reduction must reach a fixed point (the drop set only grows, bounded by
+    // the protocol count) instead of spinning on the cycle; the front end then reports the cycle by
+    // name. This guards T31's supertrait-consistent reduction: a hang is the failure.
+    let e = expand_res(
+        "import std.meta\n\
+         import Item from std.meta\n\
+         protocol A(B):\n    \
+             @generated_by(m)\n    \
+             fn f() -> int\n\
+         protocol B(A):\n    \
+             @generated_by(m)\n    \
+             fn g() -> int\n\
+         struct S(A, B):\n    x: int\n\
+         @macro\n\
+         fn m(sig: std.meta.Member, item: Item) -> std.meta.Expr:\n    \
+             return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Int(0))\n",
+    );
+    assert!(
+        e.message.contains("cyclic protocol embedding"),
+        "{}",
+        e.message
+    );
+}
+
+#[test]
 fn an_infinite_macro_stops_at_the_fuel_limit() {
     let e = expand_err(
         "import std.meta\n@macro\nfn forever() -> std.meta.Expr:\n    n := 0\n    while true:\n        n = n + 1\n    return @quote: n\nprint(@forever())\n",
