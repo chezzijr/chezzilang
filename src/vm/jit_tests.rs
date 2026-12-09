@@ -525,7 +525,7 @@ print(fill(1000))
     let (interpreted, _, _) = run(src, false);
     let (compiled, runs, bails) = run(src, true);
     assert!(runs > 0, "the map loop did not reach the JIT");
-    // At ONE runner the back-edge tick can spend the reduction budget and deopt (the
+    // At ONE runner the back-edge tick can spend the reduction budget and yield (the
     // interpreter's own fairness rule); elsewhere a deopt is a bug.
     if super::worker_count() > 1 {
         assert_eq!(bails, 0, "the map loop deopted; it must run compiled");
@@ -658,12 +658,10 @@ main()
     let (interpreted, _, _) = run(src, false);
     let (compiled, runs, bails) = run(src, true);
     assert!(runs > 0, "the method loop did not reach the JIT");
-    // One deopt is the documented fairness rung, not a bug: `total_area` is entered as a NESTED
-    // compiled frame, and its hot back-edge cannot yield from there, so it deopts once and the
-    // interpreter re-enters it as a top-level compiled frame (`jit_back_edge`). Any second deopt
-    // means a method call is deopting on every loop.
-    assert!(
-        bails <= 1,
+    // The nested back-edge budget rung yields in place since 2026-12-09 (`jit_back_edge`), so
+    // any deopt here means a method call is deopting on every loop.
+    assert_eq!(
+        bails, 0,
         "the method loop deopted {bails} times; it must run compiled"
     );
     assert_eq!(compiled, interpreted);
@@ -1104,6 +1102,45 @@ print(fib(25))
     );
 }
 
+/// Task 4 regression (`poly_method`): at one runner the budget must be spent at `run_all`'s call
+/// to a looping callee, where the slice ends inside `helper`'s loop — a *nested back-edge*, not a
+/// call charge. A nested back-edge bail deopted the caller at its `CallProto` and evicted it from
+/// compiled code for the rest of the run (915 ms vs 800 ms on the bench); it must yield the chain
+/// in place like a call-charge exhaustion, so `bails` stays zero.
+#[test]
+fn a_nested_loop_back_edge_yields_instead_of_evicting_the_caller() {
+    let src = "\
+fn helper(n: int) -> int:
+    total := 0
+    i := 0
+    while i < n:
+        total = total + i
+        i += 1
+    return total
+
+fn run_all() -> int:
+    acc := 0
+    i := 0
+    while i < 300:
+        acc = acc + helper(40)
+        i += 1
+    return acc
+
+print(run_all())
+";
+    assert!(compiles(src, "helper"), "helper is not compiled");
+    assert!(compiles(src, "run_all"), "run_all is not compiled");
+    let (interpreted, _, _) = run_one(src, false);
+    let (compiled, runs, bails) = run_one(src, true);
+    assert!(runs > 0, "the compiled chain never re-entered");
+    assert_eq!(compiled, interpreted);
+    assert_eq!(String::from_utf8(compiled).unwrap(), "234000\n");
+    assert!(
+        bails == 0,
+        "a nested back-edge budget bail deopted {bails} times (runs={runs}); it must yield in place"
+    );
+}
+
 /// Fairness shape that IS deterministic: `spin` recurses until the sibling-set flag flips.
 /// The depth bound only caps frame depth (25, far from the call-depth cap while waiting out
 /// the handover quantum); the call counter is the pin — exhausting the tree is ~2^26 calls,
@@ -1132,12 +1169,115 @@ print(spin(flag, 0) < 20000000)
     let (interpreted, _, _) = run_one(src, false);
     let (compiled, _, bails) = run_one(src, true);
     assert_eq!(String::from_utf8(compiled.clone()).unwrap(), "true\n");
-    // The executor's own machinery protos may deopt once each (nested back-edge budget
-    // bails, pre-existing); the spin chain itself never deopts — `spin`'s zero-bail pin is
+    // The executor's own machinery protos may deopt once each; the spin chain itself never
+    // deopts — `spin`'s zero-bail pin is
     // `a_spent_budget_yields_and_reenters_the_call_chain` above.
     assert!(
         bails <= 2,
         "the spinning recursion deopted {bails} times; it must yield in place"
     );
     assert_eq!(compiled, interpreted);
+}
+
+/// Task 4 — a bare module `fn` call lowers to `CallProto` (the proto id rides in the op, no callee
+/// value); a call through a function VALUE (`fs[0](x)`) keeps `Op::Call`. Both run byte-identical
+/// under the interpreter and the JIT.
+#[test]
+fn a_static_call_lowers_to_call_proto() {
+    let src = "\
+fn fib(n: int) -> int:
+    if n < 2:
+        return n
+    return fib(n - 1) + fib(n - 2)
+
+print(fib(20))
+";
+    let program = crate::compiler::compile_source(src).expect("compiles");
+    let pid = program
+        .protos
+        .iter()
+        .position(|p| p.name == "fib")
+        .expect("no proto named fib");
+    assert!(
+        program.protos[pid]
+            .code
+            .iter()
+            .any(|op| matches!(op, Op::CallProto { proto, .. } if *proto == pid)),
+        "fib's recursive call is not CallProto: {:?}",
+        program.protos[pid].code
+    );
+    let (interpreted, _, _) = run(src, false);
+    let (compiled, runs, _) = run(src, true);
+    assert!(runs > 0, "fib never entered compiled code");
+    assert_eq!(compiled, interpreted);
+    assert_eq!(String::from_utf8(compiled).unwrap(), "6765\n");
+
+    let hof = "\
+fn first(fs: List[fn(int) -> int], x: int) -> int:
+    return fs[0](x)
+
+print(first([fn(a: int): a + 1], 4))
+";
+    let program = crate::compiler::compile_source(hof).expect("compiles");
+    assert!(
+        program
+            .protos
+            .iter()
+            .any(|p| p.code.iter().any(|op| matches!(op, Op::Call(_)))),
+        "a call through a function value must stay Op::Call"
+    );
+    let (interpreted, _, _) = run(hof, false);
+    let (compiled, _, _) = run(hof, true);
+    assert_eq!(compiled, interpreted);
+    assert_eq!(String::from_utf8(compiled).unwrap(), "5\n");
+}
+
+/// Task 4 — a static callee that deopts must hand the interpreter the `[args…]` stack the op
+/// entered with (no callee word), so the re-run computes the same wide result.
+#[test]
+fn a_static_call_deopt_reruns_with_the_args_stack() {
+    let src = "\
+fn add(a: int, b: int) -> int:
+    return a + b
+
+fn f() -> int:
+    return add(4611686018427387903, 4611686018427387901)
+
+print(f())
+";
+    let (interpreted, _, _) = run(src, false);
+    let (compiled, runs, bails) = run(src, true);
+    assert!(
+        runs > 0,
+        "the static call chain never entered compiled code"
+    );
+    assert!(bails > 0, "the callee's wide add must deopt");
+    assert_eq!(compiled, interpreted);
+    assert_eq!(
+        String::from_utf8(compiled).unwrap(),
+        "9223372036854775804\n"
+    );
+}
+
+/// A statically resolved recursion runs entirely compiled: at one runner the budget yields and
+/// re-enters the chain in place, so no call deopts.
+#[test]
+fn a_static_call_runs_compiled_with_zero_bails() {
+    let src = "\
+fn fib(n: int) -> int:
+    if n < 2:
+        return n
+    return fib(n - 1) + fib(n - 2)
+
+print(fib(25))
+";
+    let (interpreted, _, _) = run_one(src, false);
+    let (compiled, runs, bails) = run_one(src, true);
+    assert!(runs > 0, "the static recursion never entered compiled code");
+    assert_eq!(compiled, interpreted);
+    assert_eq!(String::from_utf8(compiled).unwrap(), "75025\n");
+    assert!(
+        bails == 0,
+        "a static call deopted {bails} times (runs={runs}); it must yield and re-enter"
+    );
 }

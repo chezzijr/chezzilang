@@ -135,7 +135,7 @@ impl Vm {
                 let home = self
                     .program
                     .proto_home
-                    .get(&proto)
+                    .get(proto)
                     .copied()
                     .unwrap_or(def.module_idx);
                 Some((proto, self.module_obj(home)))
@@ -146,7 +146,7 @@ impl Vm {
                 let home = self
                     .program
                     .proto_home
-                    .get(&proto)
+                    .get(proto)
                     .copied()
                     .unwrap_or_else(|| self.enum_home_module(key));
                 Some((proto, self.module_obj(home)))
@@ -953,7 +953,7 @@ impl Vm {
     ) -> Option<(ProtoId, usize)> {
         let prog = &self.program;
         let home =
-            |p: ProtoId, fallback: usize| prog.proto_home.get(&p).copied().unwrap_or(fallback);
+            |p: ProtoId, fallback: usize| prog.proto_home.get(p).copied().unwrap_or(fallback);
         if let Some(def) = prog.structs.get(type_key) {
             return def
                 .methods

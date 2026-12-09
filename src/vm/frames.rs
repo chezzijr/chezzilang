@@ -490,6 +490,7 @@ impl Vm {
                     Ok(())
                 }
                 Op::Call(argc) => self.do_call(*argc, span),
+                Op::CallProto { proto, argc } => self.do_call_proto(*proto, *argc, span),
                 Op::Return => self.do_return(false),
                 // The defer-drain trampoline's steps: two per `defer` record.
                 Op::Drain(step) => self.defer_drain_step(*step),

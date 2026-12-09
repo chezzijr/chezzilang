@@ -184,7 +184,7 @@ pub fn compile_graph(graph: &ModuleGraph) -> Result<Program, CompileError> {
         })
         .collect();
     for (name, pid) in default_providers {
-        let home = c.program.proto_home.get(&pid).copied().unwrap_or_default();
+        let home = c.program.proto_home.get(pid).copied().unwrap_or_default();
         c.provider_defs.insert(name, (pid, home));
     }
     // A default the type did not write joins its method map, pointing at the shared proto. Own
@@ -346,6 +346,10 @@ struct Compiler {
     /// Default-argument provider NAME → `(its proto, the index of the module declaring it)`, filled
     /// as each declaring module is compiled. Materialized into `Program::providers` at the end.
     provider_defs: HashMap<String, (ProtoId, usize)>,
+    /// A module-level `fn`'s `(declaring module, declared name) → proto id`, filled as each is
+    /// reserved before its body compiles. Read only by the `Op::CallProto` lowering: a miss (a
+    /// sibling declared later in the module, a module not compiled yet) stays `Op::Call`.
+    fn_protos: HashMap<(usize, String), ProtoId>,
     /// The ONE memo of compiler-synthesized fn values (TICKET-226): one proto per [`SynthFn`], so
     /// two reads of the same item are one `Vm::fn_value`. See [`Compiler::synth_fn_proto`].
     synth_fns: HashMap<SynthFn, ProtoId>,
@@ -562,7 +566,7 @@ impl Compiler {
     fn new() -> Self {
         let mut program = Program {
             protos: Vec::new(),
-            proto_home: HashMap::new(),
+            proto_home: Vec::new(),
             structs: HashMap::new(),
             range_key: crate::resolver::RANGE_STRUCT.to_string(),
             recv_error_key: crate::resolver::RECV_ERROR_STRUCT.to_string(),
@@ -646,6 +650,7 @@ impl Compiler {
             globals: HashMap::new(),
             provider_ids: HashMap::new(),
             provider_defs: HashMap::new(),
+            fn_protos: HashMap::new(),
             synth_fns: HashMap::new(),
             global_slots: Vec::new(),
             global_let_lines: Vec::new(),
@@ -1126,7 +1131,7 @@ impl Compiler {
                     .get(&(module_idx, decl.name.clone()))
                     .cloned()
                     .unwrap_or_default();
-                let pid = self.compile_fn(decl, false)?;
+                let pid = self.compile_module_fn(decl)?;
                 // A hidden default-argument provider is reachable from a module that cannot name it
                 // (`Op::MakeFuncIn`); record where it lives so `build_provider_table` can resolve it.
                 if decl

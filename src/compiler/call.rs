@@ -515,9 +515,23 @@ impl Compiler {
                     fc.emit(op, span);
                     return Ok(());
                 }
+                // A bare module `fn` resolved statically: `CallProto` carries the proto id and
+                // pushes NO callee value. Only a plain positional call is eligible — a named
+                // argument, an M24 witness argument, or a proto not reserved yet (a sibling
+                // declared later in this module, a module not compiled) stays `Op::Call`.
+                Resolution::Fn { module, name } => {
+                    if named.is_empty()
+                        && self.witness_srcs(callee, &name, span)?.is_none()
+                        && let Some(&proto) = self.fn_protos.get(&(module, name.clone()))
+                    {
+                        let argc =
+                            self.compile_call_args(fc, call_id, callee, args, named, span)?;
+                        fc.emit(Op::CallProto { proto, argc }, span);
+                        return Ok(());
+                    }
+                }
                 Resolution::Local
                 | Resolution::Global { .. }
-                | Resolution::Fn { .. }
                 | Resolution::Provider
                 | Resolution::ParamMethodFn { .. }
                 | Resolution::IndexCall

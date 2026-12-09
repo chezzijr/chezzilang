@@ -73,81 +73,12 @@ impl Vm {
         let at = self.stack.len() - argc;
         // Fast path — a plain `Func`/`Closure` runs directly over the args already contiguous on the
         // stack, skipping the `split_off` `Vec` alloc + the re-push in `push_frame`. The callee sits
-        // one slot below the args; we drop it (shifting the args down one) so they become the new
-        // frame's parameter slots in place. Native / not-callable callees fall through to the `Vec`
-        // path (`invoke_native` needs an owned `Vec`, HOFs build args off-stack).
+        // one slot below the args; `enter_call` drops it (shifting the args down one) so they become
+        // the new frame's parameter slots in place. Native / not-callable callees fall through to
+        // the `Vec` path (`invoke_native` needs an owned `Vec`, HOFs build args off-stack).
         let callee = self.stack[at - 1];
-        if let Some(h) = callee.as_obj() {
-            let kind = match self.heap.get(h) {
-                Obj::Func { proto, home } => Some((*proto, *home, None)),
-                Obj::Closure { proto, home, .. } => Some((*proto, *home, Some(h))),
-                Obj::Str(_)
-                | Obj::Bytes(_)
-                | Obj::ByteArray(_)
-                | Obj::BigInt(_)
-                | Obj::FloatBox(_)
-                | Obj::Iter { .. }
-                | Obj::List(_)
-                | Obj::Tuple(_)
-                | Obj::Map(_)
-                | Obj::Set(_)
-                | Obj::Struct { .. }
-                | Obj::Enum { .. }
-                | Obj::Cell(_)
-                | Obj::Module(_)
-                | Obj::Native { .. }
-                | Obj::Builtin(_)
-                | Obj::Cffi(_)
-                | Obj::Ptr(_)
-                | Obj::Channel(_)
-                | Obj::Shared(_)
-                | Obj::RwShared(_)
-                | Obj::Atomic(_)
-                | Obj::AtomicInt(_)
-                | Obj::Socket(_)
-                | Obj::Listener(_)
-                | Obj::Writer(_)
-                | Obj::Reader(_)
-                | Obj::Generator(_) => None,
-            };
-            if let Some((proto, home, clo)) = kind {
-                // Arity check BEFORE disturbing the stack — identical messages to `invoke_value`, and
-                // the error path leaves `[callee, args…]` intact for the trace / `recover:`.
-                let arity = self.program.protos[proto].arity;
-                // A closure proto with defaults (a nested `fn`) may be entered short too; a lambda
-                // cannot declare a default, so it keeps the exact-arity check and its message.
-                if clo.is_none() || self.program.protos[proto].min_arity < arity {
-                    self.check_proto_arity(proto, argc, span)?;
-                } else if argc != arity {
-                    return Err(self.err(
-                        format!("closure expects {arity} argument(s), got {argc}"),
-                        span,
-                    ));
-                }
-                // Experimental generators — calling a generator function does NOT run its body; it
-                // allocates a suspendable generator object over the args. (Arity was just checked.)
-                if self.program.protos[proto].is_generator {
-                    let args: Vec<Value> = self.stack.split_off(at); // the argc args
-                    self.stack.pop(); // drop the callee left beneath them
-                    let g = self.alloc_generator(proto, home, clo, args);
-                    self.push(g);
-                    return Ok(());
-                }
-                // Drop the callee from beneath the args (argc-element memmove; `Value: Copy`).
-                self.stack.copy_within(at.., at - 1);
-                self.stack.pop();
-                // M19 call-flattening: push the callee frame and let the *running* `run_until` loop
-                // execute it, instead of recursing into a fresh `run_until` (which cost a native Rust
-                // stack frame + an `Arc::clone(&self.program)` per call). The frame lands at
-                // `frames.len()-1` with `ip = 0`; the loop already advanced the caller's `ip` past
-                // this `Call` (on the captured caller index, before `step`), so the next iteration
-                // runs the callee from its start. The callee's eventual `Op::Return` → `do_return`
-                // pushes the result onto the caller's stack and pops the frame, and the loop resumes
-                // the caller — no synchronous result to push here. Pause/`recover:`/`defer` are caught
-                // by the loop body's own checks (they operate on `self.frames`, not the Rust stack).
-                self.push_frame_in_place(proto, home, clo, at - 1, span)?;
-                return Ok(());
-            }
+        if let Some((proto, home, clo)) = self.resolve_callee(callee) {
+            return self.enter_call(proto, home, clo, argc, at, true, span);
         }
         // Slow path — native, struct, or not-callable.
         let span = self.step_span(span);
@@ -159,6 +90,118 @@ impl Vm {
         }
         self.push(v);
         Ok(())
+    }
+
+    /// [`Op::CallProto`] — a statically resolved callee: the proto id rides in the op, so there is
+    /// no callee value to resolve and the stack is `[args…]` (the args start at
+    /// `stack.len() - argc`). The home module is the proto's own (`Program::proto_home`).
+    pub(super) fn do_call_proto(
+        &mut self,
+        proto: ProtoId,
+        argc: usize,
+        span: Span,
+    ) -> Result<(), RuntimeError> {
+        let at = self.stack.len() - argc;
+        let home_idx = self.program.proto_home[proto];
+        let home = self.module_obj(home_idx);
+        self.enter_call(proto, home, None, argc, at, false, span)
+    }
+
+    /// The callee a `Func`/`Closure` value runs, or `None` for a native / not-callable value (the
+    /// caller then takes the `Vec` path).
+    fn resolve_callee(&self, callee: Value) -> Option<(ProtoId, GcRef, Option<GcRef>)> {
+        let h = callee.as_obj()?;
+        match self.heap.get(h) {
+            Obj::Func { proto, home } => Some((*proto, *home, None)),
+            Obj::Closure { proto, home, .. } => Some((*proto, *home, Some(h))),
+            Obj::Str(_)
+            | Obj::Bytes(_)
+            | Obj::ByteArray(_)
+            | Obj::BigInt(_)
+            | Obj::FloatBox(_)
+            | Obj::Iter { .. }
+            | Obj::List(_)
+            | Obj::Tuple(_)
+            | Obj::Map(_)
+            | Obj::Set(_)
+            | Obj::Struct { .. }
+            | Obj::Enum { .. }
+            | Obj::Cell(_)
+            | Obj::Module(_)
+            | Obj::Native { .. }
+            | Obj::Builtin(_)
+            | Obj::Cffi(_)
+            | Obj::Ptr(_)
+            | Obj::Channel(_)
+            | Obj::Shared(_)
+            | Obj::RwShared(_)
+            | Obj::Atomic(_)
+            | Obj::AtomicInt(_)
+            | Obj::Socket(_)
+            | Obj::Listener(_)
+            | Obj::Writer(_)
+            | Obj::Reader(_)
+            | Obj::Generator(_) => None,
+        }
+    }
+
+    /// The enter half of a direct call: arity check, generator allocation, frame push. `at` is
+    /// where the `argc` args start. `callee_below` marks [`Op::Call`], whose callee word sits at
+    /// `at - 1` and is dropped first; [`Op::CallProto`] has no callee word, so its args already
+    /// start at the frame base.
+    #[allow(clippy::too_many_arguments)]
+    fn enter_call(
+        &mut self,
+        proto: ProtoId,
+        home: GcRef,
+        closure: Option<GcRef>,
+        argc: usize,
+        at: usize,
+        callee_below: bool,
+        span: Span,
+    ) -> Result<(), RuntimeError> {
+        // Arity check BEFORE disturbing the stack — identical messages to `invoke_value`, and the
+        // error path leaves `[callee, args…]` / `[args…]` intact for the trace / `recover:`.
+        let arity = self.program.protos[proto].arity;
+        // A closure proto with defaults (a nested `fn`) may be entered short too; a lambda cannot
+        // declare a default, so it keeps the exact-arity check and its message.
+        if closure.is_none() || self.program.protos[proto].min_arity < arity {
+            self.check_proto_arity(proto, argc, span)?;
+        } else if argc != arity {
+            return Err(self.err(
+                format!("closure expects {arity} argument(s), got {argc}"),
+                span,
+            ));
+        }
+        // Experimental generators — calling a generator function does NOT run its body; it
+        // allocates a suspendable generator object over the args. (Arity was just checked.)
+        if self.program.protos[proto].is_generator {
+            let args: Vec<Value> = self.stack.split_off(at);
+            if callee_below {
+                self.stack.pop(); // drop the callee left beneath them
+            }
+            let g = self.alloc_generator(proto, home, closure, args);
+            self.push(g);
+            return Ok(());
+        }
+        let base = if callee_below {
+            // Drop the callee from beneath the args (argc-element memmove; `Value: Copy`).
+            self.stack.copy_within(at.., at - 1);
+            self.stack.pop();
+            at - 1
+        } else {
+            at
+        };
+        // M19 call-flattening: push the callee frame and let the *running* `run_until` loop
+        // execute it, instead of recursing into a fresh `run_until` (which cost a native Rust
+        // stack frame + an `Arc::clone(&self.program)` per call). The frame lands at
+        // `frames.len()-1` with `ip = 0`; the loop already advanced the caller's `ip` past
+        // this `Call` (on the captured caller index, before `step`), so the next iteration
+        // runs the callee from its start. The callee's eventual `Op::Return` → `do_return`
+        // pushes the result onto the caller's stack and pops the frame, and the loop resumes
+        // the caller — no synchronous result to push here. Pause/`recover:`/`defer` are caught
+        // by the loop body's own checks (they operate on `self.frames`, not the Rust stack).
+        self.push_frame_in_place(proto, home, closure, base, span)
     }
 
     /// The arity check of a call to a fn value (`closure`: a closure, whose lambda form cannot

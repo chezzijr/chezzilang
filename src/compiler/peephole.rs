@@ -70,6 +70,7 @@ fn bin_kind(op: &Op) -> Option<BinKind> {
         | Op::PushHandler(_)
         | Op::PopHandler
         | Op::Call(_)
+        | Op::CallProto { .. }
         | Op::CallMethod { .. }
         | Op::CallHook { .. }
         | Op::CallStatic { .. }
@@ -195,6 +196,7 @@ fn jump_target(op: &Op) -> Option<usize> {
         | Op::IncLocal { .. }
         | Op::PopHandler
         | Op::Call(_)
+        | Op::CallProto { .. }
         | Op::CallMethod { .. }
         | Op::CallHook { .. }
         | Op::CallStatic { .. }
@@ -317,6 +319,7 @@ fn jump_target_mut(op: &mut Op) -> Option<&mut usize> {
         | Op::IncLocal { .. }
         | Op::PopHandler
         | Op::Call(_)
+        | Op::CallProto { .. }
         | Op::CallMethod { .. }
         | Op::CallHook { .. }
         | Op::CallStatic { .. }
@@ -448,6 +451,7 @@ fn try_fold_tail(out: &[Op]) -> Option<Fold> {
             | Op::PushHandler(_)
             | Op::PopHandler
             | Op::Call(_)
+            | Op::CallProto { .. }
             | Op::CallMethod { .. }
             | Op::CallHook { .. }
             | Op::CallStatic { .. }

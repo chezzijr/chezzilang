@@ -161,8 +161,8 @@ and `Return`; anything else is refused. A **deopt** resumes at the failing op wi
 A **direct call** carries the callee's home module, restores its argument words when the callee
 deopts, and never runs a callee that prints or mutates reachable heap (a field write, a lowered method
 call; the interpreter performs that call in
-its own frame, so no output and no heap write replays); a nested loop back-edge deopts when the
-reduction budget is spent.
+its own frame, so no output and no heap write replays); a nested loop back-edge whose reduction
+budget is spent yields the chain in place (frame parked at the loop header), like a spent call charge.
 The parity gate (`tests/jit_parity.rs`) runs both engines over `tests/chz` and the CPython corpus at
 the default worker count and `CHEZZI_THREADS=2`; `CHEZZI_JIT=0` runs the interpreter on a default
 build. The root `chezzi` crate defaults `jit` on (`default = ["jit"]`); the `chezzi-vm` library keeps
@@ -210,8 +210,19 @@ the hit path's live-heap re-validation and measured only ~0.4% (no gain), so the
 the virtual-frame setup and the callee's `GetGlobal` load, not the call op. A method-path plan then
 cut the method path itself: one resolution per native method, a per-shape entry cache at each
 `CallMethod` site (`poly_method` 878→805 ms), a direct compiled map get (`map_str` 242→226 ms) and
-sized strings (`str` 187→177 ms); `unique` is now ahead of CPython here. One budget deopt after a nested compiled loop's back-edge
-is by design.
+sized strings (`str` 187→177 ms); `unique` is now ahead of CPython here. The compiled-call plan (2026-12-09) then took the per-call boundary out: a spent
+one-runner budget now **yields the whole call chain in place** (`CALL_YIELD`: nested compiled frames
+materialize as interpreter frames parked at their pending calls, the deepest resumes compiled there,
+and no completed subcall replays), instead of unwinding and re-entering through the interpreter; the
+depth guard gained a lean fast-check and slots a bulk fill. `fib` 294→153 ms pinned (`−48%`, CPython
+parity finally inside the spread). A static-callee op, `CallProto` (the checker's `Resolution::Fn`
+carried as a proto id, `[args…]` stack, no callee value and no per-site cache; home from a dense
+`pid → home` table), then removed the per-call `GetGlobal`: `fib` 153→134 ms. Landing `CallProto`
+first regressed `poly_method` (815→972 ms): at one runner a budget slice ended at `total_area`'s
+nested loop back-edge, whose bail evicted `main` from compiled code for ~1M iterations. A nested
+back-edge exhaustion now yields the chain in place (frame parked at the loop header), so
+`poly_method` measures 794 ms pinned — better than the `Op::Call` baseline. ABI revision 2 adds
+the opcode; the parity cell is `tests/chz/spec/jit_compiled_call_test.chz`.
 
 Bug-hunt waves 16 to 23 (JIT sweeps #1 to #8) were not clean. Their findings traced to a few
 families (names, blocking, declarations, identity) where one fact had several deciders kept in sync

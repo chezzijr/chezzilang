@@ -1350,7 +1350,10 @@ pub enum Resolution {
     /// A module-level binding of the current module (scope 0): a top-level `:=` or an imported value.
     Global { module: usize, name: String },
     /// A module-level `fn`: the DECLARING module and the DECLARED name (an
-    /// `import reset as again from m` binding records `reset`). Lowers to a load + `Op::Call`.
+    /// `import reset as again from m` binding records `reset`). A plain positional call lowers to
+    /// `Op::CallProto` when the compiler has the callee's reserved proto id (a self- or
+    /// backward-reference); every other shape (a value read, named/witness args, a forward
+    /// reference) lowers to a load + `Op::Call`.
     Fn { module: usize, name: String },
     /// A builtin fn or ctor (`print`, `ord`, `Channel`): the opcode the compiler
     /// emits is chosen by this id (`CallPrint`, `CallBuiltin`, `NewChannel`, ...).

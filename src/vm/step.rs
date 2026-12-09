@@ -212,6 +212,7 @@ impl Vm {
                 }
             }
             Op::Call(argc) => self.do_call(*argc, span)?,
+            Op::CallProto { proto, argc } => self.do_call_proto(*proto, *argc, span)?,
             Op::CallMethod { method, argc, ic } => {
                 self.do_method_call(*method, *argc, *ic, span)?
             }

@@ -421,6 +421,7 @@ impl Vm {
             | Op::PushHandler(_)
             | Op::PopHandler
             | Op::Call(_)
+            | Op::CallProto { .. }
             | Op::CallMethod { .. }
             | Op::CallHook { .. }
             | Op::CallStatic { .. }
@@ -548,6 +549,7 @@ impl Vm {
                 | Op::PushHandler(_)
                 | Op::PopHandler
                 | Op::Call(_)
+                | Op::CallProto { .. }
                 | Op::CallMethod { .. }
                 | Op::CallHook { .. }
                 | Op::CallStatic { .. }
@@ -883,6 +885,7 @@ impl Vm {
             | Op::PushHandler(_)
             | Op::PopHandler
             | Op::Call(_)
+            | Op::CallProto { .. }
             | Op::CallMethod { .. }
             | Op::CallHook { .. }
             | Op::CallStatic { .. }
@@ -1013,6 +1016,7 @@ impl Vm {
             | Op::PushHandler(_)
             | Op::PopHandler
             | Op::Call(_)
+            | Op::CallProto { .. }
             | Op::CallMethod { .. }
             | Op::CallHook { .. }
             | Op::CallStatic { .. }
@@ -1155,6 +1159,7 @@ impl Vm {
                         | Op::PushHandler(_)
                         | Op::PopHandler
                         | Op::Call(_)
+                        | Op::CallProto { .. }
                         | Op::CallMethod { .. }
                         | Op::CallHook { .. }
                         | Op::CallStatic { .. }

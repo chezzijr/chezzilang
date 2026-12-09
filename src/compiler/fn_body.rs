@@ -25,6 +25,25 @@ impl Compiler {
         decl: &FnDecl,
         captured_names: Vec<String>,
     ) -> Result<ProtoId, CompileError> {
+        self.compile_fn_captured_at(decl, captured_names, None)
+    }
+
+    /// Compile a module-level `fn`, reserving its proto id and recording `(module, name)` BEFORE
+    /// its body compiles: the body's own recursive call — and a call from a sibling compiled
+    /// later — can then name it in `Op::CallProto`. `finish_at` fills the reserved slot.
+    pub(super) fn compile_module_fn(&mut self, decl: &FnDecl) -> Result<ProtoId, CompileError> {
+        let pid = self.reserve_proto(&decl.name);
+        self.fn_protos
+            .insert((self.current_module_idx, decl.name.clone()), pid);
+        self.compile_fn_captured_at(decl, Vec::new(), Some(pid))
+    }
+
+    fn compile_fn_captured_at(
+        &mut self,
+        decl: &FnDecl,
+        captured_names: Vec<String>,
+        reserved: Option<ProtoId>,
+    ) -> Result<ProtoId, CompileError> {
         // The fn's OWN generic params join the enclosing type's for the duration of this body: they
         // shadow any same-named module-level float alias at every coercion site below (and inside any
         // nested closure, which compiles within this same scope).
@@ -34,7 +53,7 @@ impl Compiler {
         // `with_witness_captures` appended at its `MakeClosure` (Task 4).
         let witnesses = std::mem::take(&mut self.pending_witnesses);
         let prev_w = std::mem::replace(&mut self.witness_locals, witnesses);
-        let r = self.compile_fn_body(decl, captured_names);
+        let r = self.compile_fn_body(decl, captured_names, reserved);
         self.witness_locals = prev_w;
         r
     }
@@ -43,6 +62,7 @@ impl Compiler {
         &mut self,
         decl: &FnDecl,
         captured_names: Vec<String>,
+        reserved: Option<ProtoId>,
     ) -> Result<ProtoId, CompileError> {
         // M24: the hidden trailing witness params sit AFTER the declared params, so every existing
         // slot index (float/box prologues, capture entries) is untouched and only the arity grows.
@@ -82,7 +102,7 @@ impl Compiler {
         {
             self.compile_expr(&mut fc, e)?;
             fc.emit(Op::Return, e.span);
-            return Ok(self.finish(fc));
+            return Ok(self.finish_at(fc, reserved));
         }
         self.compile_block_scoped(&mut fc, &decl.body)?;
         // TICKET-184: the checker proved this end unreachable, so reaching it means the proof is
@@ -108,7 +128,7 @@ impl Compiler {
             self.emit_carrier_wrap(&mut fc, "Result", "Ok", Span::RUNTIME)?;
         }
         fc.emit(Op::Return, Span::RUNTIME);
-        Ok(self.finish(fc))
+        Ok(self.finish_at(fc, reserved))
     }
 
     /// **Callee-side default fill.** For each trailing parameter that carries a default, emit
@@ -211,10 +231,16 @@ impl Compiler {
     }
 
     pub(super) fn finish(&mut self, fc: FnComp) -> ProtoId {
-        let pid = self.program.protos.len();
+        self.finish_at(fc, None)
+    }
+
+    /// Materialize a finished body into its proto slot. `reserved` names a slot
+    /// [`Compiler::reserve_proto`] already pushed (a module-level `fn`), which makes the body's
+    /// own id known while it compiles; otherwise the proto is appended.
+    fn finish_at(&mut self, fc: FnComp, reserved: Option<ProtoId>) -> ProtoId {
         // M19: peephole pass — const-fold + superinstruction fusion, with jump relocation.
         let (code, lines) = peephole::optimize(fc.code, fc.lines);
-        self.program.protos.push(Proto {
+        let proto = Proto {
             name: fc.name,
             arity: fc.arity,
             min_arity: fc.min_arity,
@@ -226,8 +252,40 @@ impl Compiler {
             decl_span: fc.decl_span,
             // Lever #3: cold-path capture-name metadata in slot order (empty for non-closures).
             capture_names: fc.captured_names,
+        };
+        let pid = match reserved {
+            Some(pid) => {
+                self.program.protos[pid] = proto;
+                pid
+            }
+            None => {
+                let pid = self.program.protos.len();
+                self.program.protos.push(proto);
+                pid
+            }
+        };
+        if self.program.proto_home.len() <= pid {
+            self.program.proto_home.resize(pid + 1, 0);
+        }
+        self.program.proto_home[pid] = self.current_module_idx;
+        pid
+    }
+
+    /// Reserve the next proto id for a body still to be compiled (`finish_at` fills the slot).
+    fn reserve_proto(&mut self, name: &str) -> ProtoId {
+        let pid = self.program.protos.len();
+        self.program.protos.push(Proto {
+            name: name.to_string(),
+            arity: 0,
+            min_arity: 0,
+            n_slots: 0,
+            code: Vec::new(),
+            lines: Vec::new(),
+            is_generator: false,
+            is_test: false,
+            decl_span: Span::RUNTIME,
+            capture_names: Vec::new(),
         });
-        self.program.proto_home.insert(pid, self.current_module_idx);
         pid
     }
 

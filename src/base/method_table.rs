@@ -499,7 +499,7 @@ impl MethodTable {
                 if p.as_str() != *protocol {
                     continue;
                 }
-                let Some(&home) = program.proto_home.get(proto) else {
+                let Some(&home) = program.proto_home.get(*proto) else {
                     continue;
                 };
                 let e = MethodEntry::Proto {
@@ -523,7 +523,7 @@ impl MethodTable {
             };
             let ty_home = program.native_home.get(ty).copied().unwrap_or(0);
             for (m, &proto) in ms {
-                let home = program.proto_home.get(&proto).copied().unwrap_or(ty_home) as u32;
+                let home = program.proto_home.get(proto).copied().unwrap_or(ty_home) as u32;
                 set(
                     row_of(r),
                     m,
@@ -557,7 +557,7 @@ impl MethodTable {
                 if let Some(id) = names.get(m) {
                     let home = program
                         .proto_home
-                        .get(&proto)
+                        .get(proto)
                         .copied()
                         .unwrap_or(def.module_idx) as u32;
                     entries[row * width + id.0 as usize] = MethodEntry::Proto {
@@ -590,7 +590,7 @@ impl MethodTable {
             let ty_home = program.enum_home.get(*key).copied().unwrap_or(0);
             for (m, &proto) in ms {
                 if let Some(id) = names.get(m) {
-                    let home = program.proto_home.get(&proto).copied().unwrap_or(ty_home) as u32;
+                    let home = program.proto_home.get(proto).copied().unwrap_or(ty_home) as u32;
                     entries[row * width + id.0 as usize] = MethodEntry::Proto {
                         proto: proto as u32,
                         home,

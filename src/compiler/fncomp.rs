@@ -263,6 +263,7 @@ impl FnComp {
             | other @ Op::IncLocal { .. }
             | other @ Op::PopHandler
             | other @ Op::Call(_)
+            | other @ Op::CallProto { .. }
             | other @ Op::CallMethod { .. }
             | other @ Op::CallHook { .. }
             | other @ Op::CallStatic { .. }
@@ -408,6 +409,7 @@ impl FnComp {
             | other @ Op::IncLocal { .. }
             | other @ Op::PopHandler
             | other @ Op::Call(_)
+            | other @ Op::CallProto { .. }
             | other @ Op::CallMethod { .. }
             | other @ Op::CallHook { .. }
             | other @ Op::CallStatic { .. }

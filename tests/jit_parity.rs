@@ -245,9 +245,10 @@ fn the_hot_benches_match_on_both_engines() {
 }
 
 /// C4/S1 — a compiled callee's loop must not hold a worker past its reduction budget. `spin` is
-/// reached through a compiled `run_it`, so its back-edge polls at `jit_nest > 0` and must deopt so
-/// the interpreter re-enters the call as a frame that yields. The sibling `ping` then runs, prints,
-/// and exits the run. One worker makes the starvation visible; without the deopt the JIT run hangs
+/// reached through a compiled `run_it`, so its back-edge polls at `jit_nest > 0` and must yield
+/// the chain there (`CALL_YIELD`, `spin`'s frame parked at its loop header), so the dispatcher can
+/// yield the fiber. The sibling `ping` then runs, prints,
+/// and exits the run. One worker makes the starvation visible; without the yield the JIT run hangs
 /// until this test's timeout.
 #[test]
 fn a_nested_compiled_loop_yields_to_a_sibling_on_one_worker() {

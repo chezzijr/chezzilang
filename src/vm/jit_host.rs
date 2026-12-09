@@ -1103,6 +1103,63 @@ pub(super) extern "C" fn host_call(
     status
 }
 
+/// `CallProto` — a statically resolved callee. The op carries the proto id, so there is no callee
+/// value to validate and no per-site cache; the entry is compiled lazily on the first call
+/// (`Jit::entry`), and a refusal (an ineligible callee, a short call) bails to the interpreter,
+/// which enters the same proto. The stack is `[args…]` with no callee word, so `run_compiled`'s
+/// `operands_at` is the args' own base (`callee_below` is false).
+pub(super) extern "C" fn host_call_proto(
+    vm: *mut Vm,
+    proto: u64,
+    argc: u64,
+    floor: u64,
+    ip: u64,
+    line: u64,
+    col: u64,
+    file: u64,
+) -> u64 {
+    let vm = unsafe { &mut *vm };
+    let (proto, argc, floor) = (proto as ProtoId, argc as usize, floor as usize);
+    if vm.stack.len() < floor + argc {
+        return BAIL_BASE;
+    }
+    // A short entry (a callee-side default fill) is the interpreter's: its prologue ops are not in
+    // the supported set. Same rule as `resolve_compiled`.
+    if vm.program.protos[proto].arity != argc {
+        return BAIL_BASE;
+    }
+    let at = vm.stack.len() - argc;
+    // One borrow proves the `Jit` exists: `entry` compiled the callee (or found it compiled), so
+    // the effects and home reads below cannot miss.
+    let (ptr, effects, home_idx) = {
+        let Some(jit) = vm.jit.as_mut() else {
+            return BAIL_BASE;
+        };
+        let Some(ptr) = jit.entry(proto) else {
+            return BAIL_BASE;
+        };
+        (ptr, jit.effects(proto), jit.home(proto) as usize)
+    };
+    let n_slots = vm.program.protos[proto].n_slots;
+    let home = vm.module_obj(home_idx);
+    let status = run_compiled(
+        vm,
+        proto,
+        span_of(line, col, file),
+        home,
+        at,
+        argc,
+        at,
+        ptr,
+        n_slots,
+        effects,
+    );
+    if status == CALL_YIELD {
+        vm.jit_resume_ip = ip as usize;
+    }
+    status
+}
+
 pub(super) extern "C" fn host_return(vm: *mut Vm, floor: u64) -> u64 {
     let vm = unsafe { &mut *vm };
     if let Some(value) = vm.stack.pop() {

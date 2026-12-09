@@ -125,6 +125,7 @@ struct Helpers {
     get_field: FuncId,
     set_field: FuncId,
     call: FuncId,
+    call_proto: FuncId,
     call_print: FuncId,
     poll: FuncId,
     ret: FuncId,
@@ -414,6 +415,10 @@ impl Cranelift {
         );
         builder.symbol("chezzi_jit_call", host_call as *const () as *const u8);
         builder.symbol(
+            "chezzi_jit_call_proto",
+            host_call_proto as *const () as *const u8,
+        );
+        builder.symbol(
             "chezzi_jit_call_print",
             host_call_print as *const () as *const u8,
         );
@@ -447,6 +452,7 @@ impl Cranelift {
             get_field: declare_helper(&mut module, "chezzi_jit_get_field", 6),
             set_field: declare_helper(&mut module, "chezzi_jit_set_field", 6),
             call: declare_helper(&mut module, "chezzi_jit_call", 8),
+            call_proto: declare_helper(&mut module, "chezzi_jit_call_proto", 8),
             call_print: declare_helper(&mut module, "chezzi_jit_call_print", 5),
             poll: declare_helper(&mut module, "chezzi_jit_poll", 6),
             ret: declare_helper(&mut module, "chezzi_jit_return", 2),
@@ -510,6 +516,12 @@ impl Jit {
             FuncState::Compiled { effects, .. } => effects,
             FuncState::Unknown | FuncState::Ineligible => Effects::default(),
         }
+    }
+
+    /// The home module index of `pid` (the one dense `Program::proto_home` table): the module a
+    /// `CallProto` frame's globals resolve against.
+    pub(super) fn home(&self, pid: ProtoId) -> u32 {
+        self.shared.program.proto_home[pid] as u32
     }
 
     fn compile(
@@ -576,7 +588,10 @@ impl Jit {
                 // then (the lowering syncs before every call), so block entry is valid.
                 if matches!(
                     &proto.code[ip],
-                    Op::Call(_) | Op::CallMethod { .. } | Op::CallHook { .. }
+                    Op::Call(_)
+                        | Op::CallProto { .. }
+                        | Op::CallMethod { .. }
+                        | Op::CallHook { .. }
                 ) {
                     starts.insert(ip);
                 }
@@ -586,6 +601,7 @@ impl Jit {
                         | Op::JumpIfFalse(_)
                         | Op::Return
                         | Op::Call(_)
+                        | Op::CallProto { .. }
                         | Op::CallPrint(_)
                         | Op::GetGlobalSlot(_)
                 );
@@ -1419,6 +1435,31 @@ impl Lower<'_, '_> {
                 self.bcx.ins().jump(next, &[barg(self.slot_base)]);
                 self.terminated = true;
             }
+            Op::CallProto { proto, argc } => {
+                // A statically resolved callee: the proto id rides in the op, so there is no
+                // callee word to resolve and no per-site cache (a function name is immutable).
+                // `[args…]` is materialised on `vm.stack`; `ip` names this site for a budget
+                // yield, exactly like `Op::Call`'s.
+                self.sync();
+                let f = declare(self.module, self.bcx, self.helpers.call_proto);
+                let proto = self.bcx.ins().iconst(types::I64, *proto as i64);
+                let argc = self.bcx.ins().iconst(types::I64, *argc as i64);
+                let ip_w = self.bcx.ins().iconst(types::I64, ip as i64);
+                let line = self.bcx.ins().iconst(types::I64, span.line as i64);
+                let col = self.bcx.ins().iconst(types::I64, span.col as i64);
+                let file = self.bcx.ins().iconst(types::I64, span.file as i64);
+                let call = self.bcx.ins().call(
+                    f,
+                    &[self.vm, proto, argc, self.floor, ip_w, line, col, file],
+                );
+                let status = self.bcx.inst_results(call)[0];
+                self.finish_synced_status(status, ip);
+                let Some(&next) = self.blocks.get(&(ip + 1)) else {
+                    return Err(());
+                };
+                self.bcx.ins().jump(next, &[barg(self.slot_base)]);
+                self.terminated = true;
+            }
             Op::CallPrint(argc) => {
                 self.effects.prints = true;
                 self.sync();
@@ -1755,7 +1796,8 @@ impl Lower<'_, '_> {
 /// Emit the interpreter's loop back-edge checkpoint (`jump_checked`'s rungs plus the GC
 /// safepoint) and leave the builder in the block execution continues in. A non-`OK` status returns
 /// straight out of the compiled function: `HALT`/`YIELD` carry their meaning through `Vm::jit_halt`
-/// / `Vm::jit_resume_ip`, and a nested frame's exhausted budget is a deopt at `ip`.
+/// / `Vm::jit_resume_ip`, and a nested frame's exhausted budget returns `CALL_YIELD` (the chain
+/// materializes and resumes compiled; see `jit_back_edge`).
 fn back_edge_poll(
     module: &mut JITModule,
     bcx: &mut FunctionBuilder<'_>,
@@ -1900,6 +1942,7 @@ fn op_supported(op: &Op) -> bool {
             | Op::SetField { .. }
             | Op::SetIndex
             | Op::Call(_)
+            | Op::CallProto { .. }
             | Op::CallPrint(_)
             | Op::Return
             | Op::IterableToCursor
@@ -1950,8 +1993,8 @@ impl Vm {
     /// [`Vm::jump_checked`]'s backward-jump rungs (sampled deadline, cancel/owned-fault halt,
     /// run-wide exit), then the per-op GC safepoint the dispatch loop runs, then the reduction
     /// budget. A fault is returned via `Vm::jit_halt`; an exhausted budget at the outermost
-    /// compiled frame via `Vm::jit_resume_ip` (a nested frame deopts so the interpreter re-enters
-    /// the call as a frame whose own back-edge can yield).
+    /// compiled frame via `Vm::jit_resume_ip` (a nested frame yields its whole call chain there,
+    /// materializing at the loop header — see the budget rung below).
     pub(super) fn jit_back_edge(&mut self, span: Span, target: usize, ip: usize) -> u64 {
         self.back_edge_tick = self.back_edge_tick.wrapping_add(1);
         let sampled = self.back_edge_tick.is_multiple_of(1024);
@@ -1988,9 +2031,18 @@ impl Vm {
                     self.jit_resume_ip = target;
                     return YIELD;
                 }
-                // A nested frame has no interpreter resume point of its own: deopt at the back-edge
-                // jump, and the interpreter re-enters the call as an outer frame that can yield.
-                return BAIL_BASE | ip as u64;
+                // A nested frame has no interpreter resume point of its own, so a deopt here sends
+                // the interpreter back to the caller's `Call`, which re-enters this callee as an
+                // outer frame — but the caller frame itself deopts then too and never re-enters
+                // compiled code mid-loop, so one back-edge bail evicts the whole compiled chain
+                // (the `poly_method` regression: `main` deopted at its `CallProto` once and ran
+                // interpreted for a million iterations). Yield the chain instead, exactly like a
+                // call-charge exhaustion: `run_compiled` materializes this frame parked at the
+                // loop header (`target`, where the `Jump` would have landed — operands are synced
+                // before the poll), the yield propagates to `try_run_jit`, and the deepest pending
+                // frame resumes compiled at its header on the next slice.
+                self.jit_resume_ip = target;
+                return CALL_YIELD;
             }
             self.reds -= cost;
         }
@@ -2056,11 +2108,12 @@ impl Vm {
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             // A `CALL_YIELD`-materialized frame returns to a caller parked past ITS call;
             // mark that caller for compiled re-entry at its block start so the chain unwinds
-            // compiled. Ordinary frames never mark: marking their caller would re-enter it
-            // compiled and re-nest the next call, whose back-edge must deopt once so the
-            // interpreter re-enters it top-level instead
-            // (`poly_method_compiles_with_zero_bails` pins that; a loop-`YIELD` resume also
-            // has `entry_ip > 0`, so the flag, not the ip, decides). The result is already on
+            // compiled. Ordinary frames never mark: only a yield-parked frame's caller was
+            // itself parked mid-chain and needs compiled re-entry to unwind it; an ordinary
+            // caller just continues in the interpreter (marking it would re-enter it compiled
+            // after every nested return, for no yield to resume). A loop-`YIELD` resume also
+            // has `entry_ip > 0`, so the flag, not the ip, decides
+            // (`poly_method_compiles_with_zero_bails` pins the zero-deopt flow). The result is already on
             // the operand stack (`return_finish` placed it); a caller ip that is no block
             // start deopts straight back. The marker is an exact `(frame, ip)` match, inert
             // if stale.

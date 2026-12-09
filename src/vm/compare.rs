@@ -326,6 +326,7 @@ impl Vm {
                 | Op::PushHandler(_)
                 | Op::PopHandler
                 | Op::Call(_)
+                | Op::CallProto { .. }
                 | Op::CallMethod { .. }
                 | Op::CallHook { .. }
                 | Op::CallStatic { .. }
@@ -448,6 +449,7 @@ impl Vm {
                     | Op::PushHandler(_)
                     | Op::PopHandler
                     | Op::Call(_)
+                    | Op::CallProto { .. }
                     | Op::CallMethod { .. }
                     | Op::CallHook { .. }
                     | Op::CallStatic { .. }
@@ -939,6 +941,7 @@ fn cmp_of(op: &Op) -> Cmp {
         | Op::PushHandler(_)
         | Op::PopHandler
         | Op::Call(_)
+        | Op::CallProto { .. }
         | Op::CallMethod { .. }
         | Op::CallHook { .. }
         | Op::CallStatic { .. }

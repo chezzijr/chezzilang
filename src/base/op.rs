@@ -262,6 +262,18 @@ pub enum Op {
     // ----- calls -----
     /// Stack: `[callee, arg0, …]`; pops `argc + 1`, pushes the result.
     Call(usize),
+    /// A call to a statically resolved module `fn` — stack `[arg0, …]` (NO callee word: exactly
+    /// `argc` values). `proto` is the callee's id, reserved before its body was compiled (see the
+    /// compiler's `compile_module_fn`), so a body can call itself and a sibling declared earlier.
+    /// The compiler emits it only for a bare `Ident` callee the checker resolved as
+    /// `Resolution::Fn`, with positional arguments and no M24 witness arguments; every callee
+    /// reached as a VALUE (a local, a closure, a field, an index, a provider) stays [`Op::Call`].
+    /// A function name is immutable (`f = g` is a type error), so the site needs no runtime
+    /// validation of the callee.
+    CallProto {
+        proto: ProtoId,
+        argc: usize,
+    },
     /// `obj.method(args)` — stack `[recv, arg0, …]`. `method` is the name's id in
     /// `Program::methods`; the receiver's row of that table says what runs (a method binds `self`,
     /// a module member is a plain call). `ic`: per-call-site method inline-cache id (dense
@@ -745,10 +757,11 @@ pub struct CompileError {
 #[derive(Debug, Clone)]
 pub struct Program {
     pub protos: Vec<Proto>,
-    /// Every proto's HOME module: the module whose globals its body resolves against. A method
-    /// table row reads this before the type's own module, because a shared protocol DEFAULT is
-    /// compiled once in the protocol's module but points from every listing type's row.
-    pub proto_home: HashMap<ProtoId, usize>,
+    /// Every proto's HOME module, dense by proto id: the module whose globals its body resolves
+    /// against. A method table row reads this before the type's own module, because a shared
+    /// protocol DEFAULT is compiled once in the protocol's module but points from every listing
+    /// type's row. Dense (`Vec`, not a map): a `CallProto` reads it per call.
+    pub proto_home: Vec<usize>,
     pub structs: HashMap<String, StructDef>,
     /// The runtime key of the prelude's `Range` struct (TICKET-253): what a slice site reads a
     /// `Range` value by. Module 0 of a graph is the prelude.
