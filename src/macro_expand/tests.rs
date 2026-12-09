@@ -70,6 +70,155 @@ fn an_unknown_operator_is_refused() {
     assert!(e.contains("unknown binary operator"), "{e}");
 }
 
+// ----- splice freshening (item 5) -----------------------------------------------------------
+
+/// Every `match` arm binder name in `e`, in walk order.
+fn binder_names(e: &mut Expr) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut walk = |x: &mut Expr| {
+        if let ExprKind::Match { arms, .. } = &x.kind {
+            for arm in arms {
+                if let Pattern::Variant { bindings, .. } = &arm.pattern {
+                    for binding in bindings {
+                        if let Pattern::Ident(name, ..) = binding {
+                            out.push(name.clone());
+                        }
+                    }
+                }
+            }
+        }
+        true
+    };
+    crate::ast::visit_exprs(e, &mut walk);
+    out
+}
+
+/// Every `Ident` name in `e`, in walk order.
+fn ident_names(e: &mut Expr) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut walk = |x: &mut Expr| {
+        if let ExprKind::Ident(name) = &x.kind {
+            out.push(name.clone());
+        }
+        true
+    };
+    crate::ast::visit_exprs(e, &mut walk);
+    out
+}
+
+/// A match binding the gensym-marked `value$1`, body referencing it and a plain `value`.
+fn gensym_match_wire() -> &'static str {
+    "(match 1:1 (ident 1:5 |s|) 1 (arm (variant |E| |Some| 1 |value$1|) \
+     (binary 1:9 |+| (ident 1:9 |value$1|) (ident 1:13 |value|))))"
+}
+
+#[test]
+fn a_gensym_binder_is_freshened_and_its_refs_follow() {
+    let mut e = decode_at(gensym_match_wire()).expect("decodes");
+    let mut counter = 0u32;
+    super::freshen::freshen_binders(&mut e, &mut counter);
+    assert_eq!(binder_names(&mut e), ["value$1$0"]);
+    // The binder's own ref follows; the plain same-base ref (a hole's user name) does not.
+    assert_eq!(ident_names(&mut e), ["s", "value$1$0", "value"]);
+    assert_eq!(counter, 1);
+}
+
+#[test]
+fn a_plain_binder_is_not_freshened() {
+    // Capture-by-spelling is the documented contract for plain names: renaming a binder renames
+    // a capturing hole's same-spelled ref too, so it cannot fix anything (freshen.rs module doc).
+    let text = "(match 1:1 (ident 1:5 |s|) 1 (arm (variant |E| |Some| 1 |value|) \
+              (binary 1:9 |+| (ident 1:9 |value|) (ident 1:13 |value|))))";
+    let mut e = decode_at(text).expect("decodes");
+    let mut counter = 0u32;
+    super::freshen::freshen_binders(&mut e, &mut counter);
+    assert_eq!(binder_names(&mut e), ["value"]);
+    assert_eq!(ident_names(&mut e), ["s", "value", "value"]);
+    assert_eq!(counter, 0);
+}
+
+#[test]
+fn nested_same_spelling_gensym_binders_shadow_by_scope() {
+    // Outer arm binds `tmp$1`; its body adds an inner match (binding `tmp$1` again, as a repeated
+    // counter mint would) and then references the OUTER binder.
+    let text = "(match 1:1 (ident 1:5 |o|) 1 (arm (variant |E| |Some| 1 |tmp$1|) \
+        (binary 1:9 |+| \
+          (match 1:11 (ident 1:17 |i|) 1 (arm (variant |E| |Some| 1 |tmp$1|) (ident 1:23 |tmp$1|))) \
+          (ident 1:27 |tmp$1|))))";
+    let mut e = decode_at(text).expect("decodes");
+    let mut counter = 0u32;
+    super::freshen::freshen_binders(&mut e, &mut counter);
+    assert_eq!(binder_names(&mut e), ["tmp$1$0", "tmp$1$1"]);
+    // Walk order: outer scrutinee, inner scrutinee, inner ref (inner binder), outer ref.
+    assert_eq!(ident_names(&mut e), ["o", "i", "tmp$1$1", "tmp$1$0"]);
+}
+
+#[test]
+fn a_shared_freshen_counter_never_repeats_a_name_across_trees() {
+    let mut counter = 0u32;
+    let mut names = Vec::new();
+    for _ in 0..2 {
+        let mut e = decode_at(gensym_match_wire()).expect("decodes");
+        super::freshen::freshen_binders(&mut e, &mut counter);
+        names.extend(binder_names(&mut e));
+    }
+    assert_eq!(names, ["value$1$0", "value$1$1"]);
+}
+
+#[test]
+fn two_sites_of_one_gensym_macro_splice_distinct_binders() {
+    // Each site runs in a fresh VM, so its Chezzi gensym counter restarts and both sites mint
+    // `value$1`; splice freshening (one counter per expansion run) separates them.
+    let src = "import std.meta\n\
+        import Expr, Span, ExprKind, Pat, Arm from std.meta\n\
+        enum ProbeChoice:\n    Some(int)\n    Empty\n\
+        fn gensym_name(prefix: str) -> str:\n    \
+            match std.meta.gensym(prefix).kind:\n        \
+            ExprKind.Ident(n):\n            return n\n        \
+            _:\n            return prefix\n\
+        @macro\n\
+        fn probe_match(scrut: Expr, hole: Expr) -> Expr:\n    \
+            bind := gensym_name(\"value\")\n    \
+            body := @quote: $(std.meta.ident(bind)) + $(hole)\n    \
+            zero := @quote: 0\n    \
+            arms: List[Arm] = [\n        \
+                Arm(Pat.Variant(\"ProbeChoice\", \"Some\", [bind]), body),\n        \
+                Arm(Pat.Variant(\"ProbeChoice\", \"Empty\", []), zero)\n    ]\n    \
+            return Expr(Span(0, 0), ExprKind.Match(scrut, arms))\n\
+        a := @probe_match(ProbeChoice.Some(1), 5)\n\
+        b := @probe_match(ProbeChoice.Some(2), 6)\n";
+    let dir = crate::test_support::TmpDir::new();
+    let entry = dir.write("main.chz", src);
+    let mut graph = super::build_graph(&entry, None, None).expect("expands");
+    let entry_idx = graph.modules.len() - 1;
+    let mut names = Vec::new();
+    let mut walk = |x: &mut Expr| {
+        if let ExprKind::Match { arms, .. } = &x.kind {
+            for arm in arms {
+                if let Pattern::Variant { bindings, .. } = &arm.pattern {
+                    for binding in bindings {
+                        if let Pattern::Ident(name, ..) = binding {
+                            names.push(name.clone());
+                        }
+                    }
+                }
+            }
+        }
+        true
+    };
+    crate::ast::visit_exprs_in_block(&mut graph.modules[entry_idx].ast.stmts, &mut walk);
+    assert_eq!(names.len(), 2, "one binder per site: {names:?}");
+    assert_ne!(
+        names[0], names[1],
+        "sites must not share a binder name: {names:?}"
+    );
+    assert!(names.iter().all(|n| n.contains('$')), "{names:?}");
+    assert!(
+        names.iter().all(|n| n != "value$1"),
+        "unfreshened mint leaked: {names:?}"
+    );
+}
+
 // ----- expansion refusals -------------------------------------------------------------------
 
 /// Resolve + expand `src` as an entry file on disk (the production path) and return the message.

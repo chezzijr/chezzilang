@@ -63,7 +63,10 @@ pub fn expand(graph: &mut ModuleGraph) -> Result<(), ResolveError> {
     bind_meta_alias(graph, entry);
     refuse_cross_module_calls(graph, entry)?;
     refuse_nested_macros(&mut graph.modules[entry].ast.stmts)?;
-    expand_generated_members(graph, entry)?;
+    // One fresh-name counter for the whole expansion run: deterministic per compilation, unique
+    // across every macro spelling and batch in it (splice hygiene, productionization item 5).
+    let mut fresh = 0u32;
+    expand_generated_members(graph, entry, &mut fresh)?;
     // Each expansion removes one call site and splices a node with no macro call in it (the wire
     // form has no macro tag), so the loop is bounded by the call sites present at the start. One
     // runner program serves EVERY call site of one macro spelling, so N sites cost one compile, not
@@ -90,7 +93,16 @@ pub fn expand(graph: &mut ModuleGraph) -> Result<(), ResolveError> {
             })
             .collect();
         let driver = format!("$macro_batch_{}", calls[0].id.0);
-        let values = run_batch(graph, entry, &m, &name, calls[0].name_span, &jobs, &driver)?;
+        let values = run_batch(
+            graph,
+            entry,
+            &m,
+            &name,
+            calls[0].name_span,
+            &jobs,
+            &driver,
+            &mut fresh,
+        )?;
         for (call, value) in calls.iter().zip(values) {
             replace_by_id(&mut graph.modules[entry].ast.stmts, call.id, value);
         }
@@ -280,7 +292,11 @@ enum Target {
 /// sees an ordinary implementation and the protocol conformance is unchanged. A user-written
 /// method of the same name wins (plan D8). Only a directly listed protocol triggers; the parent
 /// chain is a productionization item.
-fn expand_generated_members(graph: &mut ModuleGraph, entry: usize) -> Result<(), ResolveError> {
+fn expand_generated_members(
+    graph: &mut ModuleGraph,
+    entry: usize,
+    fresh: &mut u32,
+) -> Result<(), ResolveError> {
     let marked = marked_members(&graph.modules[entry].ast.stmts)?;
     if marked.is_empty() {
         return Ok(());
@@ -421,6 +437,7 @@ fn expand_generated_members(graph: &mut ModuleGraph, entry: usize) -> Result<(),
                 g0.sig.name_span,
                 &batch,
                 &first.driver,
+                fresh,
             )?;
             for (&i, body) in idxs.iter().zip(values) {
                 bodies[i] = Some(body);
@@ -1002,6 +1019,7 @@ fn run_batch(
     name_span: Span,
     jobs: &[Job],
     driver: &str,
+    fresh: &mut u32,
 ) -> Result<Vec<Expr>, ResolveError> {
     let home = m.home;
     let driver = driver.to_string();
@@ -1108,7 +1126,11 @@ fn run_batch(
                 format!("macro `@{call_name}` returned no value"),
             ));
         }
-        out.push(decode(line, job.span, call_name).map_err(|m| err(job.span, m))?);
+        let mut decoded = decode(line, job.span, call_name).map_err(|m| err(job.span, m))?;
+        // Macro-built binders are freshened before splicing, so they cannot capture call-site
+        // names (productionization item 5; see `freshen.rs`).
+        freshen::freshen_binders(&mut decoded, fresh);
+        out.push(decoded);
     }
     Ok(out)
 }
@@ -2323,6 +2345,8 @@ fn err(span: Span, message: String) -> ResolveError {
         path: None,
     }
 }
+
+mod freshen;
 
 // The wire decoder's tests live beside it; the behaviour tests are Chezzi (`tests/chz/meta`).
 #[cfg(test)]

@@ -2,7 +2,7 @@
 # never shadow the names a lowered `@quote:` builds with. Before M7 these failed, or (in a nested
 # frame) silently built the wrong value.
 
-import Expr, Span, ExprKind from std.meta
+import Expr, Span, ExprKind, Pat, Arm from std.meta
 import std.meta
 
 fn int_expr(n: int) -> Expr:
@@ -40,3 +40,57 @@ fn closure_param() -> Expr:
 
 test fn a_closure_param_named_like_a_meta_import_does_not_shadow_a_quote():
     assert @closure_param() == 3
+
+# Item 5: a match binder a macro builds from `gensym` (an unspellable `$` name) cannot capture a
+# hole that names the caller's own `value`, and the runner freshens `$` binders per site at splice
+# so two sites never share one. A plain-spelled binder (`"value"`) keeps capture-by-spelling
+# semantics by contract — renaming it would rename the hole's ref too (see `freshen.rs`).
+enum ProbeChoice:
+    Some(int)
+    Empty
+
+fn gensym_name(prefix: str) -> str:
+    match std.meta.gensym(prefix).kind:
+        ExprKind.Ident(n):
+            return n
+        _:
+            return prefix
+
+@macro
+fn probe_match(scrut: Expr, hole: Expr) -> Expr:
+    bind := gensym_name("value")
+    body := @quote: $(std.meta.ident(bind)) + $(hole)
+    zero := @quote: 0
+    arms: List[Arm] = [
+        Arm(Pat.Variant("ProbeChoice", "Some", [bind]), body),
+        Arm(Pat.Variant("ProbeChoice", "Empty", []), zero)
+    ]
+    return Expr(Span(0, 0), ExprKind.Match(scrut, arms))
+
+test fn a_gensym_match_binder_does_not_capture_a_hole():
+    value := 100
+    assert @probe_match(ProbeChoice.Some(1), value) == 101
+    assert @probe_match(ProbeChoice.Empty, value) == 0
+
+@macro
+fn probe_nested(outer: Expr, inner: Expr, hole: Expr) -> Expr:
+    outer_bind := gensym_name("value")
+    inner_bind := gensym_name("value")
+    inner_body := @quote: $(std.meta.ident(inner_bind)) + $(hole)
+    zero := @quote: 0
+    inner_arms: List[Arm] = [
+        Arm(Pat.Variant("ProbeChoice", "Some", [inner_bind]), inner_body),
+        Arm(Pat.Variant("ProbeChoice", "Empty", []), zero)
+    ]
+    inner_match := Expr(Span(0, 0), ExprKind.Match(inner, inner_arms))
+    outer_body := @quote: $(inner_match) + $(std.meta.ident(outer_bind))
+    arms: List[Arm] = [
+        Arm(Pat.Variant("ProbeChoice", "Some", [outer_bind]), outer_body),
+        Arm(Pat.Variant("ProbeChoice", "Empty", []), zero)
+    ]
+    return Expr(Span(0, 0), ExprKind.Match(outer, arms))
+
+test fn nested_gensym_match_binders_stay_distinct():
+    value := 100
+    # inner payload 1 + the caller's value 100 + outer payload 10
+    assert @probe_nested(ProbeChoice.Some(10), ProbeChoice.Some(1), value) == 111
