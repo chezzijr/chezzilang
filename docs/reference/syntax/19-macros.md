@@ -16,10 +16,25 @@ print(@twice(21))          # the program contains `21 + 21`; prints 42
 ```
 
 A macro is an ordinary Chezzi function; only the `@macro` line and the `@quote:` body are special.
-It runs on the VM at compile time in a sandbox (no I/O, clock, randomness, processes, networking
-or FFI), with a 10M-step budget per call site. Every call site of one macro, and every member it
-derives, shares one compiled runner; each still runs in its own VM, so state and fuel are per call.
-A macro may not call another macro.
+It runs on the VM at compile time in a sandbox, with a 10M-step budget per call site. Every call
+site of one macro, and every member it derives, shares one compiled runner; each still runs in its
+own VM, so state and fuel are per call. A macro may not call another macro.
+
+### What the sandbox is
+
+The sandbox is a **purity guard**, not a security boundary: a macro's result must be a function of
+its input, so the compile step cannot depend on the host. A macro therefore may not use a module
+whose work reaches outside the program — `std.io`, `std.fs`, `std.net`, `std.request`,
+`std.process`, `std.os`, `std.time`, `std.datetime`, `std.rand`, `std.uuid`, `std.crypto`,
+`std.ffi`, `std.log` — nor `print`. Every refusal names the module and its reason; the same table
+drives the check, the message and the tests. A deterministic in-memory module (`std.json`,
+`std.string`, `std.math`, `std.encoding`, …) is usable.
+
+A macro the sandbox admits runs **with the compiler's own privileges**, as build-time code. That
+matters when a macro comes from a dependency: review a vendored macro the way you review vendored
+code, because the compiler does not isolate it from the build machine. Per-member capabilities
+(admitting `crypto.sha256` while refusing `crypto.random_bytes`) are a future refinement; nothing
+in the build classifies members by purity today.
 
 ### Attributes
 
