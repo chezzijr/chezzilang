@@ -126,6 +126,8 @@ impl Vm {
             proto: DRAIN_PROTO,
             ip: 0,
             base,
+            callee_below: false,
+            yield_parked: false,
             home,
             closure: None,
             counted: false,

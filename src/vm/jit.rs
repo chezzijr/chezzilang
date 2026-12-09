@@ -71,6 +71,12 @@ pub(super) const HALT: u64 = 1;
 /// The reduction budget ran out at the outermost compiled back-edge; resume the interpreter at
 /// `Vm::jit_resume_ip` so the dispatcher can yield this fiber at its safepoint.
 const YIELD: u64 = 2;
+/// The reduction budget ran out at a compiled call (`run_compiled`'s charge). Unlike a deopt the
+/// nested compiled frames on the way out materialize themselves as interpreter frames parked at
+/// their pending calls (`Vm::jit_resume_ip` carries each pending call's ip, rewritten per level),
+/// so the fiber yields with the whole chain intact and resumes at the deepest pending call — no
+/// completed subcall is replayed. A deopt for any other reason keeps the bail path.
+pub(super) const CALL_YIELD: u64 = 3;
 /// A deopt status carries the instruction to resume the interpreter at: `BAIL_BASE | ip`. At a
 /// bail the operand stack is back at that op's entry state, so the interpreter runs exactly that
 /// instruction — no restart, no replayed side effect. The compiled prologue bails at ip 0.
@@ -209,6 +215,7 @@ pub(super) enum MethodTarget {
     /// effects. A zero entry bails, as the resolver would.
     Proto {
         home: u32,
+        pid: ProtoId,
         ptr: usize,
         n_slots: u32,
         effects: Effects,
@@ -425,7 +432,7 @@ impl Cranelift {
             new_list: declare_helper(&mut module, "chezzi_jit_new_list", 2),
             new_map: declare_helper(&mut module, "chezzi_jit_new_map", 5),
             set_index: declare_helper(&mut module, "chezzi_jit_set_index", 4),
-            method: declare_helper(&mut module, "chezzi_jit_method", 9),
+            method: declare_helper(&mut module, "chezzi_jit_method", 10),
             iterable_to_cursor: declare_helper(&mut module, "chezzi_jit_iterable_to_cursor", 3),
             is_channel: declare_helper(&mut module, "chezzi_jit_is_channel", 3),
             has_next_hook: declare_helper(&mut module, "chezzi_jit_has_next_hook", 3),
@@ -439,7 +446,7 @@ impl Cranelift {
             build_str: declare_helper(&mut module, "chezzi_jit_build_str", 2),
             get_field: declare_helper(&mut module, "chezzi_jit_get_field", 6),
             set_field: declare_helper(&mut module, "chezzi_jit_set_field", 6),
-            call: declare_helper(&mut module, "chezzi_jit_call", 4),
+            call: declare_helper(&mut module, "chezzi_jit_call", 8),
             call_print: declare_helper(&mut module, "chezzi_jit_call_print", 5),
             poll: declare_helper(&mut module, "chezzi_jit_poll", 6),
             ret: declare_helper(&mut module, "chezzi_jit_return", 2),
@@ -563,6 +570,16 @@ impl Jit {
                 if let Op::Jump(t) | Op::JumpIfFalse(t) = &proto.code[ip] {
                     starts.insert(*t);
                 }
+                // Task 3 — a `CALL_YIELD` parks the deepest materialized frame AT its pending
+                // call, and it resumes compiled there; the call must start a block so the start
+                // selector can dispatch to it. The call's operands are synced on the stack by
+                // then (the lowering syncs before every call), so block entry is valid.
+                if matches!(
+                    &proto.code[ip],
+                    Op::Call(_) | Op::CallMethod { .. } | Op::CallHook { .. }
+                ) {
+                    starts.insert(ip);
+                }
                 let ends = matches!(
                     &proto.code[ip],
                     Op::Jump(_)
@@ -594,6 +611,12 @@ impl Jit {
             // target. At a loop header every live value is already in a slot or on the operand
             // stack (ABI §8.3), so no prologue check is needed. Only `Jump` can target backwards
             // (`reachable_ips` refuses a backward `JumpIfFalse`).
+            //
+            // Task 3 — a `CALL_YIELD` also parks a caller just past its `Call`, and it resumes
+            // compiled at that block start when the callee returns. So the selector accepts
+            // every block start in `starts`, not only backward-jump headers: at any block start
+            // the operands are already on the operand stack (`sync` materialized them before
+            // the call), so entering the block directly is valid.
             let mut headers: Vec<usize> = Vec::new();
             for &ip in &reachable {
                 if let Op::Jump(t) = &proto.code[ip]
@@ -601,6 +624,11 @@ impl Jit {
                     && !headers.contains(t)
                 {
                     headers.push(*t);
+                }
+            }
+            for &s in &starts {
+                if s != 0 && !headers.contains(&s) {
+                    headers.push(s);
                 }
             }
             headers.sort_unstable();
@@ -1345,16 +1373,29 @@ impl Lower<'_, '_> {
             }
             Op::Call(argc) => {
                 // The callee and its arguments must be on `vm.stack` for the helper to see. The
-                // site id keys the per-run resolved-callee cache.
+                // site id keys the per-run resolved-callee cache; `ip` and the span name this
+                // call site for a budget yield (the frame parks here / materializes its callee).
                 self.sync();
                 let site = self.bcx.ins().iconst(types::I64, self.call_next as i64);
                 self.call_next += 1;
                 let f = declare(self.module, self.bcx, self.helpers.call);
                 let argc = self.bcx.ins().iconst(types::I64, *argc as i64);
-                let call = self.bcx.ins().call(f, &[self.vm, argc, self.floor, site]);
+                let ip_w = self.bcx.ins().iconst(types::I64, ip as i64);
+                let line = self.bcx.ins().iconst(types::I64, span.line as i64);
+                let col = self.bcx.ins().iconst(types::I64, span.col as i64);
+                let file = self.bcx.ins().iconst(types::I64, span.file as i64);
+                let call = self
+                    .bcx
+                    .ins()
+                    .call(f, &[self.vm, argc, self.floor, site, ip_w, line, col, file]);
                 let status = self.bcx.inst_results(call)[0];
                 let ok = self.bcx.ins().icmp_imm_s(IntCC::Equal, status, OK as i64);
                 let halt = self.bcx.ins().icmp_imm_s(IntCC::Equal, status, HALT as i64);
+                let cyield = self
+                    .bcx
+                    .ins()
+                    .icmp_imm_s(IntCC::Equal, status, CALL_YIELD as i64);
+                let out_if = self.bcx.ins().bor(halt, cyield);
                 let Some(&next) = self.blocks.get(&(ip + 1)) else {
                     return Err(());
                 };
@@ -1369,7 +1410,7 @@ impl Lower<'_, '_> {
                 let out = self.bcx.create_block();
                 self.bcx
                     .ins()
-                    .brif(halt, out, &[], self.bail, &[barg(code)]);
+                    .brif(out_if, out, &[], self.bail, &[barg(code)]);
                 self.bcx.switch_to_block(out);
                 self.bcx.ins().return_(&[status]);
                 self.bcx.switch_to_block(cont);
@@ -1558,10 +1599,14 @@ impl Lower<'_, '_> {
         let line = self.bcx.ins().iconst(types::I64, span.line as i64);
         let col = self.bcx.ins().iconst(types::I64, span.col as i64);
         let file = self.bcx.ins().iconst(types::I64, span.file as i64);
+        // `ip` names this call site for a budget yield, like `Op::Call`'s.
+        let ip_w = self.bcx.ins().iconst(types::I64, ip as i64);
         let out = self.out_slot();
         let call = self.bcx.ins().call(
             f,
-            &[self.vm, method, argc, site, hook, line, col, file, out],
+            &[
+                self.vm, method, argc, site, hook, line, col, file, ip_w, out,
+            ],
         );
         let status = self.bcx.inst_results(call)[0];
         self.finish_synced_status(status, ip);
@@ -1648,10 +1693,16 @@ impl Lower<'_, '_> {
 
     /// Split a helper's status when the op's entry stack is already materialised on `vm.stack`:
     /// `OK` continues in a fresh block, `HALT` returns the captured fault to the interpreter's
-    /// funnel, and any other status deopts at `ip` (the helper left the stack as it found it).
+    /// funnel, `CALL_YIELD` (a method body's spent budget) returns straight out like `HALT`, and
+    /// any other status deopts at `ip` (the helper left the stack as it found it).
     fn finish_synced_status(&mut self, status: cranelift_codegen::ir::Value, ip: usize) {
         let ok = self.bcx.ins().icmp_imm_s(IntCC::Equal, status, OK as i64);
         let halt = self.bcx.ins().icmp_imm_s(IntCC::Equal, status, HALT as i64);
+        let cyield = self
+            .bcx
+            .ins()
+            .icmp_imm_s(IntCC::Equal, status, CALL_YIELD as i64);
+        let out_if = self.bcx.ins().bor(halt, cyield);
         let cont = self.bcx.create_block();
         let defer = self.bcx.create_block();
         self.bcx.ins().brif(ok, cont, &[], defer, &[]);
@@ -1663,7 +1714,7 @@ impl Lower<'_, '_> {
         let out = self.bcx.create_block();
         self.bcx
             .ins()
-            .brif(halt, out, &[], self.bail, &[barg(code)]);
+            .brif(out_if, out, &[], self.bail, &[barg(code)]);
         self.bcx.switch_to_block(out);
         self.bcx.ins().return_(&[status]);
         self.bcx.switch_to_block(cont);
@@ -1978,6 +2029,7 @@ impl Vm {
         let fi = self.frames.len() - 1;
         let base = self.frames[fi].base;
         let argc = self.frames[fi].argc;
+
         if self.stack.len() < base + self.program.protos[pid].n_slots {
             return Ok(false);
         }
@@ -2002,7 +2054,27 @@ impl Vm {
         if status == OK {
             self.jit_runs
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            match self.return_finish(None) {
+            // A `CALL_YIELD`-materialized frame returns to a caller parked past ITS call;
+            // mark that caller for compiled re-entry at its block start so the chain unwinds
+            // compiled. Ordinary frames never mark: marking their caller would re-enter it
+            // compiled and re-nest the next call, whose back-edge must deopt once so the
+            // interpreter re-enters it top-level instead
+            // (`poly_method_compiles_with_zero_bails` pins that; a loop-`YIELD` resume also
+            // has `entry_ip > 0`, so the flag, not the ip, decides). The result is already on
+            // the operand stack (`return_finish` placed it); a caller ip that is no block
+            // start deopts straight back. The marker is an exact `(frame, ip)` match, inert
+            // if stale.
+            let parked = self.frames[fi].yield_parked;
+            let r = self.return_finish(None);
+            if r.is_ok()
+                && parked
+                && let Some(caller) = self.frames.last()
+            {
+                let ci = self.frames.len() - 1;
+                let cip = caller.ip;
+                self.jit_reenter = Some((ci, cip));
+            }
+            match r {
                 Ok(()) => Ok(true),
                 Err(e) => match self.on_step_fault(base_level, e) {
                     Ok(()) => Ok(true),
@@ -2024,6 +2096,40 @@ impl Vm {
             let ip = self.jit_resume_ip;
             self.frames[fi].ip = ip;
             self.jit_reenter = Some((fi, ip));
+            Ok(true)
+        } else if status == CALL_YIELD {
+            // Materialized frames land above this frame in call order (deepest last, on top).
+            // Every frame but the deepest completed its pending call into the chain below it,
+            // so it parks just past that `Call` (`ip + 1`); the deepest frame's call never ran,
+            // so it stays parked AT it and resumes compiled there.
+            let mut pending = std::mem::take(&mut self.jit_yield_frames);
+            pending.reverse();
+            let n_inter = pending.len().saturating_sub(1);
+            for f in &mut pending[..n_inter] {
+                f.ip += 1;
+            }
+            self.frames.extend(pending);
+            // The budget ran out at a compiled call. Nested frames materialized themselves above
+            // `fi`, each parked at its pending call; `jit_resume_ip` is this frame's call ip
+            // (the last stash on the way out). With nothing materialized this frame's call is
+            // itself pending; otherwise its call is complete into the materialized chain, so it
+            // resumes after the `Call`. Stop this iteration: the dispatcher's reduction check
+            // yields the fiber, and the next slice runs the deepest pending call, whose callee
+            // frame re-enters compiled code at its prologue.
+            let top = self.frames.len() - 1;
+            if top == fi {
+                self.frames[fi].ip = self.jit_resume_ip;
+            } else {
+                self.frames[fi].ip = self.jit_resume_ip + 1;
+            }
+            // The deepest materialized frame parks at its pending `Call`. Mark it for compiled
+            // re-entry at that ip (not ip 0): the start selector dispatches it to the call's
+            // block, which re-runs the call through `host_call` — the callee slot and args are
+            // already on the operand stack. `entry_ip > 0` in the `OK` arm then resumes each
+            // caller past its call as its callee returns.
+            let tip = self.frames[top].ip;
+            self.jit_reenter = Some((top, tip));
+            self.cur_base = self.frames[top].base;
             Ok(true)
         } else {
             // A deopt: the compiled code already put the operand stack back at this op's entry,

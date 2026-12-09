@@ -26,6 +26,19 @@ fn run(src: &str, jit: bool) -> (Vec<u8>, usize, usize) {
     (vm.out, runs, bails)
 }
 
+/// One-runner run (`Vm::run_one_worker`): the JIT reduction charge is armed whatever the host's
+/// core count, so budget slices fire deterministically.
+fn run_one(src: &str, jit: bool) -> (Vec<u8>, usize, usize) {
+    let program = crate::compiler::compile_source(src).expect("compiles");
+    let mut vm = Vm::new(Arc::new(program));
+    vm.jit_enabled = jit;
+    let result = vm.run_one_worker();
+    assert!(result.is_ok(), "run failed: {:?}", result.err());
+    let runs = vm.jit_runs.load(std::sync::atomic::Ordering::Relaxed);
+    let bails = vm.jit_bails.load(std::sync::atomic::Ordering::Relaxed);
+    (vm.out, runs, bails)
+}
+
 /// A compiled run plus the run's method-table resolution count.
 fn run_counted(src: &str) -> (Vec<u8>, usize, usize, u32) {
     let vm = run_vm(src, true);
@@ -73,14 +86,38 @@ print(fib(20))
     let (interpreted, _, _) = run(src, false);
     let (compiled, runs, bails) = run(src, true);
     assert!(runs > 0, "the JIT did not run fib");
-    // At ONE runner the call tick charges the reduction budget and deopts at a spent budget, the
-    // interpreter's own fairness rule (`host_call`); elsewhere a deopt is a bug. The integration
-    // grid owns the one-runner behaviour.
+    // At ONE runner (`worker_count() == 1`) the call tick charges the reduction budget and a
+    // spent budget yields the chain in place (`CALL_YIELD`, Task 3's one-runner test owns
+    // that); elsewhere a deopt is a bug.
     if super::worker_count() > 1 {
         assert_eq!(bails, 0, "fib deopted; the compiled body must run");
     }
     assert_eq!(compiled, interpreted);
     assert_eq!(String::from_utf8(compiled).unwrap(), "6765\n");
+}
+
+/// The lean fast check in `run_compiled` must never skip the depth guard's refusal: a compiled
+/// call chain raises the one depth error, with the interpreter's message and span.
+#[test]
+fn a_compiled_call_chain_raises_the_same_depth_error() {
+    let src = "\
+fn down(n: int) -> int:
+    return down(n + 1)
+
+print(down(0))
+";
+    let (interpreted, _) = run_err(src, false);
+    let (compiled, _) = run_err(src, true);
+    let interpreted = interpreted.expect("the interpreter must hit the depth cap");
+    assert!(
+        interpreted.0.contains("maximum call depth"),
+        "{}",
+        interpreted.0
+    );
+    assert_eq!(
+        compiled.expect("the compiled chain must hit the depth cap"),
+        interpreted
+    );
 }
 
 /// Every lowered op family is reachable from a compiled proto. The named helper must be
@@ -1040,4 +1077,67 @@ print(f())
         String::from_utf8(compiled).unwrap(),
         "-9223372036854775806\n"
     );
+}
+
+/// Task 3: at one runner a recursive callee spends the reduction budget mid-chain. The spent
+/// budget must yield the fiber and re-enter the compiled chain at the call site, not unwind it:
+/// compiled entries that deopt (`bails`) must not grow one per budget slice.
+#[test]
+fn a_spent_budget_yields_and_reenters_the_call_chain() {
+    let src = "\
+fn fib(n: int) -> int:
+    if n < 2:
+        return n
+    return fib(n - 1) + fib(n - 2)
+
+print(fib(25))
+";
+    assert!(compiles(src, "fib"), "fib is not compiled");
+    let (interpreted, _, _) = run(src, false);
+    let (compiled, runs, bails) = run_one(src, true);
+    assert!(runs > 0, "the compiled chain never re-entered");
+    assert_eq!(compiled, interpreted);
+    assert_eq!(String::from_utf8(compiled).unwrap(), "75025\n");
+    assert!(
+        bails == 0,
+        "a spent budget deopted {bails} times (runs={runs}); it must yield and re-enter"
+    );
+}
+
+/// Fairness shape that IS deterministic: `spin` recurses until the sibling-set flag flips.
+/// The depth bound only caps frame depth (25, far from the call-depth cap while waiting out
+/// the handover quantum); the call counter is the pin — exhausting the tree is ~2^26 calls,
+/// but a budget handover lets the flag flip within a few slices, far under the threshold.
+/// The chain never deopts to get there.
+#[test]
+fn a_sibling_job_runs_while_a_recursion_spins() {
+    let src = "\
+import Executor from std.concurrency.executor
+
+fn spin(flag: List[int], n: int) -> int:
+    if flag[0] == 1:
+        return 1
+    if n > 25:
+        return 1
+    return spin(flag, n + 1) + spin(flag, n + 1) + 1
+
+fn flip(flag: List[int]):
+    flag[0] = 1
+
+flag := [0]
+ex := Executor.new(1)
+_t := ex.submit(fn(_): flip(flag))
+print(spin(flag, 0) < 20000000)
+";
+    let (interpreted, _, _) = run_one(src, false);
+    let (compiled, _, bails) = run_one(src, true);
+    assert_eq!(String::from_utf8(compiled.clone()).unwrap(), "true\n");
+    // The executor's own machinery protos may deopt once each (nested back-edge budget
+    // bails, pre-existing); the spin chain itself never deopts — `spin`'s zero-bail pin is
+    // `a_spent_budget_yields_and_reenters_the_call_chain` above.
+    assert!(
+        bails <= 2,
+        "the spinning recursion deopted {bails} times; it must yield in place"
+    );
+    assert_eq!(compiled, interpreted);
 }

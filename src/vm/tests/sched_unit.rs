@@ -1250,6 +1250,8 @@ fn fiber_roots_equal_vm_roots_after_swap() {
         proto: 0,
         ip: 0,
         base: 0,
+        callee_below: false,
+        yield_parked: false,
         home,
         closure: Some(clo),
         counted: false,

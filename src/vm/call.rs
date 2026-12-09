@@ -254,6 +254,8 @@ impl Vm {
             proto: STEP_PROTO,
             ip,
             base,
+            callee_below: false,
+            yield_parked: false,
             home,
             closure: None,
             counted: false,
@@ -835,7 +837,14 @@ impl Vm {
         if frame.counted {
             self.call_depth -= 1;
         }
-        self.stack.truncate(frame.base);
+        // A `CALL_YIELD`-materialized `Call` frame still has its callee word at `base - 1`;
+        // the result lands on that slot, exactly where `do_call`'s dropped callee would put it.
+        let keep = if frame.callee_below {
+            frame.base - 1
+        } else {
+            frame.base
+        };
+        self.stack.truncate(keep);
         self.cur_base = self.frames.last().map(|f| f.base).unwrap_or(0);
         self.push(ret); // rooted across the reclaim below, which can wait and so collect
         // Reclaim any `parallel:` nursery this frame opened but whose `JoinNursery` was skipped by a

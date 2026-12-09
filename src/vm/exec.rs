@@ -215,6 +215,8 @@ impl Vm {
             #[cfg(feature = "jit")]
             jit_resume_ip: 0,
             #[cfg(feature = "jit")]
+            jit_yield_frames: Vec::new(),
+            #[cfg(feature = "jit")]
             jit_nest: 0,
             #[cfg(feature = "jit")]
             jit_saved_args: Vec::new(),

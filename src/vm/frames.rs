@@ -270,6 +270,8 @@ impl Vm {
             proto,
             ip: 0,
             base,
+            callee_below: false,
+            yield_parked: false,
             home,
             closure,
             counted,

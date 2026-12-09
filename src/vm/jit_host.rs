@@ -9,8 +9,8 @@ use std::mem;
 use std::sync::Arc;
 
 use super::jit::{
-    BAIL_BASE, CallCache, Effects, HALT, JIT_MAX_NEST, MethodTarget, MethodWay, OK, POPPED_FALSE,
-    POPPED_NOT_BOOL,
+    BAIL_BASE, CALL_YIELD, CallCache, Effects, HALT, JIT_MAX_NEST, MethodTarget, MethodWay, OK,
+    POPPED_FALSE, POPPED_NOT_BOOL,
 };
 use super::*;
 use crate::base::method_table::{MethodEntry, MethodId};
@@ -226,6 +226,7 @@ pub(super) extern "C" fn host_method(
     line: u64,
     col: u64,
     file: u64,
+    ip: u64,
     out: u64,
 ) -> u64 {
     let vm = unsafe { &mut *vm };
@@ -266,6 +267,7 @@ pub(super) extern "C" fn host_method(
         return match way.target {
             MethodTarget::Proto {
                 home,
+                pid,
                 ptr,
                 n_slots,
                 effects,
@@ -276,6 +278,8 @@ pub(super) extern "C" fn host_method(
                 let total = argc + 1;
                 let status = run_compiled(
                     vm,
+                    pid,
+                    span,
                     vm.module_obj(home as usize),
                     at,
                     total,
@@ -284,6 +288,9 @@ pub(super) extern "C" fn host_method(
                     n_slots as usize,
                     effects,
                 );
+                if status == CALL_YIELD {
+                    vm.jit_resume_ip = ip as usize;
+                }
                 if status == OK {
                     match vm.stack.pop() {
                         Some(v) => write_out(out, v),
@@ -327,6 +334,7 @@ pub(super) extern "C" fn host_method(
                     method,
                     target: MethodTarget::Proto {
                         home,
+                        pid,
                         ptr: ptr as usize,
                         n_slots: n_slots as u32,
                         effects,
@@ -335,6 +343,8 @@ pub(super) extern "C" fn host_method(
             );
             let status = run_compiled(
                 vm,
+                pid,
+                span,
                 vm.module_obj(home as usize),
                 at,
                 total,
@@ -343,6 +353,9 @@ pub(super) extern "C" fn host_method(
                 n_slots,
                 effects,
             );
+            if status == CALL_YIELD {
+                vm.jit_resume_ip = ip as usize;
+            }
             if status == OK {
                 // A compiled `Return` always pushes exactly one value.
                 match vm.stack.pop() {
@@ -798,9 +811,13 @@ pub(super) extern "C" fn host_set_field(
 
 /// The guard-and-call half of a direct call, with the callee's entry and effects already resolved
 /// (freshly, or from a call site's cache). Runs the body, then leaves its result on the stack.
+/// `pid`/`call_span` name the callee frame a budget yield materializes (see the `CALL_YIELD`
+/// arm below); the caller passes its own call site's span.
 #[allow(clippy::too_many_arguments)]
 fn run_compiled(
     vm: &mut Vm,
+    pid: ProtoId,
+    call_span: Span,
     home: GcRef,
     at: usize,
     argc: usize,
@@ -830,8 +847,13 @@ fn run_compiled(
     // loop-free recursion would never pay the budget and would never relinquish its runner: at one
     // runner, a sibling that was queued (an `Executor` job) or woken (a timer) would wait for the
     // recursion to return, and its `os.exit` or heap-cap halt would land after the work it should
-    // have stopped. Charge the call here, and at zero deopt at this `Call`: the interpreter's next
-    // dispatch sees `reds == 0` and takes the same yield path an interpreted call chain takes.
+    // have stopped. Charge the call here, and at zero yield the chain (`CALL_YIELD`): the compiled
+    // callers propagate it and each materializes its frame at its pending call (below), so the
+    // dispatcher's next slice sees `reds == 0`, yields the fiber with every frame intact, and the
+    // deepest pending call re-enters compiled code when the fiber next runs. No completed subcall
+    // replays — the frames keep the slots and operand stacks the compiled code already wrote.
+    // The effects gate above still refuses a printing/mutating callee with a bail before this
+    // charge, so a yield never carries a callee whose prefix a redo would replay.
     //
     // Only at ONE runner: with more, an idle worker picks the queued or woken work up directly
     // (`notify_woken`'s `wake_idle`), so a yield here is pure overhead — measured on `fib`, charging
@@ -841,22 +863,29 @@ fn run_compiled(
     // would disable every compiled direct call there forever.
     if vm.jit_one_runner && vm.mn.is_some() {
         if vm.reds == 0 {
-            return BAIL_BASE;
+            return CALL_YIELD;
         }
         vm.reds -= 1;
     }
     // Charge and bound the call through the interpreter's own entry guard: it bumps
     // `call_depth`, reads the run-wide halt (`os.exit`, `--max-heap`, a deadlock verdict) and
     // raises the one depth error. A refused entry bails to the interpreter, which re-runs the
-    // proto and raises the same fault at the same point.
-    let span = vm.frames.last().map_or(Span::RUNTIME, |f| f.call_span);
-    if vm.frame_depth_guard(true, span).is_err() {
-        return BAIL_BASE;
+    // proto and raises the same fault at the same point. The common case is one hint load, a
+    // compare and the bump; the span and the full guard run only when it may refuse.
+    if vm.quiesce.run_halt_hint() || vm.call_depth >= MAX_CALL_DEPTH {
+        let span = vm.frames.last().map_or(Span::RUNTIME, |f| f.call_span);
+        if vm.frame_depth_guard(true, span).is_err() {
+            return BAIL_BASE;
+        }
+    } else {
+        vm.call_depth += 1;
     }
     vm.gc_poll();
     vm.jit_gc_check();
-    while vm.stack.len() < at + n_slots {
-        vm.stack.push(Value::nil());
+    // The callee's slots above the arguments start empty. One bulk fill (the loop it replaces
+    // measured flat, Task 1); `fib` has no slots beyond its one argument.
+    if vm.stack.len() < at + n_slots {
+        vm.stack.resize(at + n_slots, Value::nil());
     }
     // The callee's slots are the argument values themselves, so a callee that writes a parameter
     // would leave the mutated value where the interpreter re-reads the arguments on a deopt. Copy
@@ -876,6 +905,44 @@ fn run_compiled(
     vm.jit_nest += 1;
     let status = f(vm as *mut Vm, at as u64, argc as u64, 0, home.0 as u64);
     vm.jit_nest -= 1;
+    if status == CALL_YIELD {
+        // The budget ran out at a call inside this callee. Materialize the callee as an
+        // interpreter frame parked at its pending call (`jit_resume_ip`, stashed by the host
+        // helper that forwarded the yield) with its slots and operand stack exactly as the
+        // compiled code left them — nothing truncates, param writes stay. `call_depth` keeps
+        // this frame's bump: it is a counted frame now, and `return_finish` releases it when
+        // the frame eventually returns. The saved-args copies are discarded, not restored:
+        // this frame continues, it is not redone. The yield keeps propagating to
+        // `try_run_jit`.
+        //
+        // A `Call`'s callee word sits just below the slots (`operands_at == at - 1`) and is
+        // the caller's pending operand, so it stays: the frame's `callee_below` tells
+        // `return_finish` to truncate there when the result lands. A method call's receiver
+        // IS slot 0 (`operands_at == at`), so no word sits below. Buffer, not `vm.frames`:
+        // the unwind meets this callee before its callers, but the frames Vec wants call
+        // order (deepest last). `try_run_jit` drains reversed.
+        vm.jit_yield_frames.push(CallFrame {
+            proto: pid,
+            ip: vm.jit_resume_ip,
+            base: at,
+            callee_below: operands_at < at,
+            yield_parked: true,
+            home,
+            closure: None,
+            counted: true,
+            is_toplevel: false,
+            deferred: Vec::new(),
+            defer_markers: Vec::new(),
+            nursery_len: vm.eager_scheds.len(),
+            call_span,
+            argc,
+            ret: RetAction::Push,
+        });
+        if let Some(mark) = saved {
+            vm.jit_saved_args.truncate(mark);
+        }
+        return CALL_YIELD;
+    }
     vm.call_depth -= 1;
     if let Some(mark) = saved {
         if status >= BAIL_BASE {
@@ -924,9 +991,19 @@ fn resolve_compiled(
 /// walk, the arity check, the entry lookup and the effects scan; the guards in [`run_compiled`] and
 /// the depth/reduction/GC checks still run. A swept callee slot can be reused, so a word match is
 /// re-validated against the live heap object's `(proto, home)` before the cached entry is trusted.
-pub(super) extern "C" fn host_call(vm: *mut Vm, argc: u64, floor: u64, site: u64) -> u64 {
+pub(super) extern "C" fn host_call(
+    vm: *mut Vm,
+    argc: u64,
+    floor: u64,
+    site: u64,
+    ip: u64,
+    line: u64,
+    col: u64,
+    file: u64,
+) -> u64 {
     let vm = unsafe { &mut *vm };
     let (argc, floor, site) = (argc as usize, floor as usize, site as usize);
+    let call_span = span_of(line, col, file);
     if vm.stack.len() < floor + argc + 1 {
         return BAIL_BASE;
     }
@@ -946,13 +1023,20 @@ pub(super) extern "C" fn host_call(vm: *mut Vm, argc: u64, floor: u64, site: u64
     {
         hit = Some((
             *home,
+            cell.pid,
             cell.ptr as *const u8,
             cell.n_slots as usize,
             cell.effects,
         ));
     }
-    if let Some((home, ptr, n_slots, effects)) = hit {
-        return run_compiled(vm, home, at, argc, callee_idx, ptr, n_slots, effects);
+    if let Some((home, pid, ptr, n_slots, effects)) = hit {
+        let status = run_compiled(
+            vm, pid, call_span, home, at, argc, callee_idx, ptr, n_slots, effects,
+        );
+        if status == CALL_YIELD {
+            vm.jit_resume_ip = ip as usize;
+        }
+        return status;
     }
 
     let callee = match callee.as_obj() {
@@ -1010,7 +1094,13 @@ pub(super) extern "C" fn host_call(vm: *mut Vm, argc: u64, floor: u64, site: u64
             effects,
         };
     }
-    run_compiled(vm, home, at, argc, callee_idx, ptr, n_slots, effects)
+    let status = run_compiled(
+        vm, callee_pid, call_span, home, at, argc, callee_idx, ptr, n_slots, effects,
+    );
+    if status == CALL_YIELD {
+        vm.jit_resume_ip = ip as usize;
+    }
+    status
 }
 
 pub(super) extern "C" fn host_return(vm: *mut Vm, floor: u64) -> u64 {

@@ -647,6 +647,20 @@ struct CallFrame {
     ip: usize,
     /// Index into the operand stack where this frame's slots begin.
     base: usize,
+    /// A `CALL_YIELD`-materialized `Call` frame keeps its callee word at `base - 1` (the
+    /// caller's pending operand). Its return must truncate there, not at `base`, so the result
+    /// lands on the callee's slot — `return_finish` reads this. Every other door drops the
+    /// callee before `finish_frame` (`do_call`'s copy-within) and leaves this `false`.
+    callee_below: bool,
+    /// This frame was materialized by a `CALL_YIELD` unwind (`run_compiled` buffered it; the
+    /// caller below is parked past ITS call awaiting this frame's return). When the frame
+    /// returns compiled, `try_run_jit` marks that caller for compiled re-entry so the chain
+    /// unwinds compiled. Ordinary frames — including loop-`YIELD`-resumed ones, whose
+    /// `entry_ip > 0` is a loop header, not a materialized call — leave this `false`, so their
+    /// return never marks the caller (marking it would re-nest the next call and re-deopt at
+    /// its back-edge: `poly_method_compiles_with_zero_bails`).
+    #[cfg_attr(not(feature = "jit"), allow(dead_code))]
+    yield_parked: bool,
     /// Module globals this frame resolves top-level names against (home-globals).
     home: GcRef,
     /// The closure object backing this frame, if it is a closure call (for `GetCaptured`).
@@ -1066,6 +1080,12 @@ pub struct Vm {
     /// The interpreter `ip` a `YIELD` status resumes at (a loop header).
     #[cfg(feature = "jit")]
     jit_resume_ip: usize,
+    /// Frames a `CALL_YIELD` unwind materialized (`run_compiled`), innermost first — the unwind
+    /// meets the deepest callee first, but the frames Vec wants call order. `try_run_jit` drains
+    /// this buffer above its own frame, reversed, when the yield reaches it. Empty outside a
+    /// yield unwind.
+    #[cfg(feature = "jit")]
+    jit_yield_frames: Vec<CallFrame>,
     /// Compiled-call nesting depth while `try_run_jit`'s entry is on the Rust stack. A reduction
     /// yield is only safe at the outermost compiled frame (where the interpreter can resume at a
     /// loop header); a nested one deopts so the interpreter re-enters the call as an outer frame.
