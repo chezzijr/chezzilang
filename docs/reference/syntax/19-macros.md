@@ -55,8 +55,13 @@ always wins.)
 
 Literal parts of a quotation carry the call site's span; spliced (hole) parts keep their own, so a
 diagnostic can point at the user's field. Quotation-introduced constructors resolve through an
-internal `$meta` alias that no user binding can shadow; a *local* a quote introduces is safe only
-when its name is chosen with `gensym("tmp")`. Nested quotations are not supported.
+internal `$meta` alias that no user binding can shadow. A binder a macro builds into its result
+(today: a `match` arm binding) is hygienic only when its name comes from `gensym("tmp")`: the
+unspellable `$` name cannot capture a call-site name, and the expander freshens `$` binders per
+call site as it splices, so two sites of one macro never share a binder. `gensym` is task-safe
+within a run. A plain-spelled binder keeps capture-by-spelling semantics: inside its arm it
+shadows a same-named call-site local, hole references included. Nested quotations are not
+supported.
 
 ### Macro arguments are syntax
 
