@@ -72,7 +72,8 @@ const FORMS: [Form; 5] = [
     },
 ];
 
-const PRELUDE: &str = "n := 1\nxs := [1]\nch := Channel[int](1)\n";
+const PRELUDE: &str = "import std.meta\nn := 1\nxs := [1]\nch := Channel[int](1)\n\
+@macro\nfn grid_id(e: std.meta.Expr) -> std.meta.Expr:\n    return e\n";
 
 /// The row of one `ValueSite`. The match names every variant.
 fn site_row(site: ValueSite) -> Row {
@@ -278,11 +279,39 @@ fn rows() -> Vec<Row> {
             4,
             "wait:\n    ch.send({F}): pass\n    else: pass\n",
         ),
+        // The macro surface takes an <expr>, never a block value: an attribute argument, a macro
+        // call argument and a splice hole all refuse a multi-line form. The macro call uses
+        // PRELUDE's `grid_id` so the cell is not an unknown-macro error after parsing.
+        (
+            "attribute argument",
+            &["attrArgs"],
+            0,
+            "@w({F})\nfn f():\n    pass\n",
+        ),
+        (
+            "macro call argument",
+            &["macroArgs"],
+            0,
+            "print(@grid_id({F}))\n",
+        ),
+        ("splice hole", &["hole"], 0, "x := @quote: $({F})\n"),
     ];
     for (name, rules, indent, template) in rest {
         rows.push(operand_row(name, rules, *indent, template));
     }
     rows
+}
+
+/// Non-block forms a row cannot take for a reason unrelated to block placement. A macro ARGUMENT is
+/// captured by wrapping it in `@quote:`, and the M2 lowerer refuses a closure, a `recover:`
+/// expression and an `if` expression (plan D15; productionization item 9), so those three never
+/// reach the parser's block rule. The block forms are still tested.
+fn skipped_forms(row: &Row) -> &'static [&'static str] {
+    if row.rules.contains(&"macroArgs") {
+        &["inline recover", "one-line if", "lambda"]
+    } else {
+        &[]
+    }
 }
 
 /// The program of one cell.
@@ -325,6 +354,9 @@ fn block_forms_are_values_only_and_one_line_forms_are_expressions() {
     let mut cells = 0;
     for (r, row) in rows().iter().enumerate() {
         for (f, form) in FORMS.iter().enumerate() {
+            if skipped_forms(row).contains(&form.name) {
+                continue;
+            }
             cells += 1;
             let src = render(row, form);
             let dir = root.join(format!("r{r}f{f}"));
