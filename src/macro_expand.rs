@@ -35,11 +35,27 @@ use crate::resolver::{ModuleGraph, ResolveError};
 use crate::vm::{on_vm_stack, run_built_entries_with_fuel};
 use std::collections::{HashMap, HashSet};
 
-/// std modules a macro may not reach: they observe or mutate the world, which a compile-time macro
-/// must not do (the experiment's purity rule).
-const BANNED_MODULES: &[&str] = &[
-    "io", "net", "os", "time", "rand", "process", "fs", "ffi", "uuid", "datetime", "crypto", "log",
-    "request",
+/// std modules a macro may not reach, with the reason each is refused: every one observes or
+/// mutates something outside the macro's own input, which makes a compile-time result depend on the
+/// host. This is a PURITY guard for deterministic builds — it is not a security boundary: a macro
+/// that the sandbox admits runs with the compiler's own privileges, so a vendored macro is trusted
+/// code. Per-member capabilities would need purity metadata the build does not have (`native::Kind`
+/// classifies execution placement), so the rule is per module. One owner: the check, the refusal
+/// message and the tests all read this table.
+const SANDBOXED_MODULES: &[(&str, &str)] = &[
+    ("io", "reads and writes I/O"),
+    ("fs", "touches the filesystem"),
+    ("net", "opens network connections"),
+    ("request", "makes network requests"),
+    ("process", "spawns subprocesses"),
+    ("os", "reads host process state"),
+    ("time", "reads the clock"),
+    ("datetime", "reads the clock"),
+    ("rand", "draws randomness"),
+    ("uuid", "draws randomness"),
+    ("crypto", "can draw entropy"),
+    ("ffi", "calls into foreign code"),
+    ("log", "writes logs"),
 ];
 
 /// VM ops one macro run may spend before the sandbox aborts it (plan M7's fuel limit). Measured:
@@ -1721,33 +1737,35 @@ fn collect_refs(
     });
 }
 
-/// Refuse any reachable macro code that names a banned std module, or calls `print`.
+/// Refuse any reachable macro code that names a sandboxed std module, or calls `print`.
 fn sandbox_check(stmts: &[Stmt], kept: &Kept) -> Result<(), ResolveError> {
-    let mut banned: Vec<(String, String)> = Vec::new();
+    // (bound name, module name, why the module is sandboxed)
+    let mut banned: Vec<(String, &'static str, &'static str)> = Vec::new();
     for stmt in stmts {
         let StmtKind::Import(import) = &stmt.kind else {
             continue;
         };
         match import {
-            Import::Module { path, alias, .. } if is_banned(path) => {
+            Import::Module { path, alias, .. } if sandboxed(path).is_some() => {
+                let (module, why) = sandboxed(path).expect("checked above");
                 banned.push((
                     alias.clone().unwrap_or_else(|| path[1].clone()),
-                    module_name(path).to_string(),
+                    module,
+                    why,
                 ));
             }
-            Import::From { path, names, .. } if is_banned(path) => {
+            Import::From { path, names, .. } if sandboxed(path).is_some() => {
+                let (module, why) = sandboxed(path).expect("checked above");
                 for (n, a) in names {
-                    banned.push((
-                        a.clone().unwrap_or_else(|| n.clone()),
-                        module_name(path).to_string(),
-                    ));
+                    banned.push((a.clone().unwrap_or_else(|| n.clone()), module, why));
                 }
             }
             Import::From { path, names, .. } if path == &["std".to_string()] => {
                 for (m, a) in names {
-                    if BANNED_MODULES.contains(&m.as_str()) {
-                        banned.push((a.clone().unwrap_or_else(|| m.clone()), format!("std.{m}")));
-                    }
+                    let Some((module, why)) = sandboxed(std::slice::from_ref(m)) else {
+                        continue;
+                    };
+                    banned.push((a.clone().unwrap_or_else(|| m.clone()), module, why));
                 }
             }
             Import::Module { .. } | Import::From { .. } | Import::Variants { .. } => {}
@@ -1798,13 +1816,13 @@ fn sandbox_check(stmts: &[Stmt], kept: &Kept) -> Result<(), ResolveError> {
                 return false;
             }
             if let Some(head) = head
-                && let Some((_, module)) = banned.iter().find(|(b, _)| b == head)
+                && let Some((_, module, why)) = banned.iter().find(|(b, _, _)| b == head)
             {
                 offender = Some((
                     e.span,
                     format!(
-                        "a macro may not use `{module}`: macros run sandboxed (no I/O, time, \
-                         randomness, processes, networking or FFI)"
+                        "a macro may not use `std.{module}`: it {why}; macros must be pure and \
+                         deterministic (use `compile_error` to report a failure)"
                     ),
                 ));
                 return false;
@@ -1818,28 +1836,15 @@ fn sandbox_check(stmts: &[Stmt], kept: &Kept) -> Result<(), ResolveError> {
     Ok(())
 }
 
-fn is_banned(path: &[String]) -> bool {
-    path.len() == 2 && path[0] == "std" && BANNED_MODULES.iter().any(|m| *m == path[1])
-}
-
-fn module_name(path: &[String]) -> &'static str {
-    // Only called for `is_banned(path)`; the match is exhaustive over `BANNED_MODULES`.
-    match path.get(1).map(String::as_str) {
-        Some("io") => "std.io",
-        Some("net") => "std.net",
-        Some("os") => "std.os",
-        Some("time") => "std.time",
-        Some("rand") => "std.rand",
-        Some("process") => "std.process",
-        Some("fs") => "std.fs",
-        Some("ffi") => "std.ffi",
-        Some("uuid") => "std.uuid",
-        Some("datetime") => "std.datetime",
-        Some("crypto") => "std.crypto",
-        Some("log") => "std.log",
-        Some(_) => "std.request",
-        None => "a banned std module",
-    }
+/// The [`SANDBOXED_MODULES`] row for a `std.<module>` path (or a bare module name in the `[module]`
+/// slot): its module name and the reason it is refused.
+fn sandboxed(path: &[String]) -> Option<(&'static str, &'static str)> {
+    let name = match path {
+        [root, module] if root == "std" => module.as_str(),
+        [module] => module.as_str(),
+        _ => return None,
+    };
+    SANDBOXED_MODULES.iter().find(|(m, _)| *m == name).copied()
 }
 
 /// The synthesized drivers, ONE per job: `fn <base>_<k>(): print(<macro>(<arg>…).encode())`. `args`

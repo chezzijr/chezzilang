@@ -313,6 +313,63 @@ fn a_macro_may_not_print() {
     assert!(e.contains("may not print"), "{e}");
 }
 
+/// Every sandboxed std module, with the reason its refusal must name.
+const SANDBOX_GRID: &[(&str, &str)] = &[
+    ("io", "reads and writes I/O"),
+    ("fs", "touches the filesystem"),
+    ("net", "opens network connections"),
+    ("request", "makes network requests"),
+    ("process", "spawns subprocesses"),
+    ("os", "reads host process state"),
+    ("time", "reads the clock"),
+    ("datetime", "reads the clock"),
+    ("rand", "draws randomness"),
+    ("uuid", "draws randomness"),
+    ("crypto", "can draw entropy"),
+    ("ffi", "calls into foreign code"),
+    ("log", "writes logs"),
+];
+
+#[test]
+fn every_sandboxed_module_is_refused_with_its_reason() {
+    for &(module, reason) in SANDBOX_GRID {
+        let e = expand_err(&format!(
+            "import std.meta\nimport std.{module}\n@macro\nfn m() -> std.meta.Expr:\n    \
+             {module}.anything()\n    return @quote: 1\nprint(@m())\n"
+        ));
+        assert!(
+            e.contains(&format!("may not use `std.{module}`")),
+            "{module}: {e}"
+        );
+        assert!(
+            e.contains(reason),
+            "{module} must name its reason `{reason}`: {e}"
+        );
+        // A from-import binds the member instead of the module; the binding is what is refused.
+        let e = expand_err(&format!(
+            "import std.meta\nimport anything from std.{module}\n@macro\nfn m() -> std.meta.Expr:\n    \
+             anything()\n    return @quote: 1\nprint(@m())\n"
+        ));
+        assert!(
+            e.contains(&format!("`std.{module}`")),
+            "{module} (from-import): {e}"
+        );
+        assert!(e.contains(reason), "{module} (from-import): {e}");
+    }
+}
+
+#[test]
+fn a_pure_std_module_is_allowed_in_a_macro() {
+    // Purity is the rule: a deterministic in-memory module such as `std.json` is usable.
+    let dir = crate::test_support::TmpDir::new();
+    let entry = dir.write(
+        "main.chz",
+        "import std.meta\nimport std.json\n@macro\nfn m() -> std.meta.Expr:\n    \
+         n := json.parse(\"7\")\n    return @quote: 3\nprint(@m())\n",
+    );
+    super::build_graph(&entry, None, None).expect("std.json is pure, so a macro may use it");
+}
+
 #[test]
 fn a_macro_may_not_use_std_io() {
     let e = expand_err(
