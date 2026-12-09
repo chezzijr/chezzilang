@@ -1,5 +1,6 @@
-# M6: `derive_schema` handles an ENUM too: unit and single-payload variants, decoded from a
-# document and encoded back through the same `Shape`/`Value` scaffolding as M5.
+# M6: `derive_schema` handles an ENUM too: unit, single-payload and multi-payload variants. The
+# document shape is `"V"` (unit), `{"V": p}` (one payload) or `{"V": [p0, p1, …]}` (two or more),
+# decoded from a document and encoded back through the same `Shape`/`Value` scaffolding as M5.
 
 import std.meta
 import Item from std.meta
@@ -18,10 +19,19 @@ enum Status(Schema):
     Active
     Suspended(int)
 
+enum Choice(Schema):
+    Nothing
+    One(int)
+    Both(int, str)
+    Triple(int, str, bool)
+
 # ----- the macro -----------------------------------------------------------------------------
 
 fn str_expr(s: str) -> std.meta.Expr:
     return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Str(s))
+
+fn int_expr(n: int) -> std.meta.Expr:
+    return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Int(n))
 
 # `Shape`/`ShapeField`/`ShapeVariant` nodes are built as data, because a runtime `str` hole in an
 # ARGUMENT position is not auto-wrapped as a literal (only a literal hole is).
@@ -65,6 +75,24 @@ fn read_field(v: std.meta.Expr, key: str, ty: str, span: std.meta.Span) -> std.m
         _:
             return std.meta.compile_error("derive_schema: unsupported type '" + ty + "'", span)
 
+# Element `idx` of a multi-payload list: `((v.field("V")?).payload_elem(i, n)?).as_int()?` and
+# kin. `payload_elem` enforces the exact arity, so a wrong-length list errors on every element
+# expression (the first one wins) instead of faulting.
+fn read_payload_elem(v: std.meta.Expr, key: str, idx: int, count: int, ty: str, span: std.meta.Span) -> std.meta.Expr:
+    i := int_expr(idx)
+    n := int_expr(count)
+    match ty:
+        "int":
+            return @quote: (($(v).field($(str_expr(key)))?).payload_elem($(i), $(n))?).as_int()?
+        "float":
+            return @quote: (($(v).field($(str_expr(key)))?).payload_elem($(i), $(n))?).as_float()?
+        "str":
+            return @quote: (($(v).field($(str_expr(key)))?).payload_elem($(i), $(n))?).as_str()?
+        "bool":
+            return @quote: (($(v).field($(str_expr(key)))?).payload_elem($(i), $(n))?).as_bool()?
+        _:
+            return std.meta.compile_error("derive_schema: unsupported type '" + ty + "'", span)
+
 # `?Type.Variant` (unit) or `?Type.Variant(arg)` (payload): the generated value is `Self!`.
 fn variant_value(ty: str, variant: str, args: List[std.meta.Expr]) -> std.meta.Expr:
     head := std.meta.Expr(
@@ -94,14 +122,14 @@ fn build_of_enum(e: std.meta.Enum, sig: std.meta.Member) -> std.meta.Expr:
     arms: List[std.meta.Arm] = []
     for variant in e.variants:
         args: List[std.meta.Expr] = []
-        if variant.payload.len() > 1:
-            return std.meta.compile_error(
-                "derive_schema: more than one payload is not supported yet (" + variant.name + ")",
-                variant.span,
-            )
         if variant.payload.len() == 1:
             p := variant.payload[0]
             args.push(read_field(v, variant.name, p.text, variant.span))
+        elif variant.payload.len() > 1:
+            idx := 0
+            for p in variant.payload:
+                args.push(read_payload_elem(v, variant.name, idx, variant.payload.len(), p.text, variant.span))
+                idx = idx + 1
         body := variant_value(e.name, variant.name, args)
         arms.push(std.meta.Arm(std.meta.Pat.Str(variant.name), body))
     arms.push(std.meta.Arm(std.meta.Pat.Wild, unknown_variant()))
@@ -134,21 +162,38 @@ fn dump_of_struct(s: std.meta.Struct) -> std.meta.Expr:
     return @quote: Value.Obj($(obj))
 
 # `match self: Active: Value.Str("Active") Suspended(n): Value.Obj({"Suspended": Value.Int(n)})`
+# `Both(a, b): Value.Obj({"Both": Value.Arr([Value.Int(a), Value.Str(b)])})`. Payload binders are
+# `gensym`-minted, never hand-spelled, so two payloads cannot collide and a user name cannot be
+# captured.
 fn dump_of_enum(e: std.meta.Enum) -> std.meta.Expr:
     arms: List[std.meta.Arm] = []
     for variant in e.variants:
         if variant.payload.len() == 0:
             unit := @quote: Value.Str($(str_expr(variant.name)))
             arms.push(std.meta.Arm(std.meta.Pat.Variant(e.name, variant.name, []), unit))
-        else:
-            bind := "value"
+        elif variant.payload.len() == 1:
+            bind := std.meta.gensym("payload")
             p := variant.payload[0]
-            inner := value_wrap(p.text, std.meta.ident(bind), variant.span)
+            inner := value_wrap(p.text, bind, variant.span)
             key := str_expr(variant.name)
             flat: List[std.meta.Expr] = [key, inner]
             obj := std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Map(flat))
             wrapped := @quote: Value.Obj($(obj))
-            bindings: List[str] = [bind]
+            bindings: List[str] = [bind.to_source()]
+            arms.push(std.meta.Arm(std.meta.Pat.Variant(e.name, variant.name, bindings), wrapped))
+        else:
+            bindings: List[str] = []
+            elems: List[std.meta.Expr] = []
+            for p in variant.payload:
+                bind := std.meta.gensym("payload")
+                bindings.push(bind.to_source())
+                elems.push(value_wrap(p.text, bind, variant.span))
+            arr := std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.List(elems))
+            inner := @quote: Value.Arr($(arr))
+            key := str_expr(variant.name)
+            flat: List[std.meta.Expr] = [key, inner]
+            obj := std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Map(flat))
+            wrapped := @quote: Value.Obj($(obj))
             arms.push(std.meta.Arm(std.meta.Pat.Variant(e.name, variant.name, bindings), wrapped))
     return std.meta.Expr(
         std.meta.Span(0, 0), std.meta.ExprKind.Match(std.meta.ident("self"), arms)
@@ -231,6 +276,86 @@ test fn an_unknown_variant_is_a_decode_error():
             assert false
         !e:
             assert e.error().contains("unknown variant")
+
+test fn a_multi_payload_shape_renders_every_payload():
+    assert Choice.shape().to_source() == "enum Choice(Nothing, One(int), Both(int, str), Triple(int, str, bool))"
+
+test fn decode_builds_a_multi_payload_variant_from_a_list():
+    match decode[Choice](r"""{"Both": [7, "x"]}"""):
+        ?c:
+            match c:
+                Choice.Both(n, s):
+                    assert n == 7
+                    assert s == "x"
+                _:
+                    assert false
+        !e:
+            assert false
+
+test fn multi_payload_variants_round_trip():
+    for v in [Choice.Nothing, Choice.One(3), Choice.Both(7, "x"), Choice.Triple(1, "a", true)]:
+        match encode[Choice](v):
+            ?text:
+                match decode[Choice](text):
+                    ?back:
+                        assert back == v
+                    !e:
+                        assert false
+            !e:
+                assert false
+
+test fn dump_wraps_multi_payloads_in_a_list():
+    match Choice.Both(7, "x").dump():
+        Value.Obj(m):
+            match m.get("Both"):
+                ?v:
+                    match v:
+                        Value.Arr(xs):
+                            assert xs.len() == 2
+                            match xs[0].as_int():
+                                ?n:
+                                    assert n == 7
+                                !e:
+                                    assert false
+                            match xs[1].as_str():
+                                ?s:
+                                    assert s == "x"
+                                !e:
+                                    assert false
+                        _:
+                            assert false
+                None:
+                    assert false
+        _:
+            assert false
+
+test fn a_short_payload_list_is_a_decode_error_not_a_fault():
+    match decode[Choice](r"""{"Both": [7]}"""):
+        ?c:
+            assert false
+        !e:
+            assert e.error().contains("payload")
+
+test fn a_long_payload_list_is_a_decode_error_not_a_fault():
+    match decode[Choice](r"""{"Both": [7, "x", true]}"""):
+        ?c:
+            assert false
+        !e:
+            assert e.error().contains("payload")
+
+test fn a_non_list_payload_is_a_decode_error_not_a_fault():
+    match decode[Choice](r"""{"Both": 7}"""):
+        ?c:
+            assert false
+        !e:
+            assert e.error().contains("payload")
+
+test fn a_wrong_payload_element_type_is_a_decode_error():
+    match decode[Choice](r"""{"Both": [7, 9]}"""):
+        ?c:
+            assert false
+        !e:
+            assert e.error().contains("expected a str")
 
 test fn dump_names_the_variant():
     match Status.Suspended(4).dump():

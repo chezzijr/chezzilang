@@ -131,6 +131,28 @@ enum Value:
             Value.Obj(_):
                 return !"expected a bool, found object"
 
+    # The `i`-th element of a multi-payload list, requiring exactly `n` elements. A multi-payload
+    # variant travels as a JSON list, so a wrong arity (either direction) or a non-list payload is a
+    # decode error here, never a fault at indexing.
+    fn payload_elem(self, i: int, n: int) -> Value!:
+        match self:
+            Value.Arr(xs):
+                if xs.len() != n:
+                    return !("expected {n} payload elements, found {xs.len()}")
+                return ?xs[i]
+            Value.Null:
+                return !"expected a payload list, found null"
+            Value.Bool(_):
+                return !"expected a payload list, found bool"
+            Value.Int(_):
+                return !"expected a payload list, found int"
+            Value.Float(_):
+                return !"expected a payload list, found float"
+            Value.Str(_):
+                return !"expected a payload list, found str"
+            Value.Obj(_):
+                return !"expected a payload list, found object"
+
     # The variant tag a document names: a unit variant is the bare string, a payload variant an
     # object with the variant as its one key. Anything else is `""`, so no variant matches.
     fn tag(self) -> str:
