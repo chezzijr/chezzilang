@@ -1097,6 +1097,8 @@ const DOC_TOPICS: &[(&str, &str)] = &[
             include_str!("../docs/reference/syntax/17-ffi.md"),
             "\n",
             include_str!("../docs/reference/syntax/18-native-decls-and-example.md"),
+            "\n",
+            include_str!("../docs/reference/syntax/19-macros.md"),
         ),
     ),
     (

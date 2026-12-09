@@ -685,6 +685,9 @@ pub const PUNCTUATION: &[Token] = &[
     Token::DotDot,
     Token::DotDotEq,
     Token::DotDotDot,
+    // the macro surface (plan M12): `@` opens an attribute / macro call / quotation, `$` a hole
+    Token::At,
+    Token::Dollar,
 ];
 
 impl Token {

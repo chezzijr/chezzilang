@@ -232,12 +232,6 @@ fn token_classes_from_source() -> BTreeSet<String> {
         if name == "IntMinMagnitude" {
             continue;
         }
-        // The macro surface is an experiment (plan `2026-12-08-macro-experiment`): `@` and `$` are
-        // parsed, but `grammar.bnf` gains their terminals only when that surface is final (M8).
-        // Keep them out of the canonical class set until then, exactly like a value carve-out.
-        if name == "At" || name == "Dollar" {
-            continue;
-        }
         if name.chars().next().is_some_and(|c| c.is_ascii_uppercase()) {
             out.insert(name.to_uppercase());
         }
@@ -399,6 +393,12 @@ fn parser_rules_match_fns() {
         ("block", "parse_block"),
         ("type", "parse_type"),
         ("expr", "parse_expr"),
+        // The macro surface (plan M12): attributes decorate a declaration, `@name(…)` is a macro
+        // call, `@quote:` a quotation and `$…` a splice hole.
+        ("attributes", "parse_attrs"),
+        ("macroCall", "parse_macro_or_quote"),
+        ("quoteExpr", "parse_quote_body"),
+        ("hole", "parse_quote_hole"),
         ("value", "parse_value"),
     ]
     .into_iter()
@@ -469,13 +469,6 @@ fn parser_rules_match_fns() {
         // single `<expr>` on the surrounding parser; the lexer found the hole, so the grammar has no
         // rule for it beyond `<expr>` itself.
         "parse_hole",
-        // The macro surface (plan `2026-12-08-macro-experiment`) has no grammar rule until the
-        // surface is final (M8): attributes, `@quote:` bodies, `$` holes and `@name(…)` calls are
-        // parsed by these helpers, all of which are structural over the existing `<expr>`/`<block>`.
-        "parse_attrs",
-        "parse_macro_or_quote",
-        "parse_quote_body",
-        "parse_quote_hole",
     ]
     .into_iter()
     .collect();
@@ -792,6 +785,39 @@ const GRAMMAR_LOOSER: &[(&str, &str, &str)] = &[
         "nativeHead",
         "expected 'fn' or 'ctor' after 'native'",
         "context: the BNF shares <nativeHead> with the contextual `ctor` spelled as IDENT",
+    ),
+    // ----- the macro surface's context rules (M12) -----
+    // Both are filed under `primary`, the rule whose alternative produced the sentence (the harness
+    // keys on the alternative's owner, not the child nonterminal).
+    (
+        "primary",
+        "a `$` hole is only allowed inside an `@quote:` body",
+        "context: a `$` hole is legal only inside a quotation body (parser `quote_depth`)",
+    ),
+    (
+        "primary",
+        "expected '('",
+        "context: `quote` is one IDENT text; the token-class grammar sees any name, so it accepts `@x: …` where the parser needs the keyword",
+    ),
+    (
+        "valueExpr",
+        "expected identifier",
+        "harness: the synthesized stream puts layout INSIDE an attribute's parentheses; a real lexer emits none there (the same source parses), and `attribute_end_at` bails on the stray NEWLINE",
+    ),
+    (
+        "exprStmt",
+        "expected '('",
+        "context: same as `primary` — a quotation whose keyword is one IDENT cannot be told from `@name: …`",
+    ),
+    (
+        "value",
+        "expected '('",
+        "context: a whole-value quotation needs the `quote` keyword, which the token-class grammar sees only as IDENT",
+    ),
+    (
+        "primary",
+        "expected identifier, found '@'",
+        "context: a quotation body ends its line, so a quote inside brackets is refused (`@a(@quote: 1)` is `expected end of line`); the synthesized stream then shows `expected identifier` at the attribute site",
     ),
 ];
 

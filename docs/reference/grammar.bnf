@@ -38,7 +38,7 @@
 # local function), so <fnDecl> stays in <compoundStmt> and <topLevelStmt> reaches it via <stmt>.
 <module>        ::= "EOF" | <topLevelStmts> "EOF"
 <topLevelStmts> ::= <topLevelStmt> | <topLevelStmt> <topLevelStmts>
-<topLevelStmt>  ::= <item> | <stmt>
+<topLevelStmt>  ::= <item> | <stmt> | <attributes> <fnDecl>
 <item>          ::= <testFnDecl> | <structDecl> | <enumDecl> | <protocolDecl> | <typeAliasDecl> | <importStmt> | <externDecl> | <nativeDecl> | <nativeStructDecl> | <nativeEnumDecl> | <nativeTypeDecl>
 <stmts>         ::= <stmt> | <stmt> <stmts>
 
@@ -163,7 +163,7 @@
 # ("an `else` guard belongs on a `:=` binding or a bare call, not on an assignment or `return`").
 # A statement that starts its line is a whole value, so it may be a `recover:` block or a lambda with a
 # block body; both end at their DEDENT. A multi-line `match` at the start of a line is <matchStmt>.
-<exprStmt> ::= <expr> "NEWLINE" | <expr> <elseGuard> | <recoverBlock> | <recoverBlock> <elseGuard> | <blockLambda>
+<exprStmt> ::= <expr> "NEWLINE" | <expr> <elseGuard> | <recoverBlock> | <recoverBlock> <elseGuard> | <blockLambda> | <quoteExpr>
 
 # ===== blocks =====
 # Indented block: ':' NEWLINE INDENT stmts DEDENT. Inline block: ':' followed by ONE simple
@@ -283,6 +283,9 @@
 <structBody>    ::= <structMembers> | "PASS" "NEWLINE"
 <structMembers> ::= <structMember> | <structMember> <structMembers>
 <structMember>  ::= <field> | <methodDecl> | <testMethodDecl>
+                  | <attributes> <field>
+                  | <attributes> <methodDecl>
+                  | <attributes> <testMethodDecl>
 # A field may carry a default (`port: int = 8080`), used to fill omitted args in a constructor call.
 # It is any expression, not only a constant literal, and it obeys the same defining-module rules as a
 # parameter default (see <params> above). The "no required field after a default" rule is
@@ -316,6 +319,8 @@
 # protocol inherits it unless it writes its own method of the same signature (same parameters and
 # return type). A protocol line is never `native`: a default is the ordinary bodied form.
 <protoLine>    ::= <fnSig> | <fnSigHead> <fnBlock>
+                 | <attributes> <fnSig>
+                 | <attributes> <fnSigHead> <fnBlock>
 <fnSig>        ::= <fnSigHead> "NEWLINE"
 <fnSigHead>    ::= "FN" <memberName> "LPAREN" "RPAREN"
                  | "FN" <memberName> "LPAREN" <params> "RPAREN"
@@ -435,12 +440,15 @@
             | "ENUM" "IDENT" <typeParams> "COLON" "NEWLINE" "INDENT" <enumMembers> "DEDENT"
             | "ENUM" "IDENT" <protocolList> "COLON" "NEWLINE" "INDENT" <enumMembers> "DEDENT"
             | "ENUM" "IDENT" <typeParams> <protocolList> "COLON" "NEWLINE" "INDENT" <enumMembers> "DEDENT"
-<enumMembers> ::= <variants> | <variants> <enumMethods>
+<enumMembers> ::= <enumVariants> | <enumVariants> <enumMethods>
+<enumVariants> ::= <enumVariant> | <enumVariant> <enumVariants>
 <enumMethods> ::= <enumMethod> | <enumMethod> <enumMethods>
-<enumMethod>  ::= <methodDecl>
+<enumMethod>  ::= <methodDecl> | <attributes> <methodDecl>
 <variants> ::= <variant> | <variant> <variants>
 <variant>  ::= "IDENT" "NEWLINE"
              | "IDENT" "LPAREN" <typeList> "RPAREN" "NEWLINE"
+# A user enum's variant may carry attributes (a NATIVE enum's may not — it shares <variant>).
+<enumVariant> ::= <variant> | <attributes> <variant>
 
 # A transparent type alias: `type Name = <type>`. `Name` is interchangeable with the aliased type.
 <typeAliasDecl> ::= "TYPE" "IDENT" "ASSIGN" <type> "NEWLINE"
@@ -808,6 +816,9 @@
             | "LBRACKET" <exprList> "RBRACKET"
             | "LBRACKET" <exprList> "COMMA" "RBRACKET"
             | "LBRACKET" <expr> <compClauses> "RBRACKET"
+            | <macroCall>
+            | <quoteExpr>
+            | <hole>
             | "LBRACE" "RBRACE"
             | "LBRACE" <mapEntries> "RBRACE"
             | "LBRACE" <mapEntries> "COMMA" "RBRACE"
@@ -857,7 +868,10 @@
 # a parameter default and a match-expression arm value. It is never an operand, an argument, an
 # element, a parenthesized value, an interpolation hole or an inline `if` body. `x := match n: ...`
 # and `fn g() -> int: match n: ...` are values; `1 + match n: ...` and `f(match n: ...)` are errors.
-<value>       ::= <expr> "NEWLINE" | <blockValue> | <blockLambda>
+# An INLINE quotation consumes the line end itself (its body is a statement without one), so it is a
+# whole value here; `return @quote: e`, `x := @quote: e` and a bare `@quote: e` statement each end at
+# that one line end. Inside brackets a quotation is refused (its body would have no line end).
+<value>       ::= <expr> "NEWLINE" | <blockValue> | <blockLambda> | <quoteExpr>
 # The value at a parameter default or a lambda body: inside brackets nothing ends it with a NEWLINE.
 <valueExpr>   ::= <expr> | <blockValue>
 # A block expression as a whole value; also the head of an `else` guard on a let.
@@ -876,6 +890,33 @@
 # `PASS` is the no-op closure body (`fn(): pass`) — legal ONLY here, never in statement position
 # inside the closure's own body (which is a single expression, not a block).
 <closureBody> ::= <valueExpr> | "PASS"
+
+# ===== macro surface =====
+# An ATTRIBUTE is a line (`@name` or `@name(args)`) that decorates the declaration below it. It is
+# recognised by its own NEWLINE, which is what distinguishes it from a macro CALL in statement
+# position (`@twice(1 + 2)` with no line break parses as an expression statement). The parser accepts
+# attributes only on `fn` at module level and on struct fields, enum variants, methods and protocol
+# members; the grammar lists exactly those positions. The name is an IDENT here, so the grammar cannot
+# tell `@quote:` from any other call (see GRAMMAR_LOOSER in `src/conformance.rs`).
+<attributes> ::= <attribute> | <attribute> <attributes>
+<attribute>  ::= "AT" "IDENT" "NEWLINE"
+               | "AT" "IDENT" "LPAREN" "RPAREN" "NEWLINE"
+               | "AT" "IDENT" "LPAREN" <attrArgs> "RPAREN" "NEWLINE"
+<attrArgs>   ::= <expr> | <expr> "COMMA" <attrArgs>
+# A macro call in expression position: `@name(...)`. No trailing comma (the parser's argument loop
+# expects `)` right after the last argument).
+<macroCall>  ::= "AT" "IDENT" "LPAREN" "RPAREN"
+               | "AT" "IDENT" "LPAREN" <macroArgs> "RPAREN"
+<macroArgs>  ::= <expr> | <expr> "COMMA" <macroArgs>
+# A quotation is `@quote:` plus a block body (indented, or one inline statement) — the ordinary block
+# shape, since a quote captures statements as data. Nesting is a parse-level context rule.
+<quoteExpr>  ::= "AT" "IDENT" "COLON" "NEWLINE" "INDENT" <stmts> "DEDENT"
+               | "AT" "IDENT" "COLON" <inlineStmt>
+# A splice hole: `$name`, `$(expr)` or `$(xs...)`. Legal only inside a quotation body, which is a
+# parser context (`quote_depth`), not a shape — hence its GRAMMAR_LOOSER entry.
+<hole>       ::= "DOLLAR" "IDENT"
+               | "DOLLAR" "LPAREN" <expr> "RPAREN"
+               | "DOLLAR" "LPAREN" <expr> "DOTDOTDOT" "RPAREN"
 
 <exprList> ::= <expr> | <expr> "COMMA" <exprList>
 

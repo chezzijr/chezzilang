@@ -1,0 +1,5 @@
+# rule: macroCall
+# expect: expected '('
+fn use():
+    @nope
+    return 1

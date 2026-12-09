@@ -1,0 +1,37 @@
+# rule: attributes, macroCall, quoteExpr, hole, fnDecl, protocolDecl, structDecl, enumDecl
+# The macro surface (plan M12): attribute lines, a quotation with all three hole forms, and macro
+# calls in expression and statement position. Parse-only, like every corpus file.
+import std.meta
+
+protocol Shape:
+    @generated_by(derive_shape)
+    fn shape() -> int
+
+# An attribute with no arguments above a declaration.
+@macro
+fn twice(e: std.meta.Expr) -> std.meta.Expr:
+    return @quote: $(e) + $(e)
+
+# A spread hole, and a bare `$name` hole.
+@macro
+fn listed(e: std.meta.Expr) -> std.meta.Expr:
+    return @quote: [$(e...), $e]
+
+struct Point(Shape):
+    @generated_by(derive_shape)
+    x: int
+    y: int = 0
+
+    @generated_by(derive_shape)
+    fn shifted(self, by: int) -> int:
+        return self.x + by
+
+enum Color(Shape):
+    @generated_by(derive_shape)
+    Red
+    Green(int)
+
+fn use() -> int:
+    a := @twice(1)
+    @twice(2)
+    return a
