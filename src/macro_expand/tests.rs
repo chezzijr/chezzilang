@@ -369,26 +369,10 @@ fn a_macro_may_not_print() {
     assert!(e.contains("may not print"), "{e}");
 }
 
-/// Every sandboxed std module, with the reason its refusal must name.
-const SANDBOX_GRID: &[(&str, &str)] = &[
-    ("io", "reads and writes I/O"),
-    ("fs", "touches the filesystem"),
-    ("net", "opens network connections"),
-    ("request", "makes network requests"),
-    ("process", "spawns subprocesses"),
-    ("os", "reads host process state"),
-    ("time", "reads the clock"),
-    ("datetime", "reads the clock"),
-    ("rand", "draws randomness"),
-    ("uuid", "draws randomness"),
-    ("crypto", "can draw entropy"),
-    ("ffi", "calls into foreign code"),
-    ("log", "writes logs"),
-];
-
 #[test]
 fn every_sandboxed_module_is_refused_with_its_reason() {
-    for &(module, reason) in SANDBOX_GRID {
+    // Derived from the owner table, never mirrored: a module added there is covered here.
+    for &(module, reason) in super::SANDBOXED_MODULES {
         let e = expand_err(&format!(
             "import std.meta\nimport std.{module}\n@macro\nfn m() -> std.meta.Expr:\n    \
              {module}.anything()\n    return @quote: 1\nprint(@m())\n"
@@ -412,6 +396,34 @@ fn every_sandboxed_module_is_refused_with_its_reason() {
         );
         assert!(e.contains(reason), "{module} (from-import): {e}");
     }
+}
+
+#[test]
+fn a_project_module_named_like_a_sandboxed_one_is_not_refused() {
+    // `import os` is the user's own `os.chz`; only `std.os` is sandboxed. A guard that matched a
+    // single-segment path used to index `path[1]` here and panic the compiler. The import is unused
+    // by the macro, so the only rule in play is the sandbox's: it must not fire.
+    let dir = crate::test_support::TmpDir::new();
+    dir.write("os.chz", "fn here() -> str:\n    return \"mine\"\n");
+    let entry = dir.write(
+        "main.chz",
+        "import std.meta\nimport os\n@macro\nfn m() -> std.meta.Expr:\n    \
+         return @quote: 3\nprint(@m())\n",
+    );
+    super::build_graph(&entry, None, None).expect("a project module named `os` is not std.os");
+}
+
+#[test]
+fn a_project_module_named_like_a_sandboxed_one_may_provide_members() {
+    // The same rule for a from-import: `import here from os` is the project module, not std.os.
+    let dir = crate::test_support::TmpDir::new();
+    dir.write("os.chz", "fn here() -> str:\n    return \"mine\"\n");
+    let entry = dir.write(
+        "main.chz",
+        "import std.meta\nimport here from os\n@macro\nfn m() -> std.meta.Expr:\n    \
+         return @quote: 3\nprint(@m())\n",
+    );
+    super::build_graph(&entry, None, None).expect("a from-import of a project module is not std");
 }
 
 #[test]

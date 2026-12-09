@@ -74,7 +74,7 @@ const META_ALIAS: &str = "$meta";
 /// remain, after expanding every `@generated_by` protocol member. Runs before desugar, so the
 /// spliced AST is desugared/checked like written code.
 pub fn expand(graph: &mut ModuleGraph) -> Result<(), ResolveError> {
-    expand_report(graph, &mut |_| {})
+    expand_impl(graph, &mut |_| {}, false)
 }
 
 /// [`expand`] with a report sink: every expansion is rendered to source and handed to `report` as
@@ -87,6 +87,14 @@ pub fn expand_report(
     graph: &mut ModuleGraph,
     report: &mut dyn FnMut(&str),
 ) -> Result<(), ResolveError> {
+    expand_impl(graph, report, true)
+}
+
+fn expand_impl(
+    graph: &mut ModuleGraph,
+    report: &mut dyn FnMut(&str),
+    with_source: bool,
+) -> Result<(), ResolveError> {
     let entry = graph.modules.len().saturating_sub(1);
     // Before anything reads the module: give its quotes an unshadowable spelling of std.meta.
     bind_meta_alias(graph, entry);
@@ -95,7 +103,11 @@ pub fn expand_report(
     // One fresh-name counter for the whole expansion run: deterministic per compilation, unique
     // across every macro spelling and batch in it (splice hygiene, productionization item 5).
     let mut fresh = 0u32;
-    expand_generated_members(graph, entry, &mut fresh, report)?;
+    // Reports are collected with their spans and emitted SORTED: expansion runs in phases
+    // (generated members first, then one batch per macro spelling), so emission order is not
+    // source order, and the contract is source order.
+    let mut entries: Vec<(Span, String)> = Vec::new();
+    expand_generated_members(graph, entry, &mut fresh, &mut entries, with_source)?;
     // Each expansion removes one call site and splices a node with no macro call in it (the wire
     // form has no macro tag), so the loop is bounded by the call sites present at the start. One
     // runner program serves EVERY call site of one macro spelling, so N sites cost one compile, not
@@ -103,6 +115,10 @@ pub fn expand_report(
     let mut budget = count_calls(&mut graph.modules[entry].ast.stmts) + 64;
     loop {
         let Some(name) = first_call(&mut graph.modules[entry].ast.stmts).map(|c| c.name) else {
+            entries.sort_by_key(|(span, _)| (span.line, span.col));
+            for (_, line) in &entries {
+                report(line);
+            }
             return Ok(());
         };
         let calls = calls_named(&mut graph.modules[entry].ast.stmts, &name);
@@ -131,12 +147,16 @@ pub fn expand_report(
             &jobs,
             &driver,
             &mut fresh,
+            with_source,
         )?;
         for (call, (value, source)) in calls.iter().zip(values) {
             if !source.is_empty() {
-                report(&format!(
-                    "{}:{} @{} -> {}",
-                    call.span.line, call.span.col, name, source
+                entries.push((
+                    call.span,
+                    format!(
+                        "{}:{} @{} -> {}",
+                        call.span.line, call.span.col, name, source
+                    ),
                 ));
             }
             replace_by_id(&mut graph.modules[entry].ast.stmts, call.id, value);
@@ -342,7 +362,8 @@ fn expand_generated_members(
     graph: &mut ModuleGraph,
     entry: usize,
     fresh: &mut u32,
-    report: &mut dyn FnMut(&str),
+    entries: &mut Vec<(Span, String)>,
+    with_source: bool,
 ) -> Result<(), ResolveError> {
     let marked = marked_members(&graph.modules[entry].ast.stmts)?;
     if marked.is_empty() {
@@ -485,13 +506,17 @@ fn expand_generated_members(
                 &batch,
                 &first.driver,
                 fresh,
+                with_source,
             )?;
             for (&i, (body, source)) in idxs.iter().zip(values) {
                 if !source.is_empty() {
                     let at = &marked[plans[i].marked];
-                    report(&format!(
-                        "{}:{} @generated_by({}) {} -> {}",
-                        at.sig.name_span.line, at.sig.name_span.col, name, at.sig.name, source
+                    entries.push((
+                        at.sig.name_span,
+                        format!(
+                            "{}:{} @generated_by({}) {} -> {}",
+                            at.sig.name_span.line, at.sig.name_span.col, name, at.sig.name, source
+                        ),
                     ));
                 }
                 bodies[i] = Some(body);
@@ -1074,6 +1099,7 @@ fn run_batch(
     jobs: &[Job],
     driver: &str,
     fresh: &mut u32,
+    with_source: bool,
 ) -> Result<Vec<(Expr, String)>, ResolveError> {
     let home = m.home;
     let driver = driver.to_string();
@@ -1098,7 +1124,7 @@ fn run_batch(
     if home == entry {
         let mut reduced = check_reduce(stmts, &kept, &table);
         refuse_nested_calls(&mut reduced)?;
-        reduced.extend(driver_stmts(call_name, &spots, &driver));
+        reduced.extend(driver_stmts(call_name, &spots, &driver, with_source));
         runner.modules[entry].ast.stmts = reduced;
     } else {
         // A non-entry home keeps every DECLARATION for the check (the entry's `from`-import still
@@ -1109,7 +1135,7 @@ fn run_batch(
         runner.modules[home].ast.stmts = reduced;
         let entry_stmts = std::mem::take(&mut runner.modules[entry].ast.stmts);
         let mut entry_out = check_reduce(entry_stmts, &Kept::default(), &table);
-        entry_out.extend(driver_stmts(call_name, &spots, &driver));
+        entry_out.extend(driver_stmts(call_name, &spots, &driver, with_source));
         runner.modules[entry].ast.stmts = entry_out;
         kept_home = Some(kept);
     }
@@ -1785,29 +1811,33 @@ fn sandbox_check(stmts: &[Stmt], kept: &Kept) -> Result<(), ResolveError> {
             continue;
         };
         match import {
-            Import::Module { path, alias, .. } if sandboxed(path).is_some() => {
-                let (module, why) = sandboxed(path).expect("checked above");
+            Import::Module { path, alias, .. } => {
+                let Some((module, why)) = sandboxed(path) else {
+                    continue;
+                };
                 banned.push((
-                    alias.clone().unwrap_or_else(|| path[1].clone()),
+                    alias.clone().unwrap_or_else(|| module.to_string()),
                     module,
                     why,
                 ));
             }
-            Import::From { path, names, .. } if sandboxed(path).is_some() => {
-                let (module, why) = sandboxed(path).expect("checked above");
-                for (n, a) in names {
-                    banned.push((a.clone().unwrap_or_else(|| n.clone()), module, why));
-                }
-            }
             Import::From { path, names, .. } if path == &["std".to_string()] => {
                 for (m, a) in names {
-                    let Some((module, why)) = sandboxed(std::slice::from_ref(m)) else {
+                    let Some((module, why)) = sandboxed_name(m) else {
                         continue;
                     };
                     banned.push((a.clone().unwrap_or_else(|| m.clone()), module, why));
                 }
             }
-            Import::Module { .. } | Import::From { .. } | Import::Variants { .. } => {}
+            Import::From { path, names, .. } => {
+                let Some((module, why)) = sandboxed(path) else {
+                    continue;
+                };
+                for (n, a) in names {
+                    banned.push((a.clone().unwrap_or_else(|| n.clone()), module, why));
+                }
+            }
+            Import::Variants { .. } => {}
         }
     }
     let mut offender: Option<(Span, String)> = None;
@@ -1875,22 +1905,34 @@ fn sandbox_check(stmts: &[Stmt], kept: &Kept) -> Result<(), ResolveError> {
     Ok(())
 }
 
-/// The [`SANDBOXED_MODULES`] row for a `std.<module>` path (or a bare module name in the `[module]`
-/// slot): its module name and the reason it is refused.
+/// The [`SANDBOXED_MODULES`] row for a `std.<module>` PATH. A single-segment path is a project
+/// module (`import os` is the user's `os.chz`), never `std.os`, so it is not sandboxed; a `from std`
+/// member is matched by [`sandboxed_name`] instead.
 fn sandboxed(path: &[String]) -> Option<(&'static str, &'static str)> {
-    let name = match path {
-        [root, module] if root == "std" => module.as_str(),
-        [module] => module.as_str(),
-        _ => return None,
-    };
-    SANDBOXED_MODULES.iter().find(|(m, _)| *m == name).copied()
+    match path {
+        [root, module] if root == "std" => sandboxed_name(module),
+        _ => None,
+    }
+}
+
+/// The [`SANDBOXED_MODULES`] row for one std module name (`io`, `fs`, …).
+fn sandboxed_name(module: &str) -> Option<(&'static str, &'static str)> {
+    SANDBOXED_MODULES
+        .iter()
+        .find(|(m, _)| *m == module)
+        .copied()
 }
 
 /// The synthesized drivers, ONE per job: `fn <base>_<k>(): print(<macro>(<arg>…).encode())`. `args`
 /// are already `std.meta` values: quoted source expressions for a `@macro` call, or compiler-built
 /// views for `@generated_by`. All drivers live in one program (one compile); each runs in its own
 /// fresh VM (own state and fuel), so a batch keeps per-call-site semantics.
-fn driver_stmts(macro_name: &str, jobs: &[(Span, Vec<Expr>)], base: &str) -> Vec<Stmt> {
+fn driver_stmts(
+    macro_name: &str,
+    jobs: &[(Span, Vec<Expr>)],
+    base: &str,
+    with_source: bool,
+) -> Vec<Stmt> {
     jobs.iter()
         .enumerate()
         .map(|(k, (span, args))| {
@@ -1927,42 +1969,42 @@ fn driver_stmts(macro_name: &str, jobs: &[(Span, Vec<Expr>)], base: &str) -> Vec
                     span,
                 )
             };
-            // The macro runs ONCE: its value is bound, then rendered (`to_source`, the expansion
-            // report) and encoded (the wire form the decoder reads). Calling it twice would double
+            // The macro runs ONCE: its value is bound, then encoded (the wire form the decoder
+            // reads) — and rendered too when a report asks for it. Calling it twice would double
             // its module state and fuel. The decoder takes the LAST non-empty line, so `encode`
             // prints last.
-            let body = vec![
-                Stmt {
-                    kind: StmtKind::Let {
-                        target: Pattern::Ident(RESULT_BINDING.to_string(), span, NodeId::fresh()),
-                        ty: None,
-                        value: Expr::new(
-                            ExprKind::Call {
-                                callee: Box::new(Expr::new(
-                                    ExprKind::Ident(macro_name.to_string()),
-                                    span,
-                                )),
-                                args: args.clone(),
-                                named: Vec::new(),
-                                type_args: Vec::new(),
-                                bracket: None,
-                            },
-                            span,
-                        ),
-                        is_const: false,
-                        doc: None,
-                    },
-                    span,
+            let mut body = vec![Stmt {
+                kind: StmtKind::Let {
+                    target: Pattern::Ident(RESULT_BINDING.to_string(), span, NodeId::fresh()),
+                    ty: None,
+                    value: Expr::new(
+                        ExprKind::Call {
+                            callee: Box::new(Expr::new(
+                                ExprKind::Ident(macro_name.to_string()),
+                                span,
+                            )),
+                            args: args.clone(),
+                            named: Vec::new(),
+                            type_args: Vec::new(),
+                            bracket: None,
+                        },
+                        span,
+                    ),
+                    is_const: false,
+                    doc: None,
                 },
-                Stmt {
+                span,
+            }];
+            if with_source {
+                body.push(Stmt {
                     kind: StmtKind::Expr(print(method(result(), "to_source"))),
                     span,
-                },
-                Stmt {
-                    kind: StmtKind::Expr(print(method(result(), "encode"))),
-                    span,
-                },
-            ];
+                });
+            }
+            body.push(Stmt {
+                kind: StmtKind::Expr(print(method(result(), "encode"))),
+                span,
+            });
             Stmt {
                 kind: StmtKind::Fn(FnDecl {
                     name: format!("{base}_{k}"),

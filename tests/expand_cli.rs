@@ -82,6 +82,28 @@ fn expanding_the_same_file_twice_is_byte_identical() {
 }
 
 #[test]
+fn reports_arrive_in_source_order_across_macro_spellings() {
+    // Expansion runs in phases (one batch per macro spelling, generated members first), but the
+    // contract is source order: lines 6, 7, 8 must be reported 6, 7, 8.
+    let (out, err, ok) = expand(
+        "import std.meta\n\
+         @macro\n\
+         fn aa(e: std.meta.Expr) -> std.meta.Expr:\n    return @quote: $(e) + 1\n\
+         @macro\n\
+         fn bb(e: std.meta.Expr) -> std.meta.Expr:\n    return @quote: $(e) * 2\n\
+         print(@aa(1))\n\
+         print(@bb(2))\n\
+         print(@aa(3))\n",
+    );
+    assert!(ok, "stderr: {err}");
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(lines.len(), 3, "{out}");
+    assert!(lines[0].starts_with("8:7 @aa"), "{out}");
+    assert!(lines[1].starts_with("9:7 @bb"), "{out}");
+    assert!(lines[2].starts_with("10:7 @aa"), "{out}");
+}
+
+#[test]
 fn a_file_without_macros_reports_nothing() {
     let (out, err, ok) = expand("print(1)\n");
     assert!(ok, "stderr: {err}");
