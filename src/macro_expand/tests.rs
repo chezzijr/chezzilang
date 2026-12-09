@@ -298,7 +298,8 @@ fn a_helper_may_not_call_a_user_method() {
 
 #[test]
 fn a_helper_may_not_call_a_function_from_another_module() {
-    // Used to panic the compiler with "global 'double' has no slot".
+    // The run graph stubs a foreign fn with a panic, so the call is a macro failure at the
+    // invocation, not a compiler panic ("global 'double' has no slot").
     let dir = crate::test_support::TmpDir::new();
     dir.write("lib.chz", "fn double(n: int) -> int:\n    return n * 2\n");
     let entry = dir.write(
@@ -312,9 +313,60 @@ fn a_helper_may_not_call_a_function_from_another_module() {
         Ok(_) => panic!("expected a refusal"),
         Err(e) => e,
     };
-    assert!(e.message.contains("its own module"), "{}", e.message);
+    assert!(e.message.contains("may not call"), "{}", e.message);
     assert!(e.message.contains("double"), "{}", e.message);
-    assert_eq!(e.span.line, 5, "the helper's call");
+    assert!(!e.message.contains("has no slot"), "{}", e.message);
+    assert_eq!(e.span.line, 6, "the invocation");
+}
+
+#[test]
+fn an_unused_foreign_import_does_not_break_expansion() {
+    // Checking the runner used to bind this import against the reduced `lib` and reject it.
+    let dir = crate::test_support::TmpDir::new();
+    dir.write("lib.chz", "fn double(n: int) -> int:\n    return n * 2\n");
+    let entry = dir.write(
+        "main.chz",
+        "import std.meta\nimport double from lib\n\
+         @macro\n\
+         fn m() -> std.meta.Expr:\n    return @quote: 1\n\
+         print(@m())\n",
+    );
+    super::build_graph(&entry, None, None)
+        .expect("an unused foreign import must not fail the runner check");
+}
+
+#[test]
+fn a_helper_may_compare_a_struct_with_a_derived_protocol() {
+    // Clearing protocol listings for the check erased the compiler's derived `compare`.
+    let dir = crate::test_support::TmpDir::new();
+    let entry = dir.write(
+        "main.chz",
+        "import std.meta\nimport Comparable from std.cmp\n\
+         struct P(Comparable):\n    x: int\n\
+         fn lt(a: P, b: P) -> bool:\n    return a < b\n\
+         @macro\n\
+         fn m() -> std.meta.Expr:\n    return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Bool(lt(P(1), P(2))))\n\
+         print(@m())\n",
+    );
+    super::build_graph(&entry, None, None).expect("a derived comparable must work in a helper");
+}
+
+#[test]
+fn a_local_fn_shadowing_a_foreign_import_is_not_refused() {
+    // The old refusal matched the callee by name only, so a nested `double` was mistaken for the
+    // imported one.
+    let dir = crate::test_support::TmpDir::new();
+    dir.write("lib.chz", "fn double(n: int) -> int:\n    return n * 2\n");
+    let entry = dir.write(
+        "main.chz",
+        "import std.meta\nimport double from lib\n\
+         fn use() -> int:\n    fn double(n: int) -> int:\n        return n + 100\n    return double(4)\n\
+         @macro\n\
+         fn m() -> std.meta.Expr:\n    return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Int(use()))\n\
+         print(@m())\n",
+    );
+    super::build_graph(&entry, None, None)
+        .expect("a local fn shadowing a foreign import must not be refused");
 }
 
 // ----- view rendering -----------------------------------------------------------------------

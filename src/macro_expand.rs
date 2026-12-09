@@ -856,36 +856,32 @@ fn run_macro(
     driver: &str,
 ) -> Result<Expr, ResolveError> {
     let mut runner = graph.clone();
-    let foreign = foreign_calls(graph, entry);
-    // A user module other than the entry never runs its top level or its methods: reduce it to
-    // imports + type declarations, so expansion cannot observe or mutate the world through it.
-    for (idx, module) in runner.modules.iter_mut().enumerate() {
-        if idx == entry || module.is_std() {
-            continue;
-        }
-        let stmts = std::mem::take(&mut module.ast.stmts);
-        module.ast.stmts = reduce(stmts, &Kept::default());
-    }
+    let table = protocols(&runner);
     let stmts = std::mem::take(&mut runner.modules[entry].ast.stmts);
-    runner.modules[entry].ast.stmts = runner_module(
-        stmts, macro_name, name_span, &args, call_span, driver, &foreign,
-    )?;
+    find_macro(&stmts, macro_name, name_span)?;
+    let kept = reachable(&stmts, macro_name);
+    sandbox_check(&stmts, &kept)?;
+    // The CHECK graph keeps the module's declarations as written (only methods a protocol requires
+    // are retained, so the method-less sandbox still refuses a helper calling a user method). The
+    // RUN graph, built after the check, clears every method. Non-entry modules stay whole for the
+    // check and are reduced afterwards, because reduction drops members an import still names.
+    let mut out = check_reduce(stmts, &kept, &table);
+    refuse_nested_calls(&mut out)?;
+    out.push(driver_stmt(macro_name, &args, call_span, driver));
+    runner.modules[entry].ast.stmts = out;
     crate::desugar::run(&mut runner).map_err(|e| err(call_span, e.message))?;
-    // The runner used to go straight from desugar to compile, but `compile_graph` assumes a checked
-    // graph: an undefined name or a type error in a helper panicked the compiler or carried a bad
-    // value into the wire decode. Check it like any other module first. Errors in the entry module
-    // win, so a diagnostic points at the user's helper, not at synthesized runner code.
+    // `compile_graph` assumes a checked graph: an undefined name or a type error in a helper used to
+    // panic the compiler or carry a bad value into the wire decode. Errors in the entry module win,
+    // so a diagnostic points at the user's helper, not at synthesized runner code.
     if let Err(errs) = crate::checker::check_graph(&runner) {
         let entry_file = runner.modules[entry].file;
         let first = errs
             .iter()
             .find(|e| e.span.file == entry_file)
-            .or_else(|| errs.first());
-        return Err(match first {
-            Some(e) => err(e.span, e.message.clone()),
-            None => err(call_span, format!("macro `@{macro_name}` did not check")),
-        });
+            .unwrap_or(&errs[0]);
+        return Err(err(first.span, first.message.clone()));
     }
+    run_reduce(&mut runner, entry);
     let text = run_runner(&runner, driver, macro_name, call_span)?;
     decode(&text, call_span, macro_name).map_err(|message| err(call_span, message))
 }
@@ -948,23 +944,8 @@ fn contains_quote(stmts: &mut [Stmt]) -> bool {
     found
 }
 
-/// Build the throwaway entry module: imports + type declarations + the macro's reachable fns + the
-/// driver.
-fn runner_module(
-    stmts: Vec<Stmt>,
-    macro_name: &str,
-    name_span: Span,
-    args: &[Expr],
-    span: Span,
-    driver: &str,
-    foreign: &Foreign,
-) -> Result<Vec<Stmt>, ResolveError> {
-    find_macro(&stmts, macro_name, name_span)?;
-    let kept = reachable(&stmts, macro_name);
-    sandbox_check(&stmts, &kept, foreign)?;
-    let mut out = reduce(stmts, &kept);
-    // The runner compiles the kept AST, so no `MacroCall` may survive in it. A kept helper calling a
-    // macro is macro-generated macros, a stated non-goal.
+/// Refuse a kept helper that calls another macro: macro-generated macros are a stated non-goal.
+fn refuse_nested_calls(out: &mut [Stmt]) -> Result<(), ResolveError> {
     for stmt in out.iter_mut() {
         if let StmtKind::Fn(decl) = &mut stmt.kind
             && let Some(inner) = first_call(&mut decl.body)
@@ -979,15 +960,65 @@ fn runner_module(
             ));
         }
     }
-    out.push(driver_stmt(macro_name, args, span, driver));
-    Ok(out)
+    Ok(())
 }
 
-/// Reduce one module to what a macro runner may compile and initialize: imports, type declarations
-/// with methods/defaults cleared, and the reachable top-level fns with param defaults cleared. Every
-/// executable piece (top-level bindings and statements, methods, protocol bodies) is dropped, so no
-/// user code runs during expansion. Std modules are never reduced.
-fn reduce(stmts: Vec<Stmt>, kept: &Kept) -> Vec<Stmt> {
+/// Protocol facts the CHECK graph needs: every required (body-less) member name, and each protocol's
+/// own required members with whether it is a std protocol.
+struct Protocols {
+    required: HashSet<String>,
+    /// name → (is a std module's protocol, required member names).
+    by_name: HashMap<String, (bool, Vec<String>)>,
+}
+
+fn protocols(graph: &ModuleGraph) -> Protocols {
+    let mut out = Protocols {
+        required: HashSet::new(),
+        by_name: HashMap::new(),
+    };
+    for module in &graph.modules {
+        for stmt in &module.ast.stmts {
+            if let StmtKind::Protocol { name, methods, .. } = &stmt.kind {
+                let required: Vec<String> = methods
+                    .iter()
+                    .filter(|m| m.body.is_none())
+                    .map(|m| m.name.clone())
+                    .collect();
+                out.required.extend(required.iter().cloned());
+                out.by_name
+                    .entry(name.clone())
+                    .or_insert((module.is_std(), required));
+            }
+        }
+    }
+    out
+}
+
+/// Keep a type's protocol listing in the CHECK graph unless it is a USER protocol whose required
+/// member is absent. Absent means one of two things: the macro expander is mid-splice (the member is
+/// being generated), or the program genuinely misses it (the final check, on the real graph, still
+/// reports that). A std protocol stays listed: `Comparable`/`Hashable` derive their member, and a
+/// genuinely missing std member is the final check's job. This check graph is never executed.
+fn keep_listings(
+    protocols: &mut Vec<crate::ast::ListedProtocol>,
+    methods: &[FnDecl],
+    table: &Protocols,
+) {
+    protocols.retain(|lp| {
+        let Some((is_std, required)) = table.by_name.get(&lp.bound.name) else {
+            return true;
+        };
+        *is_std
+            || required
+                .iter()
+                .all(|name| methods.iter().any(|m| &m.name == name))
+    });
+}
+
+/// Build the CHECK graph's entry module: imports, type declarations as written (methods no protocol
+/// requires are dropped, so a helper calling a user method still fails), the reachable fns/lets, and
+/// the driver. Field and parameter defaults are cleared to match the run graph.
+fn check_reduce(stmts: Vec<Stmt>, kept: &Kept, table: &Protocols) -> Vec<Stmt> {
     stmts
         .into_iter()
         .filter_map(|mut stmt| {
@@ -1001,27 +1032,31 @@ fn reduce(stmts: Vec<Stmt>, kept: &Kept) -> Vec<Stmt> {
                 ..
             } = &mut stmt.kind
             {
-                // The runner keeps no methods, so it cannot satisfy a protocol; drop the listings
-                // too or the checker would report every derived member missing.
-                protocols.clear();
                 for f in fields.iter_mut() {
                     f.default = None;
                 }
-                methods.clear();
+                methods.retain(|m| table.required.contains(&m.name));
+                for m in methods.iter_mut() {
+                    // Only the signature is needed for conformance; the real body is checked once,
+                    // after expansion. Stubbing keeps a macro with many members from re-checking
+                    // every generated body at each expansion.
+                    stub_body(m, "a macro runner does not run this method".to_string());
+                }
+                keep_listings(protocols, methods, table);
                 return Some(stmt);
             }
             if let StmtKind::Enum {
                 protocols, methods, ..
             } = &mut stmt.kind
             {
-                protocols.clear();
-                methods.clear();
+                methods.retain(|m| table.required.contains(&m.name));
+                for m in methods.iter_mut() {
+                    stub_body(m, "a macro runner does not run this method".to_string());
+                }
+                keep_listings(protocols, methods, table);
                 return Some(stmt);
             }
-            if let StmtKind::Protocol { methods, .. } = &mut stmt.kind {
-                for m in methods.iter_mut() {
-                    m.body = None;
-                }
+            if let StmtKind::Protocol { .. } = &stmt.kind {
                 return Some(stmt);
             }
             if let StmtKind::TypeAlias { .. } = &stmt.kind {
@@ -1044,6 +1079,112 @@ fn reduce(stmts: Vec<Stmt>, kept: &Kept) -> Vec<Stmt> {
             None
         })
         .collect()
+}
+
+/// Turn the checked graph into the graph the runner EXECUTES: the entry keeps its declarations but
+/// loses every method and protocol body (the sandbox), and a non-entry user module keeps only its
+/// imports, type declarations and function DECLARATIONS, each body replaced by a panic that names the
+/// function. The panic is how a helper calling another module's fn is refused at macro-run time
+/// without a compiler panic; a stub cannot run user code. Std modules are never reduced.
+fn run_reduce(graph: &mut ModuleGraph, entry: usize) {
+    let stmts = std::mem::take(&mut graph.modules[entry].ast.stmts);
+    graph.modules[entry].ast.stmts = stmts
+        .into_iter()
+        .map(|mut stmt| {
+            if let StmtKind::Struct { methods, .. } = &mut stmt.kind {
+                methods.clear();
+            }
+            if let StmtKind::Enum { methods, .. } = &mut stmt.kind {
+                methods.clear();
+            }
+            if let StmtKind::Protocol { methods, .. } = &mut stmt.kind {
+                for m in methods.iter_mut() {
+                    m.body = None;
+                }
+            }
+            stmt
+        })
+        .collect();
+    for idx in 0..graph.modules.len() {
+        if idx == entry || graph.modules[idx].is_std() {
+            continue;
+        }
+        let dotted = graph.modules[idx].dotted.join(".");
+        let stmts = std::mem::take(&mut graph.modules[idx].ast.stmts);
+        graph.modules[idx].ast.stmts = reduce_non_entry(stmts, &dotted);
+    }
+}
+
+/// One non-entry user module for the run graph: imports and type declarations stay (a type may be
+/// used in a helper's signature), methods go, and every top-level fn becomes a panicking stub so a
+/// call across modules is refused by name instead of faulting in the compiler.
+fn reduce_non_entry(stmts: Vec<Stmt>, dotted: &str) -> Vec<Stmt> {
+    stmts
+        .into_iter()
+        .filter_map(|mut stmt| {
+            if let StmtKind::Import(_) = &stmt.kind {
+                return Some(stmt);
+            }
+            if let StmtKind::TypeAlias { .. } = &stmt.kind {
+                return Some(stmt);
+            }
+            if let StmtKind::Struct {
+                fields, methods, ..
+            } = &mut stmt.kind
+            {
+                for f in fields.iter_mut() {
+                    f.default = None;
+                }
+                methods.clear();
+                return Some(stmt);
+            }
+            if let StmtKind::Enum { methods, .. } = &mut stmt.kind {
+                methods.clear();
+                return Some(stmt);
+            }
+            if let StmtKind::Protocol { methods, .. } = &mut stmt.kind {
+                for m in methods.iter_mut() {
+                    m.body = None;
+                }
+                return Some(stmt);
+            }
+            if let StmtKind::Fn(decl) = &mut stmt.kind {
+                for p in decl.params.iter_mut() {
+                    p.default = None;
+                }
+                let message = format!(
+                    "a macro may not call `{dotted}.{}`: the runner keeps only the entry module's \
+                     functions (and std)",
+                    decl.name
+                );
+                stub_body(decl, message);
+                return Some(stmt);
+            }
+            None
+        })
+        .collect()
+}
+
+/// Replace a fn body with a panic that names why the runner refuses to run it. A stub cannot execute
+/// user code; a method stub only supplies a signature for the check graph.
+fn stub_body(decl: &mut FnDecl, message: String) {
+    let span = decl.name_span;
+    let call = Expr::new(
+        ExprKind::Call {
+            callee: Box::new(Expr::new(ExprKind::Ident("panic".to_string()), span)),
+            args: vec![Expr::new(ExprKind::Str(message), span)],
+            named: Vec::new(),
+            type_args: Vec::new(),
+            bracket: None,
+        },
+        span,
+    );
+    decl.is_generator = false;
+    decl.is_test = false;
+    decl.body = vec![Stmt {
+        kind: StmtKind::Expr(call),
+        span,
+    }];
 }
 
 fn find_macro<'a>(stmts: &'a [Stmt], name: &str, span: Span) -> Result<&'a FnDecl, ResolveError> {
@@ -1170,79 +1311,8 @@ fn collect_refs(
     });
 }
 
-/// The functions a macro helper may not call because they live in another user module: expansion is
-/// single-module (plan D7), and the runner keeps only the entry module's fns. Collected from the
-/// resolved imports so a type imported from another module is still allowed (only fn CALLS refuse).
-#[derive(Default)]
-struct Foreign {
-    /// `import lib` / `import l from lib`: module binding → (dotted path, its top-level fn names).
-    modules: HashMap<String, (String, HashSet<String>)>,
-    /// `import f from lib`: fn binding → (dotted path, the fn's own name).
-    fns: HashMap<String, (String, String)>,
-}
-
-fn foreign_calls(graph: &ModuleGraph, entry: usize) -> Foreign {
-    let mut out = Foreign::default();
-    for ri in &graph.modules[entry].imports {
-        let Some(target) = graph.modules.iter().find(|m| m.id == ri.target) else {
-            continue;
-        };
-        if target.is_std() {
-            continue;
-        }
-        let dotted = target.dotted.join(".");
-        let fns: HashSet<String> = target
-            .ast
-            .stmts
-            .iter()
-            .filter_map(|s| {
-                if let StmtKind::Fn(decl) = &s.kind {
-                    Some(decl.name.clone())
-                } else {
-                    None
-                }
-            })
-            .collect();
-        match &ri.import {
-            Import::Module { alias, path, .. } => {
-                let bound = alias
-                    .clone()
-                    .or_else(|| path.last().cloned())
-                    .unwrap_or_default();
-                out.modules.insert(bound, (dotted, fns));
-            }
-            Import::From { names, .. } => {
-                for (name, alias) in names {
-                    let bound = alias.clone().unwrap_or_else(|| name.clone());
-                    if fns.contains(name) {
-                        out.fns.insert(bound, (dotted.clone(), name.clone()));
-                    }
-                }
-            }
-            Import::Variants { .. } => {}
-        }
-    }
-    out
-}
-
-/// The `(module, fn)` a call names when it targets another user module, if any.
-fn foreign_call(callee: &Expr, foreign: &Foreign) -> Option<(String, String)> {
-    if let ExprKind::Ident(n) = &callee.kind {
-        return foreign.fns.get(n).cloned();
-    }
-    let ExprKind::Field { obj, name, .. } = &callee.kind else {
-        return None;
-    };
-    let ExprKind::Ident(m) = &obj.kind else {
-        return None;
-    };
-    let (module, fns) = foreign.modules.get(m)?;
-    fns.contains(name.as_str())
-        .then(|| (module.clone(), name.clone()))
-}
-
 /// Refuse any reachable macro code that names a banned std module, or calls `print`.
-fn sandbox_check(stmts: &[Stmt], kept: &Kept, foreign: &Foreign) -> Result<(), ResolveError> {
+fn sandbox_check(stmts: &[Stmt], kept: &Kept) -> Result<(), ResolveError> {
     let mut banned: Vec<(String, String)> = Vec::new();
     for stmt in stmts {
         let StmtKind::Import(import) = &stmt.kind else {
@@ -1307,18 +1377,6 @@ fn sandbox_check(stmts: &[Stmt], kept: &Kept, foreign: &Foreign) -> Result<(), R
             } else {
                 None
             };
-            if let ExprKind::Call { callee, .. } = &e.kind
-                && let Some((module, name)) = foreign_call(callee, foreign)
-            {
-                offender = Some((
-                    e.span,
-                    format!(
-                        "a macro helper may not call `{module}.{name}`: a macro may call only \
-                         functions in its own module (or std)"
-                    ),
-                ));
-                return false;
-            }
             if let ExprKind::Ident(n) = &e.kind
                 && n == "print"
             {
