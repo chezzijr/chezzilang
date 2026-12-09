@@ -1,0 +1,105 @@
+# Real-world macro shapes, in one module: Rust-style `assert_eq!`, Julia-style unroll, and
+# Zig/Nim-style compile-time evaluation. All of it is the supported expression-macro subset.
+
+import std.meta
+import Item from std.meta
+import Eq from std.cmp
+
+# ----- helpers the macros call ---------------------------------------------------------------
+
+fn expr(kind: std.meta.ExprKind) -> std.meta.Expr:
+    return std.meta.Expr(std.meta.Span(0, 0), kind)
+
+fn str_expr(s: str) -> std.meta.Expr:
+    return expr(std.meta.ExprKind.Str(s))
+
+fn call(name: str, args: List[std.meta.Expr]) -> std.meta.Expr:
+    return expr(std.meta.ExprKind.Call(std.meta.ident(name), args))
+
+fn expect_eq[T: Eq](actual: T, expected: T, source: str):
+    if actual != expected:
+        panic("check failed: " + source)
+
+# Rust's `assert_eq!`: the generated call carries the argument's own source text, so a failure
+# names the expression the user wrote.
+@macro
+fn check(actual: std.meta.Expr, expected: std.meta.Expr) -> std.meta.Expr:
+    return call("expect_eq", [actual, expected, str_expr(actual.to_source())])
+
+# Julia's splice: `@repeat(3, x)` is `[x, x, x]` (an unrolled list, not a loop at run time).
+@macro
+fn repeat(n: std.meta.Expr, body: std.meta.Expr) -> std.meta.Expr:
+    count := 0
+    match n.kind:
+        std.meta.ExprKind.Int(k):
+            count = k
+        _:
+            return std.meta.compile_error("repeat needs an int literal", n.span)
+    if count < 0:
+        return std.meta.compile_error("repeat needs a count >= 0", n.span)
+    xs: List[std.meta.Expr] = []
+    i := 0
+    while i < count:
+        xs.push(body)
+        i = i + 1
+    return expr(std.meta.ExprKind.List(xs))
+
+# Compile-time evaluation (Zig `comptime`, Nim `static`): fold a literal arithmetic tree while
+# the macro runs, so the program contains only the answer.
+fn fold(e: std.meta.Expr) -> int:
+    match e.kind:
+        std.meta.ExprKind.Int(n):
+            return n
+        std.meta.ExprKind.Binary(op, l, r):
+            a := fold(l)
+            b := fold(r)
+            if op == "+":
+                return a + b
+            if op == "-":
+                return a - b
+            if op == "*":
+                return a * b
+            if op == "/":
+                if b == 0:
+                    return std.meta.compile_error("division by zero", e.span)
+                return a / b
+            if op == "%":
+                if b == 0:
+                    return std.meta.compile_error("division by zero", e.span)
+                return a % b
+            return std.meta.compile_error("unsupported operator '" + op + "'", e.span)
+        _:
+            return std.meta.compile_error("not a literal arithmetic expression", e.span)
+
+@macro
+fn const_int(e: std.meta.Expr) -> std.meta.Expr:
+    return std.meta.Expr(e.span, std.meta.ExprKind.Int(fold(e)))
+
+# Julia-style swap without a temp local: a tuple expression evaluates both sides first.
+@macro
+fn swapped(a: std.meta.Expr, b: std.meta.Expr) -> std.meta.Expr:
+    return expr(std.meta.ExprKind.Tuple([b, a]))
+
+# ----- tests ---------------------------------------------------------------------------------
+
+test fn assert_eq_style_macro_passes():
+    @check(2 + 2, 4)
+
+test fn repeat_unrolls_a_literal_count():
+    xs := @repeat(3, 7)
+    assert xs.len() == 3
+    assert xs[0] == 7 and xs[1] == 7 and xs[2] == 7
+
+test fn repeat_zero_is_an_empty_list():
+    xs: List[int] = @repeat(0, 1)
+    assert xs.len() == 0
+
+test fn const_int_folds_at_compile_time():
+    assert @const_int(2 + 3 * 4) == 14
+    assert @const_int((10 - 4) / 3) == 2
+
+test fn swap_is_a_tuple():
+    a := 1
+    b := 2
+    pair := @swapped(a, b)
+    assert pair.0 == 2 and pair.1 == 1

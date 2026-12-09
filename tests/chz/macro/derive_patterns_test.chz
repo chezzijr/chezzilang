@@ -1,0 +1,86 @@
+# Rust-style DERIVES for two protocols that the std library does not own: `WithDefault` builds the
+# struct from its field types, and `Named` names an enum's unit variants (the serde-rename shape).
+
+import std.meta
+import Item from std.meta
+
+protocol WithDefault:
+    @generated_by(derive_default)
+    fn default() -> Self
+
+struct Config(WithDefault):
+    retries: int
+    name: str
+    debug: bool
+    ratio: float
+
+protocol Named:
+    @generated_by(derive_as_str)
+    fn as_str(self) -> str
+
+enum Color(Named):
+    Red
+    Green
+    Blue
+
+# ----- the derive macros ---------------------------------------------------------------------
+
+fn expr(kind: std.meta.ExprKind) -> std.meta.Expr:
+    return std.meta.Expr(std.meta.Span(0, 0), kind)
+
+fn str_expr(s: str) -> std.meta.Expr:
+    return expr(std.meta.ExprKind.Str(s))
+
+fn zero_of(ty: str, span: std.meta.Span) -> std.meta.Expr:
+    match ty:
+        "int":
+            return expr(std.meta.ExprKind.Int(0))
+        "float":
+            return expr(std.meta.ExprKind.Float(0.0))
+        "str":
+            return str_expr("")
+        "bool":
+            return expr(std.meta.ExprKind.Bool(false))
+        _:
+            return std.meta.compile_error("derive_default: no default for '" + ty + "'", span)
+
+@macro
+fn derive_default(sig: std.meta.Member, item: Item) -> std.meta.Expr:
+    match item:
+        Item.Struct(s):
+            args: List[std.meta.Expr] = []
+            for f in s.fields:
+                args.push(zero_of(f.ty.text, f.span))
+            return expr(std.meta.ExprKind.Call(std.meta.ident(s.name), args))
+        Item.Enum(_):
+            return std.meta.compile_error("derive_default handles structs only", sig.span)
+
+@macro
+fn derive_as_str(sig: std.meta.Member, item: Item) -> std.meta.Expr:
+    match item:
+        Item.Enum(e):
+            arms: List[std.meta.Arm] = []
+            for v in e.variants:
+                if v.payload.len() > 0:
+                    return std.meta.compile_error(
+                        "derive_as_str needs unit variants only", v.span
+                    )
+                pattern := std.meta.Pat.Variant(e.name, v.name, [])
+                arms.push(std.meta.Arm(pattern, str_expr(v.name)))
+            return expr(std.meta.ExprKind.Match(std.meta.ident("self"), arms))
+        Item.Struct(_):
+            return std.meta.compile_error("derive_as_str handles enums only", sig.span)
+
+# ----- tests ---------------------------------------------------------------------------------
+
+test fn default_derive_builds_the_struct():
+    c := Config.default()
+    assert c.retries == 0
+    assert c.name == ""
+    assert not c.debug
+    assert c.ratio == 0.0
+
+test fn as_str_derive_names_each_variant():
+    assert Color.Red.as_str() == "Red"
+    assert Color.Green.as_str() == "Green"
+    assert Color.Blue.as_str() == "Blue"

@@ -369,6 +369,44 @@ fn a_local_fn_shadowing_a_foreign_import_is_not_refused() {
         .expect("a local fn shadowing a foreign import must not be refused");
 }
 
+// ----- the compile-error paths of the realistic patterns (tests/chz/macro) -------------------
+
+#[test]
+fn a_repeat_count_must_be_an_int_literal() {
+    let e = expand_err(
+        "import std.meta\n\
+         @macro\n\
+         fn r(n: std.meta.Expr) -> std.meta.Expr:\n    \
+             match n.kind:\n        \
+                 std.meta.ExprKind.Int(k):\n            \
+                     return std.meta.Expr(n.span, std.meta.ExprKind.Int(k))\n        \
+                 _:\n            \
+                     return std.meta.compile_error(\"repeat needs an int literal\", n.span)\n\
+         print(@r(\"x\"))\n",
+    );
+    assert!(e.contains("int literal"), "{e}");
+}
+
+#[test]
+fn compile_time_folding_refuses_division_by_zero() {
+    let e = expand_err(
+        "import std.meta\n\
+         fn fold(e: std.meta.Expr) -> int:\n    \
+             match e.kind:\n        \
+                 std.meta.ExprKind.Int(n):\n            return n\n        \
+                 std.meta.ExprKind.Binary(op, l, r):\n            \
+                     if op == \"/\" and fold(r) == 0:\n                \
+                         return std.meta.compile_error(\"division by zero\", e.span)\n            \
+                     return fold(l)\n        \
+                 _:\n            return std.meta.compile_error(\"not literal\", e.span)\n\
+         @macro\n\
+         fn m(e: std.meta.Expr) -> std.meta.Expr:\n    \
+             return std.meta.Expr(e.span, std.meta.ExprKind.Int(fold(e)))\n\
+         print(@m(1 / 0))\n",
+    );
+    assert!(e.contains("division by zero"), "{e}");
+}
+
 // ----- view rendering -----------------------------------------------------------------------
 
 #[test]
