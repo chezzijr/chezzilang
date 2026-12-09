@@ -20,9 +20,9 @@ use std::process::ExitCode;
 
 /// The command names `did_you_mean` suggests from and `USAGE`'s `COMMANDS:` block documents — kept
 /// in step: a command added to one and not the other is either undocumented or unsuggestable.
-const COMMAND_NAMES: [&str; 12] = [
-    "init", "run", "test", "check", "add", "fetch", "vendor", "tokens", "ast", "docs", "version",
-    "help",
+const COMMAND_NAMES: [&str; 13] = [
+    "init", "run", "test", "check", "add", "fetch", "vendor", "tokens", "ast", "expand", "docs",
+    "version", "help",
 ];
 
 const USAGE: &str = "\
@@ -42,6 +42,7 @@ COMMANDS:
     vendor           Copy dependencies into vendor/ for offline builds; flag: --locked
     tokens  <file>   Print the token stream
     ast     <file>   Print the parsed AST
+    expand  <file>   Type-check nothing: run the macros and print each expansion, in source order
     docs    [topic]  Print language docs (no topic → full reference, for piping to an LLM)
     version          Print the toolchain version (also chezzi --version / -V)
     help             Show this message
@@ -102,6 +103,7 @@ fn main() -> ExitCode {
         }
         "tokens" => cmd_tokens(args.get(1)),
         "ast" => cmd_ast(args.get(1)),
+        "expand" => cmd_expand(args.get(1)),
         "check" => cmd_check(&args[1..]),
         "add" => cmd_add(&args[1..]),
         "fetch" => cmd_fetch(&args[1..]),
@@ -119,6 +121,41 @@ fn main() -> ExitCode {
             }
             chezzi::errln!();
             chezzi::out!("{USAGE}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// `chezzi expand <file>` — resolve + expand the macros, print one line per expansion in source
+/// order: `<line>:<col> @<macro> -> <expanded source>` (plan item 8). This is a debugging view of
+/// the pre-desugar splice; it type-checks nothing after expanding (use `check` for that).
+fn cmd_expand(path: Option<&String>) -> ExitCode {
+    let Some(path) = path else {
+        chezzi::errln!("chezzi expand: missing file argument\nusage: chezzi expand <file.chz>");
+        return ExitCode::FAILURE;
+    };
+    let file = std::path::Path::new(path);
+    let project_root = resolver::canonical_or_abs(&resolver::find_root(file));
+    let package_set = match packages::load_project(&project_root) {
+        Ok(set) => set,
+        Err(msg) => {
+            chezzi::errln!("chezzi: {msg}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let result = chezzi::macro_expand::build_graph_report(
+        file,
+        None,
+        Some(project_root),
+        package_set,
+        &mut |line| {
+            chezzi::outln!("{line}");
+        },
+    );
+    match result {
+        Ok(_) => ExitCode::SUCCESS,
+        Err(e) => {
+            chezzi::errln!("{e}");
             ExitCode::FAILURE
         }
     }

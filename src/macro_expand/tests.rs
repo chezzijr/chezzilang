@@ -189,7 +189,7 @@ fn two_sites_of_one_gensym_macro_splice_distinct_binders() {
         b := @probe_match(ProbeChoice.Some(2), 6)\n";
     let dir = crate::test_support::TmpDir::new();
     let entry = dir.write("main.chz", src);
-    let mut graph = super::build_graph(&entry, None, None).expect("expands");
+    let mut graph = super::build_graph(&entry, None, None, None).expect("expands");
     let entry_idx = graph.modules.len() - 1;
     let mut names = Vec::new();
     let mut walk = |x: &mut Expr| {
@@ -246,7 +246,7 @@ fn an_unknown_macro_is_refused_by_name() {
 fn an_expansion_error_points_at_the_call_site() {
     let dir = crate::test_support::TmpDir::new();
     let entry = dir.write("main.chz", "import std.meta\nprint(\n    @nope())\n");
-    let e = match super::build_graph(&entry, None, None) {
+    let e = match super::build_graph(&entry, None, None, None) {
         Ok(_) => panic!("expected an expansion error"),
         Err(e) => e,
     };
@@ -293,7 +293,7 @@ fn a_binder_named_like_a_meta_import_does_not_break_the_quote() {
         "main.chz",
         "import Expr, Span, ExprKind from std.meta\n@macro\nfn m(Span: Expr) -> Expr:\n    return @quote: 1 + 2\nprint(@m(1))\n",
     );
-    super::build_graph(&entry, None, None)
+    super::build_graph(&entry, None, None, None)
         .expect("a binder named like a meta import must not shadow the runner's alias");
 }
 
@@ -367,7 +367,7 @@ fn a_pure_std_module_is_allowed_in_a_macro() {
         "import std.meta\nimport std.json\n@macro\nfn m() -> std.meta.Expr:\n    \
          n := json.parse(\"7\")\n    return @quote: 3\nprint(@m())\n",
     );
-    super::build_graph(&entry, None, None).expect("std.json is pure, so a macro may use it");
+    super::build_graph(&entry, None, None, None).expect("std.json is pure, so a macro may use it");
 }
 
 #[test]
@@ -393,7 +393,7 @@ fn many_independent_call_sites_are_not_a_runaway() {
         src.push_str(&format!("x{i} := @m()\n"));
     }
     let entry = dir.write("main.chz", &src);
-    super::build_graph(&entry, None, None).expect("70 one-shot expansions must succeed");
+    super::build_graph(&entry, None, None, None).expect("70 one-shot expansions must succeed");
 }
 
 #[test]
@@ -440,7 +440,7 @@ fn a_fieldless_struct_does_not_need_the_field_view() {
          @macro\n\
          fn m(sig: Member, item: Item) -> Expr:\n    return Expr(Span(0, 0), ExprKind.Int(1))\n",
     );
-    super::build_graph(&entry, None, None).expect("a fieldless item builds no Field");
+    super::build_graph(&entry, None, None, None).expect("a fieldless item builds no Field");
 }
 
 #[test]
@@ -515,7 +515,7 @@ fn a_helper_may_not_call_a_function_from_another_module() {
          fn m() -> std.meta.Expr:\n    return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Int(double(4)))\n\
          print(@m())\n",
     );
-    let e = match super::build_graph(&entry, None, None) {
+    let e = match super::build_graph(&entry, None, None, None) {
         Ok(_) => panic!("expected a refusal"),
         Err(e) => e,
     };
@@ -537,7 +537,7 @@ fn an_unused_foreign_import_does_not_break_expansion() {
          fn m() -> std.meta.Expr:\n    return @quote: 1\n\
          print(@m())\n",
     );
-    super::build_graph(&entry, None, None)
+    super::build_graph(&entry, None, None, None)
         .expect("an unused foreign import must not fail the runner check");
 }
 
@@ -554,7 +554,7 @@ fn a_helper_may_compare_a_struct_with_a_derived_protocol() {
          fn m() -> std.meta.Expr:\n    return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Bool(lt(P(1), P(2))))\n\
          print(@m())\n",
     );
-    super::build_graph(&entry, None, None).expect("a derived comparable must work in a helper");
+    super::build_graph(&entry, None, None, None).expect("a derived comparable must work in a helper");
 }
 
 #[test]
@@ -571,7 +571,7 @@ fn a_local_fn_shadowing_a_foreign_import_is_not_refused() {
          fn m() -> std.meta.Expr:\n    return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Int(use()))\n\
          print(@m())\n",
     );
-    super::build_graph(&entry, None, None)
+    super::build_graph(&entry, None, None, None)
         .expect("a local fn shadowing a foreign import must not be refused");
 }
 
@@ -620,7 +620,7 @@ fn expand_two(lib: &str, main: &str) -> Result<(), crate::resolver::ResolveError
     let dir = crate::test_support::TmpDir::new();
     dir.write("lib.chz", lib);
     let entry = dir.write("main.chz", main);
-    super::build_graph(&entry, None, None).map(|_| ())
+    super::build_graph(&entry, None, None, None).map(|_| ())
 }
 
 #[test]
@@ -690,7 +690,7 @@ fn a_cross_module_helper_still_may_not_call_a_third_modules_fn() {
     );
     dir.write("third.chz", "fn other() -> int:\n    return 1\n");
     let entry = dir.write("main.chz", "import m from lib\nprint(@m())\n");
-    let r = super::build_graph(&entry, None, None).map(|_| ());
+    let r = super::build_graph(&entry, None, None, None).map(|_| ());
     let e = r.expect_err("a third module's fn must be refused").message;
     assert!(e.contains("may not call"), "{e}");
     assert!(e.contains("other"), "{e}");
@@ -1159,7 +1159,7 @@ fn generated_by_in_another_module_is_refused() {
         "protocol P:\n    @generated_by(m)\n    fn f() -> int\n",
     );
     let entry = dir.write("main.chz", "import lib\n");
-    let e = match super::build_graph(&entry, None, None) {
+    let e = match super::build_graph(&entry, None, None, None) {
         Ok(_) => panic!("expected a cross-module refusal"),
         Err(e) => e.message,
     };

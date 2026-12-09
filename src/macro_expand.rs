@@ -74,6 +74,17 @@ const META_ALIAS: &str = "$meta";
 /// remain, after expanding every `@generated_by` protocol member. Runs before desugar, so the
 /// spliced AST is desugared/checked like written code.
 pub fn expand(graph: &mut ModuleGraph) -> Result<(), ResolveError> {
+    expand_report(graph, &mut |_| {})
+}
+
+/// [`expand`] with a report sink: every expansion is rendered to source and handed to `report` as
+/// one line, `<line>:<col> @<spelling> -> <source>`, in source order. `chezzi expand` prints these
+/// (plan item 8): the source is the macro's own `to_source()`, so a reader sees exactly the AST
+/// that was spliced in.
+pub fn expand_report(
+    graph: &mut ModuleGraph,
+    report: &mut dyn FnMut(&str),
+) -> Result<(), ResolveError> {
     let entry = graph.modules.len().saturating_sub(1);
     // Before anything reads the module: give its quotes an unshadowable spelling of std.meta.
     bind_meta_alias(graph, entry);
@@ -82,7 +93,7 @@ pub fn expand(graph: &mut ModuleGraph) -> Result<(), ResolveError> {
     // One fresh-name counter for the whole expansion run: deterministic per compilation, unique
     // across every macro spelling and batch in it (splice hygiene, productionization item 5).
     let mut fresh = 0u32;
-    expand_generated_members(graph, entry, &mut fresh)?;
+    expand_generated_members(graph, entry, &mut fresh, report)?;
     // Each expansion removes one call site and splices a node with no macro call in it (the wire
     // form has no macro tag), so the loop is bounded by the call sites present at the start. One
     // runner program serves EVERY call site of one macro spelling, so N sites cost one compile, not
@@ -119,7 +130,13 @@ pub fn expand(graph: &mut ModuleGraph) -> Result<(), ResolveError> {
             &driver,
             &mut fresh,
         )?;
-        for (call, value) in calls.iter().zip(values) {
+        for (call, (value, source)) in calls.iter().zip(values) {
+            if !source.is_empty() {
+                report(&format!(
+                    "{}:{} @{} -> {}",
+                    call.span.line, call.span.col, name, source
+                ));
+            }
             replace_by_id(&mut graph.modules[entry].ast.stmts, call.id, value);
         }
     }
@@ -132,7 +149,18 @@ pub fn build_graph(
     root: Option<std::path::PathBuf>,
     packages: Option<crate::resolver::PackageSet>,
 ) -> Result<ModuleGraph, ResolveError> {
-    let mut run = |g: &mut ModuleGraph| expand(g);
+    build_graph_report(entry, entry_source, root, packages, &mut |_| {})
+}
+
+/// [`build_graph`] with an expansion report sink (see [`expand_report`]).
+pub fn build_graph_report(
+    entry: &std::path::Path,
+    entry_source: Option<String>,
+    root: Option<std::path::PathBuf>,
+    packages: Option<crate::resolver::PackageSet>,
+    report: &mut dyn FnMut(&str),
+) -> Result<ModuleGraph, ResolveError> {
+    let mut run = |g: &mut ModuleGraph| expand_report(g, report);
     crate::resolver::build_graph_with_expander(entry, entry_source, root, packages, &mut run)
 }
 
@@ -312,6 +340,7 @@ fn expand_generated_members(
     graph: &mut ModuleGraph,
     entry: usize,
     fresh: &mut u32,
+    report: &mut dyn FnMut(&str),
 ) -> Result<(), ResolveError> {
     let marked = marked_members(&graph.modules[entry].ast.stmts)?;
     if marked.is_empty() {
@@ -455,7 +484,14 @@ fn expand_generated_members(
                 &first.driver,
                 fresh,
             )?;
-            for (&i, body) in idxs.iter().zip(values) {
+            for (&i, (body, source)) in idxs.iter().zip(values) {
+                if !source.is_empty() {
+                    let at = &marked[plans[i].marked];
+                    report(&format!(
+                        "{}:{} @generated_by({}) {} -> {}",
+                        at.sig.name_span.line, at.sig.name_span.col, name, at.sig.name, source
+                    ));
+                }
                 bodies[i] = Some(body);
             }
         }
@@ -1036,7 +1072,7 @@ fn run_batch(
     jobs: &[Job],
     driver: &str,
     fresh: &mut u32,
-) -> Result<Vec<Expr>, ResolveError> {
+) -> Result<Vec<(Expr, String)>, ResolveError> {
     let home = m.home;
     let driver = driver.to_string();
     let mut runner = graph.clone();
@@ -1130,23 +1166,24 @@ fn run_batch(
                 )),
             };
         }
-        let line = run
+        // The driver prints the rendered source, then the wire form; the decoder reads the LAST
+        // non-empty line and the one before it is the expansion report.
+        let lines: Vec<&str> = run
             .stdout
             .lines()
-            .rev()
-            .find(|l| !l.trim().is_empty())
-            .unwrap_or("");
-        if line.is_empty() {
+            .filter(|l| !l.trim().is_empty())
+            .collect();
+        let Some((line, source)) = lines.split_last() else {
             return Err(err(
                 job.span,
                 format!("macro `@{call_name}` returned no value"),
             ));
-        }
+        };
         let mut decoded = decode(line, job.span, call_name).map_err(|m| err(job.span, m))?;
         // Macro-built binders are freshened before splicing, so they cannot capture call-site
         // names (productionization item 5; see `freshen.rs`).
         freshen::freshen_binders(&mut decoded, fresh);
-        out.push(decoded);
+        out.push((decoded, source.join("\n")));
     }
     Ok(out)
 }
@@ -1856,43 +1893,74 @@ fn driver_stmts(macro_name: &str, jobs: &[(Span, Vec<Expr>)], base: &str) -> Vec
         .enumerate()
         .map(|(k, (span, args))| {
             let span = *span;
-            let call = Expr::new(
-                ExprKind::Call {
-                    callee: Box::new(Expr::new(ExprKind::Ident(macro_name.to_string()), span)),
-                    args: args.clone(),
-                    named: Vec::new(),
-                    type_args: Vec::new(),
-                    bracket: None,
+            let result = || Expr::new(ExprKind::Ident(RESULT_BINDING.to_string()), span);
+            let method = |obj: Expr, name: &str| {
+                Expr::new(
+                    ExprKind::Call {
+                        callee: Box::new(Expr::new(
+                            ExprKind::Field {
+                                obj: Box::new(obj),
+                                name: name.to_string(),
+                                name_span: span,
+                            },
+                            span,
+                        )),
+                        args: Vec::new(),
+                        named: Vec::new(),
+                        type_args: Vec::new(),
+                        bracket: None,
+                    },
+                    span,
+                )
+            };
+            let print = |arg: Expr| {
+                Expr::new(
+                    ExprKind::Call {
+                        callee: Box::new(Expr::new(ExprKind::Ident("print".to_string()), span)),
+                        args: vec![arg],
+                        named: Vec::new(),
+                        type_args: Vec::new(),
+                        bracket: None,
+                    },
+                    span,
+                )
+            };
+            // The macro runs ONCE: its value is bound, then rendered (`to_source`, the expansion
+            // report) and encoded (the wire form the decoder reads). Calling it twice would double
+            // its module state and fuel. The decoder takes the LAST non-empty line, so `encode`
+            // prints last.
+            let body = vec![
+                Stmt {
+                    kind: StmtKind::Let {
+                        target: Pattern::Ident(RESULT_BINDING.to_string(), span, NodeId::fresh()),
+                        ty: None,
+                        value: Expr::new(
+                            ExprKind::Call {
+                                callee: Box::new(Expr::new(
+                                    ExprKind::Ident(macro_name.to_string()),
+                                    span,
+                                )),
+                                args: args.clone(),
+                                named: Vec::new(),
+                                type_args: Vec::new(),
+                                bracket: None,
+                            },
+                            span,
+                        ),
+                        is_const: false,
+                        doc: None,
+                    },
+                    span,
                 },
-                span,
-            );
-            let encode = Expr::new(
-                ExprKind::Call {
-                    callee: Box::new(Expr::new(
-                        ExprKind::Field {
-                            obj: Box::new(call),
-                            name: "encode".to_string(),
-                            name_span: span,
-                        },
-                        span,
-                    )),
-                    args: Vec::new(),
-                    named: Vec::new(),
-                    type_args: Vec::new(),
-                    bracket: None,
+                Stmt {
+                    kind: StmtKind::Expr(print(method(result(), "to_source"))),
+                    span,
                 },
-                span,
-            );
-            let print = Expr::new(
-                ExprKind::Call {
-                    callee: Box::new(Expr::new(ExprKind::Ident("print".to_string()), span)),
-                    args: vec![encode],
-                    named: Vec::new(),
-                    type_args: Vec::new(),
-                    bracket: None,
+                Stmt {
+                    kind: StmtKind::Expr(print(method(result(), "encode"))),
+                    span,
                 },
-                span,
-            );
+            ];
             Stmt {
                 kind: StmtKind::Fn(FnDecl {
                     name: format!("{base}_{k}"),
@@ -1902,10 +1970,7 @@ fn driver_stmts(macro_name: &str, jobs: &[(Span, Vec<Expr>)], base: &str) -> Vec
                     where_bounds: Vec::new(),
                     params: Vec::<Param>::new(),
                     ret: None,
-                    body: vec![Stmt {
-                        kind: StmtKind::Expr(print),
-                        span,
-                    }],
+                    body,
                     is_generator: false,
                     is_test: false,
                     inline_expr_body: false,
@@ -1916,6 +1981,10 @@ fn driver_stmts(macro_name: &str, jobs: &[(Span, Vec<Expr>)], base: &str) -> Vec
         })
         .collect()
 }
+
+/// The driver's binding for the macro result: an ordinary local (the driver has no parameters, so
+/// nothing can collide), evaluated ONCE and printed twice (source, then wire form).
+const RESULT_BINDING: &str = "macro_result";
 
 /// What one runner entry produced: everything it printed, and the fault message when it failed.
 struct RunnerOut {
