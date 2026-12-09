@@ -16,13 +16,16 @@
 //! binders distinct, including nested-collision shapes (two binders that minted one spelling)
 //! once macro-in-hole expansions exist. Only the reference in a binder's own scope follows.
 //!
-//! Scope handled here is exactly the scope the wire decoder can produce: `match` arm patterns.
-//! Closure params, comprehension targets and `else:` error names cannot appear in a decoded
-//! result today; when the decoder learns those kinds, this pass must learn their binders too
-//! (their bodies are still walked transparently, so an OUTER freshened binder's references
-//! inside them rename correctly). Fresh names are `{old}${n}`.
+//! Scope handled here is exactly what the wire decoder can produce: literals, name/list/map/call/
+//! field/index/operator/`try` nodes and `match` expressions, whose arm patterns are the only
+//! binders in a decoded result (`Wire::expr`). This walk is not `ast::visit`'s: it carries a scope
+//! `env`, which that flat visitor cannot, so the kinds it enters are the producible ones and no
+//! others — a kind with no wire tag (a closure, a comprehension, an `else:` guard) is NOT
+//! entered, and adding one to the wire format means teaching its scope here in the same change.
+//! A binder the pass does not know would keep a repeatable spelling, which is the failure this
+//! pass exists to prevent. Fresh names are `{old}${n}`.
 
-use crate::ast::{Chunk, Expr, ExprKind, Pattern};
+use crate::ast::{Expr, ExprKind, Pattern};
 
 /// Freshen every `$`-marked binder `e` introduces (plain-spelled binders keep their spelling by
 /// contract). `counter` is shared across a whole `expand()` run so two sites of one macro (each
@@ -70,9 +73,9 @@ fn freshen_expr(e: &mut Expr, env: &mut Env, counter: &mut u32) {
                 env.truncate(base);
             }
         }
-        // Transparent constructors: recurse under the same env so outer binders still capture
-        // correctly through them and nested matches freshen their own binders.
-        ExprKind::List(items, _) | ExprKind::Tuple(items) | ExprKind::Set(items) => {
+        // Transparent constructors: recurse under the same env so an outer binder's references
+        // still follow through them, and a nested `match` freshens its own binders.
+        ExprKind::List(items, _) | ExprKind::Tuple(items) => {
             for item in items {
                 freshen_expr(item, env, counter);
             }
@@ -94,6 +97,8 @@ fn freshen_expr(e: &mut Expr, env: &mut Env, counter: &mut u32) {
             for arg in args {
                 freshen_expr(arg, env, counter);
             }
+            // The decoder builds every call with `named` and `bracket` empty. Walking them costs
+            // nothing and means a decoder that starts filling them cannot leave a value unrenamed.
             for (_, value) in named {
                 freshen_expr(value, env, counter);
             }
@@ -108,86 +113,37 @@ fn freshen_expr(e: &mut Expr, env: &mut Env, counter: &mut u32) {
                 freshen_expr(index, env, counter);
             }
         }
-        ExprKind::OptChain { obj, call, .. } => {
-            freshen_expr(obj, env, counter);
-            if let Some(call) = call {
-                for arg in &mut call.args {
-                    freshen_expr(arg, env, counter);
-                }
-                for (_, value) in &mut call.named {
-                    freshen_expr(value, env, counter);
-                }
-                if let Some(bracket) = &mut call.bracket {
-                    freshen_expr(bracket, env, counter);
-                }
-            }
-        }
         ExprKind::Unary { expr, .. } => freshen_expr(expr, env, counter),
-        ExprKind::Binary { lhs, rhs, .. } | ExprKind::NullCoalesce { lhs, rhs, .. } => {
+        ExprKind::Binary { lhs, rhs, .. } => {
             freshen_expr(lhs, env, counter);
             freshen_expr(rhs, env, counter);
         }
-        ExprKind::Compare { operands, .. } => {
-            for operand in operands {
-                freshen_expr(operand, env, counter);
-            }
-        }
-        ExprKind::Range { start, end, .. } => {
-            if let Some(start) = start {
-                freshen_expr(start, env, counter);
-            }
-            if let Some(end) = end {
-                freshen_expr(end, env, counter);
-            }
-        }
         ExprKind::Try(inner) => freshen_expr(inner, env, counter),
-        ExprKind::IfElse { cond, then, els } => {
-            freshen_expr(cond, env, counter);
-            freshen_expr(then, env, counter);
-            freshen_expr(els, env, counter);
-        }
-        ExprKind::Interp(chunks) => {
-            for chunk in chunks {
-                if let Chunk::Expr(expr, _, fields) = chunk {
-                    freshen_expr(expr, env, counter);
-                    for field in fields {
-                        freshen_expr(field, env, counter);
-                    }
-                }
-            }
-        }
-        ExprKind::Hole { expr, .. } => freshen_expr(expr, env, counter),
-        ExprKind::MacroCall { args, .. } => {
-            for arg in args {
-                freshen_expr(arg, env, counter);
-            }
-        }
-        ExprKind::Closure { body, .. } => freshen_expr(body, env, counter),
-        ExprKind::Comprehension {
-            key, elem, clauses, ..
-        } => {
-            if let Some(key) = key {
-                freshen_expr(key, env, counter);
-            }
-            freshen_expr(elem, env, counter);
-            for clause in clauses {
-                freshen_expr(&mut clause.iter, env, counter);
-                for guard in &mut clause.guards {
-                    freshen_expr(guard, env, counter);
-                }
-            }
-        }
-        // Leaves carry no reference to rename. A nested quote is data, not code in this scope.
-        // `recover:`/`else` guard bodies are statement blocks the wire decoder cannot produce.
+        // No wire tag, so a decoded result cannot hold one: leaves carry nothing to rename, and
+        // the structured kinds (a closure, a comprehension, an `if` expression, `recover:`, an
+        // `else:` guard, a nested quote, a hole, a macro call) are refused by quote lowering and
+        // have no wire form, so their bodies are not entered. A kind that gains a tag is a new
+        // arm above, with its binders' scope.
         ExprKind::Int(_)
         | ExprKind::Float(_)
         | ExprKind::Str(_)
+        | ExprKind::Interp(_)
         | ExprKind::Bytes(_)
         | ExprKind::RawStr(_)
         | ExprKind::Bool(_)
         | ExprKind::NoneLit
         | ExprKind::Pass
         | ExprKind::Quote(_)
+        | ExprKind::Hole { .. }
+        | ExprKind::MacroCall { .. }
+        | ExprKind::Set(_)
+        | ExprKind::Comprehension { .. }
+        | ExprKind::Compare { .. }
+        | ExprKind::Range { .. }
+        | ExprKind::OptChain { .. }
+        | ExprKind::NullCoalesce { .. }
+        | ExprKind::Closure { .. }
+        | ExprKind::IfElse { .. }
         | ExprKind::Recover(..)
         | ExprKind::ElseGuard { .. } => {}
     }

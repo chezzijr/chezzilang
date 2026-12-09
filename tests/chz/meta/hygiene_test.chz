@@ -43,9 +43,11 @@ test fn a_closure_param_named_like_a_meta_import_does_not_shadow_a_quote():
     assert @closure_param() == 3
 
 # Item 5: a match binder a macro builds from `gensym` (an unspellable `$` name) cannot capture a
-# hole that names the caller's own `value`, and the runner freshens `$` binders per site at splice
-# so two sites never share one. A plain-spelled binder (`"value"`) keeps capture-by-spelling
-# semantics by contract — renaming it would rename the hole's ref too (see `freshen.rs`).
+# hole that names the caller's own `value`. A plain-spelled binder (`"value"`) keeps
+# capture-by-spelling semantics by contract — renaming it would rename the hole's ref too (see
+# `freshen.rs`). Per-SITE freshening (two call sites of one macro never sharing a binder) cannot
+# show up in a Chezzi test: two sites are never in one scope here, and a nested macro call is
+# refused, so `src/macro_expand/tests.rs`'s two-site test owns it.
 enum ProbeChoice:
     Some(int)
     Empty
@@ -91,6 +93,8 @@ fn probe_nested(outer: Expr, inner: Expr, hole: Expr) -> Expr:
     ]
     return Expr(Span(0, 0), ExprKind.Match(outer, arms))
 
+# Pins nested BINDER SCOPE: each arm's binder renames only inside that arm. The two names differ
+# from one VM's counter alone, so this is a correctness pin, not proof of the freshen pass.
 test fn nested_gensym_match_binders_stay_distinct():
     value := 100
     # inner payload 1 + the caller's value 100 + outer payload 10
