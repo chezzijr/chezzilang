@@ -64,6 +64,24 @@ fn a_generated_member_reports_its_body() {
 }
 
 #[test]
+fn expanding_the_same_file_twice_is_byte_identical() {
+    // Two PROCESSES: a process-wide counter (the gensym/freshen counters are per run by design)
+    // would show here, and a hash-ordered walk would too.
+    let src = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/expand_gensym.chz"),
+    )
+    .expect("read expand_gensym.chz");
+    let (first, err1, ok1) = expand(&src);
+    let (second, err2, ok2) = expand(&src);
+    assert!(ok1 && ok2, "stderr: {err1}{err2}");
+    assert!(!first.is_empty(), "the fixture must expand to something");
+    // The report renders the macro's returned source; splice freshening (\`v$1$0\`, \`v$1$1\`) happens
+    // after the wire decode, so the report shows the pre-splice spelling.
+    assert!(first.contains("v$1"), "fixture: {first}");
+    assert_eq!(first, second, "expansion output must be stable across runs");
+}
+
+#[test]
 fn a_file_without_macros_reports_nothing() {
     let (out, err, ok) = expand("print(1)\n");
     assert!(ok, "stderr: {err}");

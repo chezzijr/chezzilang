@@ -298,6 +298,62 @@ fn a_binder_named_like_a_meta_import_does_not_break_the_quote() {
 }
 
 #[test]
+fn expanding_one_file_twice_in_one_process_reports_the_same_lines() {
+    // The fresh-name counter is per `expand()` run, so a second expansion in the SAME process must
+    // reproduce the first line for line. A process-wide counter would keep counting and diverge.
+    let dir = crate::test_support::TmpDir::new();
+    let entry = dir.write(
+        "main.chz",
+        include_str!("../../tests/fixtures/expand_gensym.chz"),
+    );
+    let mut first: Vec<String> = Vec::new();
+    super::build_graph_report(&entry, None, None, &mut |line| first.push(line.to_string()))
+        .expect("expands");
+    let mut second: Vec<String> = Vec::new();
+    super::build_graph_report(&entry, None, None, &mut |line| {
+        second.push(line.to_string())
+    })
+    .expect("expands again");
+    assert!(!first.is_empty(), "the fixture must expand to something");
+    assert_eq!(
+        first, second,
+        "two expansions of one file must report identical lines"
+    );
+    // The report renders the macro's RETURNED source, so it shows the pre-splice `v$1`; splice
+    // freshening names are read off the SPLICED tree, where a process-wide counter would show.
+    let mut spliced = Vec::new();
+    for _ in 0..2 {
+        let mut graph = super::build_graph(&entry, None, None).expect("expands");
+        let last = graph.modules.len() - 1;
+        let mut names = Vec::new();
+        visit_exprs_in_block(&mut graph.modules[last].ast.stmts, &mut |x| {
+            if let ExprKind::Match { arms, .. } = &x.kind {
+                for arm in arms {
+                    if let Pattern::Variant { bindings, .. } = &arm.pattern {
+                        for b in bindings {
+                            if let Pattern::Ident(n, ..) = b {
+                                names.push(n.clone());
+                            }
+                        }
+                    }
+                }
+            }
+            true
+        });
+        spliced.push(names);
+    }
+    assert_eq!(
+        spliced[0],
+        ["v$1$0", "v$1$1"],
+        "the fixture must exercise the freshen counter"
+    );
+    assert_eq!(
+        spliced[0], spliced[1],
+        "spliced binder names must be stable across runs"
+    );
+}
+
+#[test]
 fn a_plain_function_is_not_a_macro() {
     let e = expand_err(
         "import std.meta\nfn f() -> std.meta.Expr:\n    return @quote: 1\nprint(@f())\n",

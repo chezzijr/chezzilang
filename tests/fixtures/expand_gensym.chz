@@ -1,0 +1,32 @@
+# Expansion determinism fixture: one macro that builds a `match` binder from `gensym`, called at two
+# sites. Two sites run in separate fresh VMs, so both mint `v$1`; the expander's per-run freshen
+# counter must separate them (`v$1$0`, `v$1$1`) and reproduce those names on every run. Not a test
+# file: no `test fn` here, so no suite picks it up.
+
+import std.meta
+import Expr, Span, ExprKind, Pat, Arm from std.meta
+
+enum Choice:
+    A(int)
+    B
+
+fn gensym_name(prefix: str) -> str:
+    match std.meta.gensym(prefix).kind:
+        ExprKind.Ident(n):
+            return n
+        _:
+            return prefix
+
+@macro
+fn m(scrut: Expr, hole: Expr) -> Expr:
+    bind := gensym_name("v")
+    body := @quote: $(std.meta.ident(bind)) + $(hole)
+    zero := @quote: 0
+    arms: List[Arm] = [
+        Arm(Pat.Variant("Choice", "A", [bind]), body),
+        Arm(Pat.Variant("Choice", "B", []), zero)
+    ]
+    return Expr(Span(0, 0), ExprKind.Match(scrut, arms))
+
+x := @m(Choice.A(1), 2)
+y := @m(Choice.A(1), 2)

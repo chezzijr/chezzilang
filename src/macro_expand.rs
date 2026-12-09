@@ -79,8 +79,10 @@ pub fn expand(graph: &mut ModuleGraph) -> Result<(), ResolveError> {
 
 /// [`expand`] with a report sink: every expansion is rendered to source and handed to `report` as
 /// one line, `<line>:<col> @<spelling> -> <source>`, in source order. `chezzi expand` prints these
-/// (plan item 8): the source is the macro's own `to_source()`, so a reader sees exactly the AST
-/// that was spliced in.
+/// (plan item 8). The source is the macro's own `to_source()` of the value it RETURNED, rendered
+/// inside the macro's VM. It therefore shows the expansion before splice hygiene: a `$`-marked
+/// binder reads `v$1` here and is spliced as `v$1$0` (see `freshen.rs`), because the rename happens
+/// in Rust after the wire decode and has no Chezzi-side renderer.
 pub fn expand_report(
     graph: &mut ModuleGraph,
     report: &mut dyn FnMut(&str),
