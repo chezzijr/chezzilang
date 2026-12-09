@@ -3,6 +3,7 @@
 # frame) silently built the wrong value.
 
 import Expr, Span, ExprKind, Pat, Arm from std.meta
+import Shared from std.concurrency
 import std.meta
 
 fn int_expr(n: int) -> Expr:
@@ -94,3 +95,26 @@ test fn nested_gensym_match_binders_stay_distinct():
     value := 100
     # inner payload 1 + the caller's value 100 + outer payload 10
     assert @probe_nested(ProbeChoice.Some(10), ProbeChoice.Some(1), value) == 111
+
+# Item 5: the gensym counter is per-run and task-safe. Successive names never repeat, and neither
+# do names minted by tasks running concurrently (the counter is an AtomicInt, not load/add/store).
+test fn successive_gensym_names_never_repeat():
+    names: List[str] = []
+    for _ in 0..50:
+        names.push(gensym_name("w"))
+    assert names.unique().len() == 50
+
+fn gensym_worker(box: Shared[List[str]]):
+    mine: List[str] = []
+    for _ in 0..25:
+        mine.push(gensym_name("w"))
+    box.update(fn(xs: List[str]) -> List[str]: xs + mine)
+
+test fn concurrent_gensym_names_never_repeat():
+    box := Shared[List[str]]([])
+    parallel:
+        for _ in 0..4:
+            spawn gensym_worker(box)
+    names := box.get()
+    assert names.len() == 100
+    assert names.unique().len() == 100

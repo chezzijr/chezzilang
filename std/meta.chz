@@ -10,6 +10,8 @@
 # compile error instead of faking them. `Other(text)` is the catch-all a future lowering may emit so
 # a new AST node never breaks a macro's exhaustive match.
 
+import AtomicInt from std.concurrency
+
 # A source position. `file` is deliberately absent: a macro's requested span is read in the caller's
 # file, and the spans it is handed are the caller's (plan D28).
 struct Span:
@@ -372,17 +374,18 @@ fn wire(s: str) -> str:
 fn ident(name: str) -> Expr:
     return Expr(Span(0, 0), ExprKind.Ident(name))
 
-_GENSYM_COUNTER := 0
+_GENSYM_COUNTER := AtomicInt(0)
 
 # A fresh identifier per call: `prefix$<n>`. The `$` makes it unspellable in Chezzi source, so a
 # generated local can never capture a name the user wrote.
 #
-# SINGLE-TASK ONLY: the counter is an ordinary global (load/add/store), and the macro runner that
-# calls this runs one macro at a time. Two TASKS calling `gensym` concurrently can read the same
-# count and mint the same name; this helper is for compile time, not a runtime API.
+# The counter is a per-VM `AtomicInt`: task-safe within a run, so concurrent `gensym` calls never
+# repeat a name (an ordinary int global's load/add/store raced — 69 distinct of 100 under four
+# tasks). Each macro run starts at 1 again (a fresh VM per call site); splice freshening in the
+# expander separates equal mints across sites, so the repeat across runs is harmless.
 fn gensym(prefix: str) -> Expr:
-    _GENSYM_COUNTER = _GENSYM_COUNTER + 1
-    return Expr(Span(0, 0), ExprKind.Ident(prefix + "$" + "{_GENSYM_COUNTER}"))
+    n := _GENSYM_COUNTER.add(1)
+    return Expr(Span(0, 0), ExprKind.Ident(prefix + "$" + "{n}"))
 
 # The same expression carrying a different span (diagnostics point at the caller's source).
 fn with_span(e: Expr, s: Span) -> Expr:
