@@ -111,7 +111,9 @@ reference docs.
 ## 4. Optimizations: open levers
 
 Live numbers are in [`benchmarks.md`](../contributing/benchmarks.md) (reproduce with
-`benches/run.chz`). The landed M19 levers are listed in [`PROGRESS.md`](../../PROGRESS.md).
+`benches/run.chz`). The landed M19 levers are listed in [`PROGRESS.md`](../../PROGRESS.md). The fit
+verdict per unlanded lever (method inlining, compiled field loads, global loads, escape analysis,
+unboxed floats, tracing JIT and why not) is [`jit-optimizations.md`](jit-optimizations.md).
 
 **Discipline for every lever:** a failing-then-green correctness test, the suite green at both worker
 counts, a measurement on `benches/run.chz`, and the delta recorded in `benchmarks.md`.
