@@ -202,7 +202,7 @@ fn a_macro_call_in_another_module_is_refused() {
         Ok(_) => panic!("expected a cross-module refusal"),
         Err(e) => e.message,
     };
-    assert!(e.contains("single-module"), "{e}");
+    assert!(e.contains("entry-only"), "{e}");
 }
 
 // ----- @generated_by refusals ---------------------------------------------------------------
@@ -407,6 +407,199 @@ fn compile_time_folding_refuses_division_by_zero() {
     assert!(e.contains("division by zero"), "{e}");
 }
 
+// ----- cross-module macros, entry site only (M12) --------------------------------------------
+
+/// Resolve + expand a two-file project: `lib.chz` and the entry `main.chz`.
+fn expand_two(lib: &str, main: &str) -> Result<(), crate::resolver::ResolveError> {
+    let dir = crate::test_support::TmpDir::new();
+    dir.write("lib.chz", lib);
+    let entry = dir.write("main.chz", main);
+    super::build_graph(&entry, None, None).map(|_| ())
+}
+
+#[test]
+fn a_macro_imported_from_another_module_expands() {
+    let r = expand_two(
+        "import std.meta\n@macro\nfn double(e: std.meta.Expr) -> std.meta.Expr:\n    return @quote: 2 * $(e)\n",
+        "import double from lib\nprint(@double(21))\n",
+    );
+    r.expect("an imported macro must expand");
+}
+
+#[test]
+fn an_aliased_macro_import_expands() {
+    let r = expand_two(
+        "import std.meta\n@macro\nfn double(e: std.meta.Expr) -> std.meta.Expr:\n    return @quote: 2 * $(e)\n",
+        "import double as twice from lib\nprint(@twice(21))\n",
+    );
+    r.expect("an aliased macro import must expand");
+}
+
+#[test]
+fn an_imported_plain_function_is_not_a_macro() {
+    let e = expand_two(
+        "import std.meta\nfn f() -> std.meta.Expr:\n    return @quote: 1\n",
+        "import f from lib\nprint(@f())\n",
+    )
+    .expect_err("a plain fn must not expand")
+    .message;
+    assert!(e.contains("is a function, not a macro"), "{e}");
+}
+
+#[test]
+fn generated_by_may_use_a_macro_from_another_module() {
+    let lib = "import std.meta\nimport Item from std.meta\n\
+               @macro\n\
+               fn d(sig: std.meta.Member, item: Item) -> std.meta.Expr:\n    \
+                   match item:\n        \
+                       Item.Struct(s):\n            return @quote: 7\n        \
+                       Item.Enum(_):\n            return std.meta.compile_error(\"need a struct\", sig.span)\n";
+    let main = "import Item, Member, Struct, Field, TypeExpr, Span from std.meta\n\
+                import d from lib\n\
+                protocol P:\n    @generated_by(d)\n    fn f() -> int\n\
+                struct S(P):\n    x: int\n\
+                print(S.f())\n";
+    expand_two(lib, main).expect("an imported derive macro must expand");
+}
+
+#[test]
+fn a_cross_module_macro_reaches_its_own_module_helpers() {
+    let lib = "import std.meta\n\
+               fn wrap(e: std.meta.Expr) -> std.meta.Expr:\n    return @quote: $(e) + $(e)\n\
+               @macro\n\
+               fn double(e: std.meta.Expr) -> std.meta.Expr:\n    return wrap(e)\n";
+    expand_two(lib, "import double from lib\nprint(@double(21))\n")
+        .expect("a dep macro must reach the dep's own helpers");
+}
+
+#[test]
+fn a_cross_module_helper_still_may_not_call_a_third_modules_fn() {
+    let dir = crate::test_support::TmpDir::new();
+    dir.write(
+        "lib.chz",
+        "import std.meta\nimport other from third\n\
+         @macro\n\
+         fn m() -> std.meta.Expr:\n    \
+             return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Int(other()))\n",
+    );
+    dir.write("third.chz", "fn other() -> int:\n    return 1\n");
+    let entry = dir.write("main.chz", "import m from lib\nprint(@m())\n");
+    let r = super::build_graph(&entry, None, None).map(|_| ());
+    let e = r.expect_err("a third module's fn must be refused").message;
+    assert!(e.contains("may not call"), "{e}");
+    assert!(e.contains("other"), "{e}");
+}
+
+#[test]
+fn a_cross_module_macro_is_sandboxed_in_its_own_module() {
+    let lib = "import std.meta\nimport std.io\n\
+               @macro\n\
+               fn m() -> std.meta.Expr:\n    io.println(1)\n    return @quote: 1\n";
+    let e = expand_two(lib, "import m from lib\nprint(@m())\n")
+        .expect_err("a dep macro may not use std.io")
+        .message;
+    assert!(e.contains("may not use `std.io`"), "{e}");
+}
+
+#[test]
+fn a_cross_module_compile_error_span_is_read_in_the_caller() {
+    // `std.meta.Span` carries line/col only, no file. The spans a macro is HANDED (an argument, a
+    // field of the item) are the caller's, so a requested span is read in the call site's file —
+    // driven by this macro's own literal here, which is the same rule the argument case relies on.
+    let lib = "import std.meta\n\
+               @macro\n\
+               fn m() -> std.meta.Expr:\n    \
+                   return std.meta.compile_error(\"boom\", std.meta.Span(4, 3))\n";
+    let e = expand_two(lib, "import m from lib\nprint(@m())\n")
+        .expect_err("compile_error aborts the expansion");
+    assert!(e.message.contains("boom"), "{}", e.message);
+    assert_eq!(
+        (e.span.line, e.span.col),
+        (4, 3),
+        "the span compile_error named"
+    );
+    let path = e.path.expect("the diagnostic carries a file");
+    assert!(path.ends_with("main.chz"), "{}", path.display());
+}
+
+#[test]
+fn a_cross_module_expansion_does_not_run_the_entrys_top_level_code() {
+    let lib = "import std.meta\n@macro\nfn m() -> std.meta.Expr:\n    return @quote: 1\n";
+    let main = "import m from lib\n\
+                fn explode() -> int:\n    panic(\"the entry's top-level code ran\")\n\
+                X := explode()\n\
+                print(@m())\n";
+    expand_two(lib, main).expect("a macro runner must not run the entry's top-level code");
+}
+
+#[test]
+fn an_imported_member_outside_the_macros_reach_still_resolves() {
+    // The runner used to CHECK a filtered copy of the macro's module, so a sibling fn the entry also
+    // imports vanished and the entry's own import reported "module 'lib' has no member 'other'".
+    let lib = "import std.meta\n\
+               fn other() -> int:\n    return 5\n\
+               @macro\n\
+               fn m() -> std.meta.Expr:\n    return @quote: 1\n";
+    expand_two(lib, "import m, other from lib\nprint(@m(), other())\n")
+        .expect("a sibling member the entry imports must survive the runner's check graph");
+}
+
+#[test]
+fn a_cross_module_helper_may_not_call_a_user_method() {
+    // The check graph must reduce the DEFINING module's types too: keeping them whole made this a
+    // run-time "has no method" at the CALL SITE instead of a compile error at the helper.
+    let lib = "import std.meta\n\
+               struct Box:\n    v: int\n\n    fn doubled(self) -> int:\n        return self.v * 2\n\
+               fn via(b: Box) -> int:\n    return b.doubled()\n\
+               @macro\n\
+               fn m() -> std.meta.Expr:\n    \
+                   return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Int(via(Box(21))))\n";
+    let e = expand_two(lib, "import m from lib\nprint(@m())\n")
+        .expect_err("a helper may not call a user method");
+    assert!(e.message.contains("doubled"), "{}", e.message);
+    assert!(!e.message.contains("failed while running"), "{}", e.message);
+    assert_eq!(e.span.line, 8, "the helper's own line");
+    let path = e.path.expect("a cross-module span carries its file");
+    assert!(path.ends_with("lib.chz"), "{}", path.display());
+}
+
+#[test]
+fn a_cross_module_helper_may_not_use_a_field_default() {
+    // The same reduction clears field defaults, so this is the checker's "missing field", not a
+    // run-time "expects 1 field(s)".
+    let lib = "import std.meta\n\
+               struct P:\n    a: int = 1\n\
+               fn make() -> P:\n    return P()\n\
+               @macro\n\
+               fn m() -> std.meta.Expr:\n    \
+                   return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Int(make().a))\n";
+    let e = expand_two(lib, "import m from lib\nprint(@m())\n")
+        .expect_err("a helper may not rely on a field default");
+    assert!(!e.message.contains("failed while running"), "{}", e.message);
+    assert_eq!(e.span.line, 5, "the helper's own line");
+}
+
+#[test]
+fn an_unreached_top_level_binding_does_not_break_a_cross_module_macro() {
+    // The dep's own binding uses a FIELD DEFAULT; the macro does not reach it, so checking it against
+    // the reduced module (defaults cleared) used to fail a valid dependency.
+    let lib = "import std.meta\n\
+               struct S:\n    x: int\n    y: int = 7\n\
+               unused := S(1)\n\
+               @macro\n\
+               fn m() -> std.meta.Expr:\n    return @quote: 1\n";
+    expand_two(lib, "import m from lib\nprint(@m())\n")
+        .expect("an unreached binding must not fail the runner's check");
+}
+
+#[test]
+fn an_imported_unreached_binding_still_resolves() {
+    // The entry imports a plain constant from the macro's module: the check graph must keep it.
+    let lib = "import std.meta\nK := 5\n@macro\nfn m() -> std.meta.Expr:\n    return @quote: 1\n";
+    expand_two(lib, "import m, K from lib\nprint(@m(), K)\n")
+        .expect("a binding the entry imports must survive the runner's check graph");
+}
+
 // ----- view rendering -----------------------------------------------------------------------
 
 #[test]
@@ -475,5 +668,5 @@ fn generated_by_in_another_module_is_refused() {
         Ok(_) => panic!("expected a cross-module refusal"),
         Err(e) => e.message,
     };
-    assert!(e.contains("single-module"), "{e}");
+    assert!(e.contains("entry-only"), "{e}");
 }

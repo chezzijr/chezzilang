@@ -10,7 +10,8 @@
 # compile error instead of faking them. `Other(text)` is the catch-all a future lowering may emit so
 # a new AST node never breaks a macro's exhaustive match.
 
-# A source position. `file` is deliberately absent: the experiment is single-module (plan D7).
+# A source position. `file` is deliberately absent: a macro's requested span is read in the caller's
+# file, and the spans it is handed are the caller's (plan D28).
 struct Span:
     line: int
     col: int

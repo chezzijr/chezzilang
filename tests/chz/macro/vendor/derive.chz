@@ -1,0 +1,44 @@
+# A DEPENDENCY module one directory down, imported as `import … from vendor.derive` (M12/T14).
+#
+# This is the package layout with no registry: resolution walks up for `chezzi.toml`; when none is
+# found the importing file's directory is the root, so `vendor.derive` is `<root>/vendor/derive.chz`.
+#
+# Not a `*_test.chz` file, so `chezzi test` never runs it as an entry.
+
+import std.meta
+import Item from std.meta
+
+# Rust `assert_eq!`-style, shipped by the dependency: the generated call carries the argument's own
+# source text, so a failure names the expression the caller wrote. `check_equal` is the caller's fn.
+@macro
+fn assert_eq(actual: std.meta.Expr, expected: std.meta.Expr) -> std.meta.Expr:
+    return std.meta.Expr(
+        actual.span,
+        std.meta.ExprKind.Call(
+            std.meta.ident("check_equal"),
+            [actual, expected, std.meta.Expr(actual.span, std.meta.ExprKind.Str(actual.to_source()))],
+        ),
+    )
+
+# Julia `@unroll(4, x)`: a literal count unrolled at compile time.
+@macro
+fn unroll(n: std.meta.Expr, body: std.meta.Expr) -> std.meta.Expr:
+    xs: List[std.meta.Expr] = []
+    match n.kind:
+        std.meta.ExprKind.Int(k):
+            i := 0
+            while i < k:
+                xs.push(body)
+                i = i + 1
+        _:
+            return std.meta.compile_error("unroll needs an int literal", n.span)
+    return std.meta.Expr(n.span, std.meta.ExprKind.List(xs))
+
+# A serde-like derive: one dependency macro serves EVERY type that lists the protocol, struct or enum.
+@macro
+fn tag(sig: std.meta.Member, item: Item) -> std.meta.Expr:
+    match item:
+        Item.Struct(s):
+            return std.meta.Expr(s.span, std.meta.ExprKind.Str(s.name))
+        Item.Enum(e):
+            return std.meta.Expr(e.span, std.meta.ExprKind.Str(e.name))

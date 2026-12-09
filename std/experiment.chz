@@ -4,9 +4,9 @@
 # `build(v: Value)` can read its fields); `Shape` is what a derived `shape()` returns; `value_of`
 # converts `std.json`'s `Json` into `Value`.
 #
-# The `Schema` PROTOCOL deliberately does not live here. `@generated_by` is single-module in this
-# build (plan D7), so the protocol, the derive macro and `decode` are written in the user's module;
-# a library-owned `Schema` needs cross-module macros, a productionization item (findings, M8).
+# The `Schema` PROTOCOL deliberately does not live here yet. A derive macro may now be imported from
+# another module (plan D26, M12), so moving these views into a std-owned `Schema` is the next step
+# (findings, productionization item 1); `decode` still lives with the proof module meanwhile.
 #
 # Field types are the four scalars only in M5; nested lists/structs arrive with M6+.
 

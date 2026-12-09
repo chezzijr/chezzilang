@@ -1,0 +1,67 @@
+# Helper MODULE for `cross_module_test.chz` — a macro LIBRARY, the shape a dependency has: the
+# package ships `@macro` fns and the importing program calls them by the names it imports (M12/D26).
+#
+# Not a `*_test.chz` file, so `chezzi test` never runs it as an entry on its own.
+
+import std.meta
+import Item from std.meta
+
+fn str_expr(s: str, span: std.meta.Span) -> std.meta.Expr:
+    return std.meta.Expr(span, std.meta.ExprKind.Str(s))
+
+# A same-module helper the macro reaches ACROSS the module boundary: the runner keeps the DEFINING
+# module's reachable fns, not the caller's. Its `@quote:` lowers with this module's `$meta` alias.
+fn doubled(e: std.meta.Expr) -> std.meta.Expr:
+    return @quote: $(e) + $(e)
+
+@macro
+fn double(e: std.meta.Expr) -> std.meta.Expr:
+    return doubled(e)
+
+# Rust `assert_eq!`: the generated call carries the argument's own source text, so a failure names
+# the expression the caller wrote. `expect_eq` is the CALLER's fn: resolution happens at the call
+# site, exactly as a Rust macro's expansion resolves in the invoking crate.
+@macro
+fn check(actual: std.meta.Expr, expected: std.meta.Expr) -> std.meta.Expr:
+    return std.meta.Expr(
+        actual.span,
+        std.meta.ExprKind.Call(
+            std.meta.ident("expect_eq"),
+            [actual, expected, str_expr(actual.to_source(), actual.span)],
+        ),
+    )
+
+# Julia `@repeat(n, x)`: an unrolled list, not a run-time loop.
+@macro
+fn repeat(n: std.meta.Expr, body: std.meta.Expr) -> std.meta.Expr:
+    count := 0
+    match n.kind:
+        std.meta.ExprKind.Int(k):
+            count = k
+        _:
+            return std.meta.compile_error("repeat needs an int literal", n.span)
+    if count < 0:
+        return std.meta.compile_error("repeat needs a count >= 0", n.span)
+    xs: List[std.meta.Expr] = []
+    i := 0
+    while i < count:
+        xs.push(body)
+        i = i + 1
+    return std.meta.Expr(n.span, std.meta.ExprKind.List(xs))
+
+# A serde-like derive shipped by a library and applied to ANY struct that lists the protocol: one
+# std-owned (here, package-owned) macro serves every type in the importing program.
+@macro
+fn describe(sig: std.meta.Member, item: Item) -> std.meta.Expr:
+    match item:
+        Item.Struct(s):
+            return std.meta.Expr(
+                s.span,
+                std.meta.ExprKind.Binary(
+                    "+",
+                    str_expr("struct ", s.span),
+                    str_expr(s.name, s.span),
+                ),
+            )
+        Item.Enum(_):
+            return std.meta.compile_error("describe needs a struct", sig.span)

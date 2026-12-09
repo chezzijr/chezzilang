@@ -1,0 +1,40 @@
+# T14: a macro DEPENDENCY at a nested path (`vendor.derive`) and the other-language patterns it
+# ships (Rust `assert_eq!`, Julia `@unroll`, a serde-like derive), all applied from the entry.
+
+import std.meta
+import Item from std.meta
+import Eq from std.cmp
+import assert_eq, unroll, tag from vendor.derive
+
+fn check_equal[T: Eq](actual: T, expected: T, source: str):
+    if actual != expected:
+        panic("assert_eq failed: " + source)
+
+protocol Tagged:
+    @generated_by(tag)
+    fn tag(self) -> str
+
+struct Rect(Tagged):
+    w: int
+    h: int
+
+struct Circle(Tagged):
+    r: int
+
+enum Kind(Tagged):
+    Red
+    Blue
+
+test fn the_dependency_assert_eq_gets_the_argument_source():
+    @assert_eq(2 + 2, 4)
+    @assert_eq("a" + "b", "ab")
+
+test fn the_dependency_unrolls_a_literal_count():
+    xs := @unroll(4, 2)
+    assert xs.len() == 4
+    assert xs[0] == 2 and xs[3] == 2
+
+test fn the_dependency_derive_serves_structs_and_an_enum():
+    assert Rect(1, 2).tag() == "Rect"
+    assert Circle(3).tag() == "Circle"
+    assert Kind.Red.tag() == "Kind"
