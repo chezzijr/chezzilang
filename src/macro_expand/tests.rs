@@ -600,6 +600,22 @@ fn an_imported_unreached_binding_still_resolves() {
         .expect("a binding the entry imports must survive the runner's check graph");
 }
 
+#[test]
+fn a_member_takes_only_one_generated_by_attribute() {
+    // Two `@generated_by` lines used to parse and silently run only the FIRST, so the generated
+    // method depended on attribute order.
+    let src = "import std.meta\n\
+               import Item, Member, Struct, Field, TypeExpr, Span from std.meta\n\
+               @macro\n\
+               fn a(sig: Member, item: Item) -> std.meta.Expr:\n    return @quote: 1\n\
+               @macro\n\
+               fn b(sig: Member, item: Item) -> std.meta.Expr:\n    return @quote: 2\n\
+               protocol P:\n    @generated_by(a)\n    @generated_by(b)\n    fn f() -> int\n";
+    let e = expand_res(src);
+    assert!(e.message.contains("once per member"), "{}", e.message);
+    assert_eq!(e.span.line, 11, "the second attribute's line");
+}
+
 // ----- view rendering -----------------------------------------------------------------------
 
 #[test]

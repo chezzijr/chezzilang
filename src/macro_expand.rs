@@ -429,9 +429,21 @@ fn marked_members(stmts: &[Stmt]) -> Result<Vec<GenMember>, ResolveError> {
             continue;
         };
         for m in methods {
-            let Some(attr) = m.attrs.iter().find(|a| a.name == "generated_by") else {
+            let mut generated = m.attrs.iter().filter(|a| a.name == "generated_by");
+            let Some(attr) = generated.next() else {
                 continue;
             };
+            // One body per member: two macros would race to splice the same method, and "first
+            // wins" made the result depend on attribute order.
+            if let Some(second) = generated.next() {
+                return Err(err(
+                    second.span,
+                    format!(
+                        "`@generated_by` is written once per member: `{}` already has one",
+                        m.name
+                    ),
+                ));
+            }
             marked.push(GenMember {
                 protocol: name.clone(),
                 type_params: type_params.iter().map(|t| t.name.clone()).collect(),
