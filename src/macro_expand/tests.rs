@@ -20,6 +20,14 @@ fn call() -> MacroCallInfo {
 
 /// Decode `text` as macro `m`'s result at the [`call`] site.
 fn decode_at(text: &str) -> Result<Expr, String> {
+    match decode_result_at(text)? {
+        Decoded::Expr(e) => Ok(e),
+        Decoded::Block(_) => Err("expected an expression result, got a block".to_string()),
+    }
+}
+
+/// Decode `text` as any result (an expression or a statement block).
+fn decode_result_at(text: &str) -> Result<Decoded, String> {
     let c = call();
     decode(text, c.span, &c.name)
 }
@@ -56,6 +64,38 @@ fn decodes_nested_lists_and_calls() {
     };
     assert_eq!(args.len(), 2);
     assert!(matches!(&args[1].kind, ExprKind::List(xs, None) if xs.len() == 1));
+}
+
+#[test]
+fn decodes_a_block_body_and_keeps_statement_order() {
+    let text = "(block 2:3 3 (stmt-let |out| (int 2:3 1)) (stmt-ret 1 (ident 2:3 |out|)) \
+                (stmt-plain (int 2:3 2)))";
+    let Decoded::Block(stmts) = decode_result_at(text).expect("decodes") else {
+        panic!("expected a block")
+    };
+    assert_eq!(stmts.len(), 3);
+    assert!(matches!(stmts[0].kind, StmtKind::Let { .. }));
+    assert!(matches!(stmts[1].kind, StmtKind::Return(Some(_))));
+    assert!(matches!(stmts[2].kind, StmtKind::Expr(_)));
+    assert_eq!(
+        stmts[0].span.line, 2,
+        "the block's span reaches its statements"
+    );
+}
+
+#[test]
+fn a_bare_return_decodes_as_a_ret_with_no_value() {
+    let Decoded::Block(stmts) = decode_result_at("(block 1:1 1 (stmt-ret 0))").expect("decodes")
+    else {
+        panic!("expected a block")
+    };
+    assert!(matches!(stmts[0].kind, StmtKind::Return(None)));
+}
+
+#[test]
+fn a_block_is_refused_as_a_nested_expression() {
+    let e = decode_at("(try 1:1 (block 1:1 1 (stmt-ret 0)))").expect_err("nested block");
+    assert!(e.contains("generated member body"), "{e}");
 }
 
 #[test]
@@ -163,6 +203,44 @@ fn a_shared_freshen_counter_never_repeats_a_name_across_trees() {
         names.extend(binder_names(&mut e));
     }
     assert_eq!(names, ["value$1$0", "value$1$1"]);
+}
+
+#[test]
+fn a_gensym_let_binder_in_a_block_is_freshened_and_later_refs_follow() {
+    // A block's `let` binders are visited in order: a `$`-marked one is renamed and the statements
+    // after it follow; a plain binder keeps its spelling by contract.
+    let text = "(block 1:1 3 \
+                (stmt-let |out| (int 1:1 1)) \
+                (stmt-let |tmp$1| (int 1:1 1)) \
+                (stmt-ret 1 (ident 1:1 |tmp$1|)))";
+    let Decoded::Block(mut stmts) = decode_result_at(text).expect("decodes") else {
+        panic!("expected a block")
+    };
+    let mut counter = 0u32;
+    super::freshen::freshen_statements(&mut stmts, &mut counter);
+    let StmtKind::Let {
+        target: Pattern::Ident(plain, ..),
+        ..
+    } = &stmts[0].kind
+    else {
+        panic!("expected a let")
+    };
+    assert_eq!(plain, "out");
+    let StmtKind::Let {
+        target: Pattern::Ident(gensym, ..),
+        ..
+    } = &stmts[1].kind
+    else {
+        panic!("expected a let")
+    };
+    assert_eq!(gensym, "tmp$1$0");
+    let StmtKind::Return(Some(e)) = &stmts[2].kind else {
+        panic!("expected a return")
+    };
+    let ExprKind::Ident(reference) = &e.kind else {
+        panic!("expected an ident")
+    };
+    assert_eq!(reference, "tmp$1$0");
 }
 
 #[test]
@@ -1134,9 +1212,19 @@ fn the_wire_grid_covers_every_meta_variant() {
     assert!(kinds.len() > 10, "parsed ExprKind variants: {kinds:?}");
     // `Other` is the one kind with no cell: it is an opaque node the decoder REFUSES by design
     // (`an_other_node_is_refused_by_the_decoder`), so it can never be spliced. It must stay last.
+    // `Block` has no EXPRESSION cell: it is legal only as a `@generated_by` member body, so an
+    // expression call site refuses it (`a_block_returned_to_an_expression_call_site_is_refused`);
+    // its executing proof is `tests/chz/macro/block_body_test.chz`, not a call in this grid.
+    // Assert both exist so an exemption cannot silently outlive a renamed variant.
     assert_eq!(kinds.last().map(String::as_str), Some("Other"));
+    for required in ["Block", "Other"] {
+        assert!(
+            kinds.iter().any(|k| k == required),
+            "std/meta.chz declares no ExprKind.{required}"
+        );
+    }
     for variant in kinds {
-        if variant == "Other" {
+        if variant == "Other" || variant == "Block" {
             continue;
         }
         let key = format!("ExprKind.{variant}");
@@ -1167,6 +1255,51 @@ fn an_other_node_is_refused_by_the_decoder() {
     let e = decode_at("(other 1:1 |something|)").expect_err("an opaque node must be refused");
     assert!(e.contains("opaque node"), "{e}");
     assert!(e.contains("something"), "{e}");
+}
+
+/// A `Block` is a statement list, so it is legal only as the body of a `@generated_by` member. An
+/// expression macro's contract stays "one expression", so a block returned to a call site is
+/// refused at the SPLICE, with that call site's span. (The executing side is
+/// `tests/chz/macro/block_body_test.chz`; like `Other`, this absence is why the wire grid exempts
+/// the variant.)
+#[test]
+fn a_block_returned_to_an_expression_call_site_is_refused() {
+    let src = "import std.meta\n\
+               @macro\n\
+               fn block_macro() -> std.meta.Expr:\n    \
+                   return @quote:\n        \
+                       out := 1\n        \
+                       out\n\
+               print(@block_macro())\n";
+    let e = expand_res(src);
+    assert!(
+        e.message.contains("expression macro") && e.message.contains("member body"),
+        "{}",
+        e.message
+    );
+    assert_eq!(e.span.line, 7, "the call site");
+}
+
+/// A block body is `let`, `return` and expression statements only; any other statement is refused
+/// at the statement's own span, never silently dropped.
+#[test]
+fn an_indented_quote_refuses_a_statement_kind_outside_let_return_and_expression() {
+    let src = "import std.meta\n\
+               @macro\n\
+               fn block_macro() -> std.meta.Expr:\n    \
+                   return @quote:\n        \
+                       for x in [1, 2]:\n            \
+                           x\n\
+               print(@block_macro())\n";
+    let e = expand_res(src);
+    assert!(
+        e.message
+            .contains("supports `let`, `return` and expression statements"),
+        "{}",
+        e.message
+    );
+    assert!(e.message.contains("`for` loop"), "{}", e.message);
+    assert_eq!(e.span.line, 5, "the statement's own span");
 }
 
 /// The wire's operator payloads are spellings, not enum tags, so the decode table is the one place a

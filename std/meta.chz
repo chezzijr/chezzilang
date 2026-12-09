@@ -21,6 +21,14 @@ struct Span:
     fn to_source(self) -> str:
         return "{self.line}:{self.col}"
 
+# One statement of a generated body (plan D35). The set is deliberately tiny: a derive's body is
+# what the quote can capture, and anything outside it is refused at the statement by the lowering.
+# `Ret(None)` is a bare `return`.
+enum Stmt:
+    Let(str, Expr)
+    Ret(Expr?)
+    Plain(Expr)
+
 # The expression kinds a quote can capture. Keep `Other` LAST: it is the catch-all.
 enum ExprKind:
     Int(int)
@@ -45,6 +53,10 @@ enum ExprKind:
     # `match scrutinee: pat: body …` — arms in source order, no guards. Added in M6 because a
     # generated enum `dump` must branch on `self`'s variant, and a body is always ONE expression.
     Match(Expr, List[Arm])
+    # A statement list, captured from an INDENTED `@quote:`. Legal only as the body of a
+    # `@generated_by` member; a block returned to an expression call site is refused at the splice
+    # (an expression macro's result stays one expression).
+    Block(List[Stmt])
     Other(str)
 
 struct Expr:
@@ -213,6 +225,8 @@ fn render(k: ExprKind) -> str:
             for a in arms:
                 out = out + " case " + pat_source(a.pat) + ": " + render(a.body.kind)
             return out
+        ExprKind.Block(stmts):
+            return "{" + join_stmts(stmts) + "}"
         ExprKind.Other(s):
             return s
 
@@ -258,6 +272,30 @@ fn join_entries(xs: List[Expr]) -> str:
         i = i + 2
     return out
 
+# A statement list as `{a; b}`: `to_source()` is a report, not a re-parse, so `; ` is enough.
+fn join_stmts(stmts: List[Stmt]) -> str:
+    out := ""
+    first := true
+    for s in stmts:
+        if not first:
+            out = out + "; "
+        first = false
+        out = out + stmt_source(s)
+    return out
+
+fn stmt_source(s: Stmt) -> str:
+    match s:
+        Stmt.Let(name, e):
+            return name + " := " + render(e.kind)
+        Stmt.Ret(e):
+            match e:
+                ?v:
+                    return "return " + render(v.kind)
+                None:
+                    return "return"
+        Stmt.Plain(e):
+            return render(e.kind)
+
 fn quote_str(s: str) -> str:
     escaped := s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t")
     # `{`/`}` open an interpolation hole in a normal string literal, so they must be doubled for the
@@ -301,6 +339,8 @@ fn tag(k: ExprKind) -> str:
             return "try"
         ExprKind.Match(_, _):
             return "match"
+        ExprKind.Block(_):
+            return "block"
         ExprKind.Other(_):
             return "other"
 
@@ -343,6 +383,8 @@ fn payload(k: ExprKind) -> str:
             for a in arms:
                 out = out + " (arm " + enc_pat(a.pat) + " " + a.body.encode() + ")"
             return out
+        ExprKind.Block(stmts):
+            return " {stmts.len()}" + enc_stmts(stmts)
         ExprKind.Other(s):
             return " " + wire(s)
 
@@ -360,6 +402,26 @@ fn enc_pat(p: Pat) -> str:
 
 fn enc_list(xs: List[Expr]) -> str:
     return "{xs.len()}" + enc_tail(xs)
+
+fn enc_stmts(stmts: List[Stmt]) -> str:
+    out := ""
+    for s in stmts:
+        out = out + " " + enc_stmt(s)
+    return out
+
+# `(stmt-let |name| <expr>)`, `(stmt-ret 0)` / `(stmt-ret 1 <expr>)`, `(stmt-plain <expr>)`.
+fn enc_stmt(s: Stmt) -> str:
+    match s:
+        Stmt.Let(name, e):
+            return "(stmt-let " + wire(name) + " " + e.encode() + ")"
+        Stmt.Ret(e):
+            match e:
+                ?v:
+                    return "(stmt-ret 1 " + v.encode() + ")"
+                None:
+                    return "(stmt-ret 0)"
+        Stmt.Plain(e):
+            return "(stmt-plain " + e.encode() + ")"
 
 fn enc_tail(xs: List[Expr]) -> str:
     out := ""

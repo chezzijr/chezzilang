@@ -159,6 +159,17 @@ fn expand_impl(
                     ),
                 ));
             }
+            let value = match value {
+                Decoded::Expr(e) => e,
+                Decoded::Block(_) => {
+                    return Err(err(
+                        call.span,
+                        "an expression macro's result must be one expression; a `@quote:` block \
+                         is only legal as a `@generated_by` member body"
+                            .to_string(),
+                    ));
+                }
+            };
             replace_by_id(&mut graph.modules[entry].ast.stmts, call.id, value);
         }
     }
@@ -558,7 +569,7 @@ fn run_batch(
     driver: &str,
     fresh: &mut u32,
     with_source: bool,
-) -> Result<Vec<(Expr, String)>, ResolveError> {
+) -> Result<Vec<(Decoded, String)>, ResolveError> {
     let home = m.home;
     let driver = driver.to_string();
     let mut runner = graph.clone();
@@ -668,8 +679,12 @@ fn run_batch(
         };
         let mut decoded = decode(line, job.span, call_name).map_err(|m| err(job.span, m))?;
         // Macro-built binders are freshened before splicing, so they cannot capture call-site
-        // names (productionization item 5; see `freshen.rs`).
-        freshen::freshen_binders(&mut decoded, fresh);
+        // names (productionization item 5; see `freshen.rs`). A block's statements are walked in
+        // order, so a `let` binder is visible to the statements after it.
+        match &mut decoded {
+            Decoded::Expr(e) => freshen::freshen_binders(e, fresh),
+            Decoded::Block(stmts) => freshen::freshen_statements(stmts, fresh),
+        }
         out.push((decoded, source.join("\n")));
     }
     Ok(out)
@@ -1601,15 +1616,22 @@ fn compile_error_at(message: &str, fallback: Span) -> Option<(Span, String)> {
     Some((span, text.to_string()))
 }
 
-/// One expression kind's payload, decoded into an `ExprKind` (children are already decoded).
-fn decode(text: &str, span: Span, macro_name: &str) -> Result<Expr, String> {
+/// A macro's decoded result. An expression is the only legal result at a call site; a statement
+/// block (an indented `@quote:` body) is legal only as a `@generated_by` member body (plan D35).
+enum Decoded {
+    Expr(Expr),
+    Block(Vec<Stmt>),
+}
+
+/// Decode one macro result (`text`) into an expression or a statement block.
+fn decode(text: &str, span: Span, macro_name: &str) -> Result<Decoded, String> {
     let mut d = Wire {
         bytes: text.as_bytes(),
         pos: 0,
         file: span.file,
         macro_name,
     };
-    let expr = d.expr()?;
+    let result = d.result()?;
     d.ws();
     if d.pos != d.bytes.len() {
         return Err(format!(
@@ -1617,7 +1639,7 @@ fn decode(text: &str, span: Span, macro_name: &str) -> Result<Expr, String> {
             d.pos
         ));
     }
-    Ok(expr)
+    Ok(result)
 }
 
 struct Wire<'a> {
@@ -1732,6 +1754,20 @@ impl<'a> Wire<'a> {
         }
     }
 
+    /// A macro result: a `block` tag is a statement list, anything else is one expression.
+    fn result(&mut self) -> Result<Decoded, String> {
+        self.ws();
+        let save = self.pos;
+        self.expect(b'(')?;
+        let tag = self.word()?.to_string();
+        self.pos = save;
+        if tag == "block" {
+            self.block().map(Decoded::Block)
+        } else {
+            self.expr().map(Decoded::Expr)
+        }
+    }
+
     fn expr(&mut self) -> Result<Expr, String> {
         self.ws();
         self.expect(b'(')?;
@@ -1823,6 +1859,12 @@ impl<'a> Wire<'a> {
                     self.macro_name
                 ));
             }
+            "block" => {
+                return Err(
+                    "a `block` is only legal as a generated member body, not as a nested expression"
+                        .to_string(),
+                );
+            }
             other => return Err(format!("unknown node tag `{other}` in macro result")),
         };
         self.ws();
@@ -1837,13 +1879,7 @@ impl<'a> Wire<'a> {
     }
 
     fn exprs(&mut self) -> Result<Vec<Expr>, String> {
-        let n: usize = self
-            .word()?
-            .parse()
-            .map_err(|_| "malformed element count in macro result".to_string())?;
-        if n > self.bytes.len() {
-            return Err("malformed element count in macro result".to_string());
-        }
+        let n = self.count("element count")?;
         let mut out = Vec::with_capacity(n);
         for _ in 0..n {
             out.push(self.expr()?);
@@ -1851,15 +1887,71 @@ impl<'a> Wire<'a> {
         Ok(out)
     }
 
-    /// `(arm <pat> <expr>)` repeated `count` times.
-    fn arms(&mut self) -> Result<Vec<crate::ast::MatchExprArm>, String> {
+    /// A count (`usize`) with the sanity guard every list in the wire shares: a count larger than the
+    /// remaining bytes cannot describe a real element list.
+    fn count(&mut self, what: &str) -> Result<usize, String> {
         let n: usize = self
             .word()?
             .parse()
-            .map_err(|_| "malformed arm count in macro result".to_string())?;
+            .map_err(|_| format!("malformed {what} in macro result"))?;
         if n > self.bytes.len() {
-            return Err("malformed arm count in macro result".to_string());
+            return Err(format!("malformed {what} in macro result"));
         }
+        Ok(n)
+    }
+
+    /// `(block <span> <count> <stmt>…)` — a generated member's statement body.
+    fn block(&mut self) -> Result<Vec<Stmt>, String> {
+        self.ws();
+        self.expect(b'(')?;
+        let word = self.word()?.to_string();
+        if word != "block" {
+            return Err(format!("malformed block: expected `block`, found `{word}`"));
+        }
+        let span = self.span()?;
+        let n = self.count("statement count")?;
+        let mut out = Vec::with_capacity(n);
+        for _ in 0..n {
+            out.push(self.stmt(span)?);
+        }
+        self.ws();
+        self.expect(b')')?;
+        Ok(out)
+    }
+
+    /// `(stmt-let |name| <expr>)`, `(stmt-ret 0)` / `(stmt-ret 1 <expr>)`, `(stmt-plain <expr>)`.
+    fn stmt(&mut self, span: Span) -> Result<Stmt, String> {
+        self.ws();
+        self.expect(b'(')?;
+        let word = self.word()?.to_string();
+        let kind = match word.as_str() {
+            "stmt-let" => {
+                let name = self.wire()?;
+                let value = self.expr()?;
+                StmtKind::Let {
+                    target: Pattern::Ident(name, span, NodeId::fresh()),
+                    ty: None,
+                    value,
+                    is_const: false,
+                    doc: None,
+                }
+            }
+            "stmt-ret" => {
+                let has = self.word()? == "1";
+                let value = if has { Some(self.expr()?) } else { None };
+                StmtKind::Return(value)
+            }
+            "stmt-plain" => StmtKind::Expr(self.expr()?),
+            other => return Err(format!("unknown statement `{other}` in macro result")),
+        };
+        self.ws();
+        self.expect(b')')?;
+        Ok(Stmt { kind, span })
+    }
+
+    /// `(arm <pat> <expr>)` repeated `count` times.
+    fn arms(&mut self) -> Result<Vec<crate::ast::MatchExprArm>, String> {
+        let n = self.count("arm count")?;
         let mut out = Vec::with_capacity(n);
         for _ in 0..n {
             self.ws();
@@ -1898,10 +1990,7 @@ impl<'a> Wire<'a> {
             "variant" => {
                 let enum_name = self.wire()?;
                 let name = self.wire()?;
-                let n: usize = self
-                    .word()?
-                    .parse()
-                    .map_err(|_| "malformed binding count in macro result".to_string())?;
+                let n = self.count("binding count")?;
                 let mut bindings = Vec::with_capacity(n);
                 for _ in 0..n {
                     let binding = self.wire()?;

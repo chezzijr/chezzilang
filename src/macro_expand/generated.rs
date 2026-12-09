@@ -176,7 +176,7 @@ pub(super) fn expand_generated_members(
                 None => groups.push((name, vec![i])),
             }
         }
-        let mut bodies: Vec<Option<Expr>> = vec![None; plans.len()];
+        let mut bodies: Vec<Option<Decoded>> = plans.iter().map(|_| None).collect();
         for (name, idxs) in groups {
             let first = &plans[idxs[0]];
             let g0 = &marked[first.marked];
@@ -557,19 +557,34 @@ fn type_expr_opt(t: Option<&Type>, span: Span, names: &MetaNames) -> Result<Expr
 }
 
 /// The method a `@generated_by` member becomes: the protocol's own signature with the macro's
-/// expression as its body. A void member evaluates the expression as a statement; every other
-/// member returns it.
-fn generated_method(sig: &MethodSig, body: Expr) -> FnDecl {
+/// result as its body.
+///
+/// An expression result keeps the shape it always had: a void member evaluates it as a statement,
+/// every other member returns it. A statement-list result (`Decoded::Block`) becomes the body
+/// as-is; a trailing `Plain` expression becomes the return when the member has a return type (the
+/// same rule a lone expression gets), and a trailing `Ret` stays a return.
+fn generated_method(sig: &MethodSig, result: Decoded) -> FnDecl {
     let span = sig.name_span;
-    let stmt = match sig.ret {
-        Some(_) => Stmt {
-            kind: StmtKind::Return(Some(body)),
-            span,
-        },
-        None => Stmt {
-            kind: StmtKind::Expr(body),
-            span,
-        },
+    let body = match result {
+        Decoded::Expr(e) => {
+            let kind = match sig.ret {
+                Some(_) => StmtKind::Return(Some(e)),
+                None => StmtKind::Expr(e),
+            };
+            vec![Stmt { kind, span }]
+        }
+        Decoded::Block(mut stmts) => {
+            if sig.ret.is_some()
+                && let Some(last) = stmts.last_mut()
+                && matches!(last.kind, StmtKind::Expr(_))
+            {
+                let StmtKind::Expr(e) = std::mem::replace(&mut last.kind, StmtKind::Pass) else {
+                    unreachable!("checked above")
+                };
+                last.kind = StmtKind::Return(Some(e));
+            }
+            stmts
+        }
     };
     FnDecl {
         name: sig.name.clone(),
@@ -579,7 +594,7 @@ fn generated_method(sig: &MethodSig, body: Expr) -> FnDecl {
         where_bounds: Vec::new(),
         params: sig.params.clone(),
         ret: sig.ret.clone(),
-        body: vec![stmt],
+        body,
         is_generator: false,
         is_test: false,
         inline_expr_body: false,

@@ -1,0 +1,91 @@
+# T32 / coverage 9.1: a generated member body may be a statement list, not just one expression.
+#
+# `@generated_by(derive_block)` returns an indented `@quote:` whose body is two statements: a local
+# built from a spliced `Map` expression, then a result. `dump` ends with a bare expression (the
+# trailing `Plain` becomes the return because the member has a return type) and `dump_ret` spells
+# the `return` explicitly. Both are ordinary checker-visible methods after the splice.
+
+import std.meta
+import Item from std.meta
+import Value from std.experiment
+
+protocol BlockDump:
+    @generated_by(derive_block)
+    fn dump(self) -> Value
+    @generated_by(derive_block)
+    fn dump_ret(self) -> Value
+
+struct Row(BlockDump):
+    id: int
+    name: str
+
+# ----- the macro -----------------------------------------------------------------------------
+
+fn str_expr(s: str) -> std.meta.Expr:
+    return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Str(s))
+
+fn self_field(name: str) -> std.meta.Expr:
+    return std.meta.Expr(
+        std.meta.Span(0, 0),
+        std.meta.ExprKind.Field(std.meta.ident("self"), name),
+    )
+
+fn field_value(f: std.meta.Field) -> std.meta.Expr:
+    access := self_field(f.name)
+    match f.ty.text:
+        "int":
+            return @quote: Value.Int($(access))
+        "str":
+            return @quote: Value.Str($(access))
+        _:
+            return std.meta.compile_error(
+                "derive_block: unsupported field type '" + f.ty.text + "'", f.span
+            )
+
+# `{ "id": self.id, "name": self.name }` as one spliced `Map` node. The MACRO loops the fields;
+# the generated body is the statement list below it.
+fn object_expr(s: std.meta.Struct) -> std.meta.Expr:
+    pairs: List[std.meta.Expr] = []
+    for f in s.fields:
+        pairs.push(str_expr(f.name))
+        pairs.push(field_value(f))
+    return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Map(pairs))
+
+@macro
+fn derive_block(sig: std.meta.Member, item: Item) -> std.meta.Expr:
+    match item:
+        Item.Struct(s):
+            obj := object_expr(s)
+            if sig.name == "dump":
+                # A trailing bare expression becomes the return: the member returns `Value`.
+                return @quote:
+                    out := $(obj)
+                    Value.Obj(out)
+            if sig.name == "dump_ret":
+                # An explicit `return` stays a return.
+                return @quote:
+                    out := $(obj)
+                    return Value.Obj(out)
+            return std.meta.compile_error(
+                "no generated member '" + sig.name + "'", sig.span
+            )
+        Item.Enum(_):
+            return std.meta.compile_error("derive_block handles structs only", sig.span)
+
+# ----- tests ---------------------------------------------------------------------------------
+
+test fn a_trailing_plain_becomes_the_return():
+    match Row(1, "ann").dump():
+        Value.Obj(m):
+            assert m["id"] == Value.Int(1)
+            assert m["name"] == Value.Str("ann")
+        _:
+            assert false, "expected an object"
+
+test fn an_explicit_return_in_the_block_is_kept():
+    match Row(2, "bob").dump_ret():
+        Value.Obj(m):
+            assert m["id"] == Value.Int(2)
+            assert m["name"] == Value.Str("bob")
+        _:
+            assert false, "expected an object"

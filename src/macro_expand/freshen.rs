@@ -17,15 +17,16 @@
 //! once macro-in-hole expansions exist. Only the reference in a binder's own scope follows.
 //!
 //! Scope handled here is exactly what the wire decoder can produce: literals, name/list/map/call/
-//! field/index/operator/`try` nodes and `match` expressions, whose arm patterns are the only
-//! binders in a decoded result (`Wire::expr`). This walk is not `ast::visit`'s: it carries a scope
-//! `env`, which that flat visitor cannot, so the kinds it enters are the producible ones and no
-//! others — a kind with no wire tag (a closure, a comprehension, an `else:` guard) is NOT
-//! entered, and adding one to the wire format means teaching its scope here in the same change.
-//! A binder the pass does not know would keep a repeatable spelling, which is the failure this
-//! pass exists to prevent. Fresh names are `{old}${n}`.
+//! field/index/operator/`try` nodes, `match` expressions (whose arm patterns are the only binders
+//! inside a decoded expression) and a generated body's statement list (`Let`, `Ret`, `Plain` — see
+//! `Wire::block`). This walk is not `ast::visit`'s: it carries a scope `env`, which that flat
+//! visitor cannot, so the kinds it enters are the producible ones and no others — a kind with no
+//! wire tag (a closure, a comprehension, an `else:` guard) is NOT entered, and adding one to the
+//! wire format means teaching its scope here in the same change. A binder the pass does not know
+//! would keep a repeatable spelling, which is the failure this pass exists to prevent. Fresh names
+//! are `{old}${n}`.
 
-use crate::ast::{Expr, ExprKind, Pattern};
+use crate::ast::{Expr, ExprKind, Pattern, Stmt, StmtKind};
 
 /// Freshen every `$`-marked binder `e` introduces (plain-spelled binders keep their spelling by
 /// contract). `counter` is shared across a whole `expand()` run so two sites of one macro (each
@@ -33,6 +34,60 @@ use crate::ast::{Expr, ExprKind, Pattern};
 pub fn freshen_binders(e: &mut Expr, counter: &mut u32) {
     let mut env: Vec<(String, String)> = Vec::new();
     freshen_expr(e, &mut env, counter);
+}
+
+/// Freshen a generated body's statement list. Statements are walked in order, so a `$`-marked
+/// `let` binder is visible (and renamed) in the statements after it. Only `Let`, `Ret` and `Plain`
+/// can reach here (`Wire::block`); any other statement kind binds nothing and is left untouched.
+pub fn freshen_statements(stmts: &mut [Stmt], counter: &mut u32) {
+    let mut env: Env = Vec::new();
+    for stmt in stmts {
+        freshen_stmt(stmt, &mut env, counter);
+    }
+}
+
+fn freshen_stmt(stmt: &mut Stmt, env: &mut Env, counter: &mut u32) {
+    match &mut stmt.kind {
+        StmtKind::Let { target, value, .. } => {
+            // The initializer runs before the binder exists, so it is renamed under the OUTER env.
+            freshen_expr(value, env, counter);
+            if let Pattern::Ident(name, ..) = target
+                && name.contains('$')
+            {
+                let fresh = fresh_name(name, counter);
+                let old = std::mem::replace(name, fresh.clone());
+                env.push((old, fresh));
+            }
+        }
+        StmtKind::Return(Some(e)) | StmtKind::Expr(e) => freshen_expr(e, env, counter),
+        StmtKind::Return(None) => {}
+        // The decoder never produces these in a block (`Wire::stmt`); they bind nothing here.
+        StmtKind::Assign { .. }
+        | StmtKind::Fn(_)
+        | StmtKind::Struct { .. }
+        | StmtKind::Protocol { .. }
+        | StmtKind::Enum { .. }
+        | StmtKind::TypeAlias { .. }
+        | StmtKind::If { .. }
+        | StmtKind::For { .. }
+        | StmtKind::While { .. }
+        | StmtKind::Match { .. }
+        | StmtKind::Yield(_)
+        | StmtKind::Defer(_)
+        | StmtKind::Parallel { .. }
+        | StmtKind::Spawn(_)
+        | StmtKind::Wait { .. }
+        | StmtKind::Break
+        | StmtKind::Continue
+        | StmtKind::Pass
+        | StmtKind::Import(_)
+        | StmtKind::Extern { .. }
+        | StmtKind::Native(_)
+        | StmtKind::NativeStruct { .. }
+        | StmtKind::NativeEnum { .. }
+        | StmtKind::NativeType { .. }
+        | StmtKind::Assert { .. } => {}
+    }
 }
 
 /// `(old, fresh)` substitutions in scope, innermost last.

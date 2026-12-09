@@ -8,7 +8,10 @@
 # from this file, so the grid cannot silently fall behind the language.
 #
 # `ExprKind.Other` has no runtime cell: by design the decoder refuses an opaque node with a clear
-# error (the Rust test `an_other_node_is_refused_by_the_decoder` pins that).
+# error (the Rust test `an_other_node_is_refused_by_the_decoder` pins that). `ExprKind.Block` has
+# no EXPRESSION cell either: it is only legal as a `@generated_by` member body, so a call site
+# refuses it at the splice. Its executing proof is `tests/chz/macro/block_body_test.chz`; the
+# refusal is pinned by `a_block_returned_to_an_expression_call_site_is_refused`.
 
 import std.meta
 

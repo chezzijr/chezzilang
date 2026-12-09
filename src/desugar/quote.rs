@@ -12,19 +12,23 @@
 //! such import is a resolve error at the `@` — a quote cannot be quietly unshadowable without an
 //! import to name the types it builds.
 //!
-//! Scope (M2): EXPRESSION quotes only. A statement list, a member (`fn …`) or an unsupported node
-//! kind is refused with a clear error, never faked. Spans: literal quote nodes carry the quote's
-//! own span; a spliced hole keeps its own.
+//! Scope: expression quotes and (plan D35) an indented statement-list quote, which lowers to a
+//! `std.meta.ExprKind.Block` of `Let` / `Ret` / `Plain` statements. Any other statement kind, a
+//! member (`fn …`) or an unsupported node kind is refused with a clear error, never faked. Spans:
+//! literal quote nodes carry the quote's own span; a spliced hole keeps its own.
 
-use crate::ast::{Expr, ExprKind, Import, Quote, Stmt, StmtKind};
+use crate::ast::{Expr, ExprKind, Import, Pattern, Quote, Stmt, StmtKind};
 use crate::lexer::Span;
 use crate::resolver::ResolveError;
 
-/// The spellings that name `Expr`, `Span` and `ExprKind` in the module being lowered.
+/// The spellings that name `Expr`, `Span` and `ExprKind` in the module being lowered. `stmt` is
+/// resolved the same way but only needed by a block quote, so an expression-only module that
+/// from-imports the other three keeps working.
 pub(super) struct MetaAccess {
     expr: String,
     span: String,
     kind: String,
+    stmt: Option<String>,
 }
 
 /// Which names this module's `std.meta` import gives the three types a lowered quote builds.
@@ -36,6 +40,7 @@ pub(super) fn meta_access(stmts: &[Stmt]) -> Option<MetaAccess> {
         expr: meta_member_name(stmts, "Expr")?,
         span: meta_member_name(stmts, "Span")?,
         kind: meta_member_name(stmts, "ExprKind")?,
+        stmt: meta_member_name(stmts, "Stmt"),
     })
 }
 
@@ -97,24 +102,130 @@ pub(super) fn lower_quote(quote: Quote, access: Option<&MetaAccess>) -> Result<E
     };
     let span = quote.span;
     let mut body = quote.body;
-    if body.len() != 1 {
+    // One expression keeps the expression shape every existing derive depends on (plan D35): an
+    // indented quote is only a `Block` when it actually holds a statement list.
+    if body.len() == 1 && matches!(body[0].kind, StmtKind::Expr(_)) {
+        let Some(StmtKind::Expr(e)) = body.pop().map(|s| s.kind) else {
+            unreachable!("checked above")
+        };
+        return lower(e, Pos::Expr, access);
+    }
+    if body.is_empty() {
+        return Err(err(span, "an `@quote:` needs a body".to_string()));
+    }
+    let Some(stmt_name) = access.stmt.clone() else {
         return Err(err(
             span,
-            "an `@quote:` body must be one expression; quoting a statement list or a member is not \
-             implemented yet"
+            "a block `@quote:` needs `Stmt` from `std.meta`: add `import std.meta` (or import \
+             `Stmt` from std.meta)"
                 .to_string(),
         ));
+    };
+    let mut values = Vec::with_capacity(body.len());
+    for s in body {
+        values.push(lower_stmt(s, &stmt_name, access)?);
     }
-    match body.pop().map(|s| s.kind) {
-        Some(StmtKind::Expr(e)) => lower(e, Pos::Expr, access),
-        Some(_) => Err(err(
-            span,
-            "an `@quote:` body must be one expression; quoting a statement or a member is not \
-             implemented yet"
-                .to_string(),
-        )),
-        None => Err(err(span, "an `@quote:` needs an expression".to_string())),
-    }
+    let list = Expr::new(ExprKind::List(values, None), span);
+    Ok(expr_node(
+        span,
+        some(access, span, "Block", vec![list]),
+        access,
+    ))
+}
+
+/// One statement of an indented `@quote:`. The meta `Stmt` set is `Let`, `Ret` and `Plain`; every
+/// other statement is refused AT ITS OWN SPAN, never dropped (plan D35).
+fn lower_stmt(s: Stmt, stmt_name: &str, a: &MetaAccess) -> Result<Expr, ResolveError> {
+    let span = s.span;
+    let (variant, args) = match s.kind {
+        StmtKind::Let {
+            target,
+            ty,
+            value,
+            is_const,
+            ..
+        } => {
+            let Pattern::Ident(name, _, _) = target else {
+                return Err(err(
+                    span,
+                    "an indented `@quote:` supports `name := …` with a plain name, not a \
+                     destructuring pattern"
+                        .to_string(),
+                ));
+            };
+            if ty.is_some() {
+                return Err(err(
+                    span,
+                    "an indented `@quote:` let cannot carry a type annotation yet".to_string(),
+                ));
+            }
+            if is_const {
+                return Err(err(
+                    span,
+                    "an indented `@quote:` cannot capture a `const` binding yet".to_string(),
+                ));
+            }
+            (
+                "Let",
+                vec![str_lit(name, span), lower(value, Pos::Expr, a)?],
+            )
+        }
+        StmtKind::Return(value) => {
+            let payload = match value {
+                Some(e) => wrap_some(lower(e, Pos::Expr, a)?, span),
+                None => Expr::new(ExprKind::NoneLit, span),
+            };
+            ("Ret", vec![payload])
+        }
+        StmtKind::Expr(e) => ("Plain", vec![lower(e, Pos::Expr, a)?]),
+        other @ (StmtKind::Assign { .. }
+        | StmtKind::Fn(_)
+        | StmtKind::Struct { .. }
+        | StmtKind::Protocol { .. }
+        | StmtKind::Enum { .. }
+        | StmtKind::TypeAlias { .. }
+        | StmtKind::If { .. }
+        | StmtKind::For { .. }
+        | StmtKind::While { .. }
+        | StmtKind::Match { .. }
+        | StmtKind::Yield(_)
+        | StmtKind::Defer(_)
+        | StmtKind::Parallel { .. }
+        | StmtKind::Spawn(_)
+        | StmtKind::Wait { .. }
+        | StmtKind::Break
+        | StmtKind::Continue
+        | StmtKind::Pass
+        | StmtKind::Import(_)
+        | StmtKind::Extern { .. }
+        | StmtKind::Native(_)
+        | StmtKind::NativeStruct { .. }
+        | StmtKind::NativeEnum { .. }
+        | StmtKind::NativeType { .. }
+        | StmtKind::Assert { .. }) => {
+            return Err(err(
+                span,
+                format!(
+                    "an indented `@quote:` supports `let`, `return` and expression statements; \
+                     {} is not implemented yet",
+                    stmt_kind_name(&other)
+                ),
+            ));
+        }
+    };
+    Ok(call(&format!("{stmt_name}.{variant}"), args, span))
+}
+
+/// `?e` — an `Option[Expr]` payload for `Stmt.Ret`. Chezzi spells `Some` as the prefix `?`; a bare
+/// `Some` name is not resolvable.
+fn wrap_some(e: Expr, span: Span) -> Expr {
+    Expr::new(
+        ExprKind::Unary {
+            op: crate::ast::UnaryOp::Wrap,
+            expr: Box::new(e),
+        },
+        span,
+    )
 }
 
 /// Where a hole sits. It only changes how a *literal* hole is read: a string splice in a name
@@ -477,6 +588,41 @@ fn kind_name(k: &ExprKind) -> &'static str {
         | ExprKind::Binary { .. }
         | ExprKind::Field { .. }
         | ExprKind::Try(_) => "this node",
+    }
+}
+
+/// The one name each uncapturable STATEMENT reports (an indented quote captures only `let`,
+/// `return` and an expression statement).
+fn stmt_kind_name(s: &StmtKind) -> &'static str {
+    match s {
+        StmtKind::Let { .. } => "a `let`",
+        StmtKind::Assign { .. } => "an assignment",
+        StmtKind::Fn(_) => "a nested `fn`",
+        StmtKind::Struct { .. } => "a nested struct declaration",
+        StmtKind::Protocol { .. } => "a nested protocol declaration",
+        StmtKind::Enum { .. } => "a nested enum declaration",
+        StmtKind::TypeAlias { .. } => "a nested type alias",
+        StmtKind::If { .. } => "an `if` statement",
+        StmtKind::For { .. } => "a `for` loop",
+        StmtKind::While { .. } => "a `while` loop",
+        StmtKind::Match { .. } => "a `match` statement",
+        StmtKind::Return(_) => "a `return`",
+        StmtKind::Yield(_) => "a `yield`",
+        StmtKind::Defer(_) => "a `defer`",
+        StmtKind::Parallel { .. } => "a `parallel:` block",
+        StmtKind::Spawn(_) => "a `spawn`",
+        StmtKind::Wait { .. } => "a `wait:` block",
+        StmtKind::Break => "`break`",
+        StmtKind::Continue => "`continue`",
+        StmtKind::Pass => "`pass`",
+        StmtKind::Import(_) => "an import",
+        StmtKind::Extern { .. } => "an `extern` block",
+        StmtKind::Native(_) => "a `native fn`",
+        StmtKind::NativeStruct { .. } => "a `native struct`",
+        StmtKind::NativeEnum { .. } => "a `native enum`",
+        StmtKind::NativeType { .. } => "a `native type`",
+        StmtKind::Assert { .. } => "an `assert`",
+        StmtKind::Expr(_) => "an expression statement",
     }
 }
 
