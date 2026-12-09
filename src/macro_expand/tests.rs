@@ -890,6 +890,65 @@ fn a_member_takes_only_one_generated_by_attribute() {
     assert_eq!(e.span.line, 11, "the second attribute's line");
 }
 
+// ----- @rename validation is the proof derive's ---------------------------------------------
+
+/// Append `extra` to a proof module and expand it. The REAL `derive_schema` runs, so a refusal is
+/// its own `compile_error` rather than a test-local copy of the rule.
+fn expand_proof(proof: &str, extra: &str) -> crate::resolver::ResolveError {
+    expand_res(&format!("{proof}\n{extra}"))
+}
+
+#[test]
+fn a_bare_rename_is_a_compile_error_at_the_field() {
+    let extra = "struct BareRename(Schema):\n    id: int\n    @rename\n    zz_bare: str\n";
+    let proof = include_str!("../../tests/chz/macro/schema_test.chz");
+    let src = format!("{proof}\n{extra}");
+    let line = src
+        .lines()
+        .enumerate()
+        .filter(|(_, l)| l.trim() == "zz_bare: str")
+        .map(|(i, _)| i as u32 + 1)
+        .last()
+        .expect("the appended field");
+    let e = expand_proof(proof, extra);
+    assert!(e.message.contains("@rename"), "{}", e.message);
+    assert_eq!(e.span.line, line, "the error lands on the decorated field");
+}
+
+#[test]
+fn two_fields_on_one_wire_name_is_a_compile_error_at_the_second() {
+    let extra = "struct DupRename(Schema):\n    id: int\n    @rename(\"id\")\n    zz_dup: int\n";
+    let proof = include_str!("../../tests/chz/macro/schema_test.chz");
+    let src = format!("{proof}\n{extra}");
+    let line = src
+        .lines()
+        .enumerate()
+        .filter(|(_, l)| l.trim() == "zz_dup: int")
+        .map(|(i, _)| i as u32 + 1)
+        .last()
+        .expect("the appended field");
+    let e = expand_proof(proof, extra);
+    assert!(e.message.contains("wire name"), "{}", e.message);
+    assert_eq!(e.span.line, line, "the SECOND field owns the error");
+}
+
+#[test]
+fn two_renames_on_one_field_is_a_compile_error() {
+    let extra = "struct DoubleRename(Schema):\n    @rename(\"a\")\n    @rename(\"b\")\n    zz_double: str\n";
+    let proof = include_str!("../../tests/chz/macro/schema_test.chz");
+    let src = format!("{proof}\n{extra}");
+    let line = src
+        .lines()
+        .enumerate()
+        .filter(|(_, l)| l.trim() == "zz_double: str")
+        .map(|(i, _)| i as u32 + 1)
+        .last()
+        .expect("the appended field");
+    let e = expand_proof(proof, extra);
+    assert!(e.message.contains("once per field"), "{}", e.message);
+    assert_eq!(e.span.line, line, "the field carries the error");
+}
+
 // ----- the wire grid is exhaustive over std/meta's declarations ------------------------------
 
 /// The variant names of `enum <name>` in `std/meta.chz`. A variant is a non-comment line inside the

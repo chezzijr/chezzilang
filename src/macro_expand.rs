@@ -732,6 +732,7 @@ fn struct_view(
             vec![
                 str_lit(&f.name, f.name_span),
                 ty,
+                attr_list(&f.attrs, f.name_span, names)?,
                 span_value(f.name_span, names)?,
             ],
             f.name_span,
@@ -766,6 +767,7 @@ fn enum_view(
             vec![
                 str_lit(&v.name, v.name_span),
                 payload,
+                attr_list(&v.attrs, v.name_span, names)?,
                 span_value(v.name_span, names)?,
             ],
             v.name_span,
@@ -778,6 +780,43 @@ fn enum_view(
         vec![str_lit(name, span), list, span_value(span, names)?],
         span,
     ))
+}
+
+/// `[Attr(name, [args…]), …]`; each arg's text comes from `(<@quote: arg>).to_source()`.
+fn attr_list(attrs: &[Attr], span: Span, names: &MetaNames) -> Result<Expr, ResolveError> {
+    let mut values = Vec::with_capacity(attrs.len());
+    for a in attrs {
+        let args: Vec<Expr> = a.args.iter().map(|arg| to_source_call(arg, span)).collect();
+        let list = Expr::new(ExprKind::List(args, None), a.name_span);
+        values.push(ctor(
+            &names.get("Attr")?,
+            vec![str_lit(&a.name, a.name_span), list],
+            span,
+        ));
+    }
+    Ok(Expr::new(ExprKind::List(values, None), span))
+}
+
+fn to_source_call(arg: &Expr, span: Span) -> Expr {
+    let quoted = quote_args(std::slice::from_ref(arg)).remove(0);
+    let callee = Expr::new(
+        ExprKind::Field {
+            obj: Box::new(quoted),
+            name: "to_source".to_string(),
+            name_span: span,
+        },
+        span,
+    );
+    Expr::new(
+        ExprKind::Call {
+            callee: Box::new(callee),
+            args: Vec::new(),
+            named: Vec::new(),
+            type_args: Vec::new(),
+            bracket: None,
+        },
+        span,
+    )
 }
 
 /// `std.meta.Member(name, [params], ret, span)` for a protocol member signature.
@@ -1139,6 +1178,7 @@ fn run_batch(
         runner.modules[entry].ast.stmts = entry_out;
         kept_home = Some(kept);
     }
+    bind_meta_alias(&mut runner, entry);
     let call_span = jobs.first().map(|j| j.span).unwrap_or(name_span);
     crate::desugar::run(&mut runner).map_err(|e| {
         // Keep the offending node's span (an argument's closure, a helper's quote), which is what

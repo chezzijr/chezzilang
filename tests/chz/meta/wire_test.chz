@@ -238,6 +238,13 @@ fn w_match_two_bindings() -> std.meta.Expr:
         ],
     ))
 
+# An attribute view is ordinary data too: a macro can build one and render it. `args` holds each
+# argument's source text, so a derive reads `@rename("user_name")` as `["\"user_name\""]`.
+@macro
+fn w_attr() -> std.meta.Expr:
+    a := std.meta.Attr("rename", ["\"user_name\""])
+    return node(std.meta.ExprKind.Str(a.to_source()))
+
 # ----- one cell per variant ------------------------------------------------------------------
 
 test fn wire_int_decodes_and_runs():
@@ -370,3 +377,6 @@ test fn wire_match_one_arm_decodes_and_runs():
 
 test fn wire_match_two_bindings_decodes_and_runs():
     assert @w_match_two_bindings() == 6
+
+test fn wire_attr_renders_its_arguments():
+    assert @w_attr() == "@rename(\"user_name\")"

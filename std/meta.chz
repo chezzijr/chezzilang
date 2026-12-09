@@ -89,10 +89,24 @@ struct TypeExpr:
     fn to_source(self) -> str:
         return self.text
 
-# One struct field: its name, its declared type and the span of the field's name.
+# One attribute as a macro sees it: `@name` or `@name(args…)`. `args` holds each argument's
+# rendered source text in source order, so `@rename("user_name")` reaches a derive as
+# `["\"user_name\""]` and needs no second parser. `to_source()` renders the attribute back.
+struct Attr:
+    name: str
+    args: List[str]
+
+    fn to_source(self) -> str:
+        if self.args.len() == 0:
+            return "@" + self.name
+        return "@" + self.name + "(" + ", ".join(self.args) + ")"
+
+# One struct field: its name, its declared type and the span of the field's name. `attrs` holds
+# the field's attributes in source order, as data a derive can read (`@rename("wire")`).
 struct Field:
     name: str
     ty: TypeExpr
+    attrs: List[Attr]
     span: Span
 
     fn to_source(self) -> str:
@@ -125,10 +139,12 @@ struct Struct:
     fn to_source(self) -> str:
         return "struct " + self.name
 
-# One enum variant: its name, its positional payload types and the span of the name.
+# One enum variant: its name, its positional payload types, its attributes and the span of the
+# name. `attrs` holds the variant's attributes in source order, as data a derive can read.
 struct Variant:
     name: str
     payload: List[TypeExpr]
+    attrs: List[Attr]
     span: Span
 
     fn to_source(self) -> str:

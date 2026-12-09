@@ -4,7 +4,7 @@
 import std.meta
 import Item from std.meta
 import std.json
-import Shape, ShapeField, Value, value_of from std.experiment
+import Shape, ShapeField, Value, value_of, json_of_value from std.experiment
 
 protocol Schema:
     @generated_by(derive_schema)
@@ -27,8 +27,29 @@ struct User(Schema):
 fn str_expr(s: str) -> std.meta.Expr:
     return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Str(s))
 
+# The wire name of a field: its `@rename("…")` argument, else its Chezzi name. Every member
+# generator reads this one helper, so `shape`, `build` and `dump` cannot disagree. `Attr.args` holds
+# each argument's rendered source, so a string literal still carries its quotes.
+fn wire_name(name: str, attrs: List[std.meta.Attr], span: std.meta.Span) -> str:
+    wire := name
+    renamed := false
+    for a in attrs:
+        if a.name != "rename":
+            continue
+        if renamed:
+            return std.meta.compile_error("`@rename` is written once per field", span)
+        if a.args.len() != 1:
+            return std.meta.compile_error("`@rename` takes one string: `@rename(\"wire\")`", span)
+        arg := a.args[0]
+        if not arg.starts_with("\"") or not arg.ends_with("\""):
+            return std.meta.compile_error("`@rename` takes a string literal", span)
+        wire = arg.strip_prefix("\"").strip_suffix("\"")
+        renamed = true
+    return wire
+
 fn shape_field(f: std.meta.Field) -> std.meta.Expr:
-    return @quote: ShapeField($(str_expr(f.name)), $(str_expr(f.ty.text)))
+    key := wire_name(f.name, f.attrs, f.span)
+    return @quote: ShapeField($(str_expr(key)), $(str_expr(f.ty.text)))
 
 fn struct_shape(s: std.meta.Struct) -> std.meta.Expr:
     parts: List[std.meta.Expr] = []
@@ -41,15 +62,16 @@ fn struct_shape(s: std.meta.Struct) -> std.meta.Expr:
 # `v.field(…)?` followed by `.` would parse as an optional chain (`?.`), which a quote cannot
 # capture yet.
 fn read_field(v: std.meta.Expr, f: std.meta.Field) -> std.meta.Expr:
+    key := wire_name(f.name, f.attrs, f.span)
     match f.ty.text:
         "int":
-            return @quote: ($(v).field($(str_expr(f.name)))?).as_int()?
+            return @quote: ($(v).field($(str_expr(key)))?).as_int()?
         "float":
-            return @quote: ($(v).field($(str_expr(f.name)))?).as_float()?
+            return @quote: ($(v).field($(str_expr(key)))?).as_float()?
         "str":
-            return @quote: ($(v).field($(str_expr(f.name)))?).as_str()?
+            return @quote: ($(v).field($(str_expr(key)))?).as_str()?
         "bool":
-            return @quote: ($(v).field($(str_expr(f.name)))?).as_bool()?
+            return @quote: ($(v).field($(str_expr(key)))?).as_bool()?
         _:
             return std.meta.compile_error(
                 "derive_schema: unsupported field type '" + f.ty.text + "'", f.span
@@ -88,7 +110,7 @@ fn dump_field(f: std.meta.Field) -> std.meta.Expr:
 fn struct_dump(s: std.meta.Struct) -> std.meta.Expr:
     flat: List[std.meta.Expr] = []
     for f in s.fields:
-        flat.push(str_expr(f.name))
+        flat.push(str_expr(wire_name(f.name, f.attrs, f.span)))
         flat.push(dump_field(f))
     obj := std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Map(flat))
     return @quote: Value.Obj($(obj))
@@ -97,6 +119,16 @@ fn struct_dump(s: std.meta.Struct) -> std.meta.Expr:
 fn derive_schema(sig: std.meta.Member, item: Item) -> std.meta.Expr:
     match item:
         Item.Struct(s):
+            # One validation pass over the whole type: two fields (renamed or not) may not share a
+            # wire name, or a document could not tell them apart. The SECOND field owns the error.
+            seen: List[str] = []
+            for f in s.fields:
+                w := wire_name(f.name, f.attrs, f.span)
+                if seen.contains(w):
+                    return std.meta.compile_error(
+                        "derive_schema: two fields share the wire name '" + w + "'", f.span
+                    )
+                seen.push(w)
             match sig.name:
                 "shape":
                     return struct_shape(s)
@@ -117,6 +149,11 @@ fn derive_schema(sig: std.meta.Member, item: Item) -> std.meta.Expr:
 
 fn decode[T: Schema](s: str) -> T!:
     return T.build(value_of(json.parse(s)?)?)
+
+# The derive-aware inverse of `decode`: `dump` is the wire document, so a renamed field encodes
+# under its wire name (plain `json.encode` walks the Chezzi field names and cannot see the derive).
+fn encode[T: Schema](v: T) -> str!:
+    return ?json.stringify(json_of_value(v.dump())?)
 
 fn parse_value(s: str) -> Value!:
     return value_of(json.parse(s)?)
@@ -165,6 +202,44 @@ test fn a_missing_field_is_a_decode_error():
             assert false
         !e:
             assert e.error().contains("missing field 'admin'")
+
+# A renamed field: the JSON key is `user_name` while the Chezzi field stays `name`, so construction
+# and access keep the source spelling and only the wire is renamed.
+struct Account(Schema):
+    id: int
+    @rename("user_name")
+    name: str
+
+test fn a_renamed_field_reports_its_wire_name_in_shape():
+    assert Account.shape().to_source() == "Account(id: int, user_name: str)"
+
+test fn decode_reads_the_wire_name_into_the_chezzi_field():
+    match decode[Account](r"""{"id": 3, "user_name": "ann"}"""):
+        ?a:
+            assert a.id == 3
+            assert a.name == "ann"
+        !e:
+            assert false
+
+test fn a_renamed_field_round_trips():
+    a := Account(3, "ann")
+    match encode[Account](a):
+        ?text:
+            match decode[Account](text):
+                ?back:
+                    assert back == a
+                !e:
+                    assert false
+        !e:
+            assert false
+
+test fn dump_uses_the_wire_name():
+    dumped := Account(3, "ann").dump()
+    match parse_value(r"""{"id": 3, "user_name": "ann"}"""):
+        ?want:
+            assert dumped == want
+        !e:
+            assert false
 
 # A field named `v` collides with the generated `build`'s own parameter (`v: Value`): the body reads
 # `v.field("v")`, so the local and the field never capture each other.

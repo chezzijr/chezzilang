@@ -25,6 +25,13 @@ enum Choice(Schema):
     Both(int, str)
     Triple(int, str, bool)
 
+# A renamed variant: the JSON tag is `suspended` while the Chezzi variant stays `Suspended`, so
+# construction and pattern matching keep the source spelling and only the wire is renamed.
+enum AccountState(Schema):
+    Active
+    @rename("suspended")
+    Suspended(int)
+
 # ----- the macro -----------------------------------------------------------------------------
 
 fn str_expr(s: str) -> std.meta.Expr:
@@ -33,6 +40,26 @@ fn str_expr(s: str) -> std.meta.Expr:
 fn int_expr(n: int) -> std.meta.Expr:
     return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Int(n))
 
+# The wire name of a field or variant: its `@rename("…")` argument, else its Chezzi name. Every
+# member generator reads this one helper, so `shape`, `build` and `dump` cannot disagree. `Attr.args`
+# holds each argument's rendered source, so a string literal still carries its quotes.
+fn wire_name(name: str, attrs: List[std.meta.Attr], span: std.meta.Span) -> str:
+    wire := name
+    renamed := false
+    for a in attrs:
+        if a.name != "rename":
+            continue
+        if renamed:
+            return std.meta.compile_error("`@rename` is written once per name", span)
+        if a.args.len() != 1:
+            return std.meta.compile_error("`@rename` takes one string: `@rename(\"wire\")`", span)
+        arg := a.args[0]
+        if not arg.starts_with("\"") or not arg.ends_with("\""):
+            return std.meta.compile_error("`@rename` takes a string literal", span)
+        wire = arg.strip_prefix("\"").strip_suffix("\"")
+        renamed = true
+    return wire
+
 # `Shape`/`ShapeField`/`ShapeVariant` nodes are built as data, because a runtime `str` hole in an
 # ARGUMENT position is not auto-wrapped as a literal (only a literal hole is).
 
@@ -40,13 +67,13 @@ fn variant_shape(v: std.meta.Variant) -> std.meta.Expr:
     parts: List[std.meta.Expr] = []
     for p in v.payload:
         parts.push(str_expr(p.text))
-    name := str_expr(v.name)
+    name := str_expr(wire_name(v.name, v.attrs, v.span))
     return @quote: ShapeVariant($(name), [$(parts...)])
 
 fn shape_of_struct(s: std.meta.Struct) -> std.meta.Expr:
     parts: List[std.meta.Expr] = []
     for f in s.fields:
-        head := str_expr(f.name)
+        head := str_expr(wire_name(f.name, f.attrs, f.span))
         ty := str_expr(f.ty.text)
         part := @quote: ShapeField($(head), $(ty))
         parts.push(part)
@@ -113,7 +140,7 @@ fn build_of_struct(s: std.meta.Struct, sig: std.meta.Member) -> std.meta.Expr:
     v := std.meta.ident(sig.params[0].name)
     reads: List[std.meta.Expr] = []
     for f in s.fields:
-        reads.push(read_field(v, f.name, f.ty.text, f.span))
+        reads.push(read_field(v, wire_name(f.name, f.attrs, f.span), f.ty.text, f.span))
     return @quote: ?$(std.meta.ident(s.name))($(reads...))
 
 fn build_of_enum(e: std.meta.Enum, sig: std.meta.Member) -> std.meta.Expr:
@@ -121,17 +148,20 @@ fn build_of_enum(e: std.meta.Enum, sig: std.meta.Member) -> std.meta.Expr:
     tag := @quote: $(v).tag()
     arms: List[std.meta.Arm] = []
     for variant in e.variants:
+        wire := wire_name(variant.name, variant.attrs, variant.span)
         args: List[std.meta.Expr] = []
         if variant.payload.len() == 1:
             p := variant.payload[0]
-            args.push(read_field(v, variant.name, p.text, variant.span))
+            args.push(read_field(v, wire, p.text, variant.span))
         elif variant.payload.len() > 1:
             idx := 0
             for p in variant.payload:
-                args.push(read_payload_elem(v, variant.name, idx, variant.payload.len(), p.text, variant.span))
+                args.push(read_payload_elem(v, wire, idx, variant.payload.len(), p.text, variant.span))
                 idx = idx + 1
+        # The WIRE tag selects the arm; the Chezzi variant name builds the value, so renaming is
+        # presentation only.
         body := variant_value(e.name, variant.name, args)
-        arms.push(std.meta.Arm(std.meta.Pat.Str(variant.name), body))
+        arms.push(std.meta.Arm(std.meta.Pat.Str(wire), body))
     arms.push(std.meta.Arm(std.meta.Pat.Wild, unknown_variant()))
     return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Match(tag, arms))
 
@@ -156,7 +186,7 @@ fn self_field(name: str) -> std.meta.Expr:
 fn dump_of_struct(s: std.meta.Struct) -> std.meta.Expr:
     flat: List[std.meta.Expr] = []
     for f in s.fields:
-        flat.push(str_expr(f.name))
+        flat.push(str_expr(wire_name(f.name, f.attrs, f.span)))
         flat.push(value_wrap(f.ty.text, self_field(f.name), f.span))
     obj := std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Map(flat))
     return @quote: Value.Obj($(obj))
@@ -164,18 +194,19 @@ fn dump_of_struct(s: std.meta.Struct) -> std.meta.Expr:
 # `match self: Active: Value.Str("Active") Suspended(n): Value.Obj({"Suspended": Value.Int(n)})`
 # `Both(a, b): Value.Obj({"Both": Value.Arr([Value.Int(a), Value.Str(b)])})`. Payload binders are
 # `gensym`-minted, never hand-spelled, so two payloads cannot collide and a user name cannot be
-# captured.
+# captured. The wire KEY is the renamed tag; the pattern names the Chezzi variant.
 fn dump_of_enum(e: std.meta.Enum) -> std.meta.Expr:
     arms: List[std.meta.Arm] = []
     for variant in e.variants:
+        wire := wire_name(variant.name, variant.attrs, variant.span)
         if variant.payload.len() == 0:
-            unit := @quote: Value.Str($(str_expr(variant.name)))
+            unit := @quote: Value.Str($(str_expr(wire)))
             arms.push(std.meta.Arm(std.meta.Pat.Variant(e.name, variant.name, []), unit))
         elif variant.payload.len() == 1:
             bind := std.meta.gensym("payload")
             p := variant.payload[0]
             inner := value_wrap(p.text, bind, variant.span)
-            key := str_expr(variant.name)
+            key := str_expr(wire)
             flat: List[std.meta.Expr] = [key, inner]
             obj := std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Map(flat))
             wrapped := @quote: Value.Obj($(obj))
@@ -190,7 +221,7 @@ fn dump_of_enum(e: std.meta.Enum) -> std.meta.Expr:
                 elems.push(value_wrap(p.text, bind, variant.span))
             arr := std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.List(elems))
             inner := @quote: Value.Arr($(arr))
-            key := str_expr(variant.name)
+            key := str_expr(wire)
             flat: List[std.meta.Expr] = [key, inner]
             obj := std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Map(flat))
             wrapped := @quote: Value.Obj($(obj))
@@ -203,6 +234,16 @@ fn dump_of_enum(e: std.meta.Enum) -> std.meta.Expr:
 fn derive_schema(sig: std.meta.Member, item: Item) -> std.meta.Expr:
     match item:
         Item.Struct(s):
+            # One validation pass over the whole type: two fields (renamed or not) may not share a
+            # wire name, or a document could not tell them apart. The SECOND field owns the error.
+            seen: List[str] = []
+            for f in s.fields:
+                w := wire_name(f.name, f.attrs, f.span)
+                if seen.contains(w):
+                    return std.meta.compile_error(
+                        "derive_schema: two fields share the wire name '" + w + "'", f.span
+                    )
+                seen.push(w)
             match sig.name:
                 "shape":
                     return shape_of_struct(s)
@@ -380,4 +421,45 @@ test fn dump_names_the_variant():
         Value.Str(_):
             assert false
         Value.Arr(_):
+            assert false
+
+test fn a_renamed_variant_reports_its_wire_tag_in_shape():
+    assert AccountState.shape().to_source() == "enum AccountState(Active, suspended(int))"
+
+test fn decode_maps_the_wire_tag_to_the_chezzi_variant():
+    match decode[AccountState](r"""{"suspended": 5}"""):
+        ?s:
+            match s:
+                AccountState.Active:
+                    assert false
+                AccountState.Suspended(n):
+                    assert n == 5
+        !e:
+            assert false
+
+test fn a_renamed_variant_round_trips():
+    for v in [AccountState.Active, AccountState.Suspended(5)]:
+        match encode[AccountState](v):
+            ?text:
+                match decode[AccountState](text):
+                    ?back:
+                        assert back == v
+                    !e:
+                        assert false
+            !e:
+                assert false
+
+test fn dump_uses_the_wire_tag_for_a_renamed_variant():
+    match AccountState.Suspended(5).dump():
+        Value.Obj(m):
+            match m.get("suspended"):
+                ?v:
+                    match v.as_int():
+                        ?n:
+                            assert n == 5
+                        !e:
+                            assert false
+                None:
+                    assert false
+        _:
             assert false
