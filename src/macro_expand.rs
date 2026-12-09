@@ -32,7 +32,7 @@ use crate::ast::{
 use crate::base::module_id::ResolvedImport;
 use crate::native::HostConfig;
 use crate::resolver::{ModuleGraph, ResolveError};
-use crate::vm::{RunOutputRaw, on_vm_stack, run_built_with_fuel};
+use crate::vm::{on_vm_stack, run_built_entries_with_fuel};
 use std::collections::{HashMap, HashSet};
 
 /// std modules a macro may not reach: they observe or mutate the world, which a compile-time macro
@@ -65,22 +65,35 @@ pub fn expand(graph: &mut ModuleGraph) -> Result<(), ResolveError> {
     refuse_nested_macros(&mut graph.modules[entry].ast.stmts)?;
     expand_generated_members(graph, entry)?;
     // Each expansion removes one call site and splices a node with no macro call in it (the wire
-    // form has no macro tag), so the loop is bounded by the call sites present at the start. The
-    // `+ 64` is a fuse against a future macro-returning-macro feature, not the normal budget.
+    // form has no macro tag), so the loop is bounded by the call sites present at the start. One
+    // runner program serves EVERY call site of one macro spelling, so N sites cost one compile, not
+    // N (productionization item 4).
     let mut budget = count_calls(&mut graph.modules[entry].ast.stmts) + 64;
     loop {
-        let Some(call) = first_call(&mut graph.modules[entry].ast.stmts) else {
+        let Some(name) = first_call(&mut graph.modules[entry].ast.stmts).map(|c| c.name) else {
             return Ok(());
         };
-        if budget == 0 {
+        let calls = calls_named(&mut graph.modules[entry].ast.stmts, &name);
+        if budget < calls.len() {
             return Err(err(
-                call.span,
+                calls[0].span,
                 "macro expansion did not terminate: the expansion budget was exhausted".to_string(),
             ));
         }
-        budget -= 1;
-        let value = run_and_decode(graph, entry, &call)?;
-        replace_by_id(&mut graph.modules[entry].ast.stmts, call.id, value);
+        budget -= calls.len();
+        let m = resolve_macro(graph, entry, &name, calls[0].name_span)?;
+        let jobs: Vec<Job> = calls
+            .iter()
+            .map(|c| Job {
+                span: c.span,
+                args: quote_args(&c.args),
+            })
+            .collect();
+        let driver = format!("$macro_batch_{}", calls[0].id.0);
+        let values = run_batch(graph, entry, &m, &name, calls[0].name_span, &jobs, &driver)?;
+        for (call, value) in calls.iter().zip(values) {
+            replace_by_id(&mut graph.modules[entry].ast.stmts, call.id, value);
+        }
     }
 }
 
@@ -190,6 +203,30 @@ fn count_calls(stmts: &mut [Stmt]) -> usize {
         true
     });
     n
+}
+
+/// Every `MacroCall` named `name`, in source order, cloned out of the tree.
+fn calls_named(stmts: &mut [Stmt], name: &str) -> Vec<MacroCallInfo> {
+    let mut found = Vec::new();
+    visit_exprs_in_block(stmts, &mut |e| {
+        if let ExprKind::MacroCall {
+            name: n,
+            name_span,
+            args,
+        } = &e.kind
+            && n == name
+        {
+            found.push(MacroCallInfo {
+                id: e.id,
+                name: n.clone(),
+                name_span: *name_span,
+                args: args.clone(),
+                span: e.span,
+            });
+        }
+        true
+    });
+    found
 }
 
 /// Replace the expression whose id is `id` with `value`.
@@ -317,13 +354,21 @@ fn expand_generated_members(graph: &mut ModuleGraph, entry: usize) -> Result<(),
         return Ok(());
     }
     // Run every job against the untouched graph first: running borrows the graph, so the item
-    // cannot be mutated while its macro runs. Splice after all runs.
+    // cannot be mutated while its macro runs. Splice after all runs. Jobs that use the SAME derive
+    // macro share one runner program (productionization item 4), so a 3-member derive is one compile.
     let generated: Vec<(Target, FnDecl)> = {
         let names = MetaNames {
             stmts: &graph.modules[entry].ast.stmts,
             span: marked[0].sig.name_span,
         };
-        let mut out: Vec<(Target, FnDecl)> = Vec::new();
+        struct Plan {
+            target: Target,
+            marked: usize,
+            sig: Expr,
+            item: Expr,
+            driver: String,
+        }
+        let mut plans: Vec<Plan> = Vec::new();
         for (target, j) in jobs {
             let g = &marked[j];
             let item = match target {
@@ -339,21 +384,56 @@ fn expand_generated_members(graph: &mut ModuleGraph, entry: usize) -> Result<(),
                 }
             };
             let sig = member_view(&g.sig, &names)?;
-            let driver = format!("$macro_gen_{}_{}", driver_tag(target), g.sig.name);
-            let m = resolve_macro(graph, entry, &g.macro_name, g.sig.name_span)?;
-            let body = run_macro(
+            plans.push(Plan {
+                target,
+                marked: j,
+                sig,
+                item,
+                driver: format!("$macro_gen_{}_{}", driver_tag(target), g.sig.name),
+            });
+        }
+        // Group by the macro's spelling, first-seen order, so results pair back by plan index.
+        let mut groups: Vec<(String, Vec<usize>)> = Vec::new();
+        for (i, p) in plans.iter().enumerate() {
+            let name = marked[p.marked].macro_name.clone();
+            match groups.iter_mut().find(|(n, _)| *n == name) {
+                Some((_, idxs)) => idxs.push(i),
+                None => groups.push((name, vec![i])),
+            }
+        }
+        let mut bodies: Vec<Option<Expr>> = vec![None; plans.len()];
+        for (name, idxs) in groups {
+            let first = &plans[idxs[0]];
+            let g0 = &marked[first.marked];
+            let m = resolve_macro(graph, entry, &name, g0.sig.name_span)?;
+            let batch: Vec<Job> = idxs
+                .iter()
+                .map(|&i| Job {
+                    span: marked[plans[i].marked].sig.name_span,
+                    args: vec![plans[i].sig.clone(), plans[i].item.clone()],
+                })
+                .collect();
+            let values = run_batch(
                 graph,
                 entry,
                 &m,
-                &g.macro_name,
-                g.sig.name_span,
-                g.sig.name_span,
-                vec![sig, item],
-                &driver,
+                &name,
+                g0.sig.name_span,
+                &batch,
+                &first.driver,
             )?;
-            out.push((target, generated_method(&g.sig, body)));
+            for (&i, body) in idxs.iter().zip(values) {
+                bodies[i] = Some(body);
+            }
         }
-        out
+        plans
+            .iter()
+            .enumerate()
+            .map(|(i, p)| {
+                let body = bodies[i].take().expect("every plan produced a body");
+                (p.target, generated_method(&marked[p.marked].sig, body))
+            })
+            .collect()
     };
     for (target, decl) in generated {
         match target {
@@ -882,16 +962,17 @@ fn declares_fn(stmts: &[Stmt], name: &str) -> bool {
         .any(|s| matches!(&s.kind, StmtKind::Fn(d) if d.name == name))
 }
 
-fn run_and_decode(
-    graph: &ModuleGraph,
-    entry: usize,
-    call: &MacroCallInfo,
-) -> Result<Expr, ResolveError> {
-    // A macro call's arguments are source expressions: each is captured as a syntax value.
-    let args: Vec<Expr> = call
-        .args
-        .clone()
-        .into_iter()
+/// One expansion job: a call site, or a `@generated_by` member, with its arguments already built as
+/// `std.meta` values. `span` is where a decode or run fault is reported.
+struct Job {
+    span: Span,
+    args: Vec<Expr>,
+}
+
+/// A `@macro` call's arguments are source expressions: each is captured as a syntax value by wrapping
+/// it in a quotation that the call site's module lowers, so a spliced hole keeps the caller's span.
+fn quote_args(args: &[Expr]) -> Vec<Expr> {
+    args.iter()
         .map(|arg| {
             Expr::new(
                 ExprKind::Quote(Box::new(Quote {
@@ -904,39 +985,30 @@ fn run_and_decode(
                 arg.span,
             )
         })
-        .collect();
-    let driver = format!("$macro_run_{}", call.id.0);
-    let m = resolve_macro(graph, entry, &call.name, call.name_span)?;
-    run_macro(
-        graph,
-        entry,
-        &m,
-        &call.name,
-        call.name_span,
-        call.span,
-        args,
-        &driver,
-    )
+        .collect()
 }
 
-/// Run the macro `m` with `args` (already `std.meta` VALUES, not source expressions) and decode its
-/// returned syntax value. The `@generated_by` expander passes compiler-built views; a `@macro`
-/// call passes quoted source. `call_name` is the spelling the driver calls (an import alias), and
-/// `m.decl_name` is the fn to find in `m.home`.
+/// Run macro `m` once per job in ONE runner program and decode every result, in job order.
+///
+/// Compiling the reduced graph and starting a VM is ~12 ms of a ~16 ms call site, so N call sites of
+/// one macro share one compile (productionization item 4). Each job's arguments are embedded in the
+/// driver, so jobs must belong to the same macro spelling.
 #[allow(clippy::too_many_arguments)]
-fn run_macro(
+fn run_batch(
     graph: &ModuleGraph,
     entry: usize,
     m: &MacroRef,
     call_name: &str,
     name_span: Span,
-    call_span: Span,
-    args: Vec<Expr>,
+    jobs: &[Job],
     driver: &str,
-) -> Result<Expr, ResolveError> {
+) -> Result<Vec<Expr>, ResolveError> {
     let home = m.home;
     let driver = driver.to_string();
     let mut runner = graph.clone();
+    // One driver fn per job: the program is compiled once, then each driver runs in a FRESH VM, so a
+    // call site keeps its own module state and its own fuel budget.
+    let drivers: Vec<String> = (0..jobs.len()).map(|k| format!("{driver}_{k}")).collect();
     // A quote in the DEFINING module lowers through that module's own `std.meta` spelling; bind the
     // unshadowable alias there too, so an import alias or a local cannot break it (D22).
     bind_meta_alias(&mut runner, home);
@@ -946,6 +1018,7 @@ fn run_macro(
     find_macro(&stmts, &m.decl_name, call_name, name_span, &label)?;
     let kept = reachable(&stmts, &m.decl_name);
     sandbox_check(&stmts, &kept)?;
+    let spots: Vec<(Span, Vec<Expr>)> = jobs.iter().map(|j| (j.span, j.args.clone())).collect();
     // The CHECK graph keeps declarations as written: only methods a protocol requires are retained
     // (so the method-less sandbox still refuses a helper calling a user method) and their bodies are
     // stubbed. The RUN graph, built after the check, clears every method.
@@ -953,7 +1026,7 @@ fn run_macro(
     if home == entry {
         let mut reduced = check_reduce(stmts, &kept, &table);
         refuse_nested_calls(&mut reduced)?;
-        reduced.push(driver_stmt(call_name, &args, call_span, &driver));
+        reduced.extend(driver_stmts(call_name, &spots, &driver));
         runner.modules[entry].ast.stmts = reduced;
     } else {
         // A non-entry home keeps every DECLARATION for the check (the entry's `from`-import still
@@ -964,11 +1037,26 @@ fn run_macro(
         runner.modules[home].ast.stmts = reduced;
         let entry_stmts = std::mem::take(&mut runner.modules[entry].ast.stmts);
         let mut entry_out = check_reduce(entry_stmts, &Kept::default(), &table);
-        entry_out.push(driver_stmt(call_name, &args, call_span, &driver));
+        entry_out.extend(driver_stmts(call_name, &spots, &driver));
         runner.modules[entry].ast.stmts = entry_out;
         kept_home = Some(kept);
     }
-    crate::desugar::run(&mut runner).map_err(|e| err(call_span, e.message))?;
+    let call_span = jobs.first().map(|j| j.span).unwrap_or(name_span);
+    crate::desugar::run(&mut runner).map_err(|e| {
+        // Keep the offending node's span (an argument's closure, a helper's quote), which is what
+        // makes a batched failure point at the right site; a synthesized span falls back to the call.
+        let span = if e.span.line == 0 && e.span.col == 0 {
+            call_span
+        } else {
+            e.span
+        };
+        let mut d = err(span, e.message);
+        if d.span.file != runner.modules[entry].file {
+            d.path = Some(runner.modules[home].id.0.clone());
+            d.module = Some(runner.modules[home].label());
+        }
+        d
+    })?;
     // `compile_graph` assumes a checked graph: an undefined name or a type error in a helper used to
     // panic the compiler or carry a bad value into the wire decode. Errors in the macro's own module
     // win, so a diagnostic points at the user's helper, not at synthesized runner code.
@@ -986,9 +1074,43 @@ fn run_macro(
         }
         return Err(e);
     }
-    run_reduce(&mut runner, entry, home, &driver, kept_home.as_ref());
-    let text = run_runner(&runner, &driver, call_name, call_span)?;
-    decode(&text, call_span, call_name).map_err(|message| err(call_span, message))
+    run_reduce(&mut runner, entry, home, &drivers, kept_home.as_ref());
+    // One compile, one fresh VM per driver: each site keeps the 10M-step budget and its own module
+    // state, exactly as the pre-batch runner did.
+    let runs = run_runners(&runner, &drivers, MACRO_FUEL).map_err(|message| {
+        err(
+            call_span,
+            format!("macro `@{call_name}` failed while running: {message}"),
+        )
+    })?;
+    let mut out = Vec::with_capacity(jobs.len());
+    for (job, run) in jobs.iter().zip(runs) {
+        if let Some(message) = run.failure {
+            // A deliberate `compile_error(msg, span)` carries the span it named in the panic text; a
+            // real panic or a sandbox abort is reported at this job's invocation.
+            return match compile_error_at(&message, job.span) {
+                Some((at, msg)) => Err(err(at, msg)),
+                None => Err(err(
+                    job.span,
+                    format!("macro `@{call_name}` failed while running: {message}"),
+                )),
+            };
+        }
+        let line = run
+            .stdout
+            .lines()
+            .rev()
+            .find(|l| !l.trim().is_empty())
+            .unwrap_or("");
+        if line.is_empty() {
+            return Err(err(
+                job.span,
+                format!("macro `@{call_name}` returned no value"),
+            ));
+        }
+        out.push(decode(line, job.span, call_name).map_err(|m| err(job.span, m))?);
+    }
+    Ok(out)
 }
 
 /// Bind `std.meta` under [`META_ALIAS`] in `module`, when it has a `@quote:` to lower (or a macro call
@@ -1291,13 +1413,13 @@ fn check_type(stmt: &mut Stmt, table: &Protocols) {
 /// the fns/lets the macro reaches (a type declaration stays so a signature resolves). Every OTHER
 /// user module — the entry included — keeps its imports and type declarations only, with each
 /// top-level fn replaced by a panicking stub and every top-level `let` dropped, so no user top-level
-/// code runs and a cross-module call is a refusal by name. `driver` names the synthesized fn that
-/// must survive the entry's reduction.
+/// code runs and a cross-module call is a refusal by name. `drivers` names the synthesized fns that
+/// must survive the entry's reduction (one per batched job).
 fn run_reduce(
     graph: &mut ModuleGraph,
     entry: usize,
     home: usize,
-    driver: &str,
+    drivers: &[String],
     kept_home: Option<&Kept>,
 ) {
     for idx in 0..graph.modules.len() {
@@ -1307,7 +1429,7 @@ fn run_reduce(
         let stmts = std::mem::take(&mut graph.modules[idx].ast.stmts);
         let reduced = if idx != home {
             let label = graph.modules[idx].label();
-            let keep = (idx == entry).then_some(driver);
+            let keep: &[String] = if idx == entry { drivers } else { &[] };
             reduce_non_entry(stmts, &label, keep)
         } else if let Some(kept) = kept_home {
             keep_reached(stmts, kept)
@@ -1387,8 +1509,8 @@ fn strip_bodies(stmt: &mut Stmt) {
 /// One non-entry user module for the run graph: imports and type declarations stay (a type may be
 /// used in a helper's signature), methods go, and every top-level fn becomes a panicking stub so a
 /// call across modules is refused by name instead of faulting in the compiler. The one exception is
-/// the synthesized driver fn (`keep`), which the entry runs.
-fn reduce_non_entry(stmts: Vec<Stmt>, dotted: &str, keep: Option<&str>) -> Vec<Stmt> {
+/// the synthesized driver fns (`keep`), which the entry runs.
+fn reduce_non_entry(stmts: Vec<Stmt>, dotted: &str, keep: &[String]) -> Vec<Stmt> {
     stmts
         .into_iter()
         .filter_map(|mut stmt| {
@@ -1409,7 +1531,7 @@ fn reduce_non_entry(stmts: Vec<Stmt>, dotted: &str, keep: Option<&str>) -> Vec<S
                 for p in decl.params.iter_mut() {
                     p.default = None;
                 }
-                if Some(decl.name.as_str()) == keep {
+                if keep.contains(&decl.name) {
                     return Some(stmt);
                 }
                 let message = format!(
@@ -1698,115 +1820,110 @@ fn module_name(path: &[String]) -> &'static str {
     }
 }
 
-/// The synthesized driver: `fn <name>(): print(<macro>(<arg>…).encode())`. `args` are already
-/// `std.meta` values: a quoted source expression for a `@macro` call, or a compiler-built view for
-/// `@generated_by`.
-fn driver_stmt(macro_name: &str, args: &[Expr], span: Span, driver: &str) -> Stmt {
-    let call = Expr::new(
-        ExprKind::Call {
-            callee: Box::new(Expr::new(ExprKind::Ident(macro_name.to_string()), span)),
-            args: args.to_vec(),
-            named: Vec::new(),
-            type_args: Vec::new(),
-            bracket: None,
-        },
-        span,
-    );
-    let encode = Expr::new(
-        ExprKind::Call {
-            callee: Box::new(Expr::new(
-                ExprKind::Field {
-                    obj: Box::new(call),
-                    name: "encode".to_string(),
-                    name_span: span,
+/// The synthesized drivers, ONE per job: `fn <base>_<k>(): print(<macro>(<arg>…).encode())`. `args`
+/// are already `std.meta` values: quoted source expressions for a `@macro` call, or compiler-built
+/// views for `@generated_by`. All drivers live in one program (one compile); each runs in its own
+/// fresh VM (own state and fuel), so a batch keeps per-call-site semantics.
+fn driver_stmts(macro_name: &str, jobs: &[(Span, Vec<Expr>)], base: &str) -> Vec<Stmt> {
+    jobs.iter()
+        .enumerate()
+        .map(|(k, (span, args))| {
+            let span = *span;
+            let call = Expr::new(
+                ExprKind::Call {
+                    callee: Box::new(Expr::new(ExprKind::Ident(macro_name.to_string()), span)),
+                    args: args.clone(),
+                    named: Vec::new(),
+                    type_args: Vec::new(),
+                    bracket: None,
                 },
                 span,
-            )),
-            args: Vec::new(),
-            named: Vec::new(),
-            type_args: Vec::new(),
-            bracket: None,
-        },
-        span,
-    );
-    let print = Expr::new(
-        ExprKind::Call {
-            callee: Box::new(Expr::new(ExprKind::Ident("print".to_string()), span)),
-            args: vec![encode],
-            named: Vec::new(),
-            type_args: Vec::new(),
-            bracket: None,
-        },
-        span,
-    );
-    Stmt {
-        kind: StmtKind::Fn(FnDecl {
-            name: driver.to_string(),
-            attrs: Vec::<Attr>::new(),
-            name_span: span,
-            type_params: Vec::new(),
-            where_bounds: Vec::new(),
-            params: Vec::<Param>::new(),
-            ret: None,
-            body: vec![Stmt {
-                kind: StmtKind::Expr(print),
+            );
+            let encode = Expr::new(
+                ExprKind::Call {
+                    callee: Box::new(Expr::new(
+                        ExprKind::Field {
+                            obj: Box::new(call),
+                            name: "encode".to_string(),
+                            name_span: span,
+                        },
+                        span,
+                    )),
+                    args: Vec::new(),
+                    named: Vec::new(),
+                    type_args: Vec::new(),
+                    bracket: None,
+                },
                 span,
-            }],
-            is_generator: false,
-            is_test: false,
-            inline_expr_body: false,
-            doc: None,
-        }),
-        span,
-    }
+            );
+            let print = Expr::new(
+                ExprKind::Call {
+                    callee: Box::new(Expr::new(ExprKind::Ident("print".to_string()), span)),
+                    args: vec![encode],
+                    named: Vec::new(),
+                    type_args: Vec::new(),
+                    bracket: None,
+                },
+                span,
+            );
+            Stmt {
+                kind: StmtKind::Fn(FnDecl {
+                    name: format!("{base}_{k}"),
+                    attrs: Vec::<Attr>::new(),
+                    name_span: span,
+                    type_params: Vec::new(),
+                    where_bounds: Vec::new(),
+                    params: Vec::<Param>::new(),
+                    ret: None,
+                    body: vec![Stmt {
+                        kind: StmtKind::Expr(print),
+                        span,
+                    }],
+                    is_generator: false,
+                    is_test: false,
+                    inline_expr_body: false,
+                    doc: None,
+                }),
+                span,
+            }
+        })
+        .collect()
 }
 
-/// Compile and run the runner program; return its captured stdout.
-fn run_runner(
+/// What one runner entry produced: everything it printed, and the fault message when it failed.
+struct RunnerOut {
+    stdout: String,
+    failure: Option<String>,
+}
+
+/// Compile the runner program ONCE and run every driver fn, each in its own fresh VM (own module
+/// state, own 10M-step budget). Returns one output per driver, in order; a compile failure is the
+/// error message.
+fn run_runners(
     runner: &ModuleGraph,
-    driver: &str,
-    macro_name: &str,
-    span: Span,
-) -> Result<String, ResolveError> {
-    let driver = driver.to_string();
+    drivers: &[String],
+    fuel: u64,
+) -> Result<Vec<RunnerOut>, String> {
     let graph = runner.clone();
-    let out: RunOutputRaw = on_vm_stack(move || {
-        run_built_with_fuel(
+    let names: Vec<String> = drivers.to_vec();
+    let runs = on_vm_stack(move || {
+        let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+        run_built_entries_with_fuel(
             || crate::compiler::compile_graph(&graph),
             HostConfig::default(),
-            Some(&driver),
+            &refs,
             false,
-            Some(MACRO_FUEL),
+            Some(fuel),
         )
-    });
-    let (stdout, _stderr, result, _code) = out;
-    if let Err(e) = result {
-        // A deliberate `compile_error(msg, span)` carries the span it named in the panic text; a
-        // real panic or a sandbox abort is reported at the invocation.
-        return match compile_error_at(&e.message, span) {
-            Some((at, message)) => Err(err(at, message)),
-            None => Err(err(
-                span,
-                format!("macro `@{macro_name}` failed while running: {}", e.message),
-            )),
-        };
-    }
-    let text = String::from_utf8_lossy(&stdout);
-    // The wire form is the driver's LAST emitted line (a macro may not print, but tolerate a stray
-    // line from a std helper rather than decoding the wrong one).
-    let line = text
-        .lines()
-        .rev()
-        .find(|l| !l.trim().is_empty())
-        .unwrap_or("")
-        .to_string();
-    if line.is_empty() {
-        return Err(err(
-            span,
-            format!("macro `@{macro_name}` returned no value"),
-        ));
-    }
-    Ok(line)
+    })
+    .map_err(|e| e.message)?;
+    Ok(runs
+        .into_iter()
+        .map(|run| RunnerOut {
+            stdout: String::from_utf8_lossy(&run.stdout).into_owned(),
+            failure: run.result.err().map(|e| e.message),
+        })
+        .collect())
 }
 
 // ----- decoding the wire form ----------------------------------------------------------

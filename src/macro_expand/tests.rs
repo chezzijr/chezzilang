@@ -853,6 +853,42 @@ fn every_operator_spelling_maps_to_its_own_variant() {
     assert_eq!(unary_op("not"), None);
 }
 
+#[test]
+fn a_batched_failure_points_at_the_failing_call_site() {
+    // Two sites of one macro share a runner. The second one fails `compile_error` with a synthesized
+    // `Span(0, 0)`, which falls back to the INVOCATION — the second call, not the first.
+    let src = "import std.meta\n\
+               @macro\n\
+               fn need_int(e: std.meta.Expr) -> std.meta.Expr:\n    \
+                   match e.kind:\n        \
+                       std.meta.ExprKind.Int(_):\n            return e\n        \
+                       _:\n            \
+                           return std.meta.compile_error(\"expected an int\", std.meta.Span(0, 0))\n\
+               print(@need_int(1))\n\
+               print(@need_int(\"x\"))\n";
+    let e = expand_res(src);
+    assert!(e.message.contains("expected an int"), "{}", e.message);
+    assert_eq!(e.span.line, 10, "the second call site");
+}
+
+#[test]
+fn a_batched_desugar_error_points_at_the_offending_argument() {
+    // Argument capture lowers through `@quote:`, which refuses a closure. The span must be the
+    // closure in the SECOND call, not the first call's invocation span.
+    let src = "import std.meta\n\
+               @macro\n\
+               fn id(e: std.meta.Expr) -> std.meta.Expr:\n    return e\n\
+               print(@id(1))\n\
+               print(@id(fn(): 5))\n";
+    let e = expand_res(src);
+    assert!(
+        e.message.contains("cannot capture a closure"),
+        "{}",
+        e.message
+    );
+    assert_eq!(e.span.line, 6, "the closure argument");
+}
+
 // ----- view rendering -----------------------------------------------------------------------
 
 #[test]

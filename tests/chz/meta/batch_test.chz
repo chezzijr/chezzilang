@@ -1,0 +1,40 @@
+# Productionization 4: one runner program serves every call site of a macro in a module. Batching is
+# invisible when it is right, so these cells pin what it could break: each site's own result, the
+# source order of the results, and interleaved macros (each macro gets its own batch).
+
+import std.meta
+
+@macro
+fn id(e: std.meta.Expr) -> std.meta.Expr:
+    return e
+
+@macro
+fn ten(e: std.meta.Expr) -> std.meta.Expr:
+    match e.kind:
+        std.meta.ExprKind.Int(n):
+            return std.meta.Expr(e.span, std.meta.ExprKind.Int(n * 10))
+        _:
+            return std.meta.compile_error("ten needs an int literal", e.span)
+
+@macro
+fn bump(e: std.meta.Expr) -> std.meta.Expr:
+    match e.kind:
+        std.meta.ExprKind.Int(n):
+            return std.meta.Expr(e.span, std.meta.ExprKind.Int(n + 1))
+        _:
+            return std.meta.compile_error("bump needs an int literal", e.span)
+
+test fn a_batch_keeps_each_sites_own_result():
+    assert @ten(1) == 10
+    assert @ten(2) == 20
+    assert @ten(3) == 30
+    assert @ten(4) == 40
+
+test fn a_batch_keeps_source_order():
+    assert [@id(1), @ten(2), @id(3), @ten(4)] == [1, 20, 3, 40]
+
+test fn interleaved_macros_each_get_their_own_result():
+    assert @bump(1) + @ten(2) + @bump(3) + @ten(4) + @bump(5) == 2 + 20 + 4 + 40 + 6
+
+test fn a_macro_called_five_times_in_one_expression_is_batched():
+    assert [@id(1), @id(2), @id(3), @id(4), @id(5)] == [1, 2, 3, 4, 5]

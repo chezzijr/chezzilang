@@ -17,7 +17,9 @@ print(@twice(21))          # the program contains `21 + 21`; prints 42
 
 A macro is an ordinary Chezzi function; only the `@macro` line and the `@quote:` body are special.
 It runs on the VM at compile time in a sandbox (no I/O, clock, randomness, processes, networking
-or FFI), with a 10M-step budget. A macro may not call another macro.
+or FFI), with a 10M-step budget per call site. Every call site of one macro, and every member it
+derives, shares one compiled runner; each still runs in its own VM, so state and fuel are per call.
+A macro may not call another macro.
 
 ### Attributes
 

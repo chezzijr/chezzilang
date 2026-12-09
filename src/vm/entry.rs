@@ -488,3 +488,63 @@ pub fn run_built_with_fuel(
     let result = vm.report(result);
     (vm.out, vm.stderr, result, None)
 }
+
+/// One entry fn's run from [`run_built_entries_with_fuel`]: its captured streams and outcome.
+pub struct EntryRun {
+    pub stdout: Vec<u8>,
+    pub stderr: Vec<u8>,
+    pub result: Result<(), RunError>,
+}
+
+/// Compile `make` ONCE, then run each of `entry_fns` in a FRESH [`Vm`] — its own module state, its
+/// own `fuel` budget, and a clone of `cfg` — so sharing the compiled program never shares run-time
+/// state. Runs are returned in entry order; a fault ends only that entry.
+///
+/// This is the macro runner's batching seam: compiling the reduced graph dominates a call site
+/// (~12 ms of ~16 ms), while a VM start is cheap, so many call sites share one compile and keep the
+/// old one-VM-per-call semantics (plan productionization 4).
+pub fn run_built_entries_with_fuel(
+    make: impl FnOnce() -> Result<Program, crate::base::op::CompileError>,
+    cfg: crate::native::HostConfig,
+    entry_fns: &[&str],
+    stress: bool,
+    fuel: Option<u64>,
+) -> Result<Vec<EntryRun>, RunError> {
+    let program = match make() {
+        Ok(p) => Arc::new(p),
+        Err(e) => {
+            return Err(RunError::plain(RuntimeError {
+                message: e.message,
+                span: e.span,
+                is_assert: false,
+                is_over_memory: false,
+                is_timed_out: false,
+                is_panic: false,
+            }));
+        }
+    };
+    let mut runs = Vec::with_capacity(entry_fns.len());
+    for name in entry_fns {
+        let mut vm = Vm::new(Arc::clone(&program));
+        vm.host = cfg.clone();
+        // `Vm::new` already set it from `CHEZZI_GC_STRESS`.
+        vm.gc_stress |= stress;
+        if let Some(steps) = fuel {
+            vm.set_fuel(steps);
+        }
+        let result = vm.run().and_then(|()| vm.invoke_entrypoint(name));
+        let result = vm.finish_run(result);
+        // A pending exit is the `exit()` unwind sentinel, not a fault (mirrors `run_built_with_fuel`).
+        let result = if vm.pending_exit.is_some() {
+            Ok(())
+        } else {
+            vm.report(result)
+        };
+        runs.push(EntryRun {
+            stdout: std::mem::take(&mut vm.out),
+            stderr: std::mem::take(&mut vm.stderr),
+            result,
+        });
+    }
+    Ok(runs)
+}

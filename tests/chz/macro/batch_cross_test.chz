@@ -1,0 +1,12 @@
+# Productionization 4, cross-module shape: several call sites of ONE macro DECLARED IN ANOTHER MODULE
+# share one compiled runner. The other cross-module tests use one site each, so this pins the
+# home != entry path with jobs.len() > 1 (pairing, spans, the entry's reduced driver fns).
+
+import double, repeat from xmod_lib
+
+test fn two_calls_of_an_imported_macro_keep_their_own_results():
+    assert @double(1) + @double(2) == 6
+
+test fn an_imported_macro_batches_with_different_arities():
+    assert @repeat(2, 5) == [5, 5]
+    assert @double(3) == 6

@@ -220,7 +220,7 @@ fn not_utf8() -> HostError {
 /// deterministic, inert config used by Rust tests and by `run_file` (empty args/env, EOF stdin); the
 /// CLI builds one from the real process via [`HostConfig::from_process`]. `chezzi test` takes only the
 /// real env ([`HostConfig::process_env`]).
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct HostConfig {
     pub args: Vec<String>,
     /// The process environment. SHARED (`Arc<Mutex<…>>`), not deep-cloned, when an M:N worker is
