@@ -97,7 +97,7 @@ fn run_chz_test(
 }
 
 // One test per `tests/chz` subdirectory (TICKET-276): `chz_suite_passes_at_a_second_worker_count::<dir>`.
-grid_tests!(CHZ_DIRS in chz_suite_passes_at_a_second_worker_count: [go, spec, stdlib, suites] => crate::assert_chz_dir_at_two_worker_counts);
+grid_tests!(CHZ_DIRS in chz_suite_passes_at_a_second_worker_count: [go, r#macro, meta, spec, stdlib, suites] => crate::assert_chz_dir_at_two_worker_counts);
 
 /// Every subdirectory of `tests/chz` has a row in [`CHZ_DIRS`], and no `.chz` file sits outside one.
 #[test]
