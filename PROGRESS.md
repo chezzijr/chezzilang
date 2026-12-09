@@ -222,7 +222,13 @@ first regressed `poly_method` (815→972 ms): at one runner a budget slice ended
 nested loop back-edge, whose bail evicted `main` from compiled code for ~1M iterations. A nested
 back-edge exhaustion now yields the chain in place (frame parked at the loop header), so
 `poly_method` measures 794 ms pinned — better than the `Op::Call` baseline. ABI revision 2 adds
-the opcode; the parity cell is `tests/chz/spec/jit_compiled_call_test.chz`.
+the opcode; the parity cell is `tests/chz/spec/jit_compiled_call_test.chz`. Pure method-body
+inlining then spliced small bodies (≤4 implementors, ≤8 ops through the first `Return`,
+`n_slots == arity`, no call/jump/store/print) into the caller behind a pid compare: a dispatch
+helper keeps the arity, one-runner budget and GC guards (a spent budget yields parked at the
+call), the body's slot base derives from the receiver's stack index, and any in-body guard
+truncates the operand stack to the call's entry stack and deopts at the call op. `poly_method`
+813→710 ms pinned same-session (−13%, min 694 ms), `fib` unchanged at ~134 ms.
 
 Bug-hunt waves 16 to 23 (JIT sweeps #1 to #8) were not clean. Their findings traced to a few
 families (names, blocking, declarations, identity) where one fact had several deciders kept in sync

@@ -1105,6 +1105,11 @@ pub struct Vm {
     /// across the run's worker `Vm`s: the program may run on a worker thread, not the test's.
     #[cfg(test)]
     method_entry_calls: Arc<std::sync::atomic::AtomicU64>,
+    /// Test-only: method bodies inlined at a `CallMethod`/`CallHook` site this run, shared across
+    /// the run's worker `Vm`s. Incremented by `host_method_dispatch` once per inlined call, so a
+    /// test can prove the inline path ran (before the change the counter stays 0).
+    #[cfg(test)]
+    inline_method_calls: Arc<std::sync::atomic::AtomicU64>,
     /// M19 Tier-2 — adaptive opcode quickening (PEP 659) state, one byte per program instruction,
     /// indexed by site `quicken_base[pid] + ip`. The un-fused generic binop arms (`Add..GtEq` reached
     /// by stack operands; `Eq`/`NotEq` always) specialize to an int/int fast path behind a deopt

@@ -50,6 +50,17 @@ fn run_counted(src: &str) -> (Vec<u8>, usize, usize, u32) {
     (vm.out, runs, bails, calls)
 }
 
+/// A compiled run plus the run's inlined-method-call count.
+fn run_inline(src: &str) -> (Vec<u8>, usize, usize, u32) {
+    let vm = run_vm(src, true);
+    let runs = vm.jit_runs.load(std::sync::atomic::Ordering::Relaxed);
+    let bails = vm.jit_bails.load(std::sync::atomic::Ordering::Relaxed);
+    let inlined = vm
+        .inline_method_calls
+        .load(std::sync::atomic::Ordering::Relaxed) as u32;
+    (vm.out, runs, bails, inlined)
+}
+
 /// Run and return the fault instead of asserting success. The compiled helper's failure is a
 /// deopt, so the interpreter must raise the same `(message, span)` it raises alone.
 fn run_err(src: &str, jit: bool) -> (Option<(String, crate::lexer::Span)>, usize) {
@@ -666,6 +677,328 @@ main()
     );
     assert_eq!(compiled, interpreted);
     assert_eq!(String::from_utf8(compiled).unwrap(), "170000\n");
+}
+
+/// Task 2 — a small pure method body is lowered into the caller behind the site's pid compare.
+/// Four protocol implementors at one site inline, the loop never deopts, and the test-only
+/// `inline_method_calls` counter proves the bodies ran inline (it is 0 before the change).
+#[test]
+fn a_pure_method_site_inlines_with_zero_deopts() {
+    let src = "\
+protocol Shape:
+    fn area(self) -> int
+
+struct Sq(Shape):
+    s: int
+
+    fn area(self) -> int:
+        return self.s * self.s
+
+struct Rect(Shape):
+    w: int
+    h: int
+
+    fn area(self) -> int:
+        return self.w * self.h
+
+struct Tri(Shape):
+    b: int
+    hh: int
+
+    fn area(self) -> int:
+        return self.b * self.hh / 2
+
+struct Circ(Shape):
+    r: int
+
+    fn area(self) -> int:
+        return self.r + self.r + 1
+
+fn total_area(shapes: List[Shape]) -> int:
+    acc := 0
+    for s in shapes:
+        acc = acc + s.area()
+    return acc
+
+fn main():
+    shapes: List[Shape] = []
+    shapes.push(Sq(3))
+    shapes.push(Rect(2, 4))
+    shapes.push(Tri(4, 5))
+    shapes.push(Circ(3))
+    total := 0
+    i := 0
+    while i < 2000:
+        total = total + total_area(shapes)
+        i += 1
+    print(total)
+
+main()
+";
+    assert!(
+        compiles(src, "total_area"),
+        "the method loop is not compiled"
+    );
+    let (interpreted, _, _) = run(src, false);
+    let (compiled, runs, bails, inlined) = run_inline(src);
+    assert!(runs > 0, "the method loop did not reach the JIT");
+    assert_eq!(
+        bails, 0,
+        "the inlined method loop deopted {bails} times; it must run compiled"
+    );
+    assert!(
+        inlined > 0,
+        "no method body was inlined at the call site (counter 0)"
+    );
+    assert_eq!(compiled, interpreted);
+    assert_eq!(String::from_utf8(compiled).unwrap(), "68000\n");
+}
+
+/// Task 4 — a `!=` body inlines: `NotEq` is admitted by `inline_body_end` and, since Task 4, by
+/// `op_supported` too, so the standalone compile the dispatch cache needs succeeds. Before that
+/// every call deopted at dispatch (counter 0). Now the loop never deopts and matches the
+/// interpreter.
+#[test]
+fn a_not_equal_body_inlines_with_zero_deopts() {
+    let src = "\
+struct P:
+    n: int
+
+    fn differ(self, k: int) -> bool:
+        return self.n != k
+
+fn count(p: P, limit: int) -> int:
+    total := 0
+    i := 0
+    while i < limit:
+        if p.differ(i):
+            total += 1
+        i += 1
+    return total
+
+print(count(P(500), 1000))
+";
+    assert!(
+        compiles(src, "count"),
+        "the loop calling differ is not compiled"
+    );
+    assert!(compiles(src, "differ"), "the != body is not eligible");
+    let (interpreted, _, _) = run(src, false);
+    let (compiled, runs, bails, inlined) = run_inline(src);
+    assert!(runs > 0, "the loop did not reach the JIT");
+    assert_eq!(bails, 0, "the != body deopted {bails} times");
+    assert!(
+        inlined > 0,
+        "the != body was not inlined at the call site (counter 0)"
+    );
+    assert_eq!(compiled, interpreted);
+    assert_eq!(String::from_utf8(compiled).unwrap(), "999\n");
+}
+
+/// Task 2 — a faulting op inside an inlined body deopts to the *call* op: the operand stack is
+/// truncated back to `[recv, args…]` and the interpreter re-runs the call, raising the identical
+/// `(message, span)` it raises with the JIT off. A division by zero is the in-body fault (the
+/// protocol-default-missing-field source is rejected by the checker).
+#[test]
+fn a_faulting_field_in_an_inlined_body_deopts_to_the_call() {
+    let src = "\
+struct D:
+    n: int
+
+    fn div(self, k: int) -> int:
+        return self.n / k
+
+fn call(d: D, k: int) -> int:
+    return d.div(k)
+
+fn main():
+    print(call(D(6), 2))
+    print(call(D(6), 0))
+
+main()
+";
+    assert!(
+        compiles(src, "call"),
+        "the method call site is not compiled"
+    );
+    let (interpreted, interpreted_bails) = run_err(src, false);
+    assert!(interpreted.is_some(), "dividing by zero must fault");
+    assert_eq!(interpreted_bails, 0, "the interpreter never deopts");
+    let (compiled, compiled_bails) = run_err(src, true);
+    assert!(
+        compiled_bails > 0,
+        "the inlined body must deopt at the call"
+    );
+    assert_eq!(compiled, interpreted);
+}
+
+/// Task 4 — a builtin receiver at the same method id keeps the site on the generic helper path:
+/// `len` resolves to a native on the `str` row, so `MethodTable::implementors` returns `None` (a
+/// row outside the implementor set resolves the method) and neither the `Box` nor the `str` site
+/// inlines. Both run through `host_method` (a compiled struct body, the native seam for `str`),
+/// the inline counter stays 0, no site deopts, and the output matches the interpreter.
+#[test]
+fn a_shape_outside_the_inline_set_bails_and_matches() {
+    let src = "\
+struct Box:
+    n: int
+
+    fn len(self) -> int:
+        return self.n
+
+fn box_len(b: Box) -> int:
+    return b.len()
+
+fn str_len(s: str) -> int:
+    return s.len()
+
+fn main():
+    total := 0
+    i := 0
+    while i < 100:
+        total = total + box_len(Box(2))
+        i += 1
+    print(total)
+    print(str_len(\"abc\"))
+
+main()
+";
+    assert!(
+        compiles(src, "box_len"),
+        "the struct len site is not compiled"
+    );
+    assert!(compiles(src, "str_len"), "the str len site is not compiled");
+    let (interpreted, _, _) = run(src, false);
+    let (compiled, runs, bails, inlined) = run_inline(src);
+    assert!(runs > 0, "the method sites did not reach the JIT");
+    assert_eq!(
+        inlined, 0,
+        "a method id with a native row must keep the generic helper path"
+    );
+    assert_eq!(bails, 0, "both len sites must run without a deopt");
+    assert_eq!(compiled, interpreted);
+    assert_eq!(String::from_utf8(compiled).unwrap(), "200\n3\n");
+}
+
+/// Task 2 — at one runner the dispatch helper's budget charge runs out at an inlined call. The
+/// frame must park at the call and re-enter compiled on the next slice, so `bails` stays 0 and
+/// the loop terminates with the interpreter's result.
+#[test]
+fn a_spent_budget_yields_at_an_inlined_call() {
+    let src = "\
+struct C:
+    n: int
+
+    fn plus(self, k: int) -> int:
+        return self.n + k
+
+fn main():
+    c := C(1)
+    total := 0
+    i := 0
+    while i < 50000:
+        total = total + c.plus(2)
+        i += 1
+    print(total)
+
+main()
+";
+    assert!(
+        compiles(src, "main"),
+        "the loop calling plus is not compiled"
+    );
+    let (interpreted, _, _) = run_one(src, false);
+    let program = Arc::new(crate::compiler::compile_source(src).expect("compiles"));
+    let mut vm = Vm::new(program);
+    vm.jit_enabled = true;
+    vm.run_one_worker().expect("run succeeds");
+    let compiled = vm.out;
+    let runs = vm.jit_runs.load(std::sync::atomic::Ordering::Relaxed);
+    let bails = vm.jit_bails.load(std::sync::atomic::Ordering::Relaxed);
+    let inlined = vm
+        .inline_method_calls
+        .load(std::sync::atomic::Ordering::Relaxed);
+    assert!(runs > 0, "the compiled loop never re-entered");
+    assert!(inlined > 0, "the plus body was not inlined");
+    assert_eq!(
+        bails, 0,
+        "a spent budget deopted {bails} times (runs={runs}); it must yield and re-enter"
+    );
+    assert_eq!(compiled, interpreted);
+    assert_eq!(String::from_utf8(compiled).unwrap(), "150000\n");
+}
+
+/// Task 2 — a method body that contains a call is never inlined; a deep recursion through it
+/// still raises the one maximum-depth error at the same point under both engines.
+#[test]
+fn deep_recursion_through_a_method_still_errors() {
+    let src = "\
+struct Node:
+    n: int
+
+    fn down(self, k: int) -> int:
+        return self.down(k + 1)
+
+fn main():
+    print(Node(0).down(0))
+
+main()
+";
+    let (interpreted, _) = run_err(src, false);
+    let interpreted = interpreted.expect("the interpreter must hit the depth cap");
+    assert!(
+        interpreted.0.contains("maximum call depth"),
+        "{}",
+        interpreted.0
+    );
+    let (compiled, _) = run_err(src, true);
+    assert_eq!(
+        compiled.expect("the compiled chain must hit the depth cap"),
+        interpreted
+    );
+}
+
+/// Task 4 — an inlined method call still charges the depth guard. `rec` is deliberately ineligible
+/// for the JIT (unary `not`), so the recursion runs as interpreter frames; `call_probe` is entered
+/// compiled at the cap and its pure `probe` body is inlined. At `call_depth == MAX_CALL_DEPTH` the
+/// dispatch helper must refuse and deopt, so the interpreter raises the one `maximum call depth`
+/// error at the same point. Before the guard the compiled inline dispatch skipped the check and
+/// printed the value.
+#[test]
+fn a_pure_method_at_the_depth_cap_matches_the_interpreter() {
+    let src = "\
+struct D:
+    n: int
+
+    fn probe(self) -> int:
+        return self.n
+
+fn call_probe(d: D) -> int:
+    return d.probe()
+
+fn rec(k: int) -> int:
+    if not (k > 0):
+        return call_probe(D(7))
+    return rec(k - 1)
+
+print(rec(9998))
+";
+    assert!(
+        compiles(src, "call_probe"),
+        "the helper with the inlined method site is not compiled"
+    );
+    let (interpreted, _) = run_err(src, false);
+    let interpreted = interpreted.expect("the interpreter must hit the depth cap");
+    assert!(
+        interpreted.0.contains("maximum call depth"),
+        "{}",
+        interpreted.0
+    );
+    let (compiled, _) = run_err(src, true);
+    assert_eq!(
+        compiled.expect("the compiled inline dispatch must hit the depth cap"),
+        interpreted
+    );
 }
 
 /// A printing method is never run inside a compiled virtual frame: the helper deopts before it

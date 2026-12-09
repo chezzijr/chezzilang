@@ -224,6 +224,8 @@ impl Vm {
             jit_one_runner: Self::jit_one_runner(),
             #[cfg(test)]
             method_entry_calls: Arc::default(),
+            #[cfg(test)]
+            inline_method_calls: Arc::default(),
             quicken,
             quicken_base,
             cur_base: 0,

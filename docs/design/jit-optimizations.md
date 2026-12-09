@@ -28,7 +28,7 @@ stack, and a frozen ABI.
 
 | Technique | Who uses it | Fit here | Why |
 |---|---|---|---|
-| **Method inlining / devirtualization behind a shape guard** | HotSpot C2, V8, PyPy | **now, measurement first** | receiver `tid` is stable, the method table is immutable per program, bodies are small and the effects gate already refuses printing or mutating callees. Today 4M method calls in `poly_method` each cross `host_method` + a Rust frame. How much of the ~150 ns is the frame, versus the guards, is unmeasured; the guards read `Vm` fields no compiled function can address today (no `Vm` offset is pinned), so a real win may need a narrow pinned guard-state struct. |
+| **Method inlining / devirtualization behind a shape guard** | HotSpot C2, V8, PyPy | **landed 2026-12-09** | receiver `tid` is stable, the method table is immutable per program, bodies are small and the effects gate already refuses printing or mutating callees. Spike first (pinned, 400k calls): guards 16 ns/call, dispatch work 7.5 ns, body entry/exit + result round-trip ≈35 ns removable (gate was 20 ns). Landed as true inline behind a pid compare: a lean dispatch helper keeps the arity, one-runner budget and GC guards; the body ops splice with a slot base derived from the receiver's stack index; any in-body guard truncates to the call's entry stack and deopts to the call op. `poly_method` 813 → 710 ms pinned (−13%). |
 | **Shape-specialized field loads inside compiled code** | V8 hidden classes, SpiderMonkey | **later (ABI rev 3)** | the interpreter's field IC already computes `(tid, index)`, and heap slots never move (`vm/heap_slab.rs:1`), so a cached field address is viable. But `Obj` is `repr(Rust)` and `Struct`'s `Fields` is an inline-or-spill enum (`vm/heap.rs:34`), so no offset is guaranteed and no compiled load reads heap bytes today. Needs pinned offsets in the ABI first. |
 | **Direct module-global load behind a generation guard** | CPython 3.11 `LOAD_GLOBAL` specialization | **later (ABI rev 3)** | `CallProto` removed 11.7% of `fib` by deleting a `GetGlobal` helper call, so the family pays. But `read_slot` walks `Obj::Module` into a boxed `ModuleData` (`vm/globals.rs:58`), the same repr problem as fields. |
 | **Map probe / hash inlining** | PyPy | **now (listed)** | `map_str`/`map` still call a helper per get or set. Hash is already cached; the probe loop is the remaining cost. |
@@ -43,25 +43,27 @@ stack, and a frozen ABI.
 
 ## 3. The fits, in order
 
-### 3.1 Method inlining (first)
+### 3.1 Method inlining (first, landed 2026-12-09)
 
-Today one `CallMethod` site compiles to a call to `host_method` (`vm/jit.rs:1646`), which resolves
-the shape, looks up the 4-way cache and enters `run_compiled` (Rust frame, budget charge, depth
-guard, GC poll, slot fill) before the compiled body runs. For a two-op body (`self.s * self.s`)
-that boundary is most of the cost.
+A `CallMethod` site used to compile to a call to `host_method`, which resolves the shape, looks up
+the 4-way cache and enters `run_compiled` (Rust frame, budget charge, depth guard, GC poll, slot
+fill) before the compiled body runs. For a two-op body (`self.s * self.s`) that boundary is most
+of the cost.
 
-Two levels:
+Landed as **true inline (splice)**, skipping the guarded-direct-call level: the measurement said
+a direct call keeps a second finish-the-result helper, while splicing needs no frame at all —
+any failure deopts to the `CallMethod` op, which the interpreter re-runs. The implementor set is
+static (the method table is immutable per program): every distinct proto behind the method id
+over the struct/enum rows, capped at four, behind a runtime pid compare. Eligibility is strict
+(no larger than eight ops through the first `Return`, `n_slots == arity`, no call, jump, store or
+print), so recursion cannot bypass the depth guard and no callee frame is charged.
 
-1. **Guarded direct call.** At the site, load the receiver `tid`, compare it against each cached
-   way, and call the body's compiled entry directly on a match. Miss deopts to `host_method`.
-   Removes the helper and its frame, keeps the body a Cranelift function.
-2. **True inline (splice).** Copy the body's IR into the caller. Cheaper still, but every op in the
-   copied body needs a deopt map back to the callee frame, which our per-op "stack at op entry"
-   contract makes real work.
-
-Start with 1. It is the same shape as `CallProto` (already landed): a static target plus a guard.
-The guards in `run_compiled` must still run (budget charge, depth, GC): the 2026-12-09
-`poly_method` regression was exactly a guard being skipped on a path that stays compiled.
+The observable guards still run once per call, in a lean dispatch helper: exact arity, the
+one-runner budget charge (a spent budget yields parked at the call ip, and the caller re-enters
+compiled there), and the GC poll. The guards in `run_compiled` that belong to a callee frame
+(`jit_nest`, `call_depth`) do not run, because no frame exists. The 2026-12-09 `poly_method`
+regression was exactly a guard being skipped on a path that stays compiled; the budget test
+(`a_spent_budget_yields_at_an_inlined_call`) pins this one.
 
 ### 3.2 Field loads in compiled code (needs an ABI revision)
 

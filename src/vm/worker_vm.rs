@@ -56,6 +56,7 @@ impl Vm {
         #[cfg(test)]
         {
             worker.method_entry_calls = Arc::clone(&self.method_entry_calls);
+            worker.inline_method_calls = Arc::clone(&self.inline_method_calls);
         }
 
         // `chezzi test --timeout` — thread the SAME absolute deadline onto the worker so a `spawn`/

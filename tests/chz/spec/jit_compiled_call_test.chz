@@ -46,6 +46,25 @@ fn total_area(xs: List[Sq]) -> int:
 test fn a_method_body_runs_in_the_helper():
     assert total_area([Sq(3), Sq(4)]) == 25
 
+# A small pure method body is inlined into the caller behind the site's pid compare; the parity
+# gate compares its result under both engines.
+struct Acc:
+    n: int
+
+    fn bump_by(self, k: int) -> int:
+        return self.n + k
+
+fn drive(acc: Acc, n: int) -> int:
+    total := 0
+    i := 0
+    while i < n:
+        total = total + acc.bump_by(2)
+        i += 1
+    return total
+
+test fn a_pure_method_body_is_inlined_and_matches():
+    assert drive(Acc(1), 100) == 300
+
 # A callee that writes its parameter: a budget yield keeps the slot as the compiled code wrote it,
 # a deopt restores the original argument — both must compute the same sum.
 fn bump(acc: int, n: int) -> int:

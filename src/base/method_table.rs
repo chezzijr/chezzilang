@@ -442,6 +442,8 @@ pub struct MethodTable {
     names: MethodNames,
     width: usize,
     entries: Vec<MethodEntry>,
+    /// The number of struct rows (the struct `tid`s are dense `0..n_structs`).
+    n_structs: usize,
     /// The row of each enum variant's enum, by `variant_id`.
     enum_rows: Vec<u32>,
 }
@@ -602,6 +604,7 @@ impl MethodTable {
             names,
             width,
             entries,
+            n_structs: structs,
             enum_rows,
         }
     }
@@ -634,5 +637,57 @@ impl MethodTable {
             Some(&row) => self.at(row as usize, id),
             None => MethodEntry::Miss,
         }
+    }
+
+    /// Every proto a compiled body answers `method` for, over the struct rows then the enum rows,
+    /// distinct by pid. `None` (the generic `host_method` path) when the set is empty or when any
+    /// row — fixed (except `Module`, whose every column is a member intrinsic and never a
+    /// `CallMethod` receiver), struct or enum — resolves the method to a non-`Miss` entry outside
+    /// that set (a native, an intrinsic, a field, a foreign proto): a site that inlined such a
+    /// method's pids would dispatch a shape it cannot lower straight to a deopt. One owner of
+    /// "which shapes this method id runs an inlinable body on": the JIT's inline cap and its
+    /// per-implementor arms read it. A protocol default proto is shared by many shapes, so a
+    /// repeated pid keeps its first row.
+    pub fn implementors(&self, id: MethodId) -> Option<Vec<crate::base::op::ProtoId>> {
+        let mut pids: Vec<crate::base::op::ProtoId> = Vec::new();
+        let mut collect = |entry: MethodEntry| {
+            if let MethodEntry::Proto { proto, .. } = entry {
+                let pid = proto as crate::base::op::ProtoId;
+                if !pids.contains(&pid) {
+                    pids.push(pid);
+                }
+            }
+        };
+        for tid in 0..self.n_structs {
+            collect(self.of_struct(tid as u32, id));
+        }
+        for vid in 0..self.enum_rows.len() {
+            collect(self.of_enum(vid as u32, id));
+        }
+        if pids.is_empty() {
+            return None;
+        }
+        let clean = |entry: MethodEntry| match entry {
+            MethodEntry::Miss => true,
+            MethodEntry::Proto { proto, .. } => pids.contains(&(proto as crate::base::op::ProtoId)),
+            MethodEntry::Native(_)
+            | MethodEntry::Intrinsic(_)
+            | MethodEntry::Field(_)
+            | MethodEntry::FieldOr { .. } => false,
+        };
+        if !MethodRow::ALL
+            .iter()
+            .filter(|row| **row != MethodRow::Module)
+            .all(|&row| clean(self.fixed(row, id)))
+        {
+            return None;
+        }
+        if !(0..self.n_structs).all(|tid| clean(self.of_struct(tid as u32, id))) {
+            return None;
+        }
+        if !(0..self.enum_rows.len()).all(|vid| clean(self.of_enum(vid as u32, id))) {
+            return None;
+        }
+        Some(pids)
     }
 }

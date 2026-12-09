@@ -395,6 +395,136 @@ pub(super) extern "C" fn host_method(
     }
 }
 
+/// The lean half of a `CallMethod`/`CallHook` whose body the caller lowers inline. It resolves the
+/// runtime receiver's method entry exactly as [`host_method`] does (site cache, else the method
+/// table; a compiled, non-generator proto with the exact arity), applies the same one-runner budget
+/// charge (`CALL_YIELD` parks at the call) and the GC poll, then writes the matched proto id and the
+/// receiver's stack index (`at`) to the 16-byte out slot. It does not run a body, bump `jit_nest` or
+/// `call_depth`; the caller's inlined ops produce the result.
+#[allow(clippy::too_many_arguments)]
+pub(super) extern "C" fn host_method_dispatch(
+    vm: *mut Vm,
+    method: u64,
+    argc: u64,
+    site: u64,
+    _hook_bit: u64,
+    line: u64,
+    col: u64,
+    file: u64,
+    ip: u64,
+    out: u64,
+) -> u64 {
+    let vm = unsafe { &mut *vm };
+    let argc = argc as usize;
+    if vm.stack.len() < argc + 1 {
+        return BAIL_BASE;
+    }
+    let at = vm.stack.len() - argc - 1;
+    let recv = vm.stack[at];
+    let method = MethodId(method as u32);
+    let shape = vm.method_shape(recv);
+    let hit = vm
+        .jit
+        .as_ref()
+        .and_then(|j| j.method_sites.get(site as usize))
+        .and_then(|ways| {
+            ways.iter()
+                .flatten()
+                .find(|w| w.shape == shape && w.method == method)
+                .copied()
+        });
+    let pid = if let Some(way) = hit {
+        match way.target {
+            MethodTarget::Proto { pid, ptr, .. } => {
+                if ptr == 0 {
+                    return BAIL_BASE;
+                }
+                pid
+            }
+            MethodTarget::Native(_) => return BAIL_BASE,
+        }
+    } else {
+        match vm.method_entry(recv, method) {
+            MethodEntry::Proto { proto, home } => {
+                let pid = proto as ProtoId;
+                // A generator method allocates rather than running; it has no body to enter.
+                if vm.program.protos[pid].is_generator {
+                    return BAIL_BASE;
+                }
+                let total = argc + 1;
+                let Some((ptr, n_slots, effects)) = resolve_compiled(vm, pid, total) else {
+                    return BAIL_BASE;
+                };
+                fill_method_site(
+                    vm,
+                    site as usize,
+                    MethodWay {
+                        shape,
+                        method,
+                        target: MethodTarget::Proto {
+                            home,
+                            pid,
+                            ptr: ptr as usize,
+                            n_slots: n_slots as u32,
+                            effects,
+                        },
+                    },
+                );
+                pid
+            }
+            MethodEntry::Native(_)
+            | MethodEntry::Field(_)
+            | MethodEntry::FieldOr { .. }
+            | MethodEntry::Intrinsic(_)
+            | MethodEntry::Miss => return BAIL_BASE,
+        }
+    };
+    // The inline arms were compiled for the call's exact arity; a body with another arity (or one
+    // that allocates as a generator) is the interpreter's.
+    let proto = &vm.program.protos[pid];
+    if proto.arity != argc + 1 || proto.is_generator {
+        return BAIL_BASE;
+    }
+    // The one-runner budget: a spent budget parks this frame at the call op so the dispatcher
+    // yields the fiber; the next slice re-enters compiled code at the same call.
+    if vm.jit_one_runner && vm.mn.is_some() {
+        if vm.reds == 0 {
+            vm.jit_resume_ip = ip as usize;
+            return CALL_YIELD;
+        }
+        vm.reds -= 1;
+    }
+    // The depth and run-wide halt guards `run_compiled` charges at a counted callee entry. No
+    // callee frame exists here (an inlined body contains no call), so the probe must leave
+    // `call_depth` unchanged: a refusal bails and the interpreter re-runs the call and raises the
+    // identical fault at the same span. Run only when the cheap predicate says it may refuse.
+    if vm.quiesce.run_halt_hint() || vm.call_depth >= MAX_CALL_DEPTH {
+        let span = span_of(line, col, file);
+        if vm.frame_depth_guard(true, span).is_err() {
+            return BAIL_BASE;
+        }
+        // `frame_depth_guard(true, _)` bumped a callee frame's depth that does not exist.
+        vm.call_depth -= 1;
+    }
+    vm.gc_poll();
+    vm.jit_gc_check();
+    #[cfg(test)]
+    vm.inline_method_calls
+        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    write_out(out, Value::from_bits(pid as u64));
+    write_out(out.wrapping_add(8), Value::from_bits(at as u64));
+    OK
+}
+
+/// Truncate the operand stack to `len` (one past the receiver and arguments) on an inlined body's
+/// deopt. The compiled caller then resumes the interpreter at the call op, whose entry stack this
+/// exactly restores.
+pub(super) extern "C" fn host_truncate(vm: *mut Vm, len: u64) -> u64 {
+    let vm = unsafe { &mut *vm };
+    vm.stack.truncate(len as usize);
+    OK
+}
+
 /// Record one resolved method entry at `site`: the first empty way, or way 0 once all four are
 /// taken (a site with more than four shapes thrashes, like the interpreter's four-way IC).
 fn fill_method_site(vm: &mut Vm, site: usize, way: MethodWay) {
