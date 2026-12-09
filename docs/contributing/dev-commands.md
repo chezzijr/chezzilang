@@ -41,6 +41,11 @@ cargo run -- fetch [--locked] [--force]  # restore .chezzi/ from chezzi.lock; --
 cargo run -- vendor [--locked]           # copy fetched packages into vendor/ (offline: needs a complete .chezzi/ and lock)
 cargo run -- tokens examples/hello.chz   # token stream (M1)
 cargo run -- ast    examples/hello.chz   # parsed AST (M2)
+cargo run -- expand tests/chz/macro/schema_test.chz   # run the macros, print each expansion in source order
+# ^ one line per expansion: `<line>:<col> @<macro> -> <returned source>` (a `@generated_by` member
+#   reads `@generated_by(m) <member>`). It type-checks nothing after expanding (use `check`). The
+#   source is the macro's own `to_source()` of the value it returned, so splice hygiene shows later:
+#   a `$`-marked binder reads `v$1` here and is spliced as `v$1$0`
 cargo run -- check  examples/hello.chz   # type-check only (M4); --errors=json for machine output
 # ^ json objects are {file?, line, col, end_line, end_col, severity, message, help?}; `file` is
 #   OMITTED when the span has no module coordinate (never a claimed-wrong path); severity is "error"

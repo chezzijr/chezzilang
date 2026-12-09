@@ -129,6 +129,29 @@ entry module in this build. A macro in its own module reaches that module's help
 transitively; it may not call a function belonging to a third module, and it may not use a user
 method or a field default (the sandbox refuses user code).
 
+### Seeing an expansion
+
+`chezzi expand <file>` runs the macros and prints one line per expansion, in source order:
+
+```chezzi
+protocol Schema:
+    @generated_by(derive_schema)
+    fn build(v: Value) -> Self!
+
+struct User(Schema):
+    id: int
+```
+
+```text
+13:8 @generated_by(derive_schema) build -> ?User(v.field("id")?.as_int()?)
+```
+
+That is the body the macro returned, rendered by `to_source()`, so it reads like the code that will
+be spliced in. Two things it does not show: the post-expansion type check (`chezzi check` owns
+that), and splice hygiene — a binder a macro named with `gensym` reads `v$1` here and is spliced as
+`v$1$0`. Running `chezzi expand` twice on one file prints the same bytes, which is the determinism
+the compile step relies on.
+
 ### `std.meta`
 
 The syntax types and helpers a macro uses, imported from `std.meta`:
