@@ -1,6 +1,7 @@
-//! AST: the spelling facts of a name -- the dotted spelling of a path and the private (`$`) names.
+//! AST: the spelling facts of a name (the dotted spelling of a path, the private (`$`) names) and of
+//! a type (its surface source text).
 
-use super::{Expr, ExprKind};
+use super::{Expr, ExprKind, Type, Variadic};
 
 /// The dotted spelling of a Field chain over an Ident head (`a.b.K` -> `"a.b.K"`); `None` for any
 /// other shape, and for an Ident alone.
@@ -77,6 +78,80 @@ pub fn dotted_path(e: &Expr) -> Option<String> {
         | ExprKind::Recover(..)
         | ExprKind::ElseGuard { .. } => None,
     }
+}
+
+/// The SURFACE spelling of a type as the user would write it, so the text parses back to the same
+/// shape. The one renderer for every caller that must hand a type to source text: the macro runner's
+/// `TypeExpr` view and the `@quote:` lowering of a quoted member signature.
+pub fn type_source(t: &Type) -> String {
+    match t {
+        Type::Named { name, .. } => name.clone(),
+        Type::Qualified { module, name, args } => {
+            let head = format!("{module}.{name}");
+            if args.is_empty() {
+                head
+            } else {
+                format!("{head}[{}]", type_list(args))
+            }
+        }
+        // `T?` / `T!` / `T!E` are stored as the private carriers `$Option` / `$Result`; print the
+        // surface spelling a user wrote and the parser reads back.
+        Type::Generic(head, args, _) if unprivate(head) == "Option" && args.len() == 1 => {
+            format!("{}?", postfix_base(&args[0]))
+        }
+        Type::Generic(head, args, _) if unprivate(head) == "Result" && args.len() == 1 => {
+            format!("{}!", postfix_base(&args[0]))
+        }
+        Type::Generic(head, args, _) if unprivate(head) == "Result" && args.len() == 2 => {
+            format!("{}!{}", postfix_base(&args[0]), type_source(&args[1]))
+        }
+        Type::Generic(head, args, _) => format!("{head}[{}]", type_list(args)),
+        Type::Func {
+            params,
+            ret,
+            labels,
+            variadic,
+        } => {
+            let mut parts: Vec<String> = params
+                .iter()
+                .enumerate()
+                .map(|(i, p)| {
+                    let text = type_source(p);
+                    match labels.get(i).and_then(|l| l.as_ref()) {
+                        Some(label) => format!("{label}: {text}"),
+                        None => text,
+                    }
+                })
+                .collect();
+            match variadic {
+                Variadic::No => {}
+                Variadic::Pack => {
+                    if let Some(last) = parts.last_mut() {
+                        *last = format!("...{last}");
+                    }
+                }
+                Variadic::C => parts.push("...".to_string()),
+            }
+            format!("fn({}) -> {}", parts.join(", "), type_source(ret))
+        }
+        Type::Tuple(ts) => format!("({})", type_list(ts)),
+        Type::Nil(_) => "None".to_string(),
+    }
+}
+
+/// A type in the operand position of a postfix `?`/`!`: a func or tuple needs parentheses to keep
+/// the postfix outside it.
+fn postfix_base(t: &Type) -> String {
+    match t {
+        Type::Func { .. } | Type::Tuple(_) => format!("({})", type_source(t)),
+        Type::Named { .. } | Type::Qualified { .. } | Type::Generic(..) | Type::Nil(_) => {
+            type_source(t)
+        }
+    }
+}
+
+fn type_list(ts: &[Type]) -> String {
+    ts.iter().map(type_source).collect::<Vec<_>>().join(", ")
 }
 
 /// The sigil of a private spelling; `$` does not lex.

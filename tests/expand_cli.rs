@@ -64,6 +64,36 @@ fn a_generated_member_reports_its_body() {
 }
 
 #[test]
+fn a_member_list_reports_one_line_per_spliced_member() {
+    let (out, err, ok) = expand(
+        "import std.meta\n\
+         import Item from std.meta\n\
+         protocol P:\n    \
+             @generated_by(m)\n    \
+             fn dump(self) -> str\n\
+         struct S(P):\n    x: int\n\
+         @macro\n\
+         fn m(sig: std.meta.Member, item: Item) -> List[std.meta.Member]:\n    \
+             return @quote:\n        \
+                 fn dump(self) -> str:\n            \
+                     return \"a\"\n        \
+                 fn dump_json(self) -> str:\n            \
+                     return \"b\"\n",
+    );
+    assert!(ok, "stderr: {err}");
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(lines.len(), 2, "one line per spliced member: {out}");
+    assert!(
+        lines[0].contains("@generated_by(m) dump -> fn dump(self) -> str"),
+        "{out}"
+    );
+    assert!(
+        lines[1].contains("@generated_by(m) dump_json -> fn dump_json(self) -> str"),
+        "{out}"
+    );
+}
+
+#[test]
 fn expanding_the_same_file_twice_is_byte_identical() {
     // Two PROCESSES: a process-wide counter (the gensym/freshen counters are per run by design)
     // would show here, and a hash-ordered walk would too.

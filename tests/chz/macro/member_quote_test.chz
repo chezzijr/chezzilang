@@ -1,0 +1,76 @@
+# T33 / coverage 9.2: a derive may emit whole members, not just a body.
+#
+# The macro returns a LIST of `std.meta.Member` values, built by an indented `@quote:` whose body
+# is `fn` declarations. `dump` is the protocol's marked member, so its own signature is spliced and
+# the protocol conformance check still runs; `dump_json` is an extra helper added to the type. A
+# hole inside a member body works exactly as it does in an expression quote.
+
+import std.meta
+import Item from std.meta
+
+protocol NamedDump:
+    @generated_by(derive_members)
+    fn dump(self) -> str
+
+struct User(NamedDump):
+    id: int
+
+# A type that writes its own `dump_json`: the derive also returns one, and the USER's must win
+# (D8), not become a duplicate method.
+struct OwnJson(NamedDump):
+    id: int
+
+    fn dump_json(self) -> str:
+        return "own"
+
+# ----- the macro -----------------------------------------------------------------------------
+
+@macro
+fn derive_members(sig: std.meta.Member, item: Item) -> List[std.meta.Member]:
+    match item:
+        Item.Struct(s):
+            # The hole proves a member body captures macro values like an expression quote does.
+            label := std.meta.Expr(
+                std.meta.Span(0, 0), std.meta.ExprKind.Str("dump:" + s.name)
+            )
+            return @quote:
+                fn dump(self) -> str:
+                    return $(label)
+                fn dump_json(self) -> str:
+                    return "json"
+        Item.Enum(_):
+            return std.meta.compile_error("derive_members handles structs only", sig.span)
+
+# A macro may return ONE member instead of a list (plan D36's second shape): `-> Member` selects a
+# single-member driver, while `-> List[Member]` selects one pair per member.
+protocol SingleDump:
+    @generated_by(derive_single)
+    fn dump(self) -> str
+
+struct Single(SingleDump):
+    id: int
+
+@macro
+fn derive_single(sig: std.meta.Member, item: Item) -> std.meta.Member:
+    match item:
+        Item.Struct(_):
+            return @quote:
+                fn dump(self) -> str:
+                    return "single"
+        Item.Enum(_):
+            return std.meta.compile_error("derive_single handles structs only", sig.span)
+
+# ----- tests ---------------------------------------------------------------------------------
+
+test fn a_member_list_splices_every_member():
+    u := User(1)
+    assert u.dump() == "dump:User"
+    assert u.dump_json() == "json"
+
+test fn a_user_written_member_wins_over_a_returned_helper():
+    o := OwnJson(2)
+    assert o.dump() == "dump:OwnJson"
+    assert o.dump_json() == "own"
+
+test fn a_single_returned_member_is_spliced():
+    assert Single(3).dump() == "single"

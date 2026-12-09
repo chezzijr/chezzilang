@@ -3,7 +3,9 @@
 //! The pipeline is resolve → **expand** → desugar → check → compile. This module is the expand step,
 //! and it lives in the root crate because it EXECUTES Chezzi code: a macro fn is compiled into a
 //! throwaway program and run on the existing VM (plan D5), then its returned `std.meta.Expr` is
-//! decoded back into AST and spliced over the call site.
+//! decoded back into AST and spliced over the call site. A `@generated_by` derive may instead
+//! return one `std.meta.Member` or a `List[std.meta.Member]` (plan T33): each member is decoded
+//! from its own wire line and spliced as a whole method on the type.
 //!
 //! The throwaway program is a REDUCED copy of the module graph: every user module keeps only its
 //! imports and type declarations (no methods, no field/param defaults, no top-level bindings), the
@@ -26,7 +28,7 @@
 
 use crate::ast::{
     Attr, Expr, ExprKind, FnDecl, Import, MacroCallInfo, MethodSig, NodeId, Param, Pattern, Quote,
-    Span, Stmt, StmtKind, Type, Variadic, visit_expr_all, visit_exprs_in_block,
+    Span, Stmt, StmtKind, Type, TypeParam, type_source, visit_expr_all, visit_exprs_in_block,
     visit_exprs_in_block_all,
 };
 use crate::base::module_id::ResolvedImport;
@@ -149,7 +151,8 @@ fn expand_impl(
             &mut fresh,
             with_source,
         )?;
-        for (call, (value, source)) in calls.iter().zip(values) {
+        for (call, (value, sources)) in calls.iter().zip(values) {
+            let source = sources.join("\n");
             if !source.is_empty() {
                 entries.push((
                     call.span,
@@ -166,6 +169,17 @@ fn expand_impl(
                         call.span,
                         "an expression macro's result must be one expression; a `@quote:` block \
                          is only legal as a `@generated_by` member body"
+                            .to_string(),
+                    ));
+                }
+                Decoded::Member(_) => {
+                    unreachable!("decode_lines aggregates a member into Members")
+                }
+                Decoded::Members(_) => {
+                    return Err(err(
+                        call.span,
+                        "a macro that returns members can only expand a `@generated_by` member; \
+                         an expression call site needs one expression"
                             .to_string(),
                     ));
                 }
@@ -389,84 +403,6 @@ fn span_value(span: Span, names: &generated::MetaNames) -> Result<Expr, ResolveE
     ))
 }
 
-/// A type annotation as source text (the `TypeExpr` view's payload).
-fn type_source(t: &Type) -> String {
-    match t {
-        Type::Named { name, .. } => name.clone(),
-        Type::Qualified { module, name, args } => {
-            let head = format!("{module}.{name}");
-            if args.is_empty() {
-                head
-            } else {
-                format!("{head}[{}]", type_list(args))
-            }
-        }
-        // `T?` / `T!` / `T!E` are stored as the private carriers `$Option` / `$Result`; print the
-        // surface spelling a user wrote and the parser reads back.
-        Type::Generic(head, args, _)
-            if crate::ast::unprivate(head) == "Option" && args.len() == 1 =>
-        {
-            format!("{}?", postfix_base(&args[0]))
-        }
-        Type::Generic(head, args, _)
-            if crate::ast::unprivate(head) == "Result" && args.len() == 1 =>
-        {
-            format!("{}!", postfix_base(&args[0]))
-        }
-        Type::Generic(head, args, _)
-            if crate::ast::unprivate(head) == "Result" && args.len() == 2 =>
-        {
-            format!("{}!{}", postfix_base(&args[0]), type_source(&args[1]))
-        }
-        Type::Generic(head, args, _) => format!("{head}[{}]", type_list(args)),
-        Type::Func {
-            params,
-            ret,
-            labels,
-            variadic,
-        } => {
-            let mut parts: Vec<String> = params
-                .iter()
-                .enumerate()
-                .map(|(i, p)| {
-                    let text = type_source(p);
-                    match labels.get(i).and_then(|l| l.as_ref()) {
-                        Some(label) => format!("{label}: {text}"),
-                        None => text,
-                    }
-                })
-                .collect();
-            match variadic {
-                Variadic::No => {}
-                Variadic::Pack => {
-                    if let Some(last) = parts.last_mut() {
-                        *last = format!("...{last}");
-                    }
-                }
-                Variadic::C => parts.push("...".to_string()),
-            }
-            format!("fn({}) -> {}", parts.join(", "), type_source(ret))
-        }
-        Type::Tuple(ts) => format!("({})", type_list(ts)),
-        Type::Nil(_) => "None".to_string(),
-    }
-}
-
-/// A type in the operand position of a postfix `?`/`!`: a func or tuple needs parentheses to keep
-/// the postfix outside it.
-fn postfix_base(t: &Type) -> String {
-    match t {
-        Type::Func { .. } | Type::Tuple(_) => format!("({})", type_source(t)),
-        Type::Named { .. } | Type::Qualified { .. } | Type::Generic(..) | Type::Nil(_) => {
-            type_source(t)
-        }
-    }
-}
-
-fn type_list(ts: &[Type]) -> String {
-    ts.iter().map(type_source).collect::<Vec<_>>().join(", ")
-}
-
 // ----- running one macro ---------------------------------------------------------------
 
 /// Where a macro name resolves to: the module that DECLARES it, and the declared fn name (an aliased
@@ -569,20 +505,28 @@ fn run_batch(
     driver: &str,
     fresh: &mut u32,
     with_source: bool,
-) -> Result<Vec<(Decoded, String)>, ResolveError> {
+) -> Result<Vec<(Decoded, Vec<String>)>, ResolveError> {
     let home = m.home;
     let driver = driver.to_string();
     let mut runner = graph.clone();
     // One driver fn per job: the program is compiled once, then each driver runs in a FRESH VM, so a
     // call site keeps its own module state and its own fuel budget.
     let drivers: Vec<String> = (0..jobs.len()).map(|k| format!("{driver}_{k}")).collect();
+    // The driver form comes from the macro's declared return type, read with the module's OWN
+    // spelling: read it BEFORE the `$meta` alias is injected, or every spelling becomes `$meta.*`.
+    let label = runner.modules[home].label();
+    let shape = {
+        let stmts = &runner.modules[home].ast.stmts;
+        driver_shape(
+            stmts,
+            find_macro(stmts, &m.decl_name, call_name, name_span, &label)?,
+        )
+    };
     // A quote in the DEFINING module lowers through that module's own `std.meta` spelling; bind the
     // unshadowable alias there too, so an import alias or a local cannot break it (D22).
     bind_meta_alias(&mut runner, home);
     let table = protocols(&runner);
     let stmts = std::mem::take(&mut runner.modules[home].ast.stmts);
-    let label = runner.modules[home].label();
-    find_macro(&stmts, &m.decl_name, call_name, name_span, &label)?;
     let kept = reachable(&stmts, &m.decl_name);
     sandbox_check(&stmts, &kept)?;
     let spots: Vec<(Span, Vec<Expr>)> = jobs.iter().map(|j| (j.span, j.args.clone())).collect();
@@ -593,7 +537,7 @@ fn run_batch(
     if home == entry {
         let mut reduced = check_reduce(stmts, &kept, &table);
         refuse_nested_calls(&mut reduced)?;
-        reduced.extend(driver_stmts(call_name, &spots, &driver, with_source));
+        reduced.extend(driver_stmts(call_name, &spots, &driver, with_source, shape));
         runner.modules[entry].ast.stmts = reduced;
     } else {
         // A non-entry home keeps every DECLARATION for the check (the entry's `from`-import still
@@ -604,7 +548,7 @@ fn run_batch(
         runner.modules[home].ast.stmts = reduced;
         let entry_stmts = std::mem::take(&mut runner.modules[entry].ast.stmts);
         let mut entry_out = check_reduce(entry_stmts, &Kept::default(), &table);
-        entry_out.extend(driver_stmts(call_name, &spots, &driver, with_source));
+        entry_out.extend(driver_stmts(call_name, &spots, &driver, with_source, shape));
         runner.modules[entry].ast.stmts = entry_out;
         kept_home = Some(kept);
     }
@@ -664,28 +608,38 @@ fn run_batch(
                 )),
             };
         }
-        // The driver prints the rendered source, then the wire form; the decoder reads the LAST
-        // non-empty line and the one before it is the expansion report.
+        // The driver prints each value's rendered source (when a report asks for it), then its wire
+        // form; one expression or block is one pair, a member list is one pair per member.
         let lines: Vec<&str> = run
             .stdout
             .lines()
             .filter(|l| !l.trim().is_empty())
             .collect();
-        let Some((line, source)) = lines.split_last() else {
-            return Err(err(
-                job.span,
-                format!("macro `@{call_name}` returned no value"),
-            ));
-        };
-        let mut decoded = decode(line, job.span, call_name).map_err(|m| err(job.span, m))?;
+        let (mut decoded, sources) = decode_lines(
+            &lines,
+            with_source,
+            shape == DriverShape::Members,
+            job.span,
+            call_name,
+        )
+        .map_err(|m| err(job.span, m))?;
         // Macro-built binders are freshened before splicing, so they cannot capture call-site
         // names (productionization item 5; see `freshen.rs`). A block's statements are walked in
-        // order, so a `let` binder is visible to the statements after it.
+        // order, so a `let` binder is visible to the statements after it. A returned member's body
+        // is a block too, so it gets the same treatment.
         match &mut decoded {
             Decoded::Expr(e) => freshen::freshen_binders(e, fresh),
             Decoded::Block(stmts) => freshen::freshen_statements(stmts, fresh),
+            Decoded::Members(ms) => {
+                for m in ms {
+                    if let Some(body) = &mut m.body {
+                        freshen::freshen_statements(body, fresh);
+                    }
+                }
+            }
+            Decoded::Member(_) => unreachable!("decode_lines aggregates a member into Members"),
         }
-        out.push((decoded, source.join("\n")));
+        out.push((decoded, sources));
     }
     Ok(out)
 }
@@ -1447,13 +1401,16 @@ fn sandboxed_name(module: &str) -> Option<(&'static str, &'static str)> {
 
 /// The synthesized drivers, ONE per job: `fn <base>_<k>(): print(<macro>(<arg>…).encode())`. `args`
 /// are already `std.meta` values: quoted source expressions for a `@macro` call, or compiler-built
-/// views for `@generated_by`. All drivers live in one program (one compile); each runs in its own
-/// fresh VM (own state and fuel), so a batch keeps per-call-site semantics.
+/// views for `@generated_by`. A macro declared to return `List[Member]` gets a `for` loop that
+/// prints one (source, wire) pair per member; every other return type keeps the expression driver
+/// byte for byte. All drivers live in one program (one compile); each runs in its own fresh VM (own
+/// state and fuel), so a batch keeps per-call-site semantics.
 fn driver_stmts(
     macro_name: &str,
     jobs: &[(Span, Vec<Expr>)],
     base: &str,
     with_source: bool,
+    shape: DriverShape,
 ) -> Vec<Stmt> {
     jobs.iter()
         .enumerate()
@@ -1517,16 +1474,41 @@ fn driver_stmts(
                 },
                 span,
             }];
-            if with_source {
+            if shape == DriverShape::Members {
+                // `-> List[Member]`: one (source, wire) pair per member. The driver has no
+                // parameters, so its loop binder cannot collide with anything.
+                let member = || Expr::new(ExprKind::Ident(MEMBER_BINDING.to_string()), span);
+                let mut loop_body = Vec::new();
+                if with_source {
+                    loop_body.push(Stmt {
+                        kind: StmtKind::Expr(print(method(member(), "to_source"))),
+                        span,
+                    });
+                }
+                loop_body.push(Stmt {
+                    kind: StmtKind::Expr(print(method(member(), "encode"))),
+                    span,
+                });
                 body.push(Stmt {
-                    kind: StmtKind::Expr(print(method(result(), "to_source"))),
+                    kind: StmtKind::For {
+                        target: Pattern::Ident(MEMBER_BINDING.to_string(), span, NodeId::fresh()),
+                        iter: result(),
+                        body: loop_body,
+                    },
+                    span,
+                });
+            } else {
+                if with_source {
+                    body.push(Stmt {
+                        kind: StmtKind::Expr(print(method(result(), "to_source"))),
+                        span,
+                    });
+                }
+                body.push(Stmt {
+                    kind: StmtKind::Expr(print(method(result(), "encode"))),
                     span,
                 });
             }
-            body.push(Stmt {
-                kind: StmtKind::Expr(print(method(result(), "encode"))),
-                span,
-            });
             Stmt {
                 kind: StmtKind::Fn(FnDecl {
                     name: format!("{base}_{k}"),
@@ -1551,6 +1533,9 @@ fn driver_stmts(
 /// The driver's binding for the macro result: an ordinary local (the driver has no parameters, so
 /// nothing can collide), evaluated ONCE and printed twice (source, then wire form).
 const RESULT_BINDING: &str = "macro_result";
+
+/// The loop binder of a member-list driver: `for macro_member in macro_result`.
+const MEMBER_BINDING: &str = "macro_member";
 
 /// What one runner entry produced: everything it printed, and the fault message when it failed.
 struct RunnerOut {
@@ -1617,13 +1602,66 @@ fn compile_error_at(message: &str, fallback: Span) -> Option<(Span, String)> {
 }
 
 /// A macro's decoded result. An expression is the only legal result at a call site; a statement
-/// block (an indented `@quote:` body) is legal only as a `@generated_by` member body (plan D35).
+/// block (an indented `@quote:` body) is legal only as a `@generated_by` member body (plan D35),
+/// and a member list is legal only as a derive result that splices whole members (plan D36/T33).
 enum Decoded {
     Expr(Expr),
     Block(Vec<Stmt>),
+    /// One wire `member` line. Aggregated into `Members` by [`decode_lines`] before splicing.
+    Member(QuotedMember),
+    Members(Vec<QuotedMember>),
 }
 
-/// Decode one macro result (`text`) into an expression or a statement block.
+/// One `std.meta.Member` a macro returned (plan D36): its already-parsed signature, its optional
+/// statement body, and the wire span that its name and diagnostics use.
+struct QuotedMember {
+    name: String,
+    params: Vec<Param>,
+    ret: Option<Type>,
+    type_params: Vec<String>,
+    /// Rendered `where` entries, carried faithfully for T34 to turn into real bounds. The splice
+    /// leaves them out on purpose until that milestone (a textual bound is not a `TypeParam` yet).
+    #[allow(dead_code)]
+    where_bounds: Vec<String>,
+    body: Option<Vec<Stmt>>,
+    span: Span,
+}
+
+/// The driver form chosen at synthesis from the macro's DECLARED return type (plan D36/T33): the
+/// decoder then selects by the wire's own tag, never by the job.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DriverShape {
+    /// `-> std.meta.Expr` (today's shape, including a Block result).
+    Expr,
+    /// `-> std.meta.Member`: one member printed.
+    Member,
+    /// `-> List[std.meta.Member]`: one (source, wire) pair per member.
+    Members,
+}
+
+/// The driver form for a macro fn: a syntactic match on the module's own spelling of `Member`
+/// (the same spelling discipline `MetaNames` uses). Anything else keeps today's expression driver.
+fn driver_shape(stmts: &[Stmt], decl: &FnDecl) -> DriverShape {
+    let Some(ret) = &decl.ret else {
+        return DriverShape::Expr;
+    };
+    let spellings = crate::desugar::meta_member_names(stmts, "Member");
+    if spellings.is_empty() {
+        return DriverShape::Expr;
+    }
+    let text = type_source(ret);
+    for member in spellings {
+        if text == member {
+            return DriverShape::Member;
+        }
+        if text == format!("List[{member}]") {
+            return DriverShape::Members;
+        }
+    }
+    DriverShape::Expr
+}
+
+/// Decode one macro result (`text`) into an expression, a statement block or one member.
 fn decode(text: &str, span: Span, macro_name: &str) -> Result<Decoded, String> {
     let mut d = Wire {
         bytes: text.as_bytes(),
@@ -1640,6 +1678,108 @@ fn decode(text: &str, span: Span, macro_name: &str) -> Result<Decoded, String> {
         ));
     }
     Ok(result)
+}
+
+/// Parse one type's source text with the ONE parser (plan T33): synthesize a one-parameter fn and
+/// read that parameter's annotation, exactly as `compiler/derive.rs` parses a synthesized method.
+/// No second type parser exists, and a hand-built member whose text is not one type is refused
+/// here rather than reaching the checker with a made-up AST.
+fn parse_type_text(text: &str, span: Span) -> Result<Type, String> {
+    if text.contains('\n') || text.contains('\r') {
+        return Err(format!("a member's type `{text}` must be one line"));
+    }
+    let src = format!("fn type_probe(x: {text}):\n    pass\n");
+    let (module, _) =
+        crate::parser::parse_module_source(&src, span.file, &|_| false).map_err(|e| match e {
+            crate::parser::SourceError::Lex(e) => {
+                format!("a member's type `{text}` does not lex: {}", e.message)
+            }
+            crate::parser::SourceError::Parse(e) => {
+                format!("a member's type `{text}` does not parse: {}", e.message)
+            }
+        })?;
+    let mut stmts = module.stmts;
+    if stmts.len() != 1 {
+        return Err(format!("a member's type `{text}` is not one type"));
+    }
+    let Some(Stmt {
+        kind: StmtKind::Fn(decl),
+        ..
+    }) = stmts.pop()
+    else {
+        return Err(format!("a member's type `{text}` is not one type"));
+    };
+    if decl.params.len() != 1 {
+        return Err(format!("a member's type `{text}` is not one type"));
+    }
+    let Some(param) = decl.params.into_iter().next() else {
+        return Err(format!("a member's type `{text}` is not one type"));
+    };
+    param
+        .ty
+        .ok_or_else(|| format!("a member's type `{text}` is not one type"))
+}
+
+/// Decode a driver's non-empty output lines. The driver prints each value as
+/// `<source, if any> <wire>`, so walking back from the end pairs a wire with the line before it.
+/// All members of a result become one `Decoded::Members`; one expression or block stays itself.
+fn decode_lines(
+    lines: &[&str],
+    with_source: bool,
+    expect_members: bool,
+    span: Span,
+    macro_name: &str,
+) -> Result<(Decoded, Vec<String>), String> {
+    let mut pieces: Vec<(Decoded, String)> = Vec::new();
+    let mut i = lines.len();
+    while i > 0 {
+        let wire = lines[i - 1];
+        i -= 1;
+        let decoded = decode(wire, span, macro_name)?;
+        let source = if with_source && i > 0 {
+            i -= 1;
+            lines[i].to_string()
+        } else {
+            String::new()
+        };
+        pieces.push((decoded, source));
+    }
+    pieces.reverse();
+    if pieces.is_empty() {
+        // A member list may be empty (the checker then reports the missing member); an expression
+        // result with no output is the driver failing to return anything.
+        if expect_members {
+            return Ok((Decoded::Members(Vec::new()), Vec::new()));
+        }
+        return Err(format!("macro `@{macro_name}` returned no value"));
+    }
+    let mut members = Vec::new();
+    let mut sources = Vec::new();
+    let mut single: Option<(Decoded, String)> = None;
+    for (decoded, source) in pieces {
+        match decoded {
+            Decoded::Member(m) => {
+                members.push(m);
+                sources.push(source);
+            }
+            Decoded::Expr(_) | Decoded::Block(_) => {
+                if single.is_some() || !members.is_empty() {
+                    return Err(
+                        "a macro result cannot mix returned members with an expression".to_string(),
+                    );
+                }
+                single = Some((decoded, source));
+            }
+            Decoded::Members(_) => {
+                unreachable!("decode() returns one member, never an aggregated list")
+            }
+        }
+    }
+    if !members.is_empty() {
+        return Ok((Decoded::Members(members), sources));
+    }
+    let (decoded, source) = single.expect("a non-empty result is either members or one value");
+    Ok((decoded, vec![source]))
 }
 
 struct Wire<'a> {
@@ -1754,18 +1894,100 @@ impl<'a> Wire<'a> {
         }
     }
 
-    /// A macro result: a `block` tag is a statement list, anything else is one expression.
+    /// A macro result, selected by its wire tag: `block` is a statement list, `member` is one
+    /// returned member (plan D36), anything else is one expression.
     fn result(&mut self) -> Result<Decoded, String> {
         self.ws();
         let save = self.pos;
         self.expect(b'(')?;
         let tag = self.word()?.to_string();
         self.pos = save;
-        if tag == "block" {
-            self.block().map(Decoded::Block)
-        } else {
-            self.expr().map(Decoded::Expr)
+        match tag.as_str() {
+            "block" => self.block().map(Decoded::Block),
+            "member" => self.member().map(Decoded::Member),
+            _ => self.expr().map(Decoded::Expr),
         }
+    }
+
+    /// `(member <span> |name| <nparams> <param>… |ret| <ret span> <ntp> |tp|… <nwb> |wb|… <0|1 block>)`
+    /// — one returned member, rebuilt as an ordinary function this splice can use.
+    fn member(&mut self) -> Result<QuotedMember, String> {
+        self.ws();
+        self.expect(b'(')?;
+        let word = self.word()?.to_string();
+        if word != "member" {
+            return Err(format!(
+                "malformed member: expected `member`, found `{word}`"
+            ));
+        }
+        let span = self.span()?;
+        let name = self.wire()?;
+        let n = self.count("parameter count")?;
+        let mut params = Vec::with_capacity(n);
+        for _ in 0..n {
+            params.push(self.param()?);
+        }
+        let ret_text = self.wire()?;
+        let ret_span = self.span()?;
+        let ntp = self.count("type parameter count")?;
+        let mut type_params = Vec::with_capacity(ntp);
+        for _ in 0..ntp {
+            type_params.push(self.wire()?);
+        }
+        let nwb = self.count("where-bound count")?;
+        let mut where_bounds = Vec::with_capacity(nwb);
+        for _ in 0..nwb {
+            where_bounds.push(self.wire()?);
+        }
+        let has_body = self.word()? == "1";
+        let body = if has_body { Some(self.block()?) } else { None };
+        self.ws();
+        self.expect(b')')?;
+        let ret = if ret_text == "None" {
+            None
+        } else {
+            Some(parse_type_text(&ret_text, ret_span)?)
+        };
+        Ok(QuotedMember {
+            name,
+            params,
+            ret,
+            type_params,
+            where_bounds,
+            body,
+            span,
+        })
+    }
+
+    /// `(param |name| <name span> |type| <type span>)` — one parameter of a returned member. `self`
+    /// is stored un-annotated (Chezzi's receiver rule), whatever text its view carried.
+    fn param(&mut self) -> Result<Param, String> {
+        self.ws();
+        self.expect(b'(')?;
+        let word = self.word()?.to_string();
+        if word != "param" {
+            return Err(format!(
+                "malformed parameter: expected `param`, found `{word}`"
+            ));
+        }
+        let name = self.wire()?;
+        let name_span = self.span()?;
+        let ty_text = self.wire()?;
+        let ty_span = self.span()?;
+        self.ws();
+        self.expect(b')')?;
+        let ty = if crate::ast::is_self_name(&name) {
+            None
+        } else {
+            Some(parse_type_text(&ty_text, ty_span)?)
+        };
+        Ok(Param {
+            name,
+            name_span,
+            ty,
+            default: None,
+            is_variadic: false,
+        })
     }
 
     fn expr(&mut self) -> Result<Expr, String> {

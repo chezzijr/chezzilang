@@ -383,3 +383,32 @@ test fn wire_match_two_bindings_decodes_and_runs():
 
 test fn wire_attr_renders_its_arguments():
     assert @w_attr() == "@rename(\"user_name\")"
+
+# A returned member's wire form (T33): the new `type_params`, `where_bounds` and `body` fields must
+# reach both the wire and the report text. One field order, pinned here so a rename cannot silently
+# drop a field from `Member.encode`.
+test fn a_member_encodes_its_new_fields():
+    s := std.meta.Span(4, 5)
+    body := std.meta.Expr(
+        s,
+        std.meta.ExprKind.Block(
+            [std.meta.Stmt.Plain(std.meta.Expr(s, std.meta.ExprKind.Int(1)))]
+        ),
+    )
+    m := std.meta.Member(
+        "dump",
+        [std.meta.Param("self", std.meta.TypeExpr("None", s), s)],
+        std.meta.TypeExpr("str", s),
+        ["T"],
+        ["T: Schema"],
+        ?body,
+        s,
+    )
+    wire := m.encode()
+    assert wire.starts_with("(member 4:5 |dump|"), wire
+    assert wire.contains("(param |self| 4:5 |None| 4:5)"), wire
+    assert wire.contains("|str| 4:5"), wire
+    assert wire.contains("1 |T|"), wire
+    assert wire.contains("1 |T: Schema|"), wire
+    assert wire.contains("1 (block 4:5"), wire
+    assert m.to_source() == "fn dump[T](self) -> str where T: Schema: {1}", m.to_source()

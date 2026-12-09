@@ -131,16 +131,61 @@ struct Param:
     span: Span
 
     fn to_source(self) -> str:
+        # `self` is written bare; its view carries the void text `None`, which is not a source
+        # annotation (the checker accepts an un-annotated receiver).
+        if self.name == "self":
+            return "self"
         return self.name + ": " + self.ty.to_source()
 
-# One protocol member signature as a macro sees it: the name, the parameters, the return type and
-# the span. Generated members take this signature as written, so a body-only macro (plan D16) reads
-# a parameter's name from here.
+    # The member wire's parameter cell: `(param |name| namespan |type| typespan)`.
+    fn encode(self) -> str:
+        return "(param " + wire(self.name) + " " + "{self.span.line}:{self.span.col}" + " " + wire(self.ty.text) + " " + "{self.ty.span.line}:{self.ty.span.col}" + ")"
+
+# One protocol member signature as a macro sees it: the name, the parameters, the return type, the
+# type-parameter names, the rendered `where` bounds, an optional body and the span. Generated members
+# take this signature as written, so a body-only macro (plan D16) reads a parameter's name from here.
+#
+# A derive may RETURN members too (plan D36): `body` holds the indented `@quote:`'s statement list as
+# an `ExprKind.Block` when it builds one, and an input view of a just-announced signature carries
+# `None`. `type_params` are names; `where_bounds` are source texts such as `"T: Schema"`, so a future
+# milestone can turn them into real bounds without a second type parser.
 struct Member:
     name: str
     params: List[Param]
     ret: TypeExpr
+    # Type-parameter NAMES (`fn f[T]` → `["T"]`).
+    type_params: List[str]
+    # Rendered `where` entries (`where T: Schema` → `["T: Schema"]`), in source order.
+    where_bounds: List[str]
+    # The member's body, as an `Expr` whose kind is `Block`, or `None` for a declaration only.
+    body: Expr?
     span: Span
+
+    fn to_source(self) -> str:
+        tparams := ""
+        if self.type_params.len() > 0:
+            tparams = "[" + ", ".join(self.type_params) + "]"
+        where_text := ""
+        if self.where_bounds.len() > 0:
+            where_text = " where " + ", ".join(self.where_bounds)
+        body := ""
+        match self.body:
+            ?b:
+                body = ": " + render(b.kind)
+            None:
+                body = ""
+        return "fn " + self.name + tparams + "(" + join_params(self.params) + ") -> " + self.ret.text + where_text + body
+
+    # The member's wire form (T33): `(member span |name| n param… |ret| retspan ntp |tp|… nwb |wb|…
+    # <0|1 block>)`. One field order, decoded by `src/macro_expand.rs`'s `Wire::member`.
+    fn encode(self) -> str:
+        out := "(member " + "{self.span.line}:{self.span.col} " + wire(self.name)
+        out = out + " {self.params.len()}" + enc_params(self.params)
+        out = out + " " + wire(self.ret.text) + " " + "{self.ret.span.line}:{self.ret.span.col}"
+        out = out + " " + enc_strs(self.type_params)
+        out = out + " " + enc_strs(self.where_bounds)
+        out = out + " " + enc_body(self.body)
+        return out + ")"
 
 # A struct declaration as a macro sees it: its name, its fields and the span of its name.
 struct Struct:
@@ -226,7 +271,8 @@ fn render(k: ExprKind) -> str:
                 out = out + " case " + pat_source(a.pat) + ": " + render(a.body.kind)
             return out
         ExprKind.Block(stmts):
-            return "{" + join_stmts(stmts) + "}"
+            # Doubled braces: a single `{`/`}` would open an interpolation hole in this literal.
+            return "{{" + join_stmts(stmts) + "}}"
         ExprKind.Other(s):
             return s
 
@@ -270,6 +316,16 @@ fn join_entries(xs: List[Expr]) -> str:
             out = out + ", "
         out = out + render(xs[i].kind) + ": " + render(xs[i + 1].kind)
         i = i + 2
+    return out
+
+fn join_params(params: List[Param]) -> str:
+    out := ""
+    first := true
+    for p in params:
+        if not first:
+            out = out + ", "
+        first = false
+        out = out + p.to_source()
     return out
 
 # A statement list as `{a; b}`: `to_source()` is a report, not a re-parse, so `; ` is enough.
@@ -402,6 +458,27 @@ fn enc_pat(p: Pat) -> str:
 
 fn enc_list(xs: List[Expr]) -> str:
     return "{xs.len()}" + enc_tail(xs)
+
+fn enc_params(params: List[Param]) -> str:
+    out := ""
+    for p in params:
+        out = out + " " + p.encode()
+    return out
+
+# A `List[str]` as `count |s|…`.
+fn enc_strs(xs: List[str]) -> str:
+    out := "{xs.len()}"
+    for x in xs:
+        out = out + " " + wire(x)
+    return out
+
+# A member body: `0` for `None`, else `1 <block expr>`.
+fn enc_body(b: Expr?) -> str:
+    match b:
+        ?e:
+            return "1 " + e.encode()
+        None:
+            return "0"
 
 fn enc_stmts(stmts: List[Stmt]) -> str:
     out := ""

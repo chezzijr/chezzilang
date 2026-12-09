@@ -23,6 +23,9 @@ fn decode_at(text: &str) -> Result<Expr, String> {
     match decode_result_at(text)? {
         Decoded::Expr(e) => Ok(e),
         Decoded::Block(_) => Err("expected an expression result, got a block".to_string()),
+        Decoded::Member(_) | Decoded::Members(_) => {
+            Err("expected an expression result, got a member".to_string())
+        }
     }
 }
 
@@ -625,6 +628,175 @@ fn a_generic_protocol_is_refused_with_a_clear_error() {
          fn m(sig: std.meta.Member, item: std.meta.Struct) -> std.meta.Expr:\n    return @quote: 1\n",
     );
     assert!(e.contains("generic protocol"), "{e}");
+}
+
+// ----- returned members (T33) ----------------------------------------------------------------
+
+#[test]
+fn two_returned_members_with_one_name_are_refused_at_the_marked_member() {
+    let e = expand_res(
+        "import std.meta\n\
+         import Item from std.meta\n\
+         protocol P:\n    \
+             @generated_by(m)\n    \
+             fn dump(self) -> str\n\
+         struct S(P):\n    x: int\n\
+         @macro\n\
+         fn m(sig: std.meta.Member, item: Item) -> List[std.meta.Member]:\n    \
+             return @quote:\n        \
+                 fn dump(self) -> str:\n            \
+                     return \"a\"\n        \
+                 fn dump(self) -> str:\n            \
+                     return \"b\"\n",
+    );
+    assert!(
+        e.message.contains("twice") || e.message.contains("duplicate"),
+        "{}",
+        e.message
+    );
+    assert_eq!(
+        (e.span.line, e.span.col),
+        (5, 8),
+        "the marked member's span"
+    );
+}
+
+/// Expand `src` (which must succeed) and return its first CHECKER error. An expander veto is a
+/// test failure here: D36 leaves the signature to the checker.
+fn check_err(src: &str) -> crate::checker::CheckError {
+    let dir = crate::test_support::TmpDir::new();
+    let entry = dir.write("main.chz", src);
+    let graph = super::build_graph(&entry, None, None).expect("the expansion must succeed");
+    let errs = crate::checker::check_graph(&graph).expect_err("expected a checker error");
+    errs.into_iter()
+        .find(|e| e.severity == crate::checker::Severity::Error)
+        .expect("at least one error-severity diagnostic")
+}
+
+#[test]
+fn a_returned_member_with_the_wrong_signature_is_a_checker_error() {
+    // The protocol's signature stays the checker's contract: a returned member that does not match
+    // it is an ordinary conformance error, never an expander veto (plan D36).
+    let e = check_err(
+        "import std.meta\n\
+         import Item from std.meta\n\
+         protocol P:\n    \
+             @generated_by(m)\n    \
+             fn dump(self) -> str\n\
+         struct S(P):\n    x: int\n\
+         @macro\n\
+         fn m(sig: std.meta.Member, item: Item) -> std.meta.Member:\n    \
+             return @quote:\n        \
+                 fn dump(self, extra: int) -> str:\n            \
+                     return \"x\"\n",
+    );
+    assert!(e.message.contains("does not satisfy"), "{}", e.message);
+    assert!(e.message.contains("fn dump(self) -> str"), "{}", e.message);
+}
+
+#[test]
+fn a_member_returned_to_an_expression_call_site_is_refused() {
+    // Like a Block (T32), a Member is a derive result, never an expression's value.
+    let e = expand_res(
+        "import std.meta\n\
+         @macro\n\
+         fn m() -> std.meta.Member:\n    \
+             return @quote:\n        \
+                 fn g(self) -> int:\n            \
+                     return 1\n\
+         print(@m())\n",
+    );
+    assert!(e.message.contains("returns members"), "{}", e.message);
+    assert_eq!(e.span.line, 7, "the call site");
+}
+
+#[test]
+fn a_declaration_only_member_is_left_to_the_checker() {
+    // A returned member with no body is spliced as an empty (`pass`) body. A member with a return
+    // type then gets the checker's ordinary fall-off error — never an expander veto (D36).
+    let src = "import std.meta\n\
+               import Item from std.meta\n\
+               protocol P:\n    \
+                   @generated_by(m)\n    \
+                   fn dump(self) -> str\n\
+               struct S(P):\n    x: int\n\
+               @macro\n\
+               fn m(sig: std.meta.Member, item: Item) -> std.meta.Member:\n    \
+                   s := std.meta.Span(1, 1)\n    \
+                   return std.meta.Member(sig.name, sig.params, std.meta.TypeExpr(\"str\", s), [], [], None, s)\n";
+    let dir = crate::test_support::TmpDir::new();
+    let entry = dir.write("main.chz", src);
+    let graph = super::build_graph(&entry, None, None)
+        .expect("a declaration-only member is not an expander error");
+    let errs = crate::checker::check_graph(&graph).expect_err("the checker owns the body");
+    assert!(
+        errs.iter()
+            .any(|e| e.severity == crate::checker::Severity::Error
+                && e.message.contains("can fall off the end")),
+        "{errs:?}"
+    );
+}
+
+#[test]
+fn a_member_body_is_freshened_before_splicing() {
+    // A hand-built body with a `$`-marked binder is renamed like any other decoded block, so two
+    // sites can never share the spelling (productionization item 5; plan T33 point e).
+    let src = "import std.meta\n\
+               import Item from std.meta\n\
+               protocol P:\n    \
+                   @generated_by(m)\n    \
+                   fn dump(self) -> int\n\
+               struct S(P):\n    x: int\n\
+               @macro\n\
+               fn m(sig: std.meta.Member, item: Item) -> std.meta.Member:\n    \
+                   s := std.meta.Span(3, 4)\n    \
+                   body := std.meta.Expr(s, std.meta.ExprKind.Block([std.meta.Stmt.Let(\"v$1\", std.meta.Expr(s, std.meta.ExprKind.Int(1)))]))\n    \
+                   return std.meta.Member(sig.name, sig.params, std.meta.TypeExpr(\"int\", s), [], [], ?body, s)\n";
+    let dir = crate::test_support::TmpDir::new();
+    let entry = dir.write("main.chz", src);
+    let graph = super::build_graph(&entry, None, None).expect("expands");
+    let last = graph.modules.len() - 1;
+    let mut binder = None;
+    for stmt in &graph.modules[last].ast.stmts {
+        if let StmtKind::Struct { methods, .. } = &stmt.kind
+            && let Some(dump) = methods.iter().find(|m| m.name == "dump")
+        {
+            for s in &dump.body {
+                if let StmtKind::Let { target, .. } = &s.kind
+                    && let Pattern::Ident(name, ..) = target
+                {
+                    binder = Some(name.clone());
+                }
+            }
+        }
+    }
+    assert_eq!(binder.as_deref(), Some("v$1$0"), "the member body binder");
+}
+
+#[test]
+fn decodes_a_returned_member_with_every_field() {
+    // `(member span |name| nparam… |ret| retspan ntp |tp|… nwb |wb|… <0|1 block>)`.
+    let text = "(member 2:3 |dump| 2 \
+                (param |self| 2:3 |None| 2:3) \
+                (param |n| 2:4 |int| 2:5) \
+                |str| 2:6 1 |T| 1 |T: Schema| 1 \
+                (block 2:3 1 (stmt-ret 1 (str 2:7 |x|))))";
+    let Decoded::Member(m) = decode_result_at(text).expect("decodes") else {
+        panic!("expected a member")
+    };
+    assert_eq!(m.name, "dump");
+    assert_eq!(m.params.len(), 2);
+    assert!(m.params[0].is_self());
+    assert!(m.params[0].ty.is_none(), "self stays un-annotated");
+    assert!(matches!(&m.params[1].ty, Some(Type::Named { name, .. }) if name == "int"));
+    assert!(matches!(&m.ret, Some(Type::Named { name, .. }) if name == "str"));
+    assert_eq!(m.type_params, ["T"]);
+    assert_eq!(m.where_bounds, ["T: Schema"]);
+    let body = m.body.expect("the body block");
+    assert_eq!(body.len(), 1);
+    assert!(matches!(body[0].kind, StmtKind::Return(Some(_))));
+    assert_eq!((m.span.line, m.span.col), (2, 3));
+    assert_eq!(m.span.file, 7, "the call site's file");
 }
 
 // ----- a macro helper's body is checked (M9) ------------------------------------------------
@@ -1415,7 +1587,7 @@ fn a_type_view_is_the_surface_spelling() {
                 params: vec![Type::named("int")],
                 ret: Box::new(Type::named("str")),
                 labels: vec![Some("x".to_string())],
-                variadic: Variadic::No,
+                variadic: crate::ast::Variadic::No,
             },
             "fn(x: int) -> str",
         ),

@@ -12,26 +12,34 @@
 //! such import is a resolve error at the `@` — a quote cannot be quietly unshadowable without an
 //! import to name the types it builds.
 //!
-//! Scope: expression quotes and (plan D35) an indented statement-list quote, which lowers to a
-//! `std.meta.ExprKind.Block` of `Let` / `Ret` / `Plain` statements. Any other statement kind, a
-//! member (`fn …`) or an unsupported node kind is refused with a clear error, never faked. Spans:
-//! literal quote nodes carry the quote's own span; a spliced hole keeps its own.
+//! Scope: expression quotes, (plan D35) an indented statement-list quote that lowers to a
+//! `std.meta.ExprKind.Block` of `Let` / `Ret` / `Plain` statements, and (plan T33) a member quote
+//! whose body is one or more `fn` declarations. A member quote lowers each `fn` to a
+//! `std.meta.Member` value (one `fn` → a `Member`, several → a `List[Member]`), so a derive can
+//! return a whole member signature instead of only a body. Any other statement kind or an
+//! unsupported node kind is refused with a clear error, never faked. Spans: literal quote nodes
+//! carry the quote's own span; a spliced hole keeps its own.
 
-use crate::ast::{Expr, ExprKind, Import, Pattern, Quote, Stmt, StmtKind};
+use crate::ast::{
+    Bound, Expr, ExprKind, FnDecl, Import, Pattern, Quote, Stmt, StmtKind, TypeParam, type_source,
+};
 use crate::lexer::Span;
 use crate::resolver::ResolveError;
 
-/// The spellings that name `Expr`, `Span` and `ExprKind` in the module being lowered. `stmt` is
-/// resolved the same way but only needed by a block quote, so an expression-only module that
-/// from-imports the other three keeps working.
+/// The spellings that name the `std.meta` types a lowered quote builds. `stmt`, `member`, `param`
+/// and `type_expr` are resolved the same way but only needed by the quote shape that uses them, so
+/// an expression-only module that from-imports `Expr`/`Span`/`ExprKind` keeps working.
 pub(super) struct MetaAccess {
     expr: String,
     span: String,
     kind: String,
     stmt: Option<String>,
+    member: Option<String>,
+    param: Option<String>,
+    type_expr: Option<String>,
 }
 
-/// Which names this module's `std.meta` import gives the three types a lowered quote builds.
+/// Which names this module's `std.meta` import gives the types a lowered quote builds.
 ///
 /// A module import (aliased or not) wins over a from-import because it is the shorter spelling and
 /// the one the error message recommends. `None` means the module does not import `std.meta` at all.
@@ -41,7 +49,30 @@ pub(super) fn meta_access(stmts: &[Stmt]) -> Option<MetaAccess> {
         span: meta_member_name(stmts, "Span")?,
         kind: meta_member_name(stmts, "ExprKind")?,
         stmt: meta_member_name(stmts, "Stmt"),
+        member: meta_member_name(stmts, "Member"),
+        param: meta_member_name(stmts, "Param"),
+        type_expr: meta_member_name(stmts, "TypeExpr"),
     })
+}
+
+impl MetaAccess {
+    /// The spelling of `member` this module's import gives, or a resolve error naming the remedy.
+    fn need(
+        &self,
+        member: &str,
+        spelling: &Option<String>,
+        span: Span,
+    ) -> Result<String, ResolveError> {
+        spelling.clone().ok_or_else(|| {
+            err(
+                span,
+                format!(
+                    "a member `@quote:` needs `{member}` from `std.meta`: add `import std.meta` \
+                     (or import `{member}` from std.meta) to this module"
+                ),
+            )
+        })
+    }
 }
 
 /// The module prefix this module's `std.meta` import gives it: `std.meta`, or an `as` alias, or the
@@ -72,22 +103,50 @@ pub fn meta_prefix(stmts: &[Stmt]) -> Option<String> {
     None
 }
 
-/// This module's spelling of one `std.meta` member: `<prefix>.Struct` when the module imports
-/// `std.meta` as a module, else the name a from-import binds. `None` when the module binds neither.
-pub fn meta_member_name(stmts: &[Stmt], member: &str) -> Option<String> {
-    if let Some(prefix) = meta_prefix(stmts) {
-        return Some(format!("{prefix}.{member}"));
+/// Every spelling this module's imports give one `std.meta` member, in the order a name resolves:
+/// module prefixes first (`std.meta.Member`, an `as` alias, the `$meta` runner alias), then the
+/// names a from-import binds (possibly split across several `from std.meta` lines). Empty when the
+/// module binds the member no way.
+///
+/// [`meta_member_name`] is the first (the one a lowered quote spells); the whole set is for a
+/// caller that must RECOGNIZE a type text already written with any legal spelling.
+pub fn meta_member_names(stmts: &[Stmt], member: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for s in stmts {
+        let StmtKind::Import(import) = &s.kind else {
+            continue;
+        };
+        match import {
+            Import::Module { path, alias, .. }
+                if path == &["std".to_string(), "meta".to_string()] =>
+            {
+                let prefix = alias.clone().unwrap_or_else(|| "std.meta".to_string());
+                out.push(format!("{prefix}.{member}"));
+            }
+            Import::From { path, names, .. } if path == &["std".to_string()] => {
+                if let Some((_, a)) = names.iter().find(|(n, _)| n == "meta") {
+                    let prefix = a.clone().unwrap_or_else(|| "meta".to_string());
+                    out.push(format!("{prefix}.{member}"));
+                }
+            }
+            Import::Module { .. } | Import::From { .. } | Import::Variants { .. } => {}
+        }
     }
-    // A from-import. The names may be split across several `from std.meta` imports.
     for s in stmts {
         if let StmtKind::Import(Import::From { path, names, .. }) = &s.kind
             && path == &["std".to_string(), "meta".to_string()]
             && let Some((_, a)) = names.iter().find(|(n, _)| n == member)
         {
-            return Some(a.clone().unwrap_or_else(|| member.to_string()));
+            out.push(a.clone().unwrap_or_else(|| member.to_string()));
         }
     }
-    None
+    out
+}
+
+/// This module's spelling of one `std.meta` member: `<prefix>.Struct` when the module imports
+/// `std.meta` as a module, else the name a from-import binds. `None` when the module binds neither.
+pub fn meta_member_name(stmts: &[Stmt], member: &str) -> Option<String> {
+    meta_member_names(stmts, member).into_iter().next()
 }
 
 /// Lower one `@quote:` expression to the AST that builds its `std.meta.Expr` value.
@@ -113,6 +172,28 @@ pub(super) fn lower_quote(quote: Quote, access: Option<&MetaAccess>) -> Result<E
     if body.is_empty() {
         return Err(err(span, "an `@quote:` needs a body".to_string()));
     }
+    // A member quote (plan T33) is an indented `@quote:` whose body is `fn` declarations: each
+    // lowers to a `std.meta.Member` VALUE, not to syntax data. Mixing them with ordinary
+    // statements has no meaning, so it is refused here instead of silently picking one shape.
+    let fns = body
+        .iter()
+        .filter(|s| matches!(s.kind, StmtKind::Fn(_)))
+        .count();
+    if fns > 0 {
+        if fns != body.len() {
+            return Err(err(
+                span,
+                "an `@quote:` body is either expression statements or `fn` declarations, not both"
+                    .to_string(),
+            ));
+        }
+        return lower_members(span, body, access);
+    }
+    lower_block(span, body, access)
+}
+
+/// An indented expression quote: the statement list as a `std.meta.ExprKind.Block` value.
+fn lower_block(span: Span, body: Vec<Stmt>, access: &MetaAccess) -> Result<Expr, ResolveError> {
     let Some(stmt_name) = access.stmt.clone() else {
         return Err(err(
             span,
@@ -131,6 +212,129 @@ pub(super) fn lower_quote(quote: Quote, access: Option<&MetaAccess>) -> Result<E
         some(access, span, "Block", vec![list]),
         access,
     ))
+}
+
+/// The `fn` declarations of a member quote as one `Member` value (one `fn`) or a `List[Member]`.
+fn lower_members(span: Span, body: Vec<Stmt>, access: &MetaAccess) -> Result<Expr, ResolveError> {
+    let member = access.need("Member", &access.member, span)?;
+    let mut values = Vec::with_capacity(body.len());
+    for s in body {
+        let StmtKind::Fn(decl) = s.kind else {
+            unreachable!("the caller checked that every statement is a fn")
+        };
+        values.push(lower_member(decl, &member, access)?);
+    }
+    if values.len() == 1 {
+        return Ok(values.pop().expect("one member"));
+    }
+    Ok(Expr::new(ExprKind::List(values, None), span))
+}
+
+/// One quoted `fn` as `std.meta.Member(name, params, ret, type_params, where_bounds, body, span)`.
+///
+/// The parameter/return types keep their SURFACE spelling (the one owner is `ast::type_source`), so
+/// the spliced member parses back to the same type. `self` has no annotation; it is spelled `None`,
+/// the void text the input view already uses for it, and the decoder restores it as untyped.
+fn lower_member(decl: FnDecl, member: &str, access: &MetaAccess) -> Result<Expr, ResolveError> {
+    let span = decl.name_span;
+    let param_name = access.need("Param", &access.param, span)?;
+    let type_name = access.need("TypeExpr", &access.type_expr, span)?;
+    let mut params = Vec::with_capacity(decl.params.len());
+    for p in &decl.params {
+        let text =
+            p.ty.as_ref()
+                .map(type_source)
+                .unwrap_or_else(|| "None".to_string());
+        let ty = call(
+            &type_name,
+            vec![str_lit(text, p.name_span), span_cell(p.name_span, access)],
+            p.name_span,
+        );
+        params.push(call(
+            &param_name,
+            vec![
+                str_lit(p.name.clone(), p.name_span),
+                ty,
+                span_cell(p.name_span, access),
+            ],
+            p.name_span,
+        ));
+    }
+    let ret_text = decl
+        .ret
+        .as_ref()
+        .map(type_source)
+        .unwrap_or_else(|| "None".to_string());
+    let ret = call(
+        &type_name,
+        vec![str_lit(ret_text, span), span_cell(span, access)],
+        span,
+    );
+    let type_params = str_list(
+        decl.type_params.iter().map(|t| t.name.clone()).collect(),
+        span,
+    );
+    // Bounds live in TWO surface places (`fn f[T: Schema]` and `where T: Schema`); `Member` has one
+    // text list, so both are rendered here, type-parameter entries first. T34 merges them by name.
+    let mut bounds: Vec<String> = decl
+        .type_params
+        .iter()
+        .filter(|t| !t.bounds.is_empty())
+        .map(type_param_text)
+        .collect();
+    bounds.extend(decl.where_bounds.iter().map(type_param_text));
+    let where_bounds = str_list(bounds, span);
+    let body = lower_block(span, decl.body, access)?;
+    Ok(call(
+        member,
+        vec![
+            str_lit(decl.name, span),
+            Expr::new(ExprKind::List(params, None), span),
+            ret,
+            type_params,
+            where_bounds,
+            wrap_some(body, span),
+            span_cell(span, access),
+        ],
+        span,
+    ))
+}
+
+/// A `where` entry as its source text: `T: Schema`, `T: Add + Mul`, `S: Iterator[T]`.
+fn type_param_text(t: &TypeParam) -> String {
+    if t.bounds.is_empty() {
+        return t.name.clone();
+    }
+    let bounds: Vec<String> = t.bounds.iter().map(bound_text).collect();
+    format!("{}: {}", t.name, bounds.join(" + "))
+}
+
+fn bound_text(b: &Bound) -> String {
+    if b.args.is_empty() {
+        return b.name.clone();
+    }
+    let args: Vec<String> = b.args.iter().map(type_source).collect();
+    format!("{}[{}]", b.name, args.join(", "))
+}
+
+/// `[a, b]` as a `List[str]` value of string literals.
+fn str_list(items: Vec<String>, span: Span) -> Expr {
+    Expr::new(
+        ExprKind::List(items.into_iter().map(|s| str_lit(s, span)).collect(), None),
+        span,
+    )
+}
+
+/// `Span(line, col)` for a node.
+fn span_cell(span: Span, access: &MetaAccess) -> Expr {
+    call(
+        &access.span,
+        vec![
+            int_lit(i64::from(span.line), span),
+            int_lit(i64::from(span.col), span),
+        ],
+        span,
+    )
 }
 
 /// One statement of an indented `@quote:`. The meta `Stmt` set is `Let`, `Ret` and `Plain`; every

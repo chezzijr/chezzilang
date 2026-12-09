@@ -24,7 +24,7 @@ use crate::resolver::{ModuleGraph, ResolveError};
 use std::collections::HashMap;
 
 mod quote;
-pub use quote::{meta_member_name, meta_prefix};
+pub use quote::{meta_member_name, meta_member_names, meta_prefix};
 
 /// How an omitted argument is materialised at a call site.
 ///
@@ -2100,14 +2100,28 @@ mod tests {
     }
 
     #[test]
-    fn a_member_quote_is_refused_in_m2() {
-        let e = crate::compiler::compile_source(
+    fn a_member_quote_lowers_to_a_member_value() {
+        // T33: a quoted `fn` is a `std.meta.Member` VALUE, not syntax data. Returning one from a
+        // fn declared `-> std.meta.Expr` is then an ordinary checker type error (never a lowering
+        // refusal), which is exactly what this pins.
+        let dir = crate::test_support::TmpDir::new();
+        let entry = dir.write(
+            "main.chz",
             "import std.meta\nfn f() -> std.meta.Expr:\n    return @quote:\n        fn g() -> int:\n            return 1\n",
-        )
-        .expect_err("M2 captures expressions only");
+        );
+        let graph = crate::resolver::build_graph(&entry)
+            .expect("a member quote lowers; the TYPE error is the checker's");
+        let errs =
+            crate::checker::check_graph(&graph).expect_err("the quote's type is Member, not Expr");
+        let e = errs
+            .iter()
+            .find(|e| e.severity == crate::checker::Severity::Error)
+            .expect("an error-severity diagnostic");
         assert!(
-            e.message.contains("one expression"),
-            "message says what is supported: {}",
+            !e.message.contains("@quote")
+                && e.message
+                    .contains("expected return type Expr, found Member"),
+            "an ordinary type error: {:?}",
             e.message
         );
     }

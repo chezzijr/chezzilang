@@ -128,10 +128,50 @@ pub(super) fn expand_generated_members(
     if jobs.is_empty() {
         return Ok(());
     }
+    // Every (target, name) the type already defines: a user-written method, plus each member an
+    // earlier planned job spliced. One dedupe across the whole expansion, so a returned helper
+    // never overwrites the user's method (D8) or an earlier job's member.
+    let mut defined: HashSet<(Target, String)> = HashSet::new();
+    for (idx, stmt) in graph.modules[entry].ast.stmts.iter().enumerate() {
+        let (target, methods) = match &stmt.kind {
+            StmtKind::Struct { methods, .. } => (Target::Struct(idx), methods),
+            StmtKind::Enum { methods, .. } => (Target::Enum(idx), methods),
+            StmtKind::Let { .. }
+            | StmtKind::Assign { .. }
+            | StmtKind::Fn(_)
+            | StmtKind::Protocol { .. }
+            | StmtKind::TypeAlias { .. }
+            | StmtKind::If { .. }
+            | StmtKind::For { .. }
+            | StmtKind::While { .. }
+            | StmtKind::Match { .. }
+            | StmtKind::Return(_)
+            | StmtKind::Yield(_)
+            | StmtKind::Defer(_)
+            | StmtKind::Parallel { .. }
+            | StmtKind::Spawn(_)
+            | StmtKind::Wait { .. }
+            | StmtKind::Break
+            | StmtKind::Continue
+            | StmtKind::Pass
+            | StmtKind::Import(_)
+            | StmtKind::Extern { .. }
+            | StmtKind::Native(_)
+            | StmtKind::NativeStruct { .. }
+            | StmtKind::NativeEnum { .. }
+            | StmtKind::NativeType { .. }
+            | StmtKind::Assert { .. }
+            | StmtKind::Expr(_) => continue,
+        };
+        for m in methods {
+            defined.insert((target, m.name.clone()));
+        }
+    }
     // Run every job against the untouched graph first: running borrows the graph, so the item
     // cannot be mutated while its macro runs. Splice after all runs. Jobs that use the SAME derive
     // macro share one runner program (productionization item 4), so a 3-member derive is one compile.
-    let generated: Vec<(Target, FnDecl)> = {
+    let mut generated: Vec<(Target, FnDecl)> = Vec::new();
+    {
         let names = MetaNames {
             stmts: &graph.modules[entry].ast.stmts,
             span: marked[0].sig.name_span,
@@ -176,7 +216,7 @@ pub(super) fn expand_generated_members(
                 None => groups.push((name, vec![i])),
             }
         }
-        let mut bodies: Vec<Option<Decoded>> = plans.iter().map(|_| None).collect();
+        let mut results: Vec<Option<(Decoded, Vec<String>)>> = plans.iter().map(|_| None).collect();
         for (name, idxs) in groups {
             let first = &plans[idxs[0]];
             let g0 = &marked[first.marked];
@@ -199,29 +239,93 @@ pub(super) fn expand_generated_members(
                 fresh,
                 with_source,
             )?;
-            for (&i, (body, source)) in idxs.iter().zip(values) {
-                if !source.is_empty() {
-                    let at = &marked[plans[i].marked];
-                    entries.push((
-                        at.sig.name_span,
-                        format!(
-                            "{}:{} @generated_by({}) {} -> {}",
-                            at.sig.name_span.line, at.sig.name_span.col, name, at.sig.name, source
-                        ),
-                    ));
+            for (&i, value) in idxs.iter().zip(values) {
+                let at = &marked[plans[i].marked];
+                // A member list reports one line per SPLICED member, after the dedupe below; a
+                // body-only result keeps its single line here (today's shape byte for byte).
+                if !matches!(value.0, Decoded::Members(_)) {
+                    let source = value.1.join("\n");
+                    if !source.is_empty() {
+                        entries.push((
+                            at.sig.name_span,
+                            format!(
+                                "{}:{} @generated_by({}) {} -> {}",
+                                at.sig.name_span.line,
+                                at.sig.name_span.col,
+                                name,
+                                at.sig.name,
+                                source
+                            ),
+                        ));
+                    }
                 }
-                bodies[i] = Some(body);
+                results[i] = Some(value);
             }
         }
-        plans
-            .iter()
-            .enumerate()
-            .map(|(i, p)| {
-                let body = bodies[i].take().expect("every plan produced a body");
-                (p.target, generated_method(&marked[p.marked].sig, body))
-            })
-            .collect()
-    };
+        for (i, p) in plans.iter().enumerate() {
+            let (result, sources) = results[i].take().expect("every plan produced a result");
+            let at = &marked[p.marked];
+            let target = p.target;
+            match result {
+                Decoded::Expr(e) => {
+                    let decl = generated_method(&at.sig, Decoded::Expr(e));
+                    if defined.insert((target, decl.name.clone())) {
+                        generated.push((target, decl));
+                    }
+                }
+                Decoded::Block(stmts) => {
+                    let decl = generated_method(&at.sig, Decoded::Block(stmts));
+                    if defined.insert((target, decl.name.clone())) {
+                        generated.push((target, decl));
+                    }
+                }
+                Decoded::Member(_) => {
+                    unreachable!("decode_lines aggregates members before the splice")
+                }
+                Decoded::Members(members) => {
+                    // A name written twice in ONE result is refused even when the type already
+                    // defines it: the macro's own list must be unambiguous (D36, D29's rule).
+                    let mut seen: HashSet<String> = HashSet::new();
+                    for m in &members {
+                        if !seen.insert(m.name.clone()) {
+                            return Err(err(
+                                at.sig.name_span,
+                                format!(
+                                    "`@{}` returned a member named `{}` twice: a generated \
+                                     member list has one member per name",
+                                    at.macro_name, m.name
+                                ),
+                            ));
+                        }
+                    }
+                    // Result order, first-wins across the whole expansion: the marked member (or
+                    // any helper) is skipped when the type already defines that name.
+                    for (k, m) in members.iter().enumerate() {
+                        if !defined.insert((target, m.name.clone())) {
+                            continue;
+                        }
+                        if with_source
+                            && let Some(source) = sources.get(k)
+                            && !source.is_empty()
+                        {
+                            entries.push((
+                                at.sig.name_span,
+                                format!(
+                                    "{}:{} @generated_by({}) {} -> {}",
+                                    at.sig.name_span.line,
+                                    at.sig.name_span.col,
+                                    at.macro_name,
+                                    m.name,
+                                    source
+                                ),
+                            ));
+                        }
+                        generated.push((target, spliced_member(m)));
+                    }
+                }
+            }
+        }
+    }
     for (target, decl) in generated {
         match target {
             Target::Struct(idx) => {
@@ -518,6 +622,11 @@ fn member_view(sig: &MethodSig, names: &MetaNames) -> Result<Expr, ResolveError>
     }
     let params = Expr::new(ExprKind::List(params, None), sig.name_span);
     let ret = type_expr_opt(sig.ret.as_ref(), sig.name_span, names)?;
+    // The INPUT view of a marked signature: a generic protocol is refused before this point, so
+    // there are no type parameters or where-bounds yet (T34 fills them), and a required member has
+    // no body to carry.
+    let none = || Expr::new(ExprKind::List(Vec::new(), None), sig.name_span);
+    let body = Expr::new(ExprKind::NoneLit, sig.name_span);
     let member = names.get("Member")?;
     Ok(ctor(
         &member,
@@ -525,6 +634,9 @@ fn member_view(sig: &MethodSig, names: &MetaNames) -> Result<Expr, ResolveError>
             str_lit(&sig.name, sig.name_span),
             params,
             ret,
+            none(),
+            none(),
+            body,
             span_value(sig.name_span, names)?,
         ],
         sig.name_span,
@@ -585,6 +697,10 @@ fn generated_method(sig: &MethodSig, result: Decoded) -> FnDecl {
             }
             stmts
         }
+        // A member list is spliced by `spliced_member`, never through the marked signature.
+        Decoded::Member(_) | Decoded::Members(_) => {
+            unreachable!("a returned member is spliced with its own signature")
+        }
     };
     FnDecl {
         name: sig.name.clone(),
@@ -595,6 +711,44 @@ fn generated_method(sig: &MethodSig, result: Decoded) -> FnDecl {
         params: sig.params.clone(),
         ret: sig.ret.clone(),
         body,
+        is_generator: false,
+        is_test: false,
+        inline_expr_body: false,
+        doc: None,
+    }
+}
+
+/// The function a RETURNED member becomes (plan D36): its own signature and body, so the protocol
+/// signature stays the checker's contract — a mismatch is an ordinary conformance error, never an
+/// expander veto. A declaration-only member is spliced with an empty body; the checker then reports
+/// whatever that means for the declared return type, again rather than the expander refusing it.
+fn spliced_member(m: &QuotedMember) -> FnDecl {
+    FnDecl {
+        name: m.name.clone(),
+        attrs: Vec::new(),
+        name_span: m.span,
+        type_params: m
+            .type_params
+            .iter()
+            .map(|name| TypeParam {
+                name: name.clone(),
+                name_span: m.span,
+                bounds: Vec::new(),
+            })
+            .collect(),
+        // The wire carries the bounds as TEXT; T34 turns them into `TypeParam`s.
+        where_bounds: Vec::new(),
+        params: m.params.clone(),
+        ret: m.ret.clone(),
+        // A declaration-only member is spliced as an empty (`pass`) body: a void member is then a
+        // no-op, and a member with a return type gets the checker's ordinary "can fall off the end"
+        // error instead of an expander veto.
+        body: m.body.clone().unwrap_or_else(|| {
+            vec![Stmt {
+                kind: StmtKind::Pass,
+                span: m.span,
+            }]
+        }),
         is_generator: false,
         is_test: false,
         inline_expr_body: false,
