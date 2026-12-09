@@ -1,0 +1,372 @@
+# The wire boundary grid: every `std.meta.ExprKind` variant and every `std.meta.Pat` variant is
+# built by a macro, encoded by `Expr.encode` (Chezzi), decoded by `src/macro_expand.rs`'s `Wire`
+# parser, spliced into this module, and run. One cell per variant, so a shape the decoder drops or
+# misreads fails HERE instead of in a user's derive.
+#
+# `src/macro_expand/tests.rs` has `the_wire_grid_covers_every_meta_variant`: it parses the
+# `enum ExprKind` / `enum Pat` declarations in `std/meta.chz` and fails when a variant is missing
+# from this file, so the grid cannot silently fall behind the language.
+#
+# `ExprKind.Other` has no runtime cell: by design the decoder refuses an opaque node with a clear
+# error (the Rust test `an_other_node_is_refused_by_the_decoder` pins that).
+
+import std.meta
+
+# A node at a fixed, non-zero span: the decode side must carry the span through.
+fn node(kind: std.meta.ExprKind) -> std.meta.Expr:
+    return std.meta.Expr(std.meta.Span(2, 3), kind)
+
+fn str_node(s: str) -> std.meta.Expr:
+    return node(std.meta.ExprKind.Str(s))
+
+# ----- values the spliced expressions may name (they resolve at the call site) ----------------
+
+WIRE_X := 7
+WIRE_P := Pt(5)
+WIRE_E := E.B(9)
+WIRE_ONE := One.Only
+WIRE_PAIR := Pair.P(2, 3)
+
+struct Pt:
+    x: int
+
+enum E:
+    A
+    B(int)
+
+enum One:
+    Only
+
+enum Pair:
+    P(int, int)
+
+fn wire_plus1(n: int) -> int:
+    return n + 1
+
+fn wire_add2(a: int, b: int) -> int:
+    return a + b
+
+fn wire_zero() -> int:
+    return 0
+
+# ----- one macro per ExprKind variant --------------------------------------------------------
+
+@macro
+fn w_int() -> std.meta.Expr:
+    return node(std.meta.ExprKind.Int(-13))
+
+@macro
+fn w_float() -> std.meta.Expr:
+    return node(std.meta.ExprKind.Float(-2.25))
+
+@macro
+fn w_str() -> std.meta.Expr:
+    return node(std.meta.ExprKind.Str("a|b\\c\nd\te\rf"))
+
+@macro
+fn w_bool_false() -> std.meta.Expr:
+    return node(std.meta.ExprKind.Bool(false))
+
+@macro
+fn w_bool_true() -> std.meta.Expr:
+    return node(std.meta.ExprKind.Bool(true))
+
+@macro
+fn w_none() -> std.meta.Expr:
+    return node(std.meta.ExprKind.NoneLit)
+
+@macro
+fn w_ident() -> std.meta.Expr:
+    return node(std.meta.ExprKind.Ident("WIRE_X"))
+
+@macro
+fn w_list() -> std.meta.Expr:
+    return node(std.meta.ExprKind.List([node(std.meta.ExprKind.Int(1)), node(std.meta.ExprKind.Int(2))]))
+
+@macro
+fn w_list_empty() -> std.meta.Expr:
+    return node(std.meta.ExprKind.List([]))
+
+@macro
+fn w_list_one() -> std.meta.Expr:
+    return node(std.meta.ExprKind.List([node(std.meta.ExprKind.Int(5))]))
+
+@macro
+fn w_tuple() -> std.meta.Expr:
+    return node(std.meta.ExprKind.Tuple([node(std.meta.ExprKind.Int(1)), node(std.meta.ExprKind.Int(2))]))
+
+@macro
+fn w_tuple_one() -> std.meta.Expr:
+    return node(std.meta.ExprKind.Tuple([node(std.meta.ExprKind.Int(7))]))
+
+@macro
+fn w_map() -> std.meta.Expr:
+    return node(std.meta.ExprKind.Map([str_node("a"), node(std.meta.ExprKind.Int(1))]))
+
+@macro
+fn w_map_empty() -> std.meta.Expr:
+    return node(std.meta.ExprKind.Map([]))
+
+@macro
+fn w_map_two_pairs() -> std.meta.Expr:
+    return node(std.meta.ExprKind.Map([
+        str_node("a"),
+        node(std.meta.ExprKind.Int(1)),
+        str_node("b"),
+        node(std.meta.ExprKind.Int(2)),
+    ]))
+
+@macro
+fn w_call() -> std.meta.Expr:
+    return node(std.meta.ExprKind.Call(
+        node(std.meta.ExprKind.Ident("wire_plus1")), [node(std.meta.ExprKind.Int(41))]
+    ))
+
+@macro
+fn w_call_no_args() -> std.meta.Expr:
+    return node(std.meta.ExprKind.Call(node(std.meta.ExprKind.Ident("wire_zero")), []))
+
+@macro
+fn w_call_two_args() -> std.meta.Expr:
+    return node(std.meta.ExprKind.Call(
+        node(std.meta.ExprKind.Ident("wire_add2")),
+        [node(std.meta.ExprKind.Int(20)), node(std.meta.ExprKind.Int(22))],
+    ))
+
+@macro
+fn w_field() -> std.meta.Expr:
+    return node(std.meta.ExprKind.Field(node(std.meta.ExprKind.Ident("WIRE_P")), "x"))
+
+@macro
+fn w_index() -> std.meta.Expr:
+    return node(std.meta.ExprKind.Index(
+        node(std.meta.ExprKind.List([node(std.meta.ExprKind.Int(10)), node(std.meta.ExprKind.Int(20))])),
+        node(std.meta.ExprKind.Int(1)),
+    ))
+
+@macro
+fn w_binary() -> std.meta.Expr:
+    return node(std.meta.ExprKind.Binary(
+        "+", node(std.meta.ExprKind.Int(1)), node(std.meta.ExprKind.Int(2))
+    ))
+
+# The operator is a payload spelling, not a kind: one cell per spelling so every operator's splice
+# runs. The spelling -> Op mapping itself is pinned EXACTLY by
+# `every_operator_spelling_maps_to_its_own_variant` in `src/macro_expand/tests.rs`: runtime values
+# cannot tell `%` from `/`, `&` from `/`, or `|` from `+` on some operands, so a value cell alone
+# would let a wrong mapping through.
+@macro
+fn w_bin(op: std.meta.Expr, l: std.meta.Expr, r: std.meta.Expr) -> std.meta.Expr:
+    match op.kind:
+        std.meta.ExprKind.Str(s):
+            return node(std.meta.ExprKind.Binary(s, l, r))
+        _:
+            return std.meta.compile_error("w_bin needs a str operator", op.span)
+
+@macro
+fn w_unary_neg() -> std.meta.Expr:
+    return node(std.meta.ExprKind.Unary("-", node(std.meta.ExprKind.Int(5))))
+
+@macro
+fn w_unary_not() -> std.meta.Expr:
+    return node(std.meta.ExprKind.Unary("not ", node(std.meta.ExprKind.Bool(false))))
+
+@macro
+fn w_unary_err() -> std.meta.Expr:
+    return node(std.meta.ExprKind.Unary("!", str_node("boom")))
+
+@macro
+fn w_unary_wrap() -> std.meta.Expr:
+    return node(std.meta.ExprKind.Unary("?", node(std.meta.ExprKind.Int(4))))
+
+@macro
+fn w_try() -> std.meta.Expr:
+    return node(std.meta.ExprKind.Try(node(std.meta.ExprKind.Unary(
+        "?", node(std.meta.ExprKind.Int(4))
+    ))))
+
+@macro
+fn w_match_variant() -> std.meta.Expr:
+    return node(std.meta.ExprKind.Match(
+        node(std.meta.ExprKind.Ident("WIRE_E")),
+        [
+            std.meta.Arm(std.meta.Pat.Variant("E", "A", []), node(std.meta.ExprKind.Int(1))),
+            std.meta.Arm(
+                std.meta.Pat.Variant("E", "B", ["v"]), node(std.meta.ExprKind.Ident("v"))
+            ),
+        ],
+    ))
+
+@macro
+fn w_match_str() -> std.meta.Expr:
+    return node(std.meta.ExprKind.Match(
+        str_node("a"),
+        [
+            std.meta.Arm(std.meta.Pat.Str("a"), node(std.meta.ExprKind.Int(1))),
+            std.meta.Arm(std.meta.Pat.Wild, node(std.meta.ExprKind.Int(2))),
+        ],
+    ))
+
+@macro
+fn w_match_wild() -> std.meta.Expr:
+    return node(std.meta.ExprKind.Match(
+        str_node("z"),
+        [
+            std.meta.Arm(std.meta.Pat.Str("a"), node(std.meta.ExprKind.Int(1))),
+            std.meta.Arm(std.meta.Pat.Wild, node(std.meta.ExprKind.Int(2))),
+        ],
+    ))
+
+@macro
+fn w_match_one_arm() -> std.meta.Expr:
+    return node(std.meta.ExprKind.Match(
+        node(std.meta.ExprKind.Ident("WIRE_ONE")),
+        [std.meta.Arm(std.meta.Pat.Variant("One", "Only", []), node(std.meta.ExprKind.Int(1)))],
+    ))
+
+@macro
+fn w_match_two_bindings() -> std.meta.Expr:
+    return node(std.meta.ExprKind.Match(
+        node(std.meta.ExprKind.Ident("WIRE_PAIR")),
+        [
+            std.meta.Arm(
+                std.meta.Pat.Variant("Pair", "P", ["a", "b"]),
+                node(std.meta.ExprKind.Binary(
+                    "*", node(std.meta.ExprKind.Ident("a")), node(std.meta.ExprKind.Ident("b"))
+                )),
+            ),
+        ],
+    ))
+
+# ----- one cell per variant ------------------------------------------------------------------
+
+test fn wire_int_decodes_and_runs():
+    # Bind to `int`: a decoded `Float` would be accepted by `==` (numeric comparison) but not by the
+    # slot, so the cell pins the tag's type, not just its value.
+    n: int = @w_int()
+    assert n == -13
+
+test fn wire_float_decodes_and_runs():
+    assert @w_float() == -2.25
+
+test fn wire_str_decodes_and_runs():
+    assert @w_str() == "a|b\\c\nd\te\rf"
+
+test fn wire_bool_decodes_and_runs():
+    assert not @w_bool_false()
+
+test fn wire_bool_true_decodes_and_runs():
+    assert @w_bool_true()
+
+test fn wire_none_decodes_and_runs():
+    x: int? = @w_none()
+    assert x == None
+
+test fn wire_ident_decodes_and_runs():
+    assert @w_ident() == 7
+
+test fn wire_list_decodes_and_runs():
+    assert @w_list() == [1, 2]
+
+test fn wire_list_empty_decodes_and_runs():
+    xs: List[int] = @w_list_empty()
+    assert xs.len() == 0
+
+test fn wire_list_one_decodes_and_runs():
+    assert @w_list_one() == [5]
+
+test fn wire_tuple_decodes_and_runs():
+    assert @w_tuple() == (1, 2)
+
+test fn wire_tuple_one_decodes_and_runs():
+    assert @w_tuple_one() == (7,)
+
+test fn wire_map_decodes_and_runs():
+    assert @w_map() == {"a": 1}
+
+test fn wire_map_empty_decodes_and_runs():
+    m: Map[str, int] = @w_map_empty()
+    assert m.len() == 0
+
+test fn wire_map_two_pairs_decodes_and_runs():
+    assert @w_map_two_pairs() == {"a": 1, "b": 2}
+
+test fn wire_call_decodes_and_runs():
+    assert @w_call() == 42
+
+test fn wire_call_no_args_decodes_and_runs():
+    assert @w_call_no_args() == 0
+
+test fn wire_call_two_args_decodes_and_runs():
+    assert @w_call_two_args() == 42
+
+test fn wire_field_decodes_and_runs():
+    assert @w_field() == 5
+
+test fn wire_index_decodes_and_runs():
+    assert @w_index() == 20
+
+test fn wire_binary_decodes_and_runs():
+    assert @w_binary() == 3
+
+test fn wire_binary_operators_decode_and_run():
+    assert @w_bin("+", 4, 2) == 6, "+"
+    assert @w_bin("-", 4, 2) == 2, "-"
+    assert @w_bin("*", 4, 2) == 8, "*"
+    assert @w_bin("/", 4, 2) == 2, "/"
+    assert @w_bin("%", 7, 4) == 3, "%"
+    assert @w_bin("<", 4, 2) == false, "<"
+    assert @w_bin("<=", 4, 4) == true, "<="
+    assert @w_bin(">", 4, 2) == true, ">"
+    assert @w_bin(">=", 4, 4) == true, ">="
+    assert @w_bin("==", 4, 4) == true, "=="
+    assert @w_bin("!=", 4, 2) == true, "!="
+    assert @w_bin("and", true, false) == false, "and"
+    assert @w_bin("or", false, true) == true, "or"
+    assert @w_bin("&", 6, 3) == 2, "&"
+    assert @w_bin("|", 4, 1) == 5, "|"
+    assert @w_bin("^", 6, 3) == 5, "^"
+    assert @w_bin("<<", 1, 3) == 8, "<<"
+    assert @w_bin(">>", 8, 2) == 2, ">>"
+    assert @w_bin("in", 2, [1, 2, 3]) == true, "in"
+
+test fn wire_unary_neg_decodes_and_runs():
+    assert @w_unary_neg() == -5
+
+test fn wire_unary_not_decodes_and_runs():
+    assert @w_unary_not() == true
+
+test fn wire_unary_err_decodes_and_runs():
+    r: int!str = @w_unary_err()
+    match r:
+        !e: assert e == "boom"
+        ?v: assert false, "expected an error, got {v}"
+
+test fn wire_unary_wrap_decodes_and_runs():
+    o: int? = @w_unary_wrap()
+    assert o == ?4
+
+test fn wire_try_decodes_and_runs():
+    # A postfix `?` needs a fn returning the same carrier: `(?4)?` yields a plain int, re-wrapped
+    # for the return slot. The nested fn keeps the call inside this test.
+    fn value() -> int?:
+        v := @w_try()
+        return ?v
+    match value():
+        ?v: assert v == 4
+        None: assert false, "expected ?4"
+
+test fn wire_match_variant_decodes_and_runs():
+    assert @w_match_variant() == 9
+
+test fn wire_match_str_decodes_and_runs():
+    assert @w_match_str() == 1
+
+test fn wire_match_wild_decodes_and_runs():
+    assert @w_match_wild() == 2
+
+test fn wire_match_one_arm_decodes_and_runs():
+    assert @w_match_one_arm() == 1
+
+test fn wire_match_two_bindings_decodes_and_runs():
+    assert @w_match_two_bindings() == 6

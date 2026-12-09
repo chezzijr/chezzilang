@@ -616,6 +616,243 @@ fn a_member_takes_only_one_generated_by_attribute() {
     assert_eq!(e.span.line, 11, "the second attribute's line");
 }
 
+// ----- the wire grid is exhaustive over std/meta's declarations ------------------------------
+
+/// The variant names of `enum <name>` in `std/meta.chz`. A variant is a non-comment line inside the
+/// declaration's four-space indent; the declaration ends at the first line that is not indented.
+fn enum_variants(src: &str, name: &str) -> Vec<String> {
+    let header = format!("enum {name}:");
+    let mut out = Vec::new();
+    let mut inside = false;
+    for line in src.lines() {
+        if !inside {
+            inside = line.trim_end() == header;
+            continue;
+        }
+        if line.trim().is_empty() {
+            continue;
+        }
+        if !line.starts_with("    ") {
+            break;
+        }
+        let text = line.trim_start();
+        if text.starts_with('#') {
+            continue;
+        }
+        let head: String = text
+            .chars()
+            .take_while(|c| c.is_alphanumeric() || *c == '_')
+            .collect();
+        if !head.is_empty() {
+            out.push(head);
+        }
+    }
+    out
+}
+
+/// The `std.meta` variants a macro's body CONSTRUCTS, keyed by the macro's fn name:
+/// `(w_int, ["Int"])`. A construction is the grid's one spelling, `node(std.meta.ExprKind.X(…)` or
+/// `std.meta.Arm(std.meta.Pat.X(…)`; a `match` pattern arm (`ExprKind.X(v):`) is not a cell.
+fn grid_macro_cells(grid: &str) -> Vec<(String, Vec<String>)> {
+    let mut out = Vec::new();
+    let mut current: Option<(String, Vec<String>)> = None;
+    let mut want_name = false;
+    for line in grid.lines() {
+        if line.trim() == "@macro" {
+            if let Some(cell) = current.take() {
+                out.push(cell);
+            }
+            want_name = true;
+            continue;
+        }
+        if want_name {
+            if let Some(rest) = line.trim_start().strip_prefix("fn ") {
+                let name: String = rest
+                    .chars()
+                    .take_while(|c| c.is_alphanumeric() || *c == '_')
+                    .collect();
+                current = Some((name, Vec::new()));
+                want_name = false;
+            }
+            continue;
+        }
+        let Some((_, variants)) = &mut current else {
+            continue;
+        };
+        if line.trim_start().starts_with('#') {
+            continue;
+        }
+        // A top-level declaration (no indent) ends the macro's body.
+        if !line.trim().is_empty() && !line.starts_with("    ") {
+            if let Some(cell) = current.take() {
+                out.push(cell);
+            }
+            continue;
+        }
+        for (prefix, needle) in [
+            ("node(std.meta.ExprKind.", "ExprKind"),
+            ("std.meta.Arm(std.meta.Pat.", "Pat"),
+        ] {
+            let mut rest = line;
+            while let Some(at) = rest.find(prefix) {
+                let tail = &rest[at + prefix.len()..];
+                let name: String = tail
+                    .chars()
+                    .take_while(|c| c.is_alphanumeric() || *c == '_')
+                    .collect();
+                if !name.is_empty() {
+                    variants.push(format!("{needle}.{name}"));
+                }
+                rest = tail;
+            }
+        }
+    }
+    if let Some(cell) = current.take() {
+        out.push(cell);
+    }
+    out
+}
+
+/// The cell macros a `test fn` body calls. A call site in an uncalled helper still splices at compile
+/// time, but only a test body also RUNS the spliced expression, which is what the grid asserts.
+fn grid_test_calls(grid: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut inside = false;
+    for line in grid.lines() {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("test fn ") {
+            inside = true;
+            continue;
+        }
+        if !line.starts_with(' ') && !trimmed.is_empty() {
+            inside = false;
+            continue;
+        }
+        if !inside || trimmed.starts_with('#') {
+            continue;
+        }
+        let mut rest = line;
+        while let Some(at) = rest.find('@') {
+            let tail = &rest[at + 1..];
+            let name: String = tail
+                .chars()
+                .take_while(|c| c.is_alphanumeric() || *c == '_')
+                .collect();
+            if !name.is_empty() && tail[name.len()..].starts_with('(') {
+                out.push(name);
+            }
+            rest = tail;
+        }
+    }
+    out
+}
+
+/// The macro whose body constructs the key `Kind.Variant` (`ExprKind.Int`), if one exists.
+fn grid_cell_macro<'a>(
+    cells: &'a [(String, Vec<String>)],
+    key: &str,
+) -> Option<&'a (String, Vec<String>)> {
+    cells
+        .iter()
+        .find(|(_, variants)| variants.iter().any(|v| v == key))
+}
+
+/// Every variant `std/meta.chz` declares must be CONSTRUCTED by a macro AND that macro must be
+/// called in a `test fn`, so the encode -> decode -> splice -> run path executes. A comment, a match
+/// pattern arm, or a definition with no call site does not count.
+#[test]
+fn the_wire_grid_covers_every_meta_variant() {
+    const META: &str = include_str!("../../std/meta.chz");
+    const GRID: &str = include_str!("../../tests/chz/meta/wire_test.chz");
+    let cells = grid_macro_cells(GRID);
+    assert!(
+        !cells.is_empty(),
+        "no @macro cells parsed from the wire grid"
+    );
+    let called = grid_test_calls(GRID);
+    let kinds = enum_variants(META, "ExprKind");
+    assert!(kinds.len() > 10, "parsed ExprKind variants: {kinds:?}");
+    // `Other` is the one kind with no cell: it is an opaque node the decoder REFUSES by design
+    // (`an_other_node_is_refused_by_the_decoder`), so it can never be spliced. It must stay last.
+    assert_eq!(kinds.last().map(String::as_str), Some("Other"));
+    for variant in kinds {
+        if variant == "Other" {
+            continue;
+        }
+        let key = format!("ExprKind.{variant}");
+        let (mac, _) = grid_cell_macro(&cells, &key).unwrap_or_else(|| {
+            panic!("tests/chz/meta/wire_test.chz has no @macro that constructs `{key}`")
+        });
+        assert!(
+            called.iter().any(|c| c == mac),
+            "the cell macro `{mac}` for `{key}` is not called in a `test fn`"
+        );
+    }
+    let pats = enum_variants(META, "Pat");
+    assert!(pats.len() >= 3, "parsed Pat variants: {pats:?}");
+    for variant in pats {
+        let key = format!("Pat.{variant}");
+        let (mac, _) = grid_cell_macro(&cells, &key).unwrap_or_else(|| {
+            panic!("tests/chz/meta/wire_test.chz has no @macro that constructs `{key}`")
+        });
+        assert!(
+            called.iter().any(|c| c == mac),
+            "the cell macro `{mac}` for `{key}` is not called in a `test fn`"
+        );
+    }
+}
+
+#[test]
+fn an_other_node_is_refused_by_the_decoder() {
+    let e = decode_at("(other 1:1 |something|)").expect_err("an opaque node must be refused");
+    assert!(e.contains("opaque node"), "{e}");
+    assert!(e.contains("something"), "{e}");
+}
+
+/// The wire's operator payloads are spellings, not enum tags, so the decode table is the one place a
+/// spelling becomes an `Op`. Test it exactly: runtime values cannot distinguish `%` from `/` (both
+/// `1` on `4,3`), `&` from `/`, or `|` from `+`, so a value cell alone would let a wrong mapping
+/// through.
+#[test]
+fn every_operator_spelling_maps_to_its_own_variant() {
+    use crate::ast::{BinaryOp, UnaryOp};
+    let binary = [
+        ("+", BinaryOp::Add),
+        ("-", BinaryOp::Sub),
+        ("*", BinaryOp::Mul),
+        ("/", BinaryOp::Div),
+        ("%", BinaryOp::Mod),
+        ("<", BinaryOp::Lt),
+        ("<=", BinaryOp::LtEq),
+        (">", BinaryOp::Gt),
+        (">=", BinaryOp::GtEq),
+        ("==", BinaryOp::Eq),
+        ("!=", BinaryOp::NotEq),
+        ("and", BinaryOp::And),
+        ("or", BinaryOp::Or),
+        ("&", BinaryOp::BitAnd),
+        ("|", BinaryOp::BitOr),
+        ("^", BinaryOp::BitXor),
+        ("<<", BinaryOp::Shl),
+        (">>", BinaryOp::Shr),
+        ("in", BinaryOp::In),
+    ];
+    for (text, want) in binary {
+        assert_eq!(binary_op(text), Some(want), "binary spelling `{text}`");
+    }
+    assert_eq!(binary_op("nope"), None);
+    let unary = [
+        ("-", UnaryOp::Neg),
+        ("not ", UnaryOp::Not),
+        ("!", UnaryOp::ErrVal),
+        ("?", UnaryOp::Wrap),
+    ];
+    for (text, want) in unary {
+        assert_eq!(unary_op(text), Some(want), "unary spelling `{text}`");
+    }
+    assert_eq!(unary_op("not"), None);
+}
+
 // ----- view rendering -----------------------------------------------------------------------
 
 #[test]
