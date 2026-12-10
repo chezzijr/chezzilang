@@ -54,11 +54,10 @@ default display); an unlisted `eq(self, other: Self) -> bool` or `str(self) -> s
 hook, and listing changes no behaviour.
 
 **A `struct` or `enum` declaration takes attributes** on the line(s) above it, as a `fn` does:
-`@Schema.rename_all("camelCase")` sets a type-wide wire-name policy derived by `std.codec`. A field,
-a variant and the type header each own their own attributes. An attribute whose name carries a dot
-is owned by the protocol its prefix names: it is legal only when the declaration is a type that
-lists a protocol whose DECLARED name is that prefix (`import Schema as S` still writes
-`@Schema.rename`). See [Macros § Attributes](19-macros.md#attributes).
+`@rename_all("camelCase")` sets a type-wide wire-name policy derived by `std.codec`. A field, a
+variant and the type header each own their own attributes. An attribute is a macro call, so its
+name resolves in the module that writes it and must be imported (or declared there); an unimported
+name is `unknown macro`. See [Macros § Attributes](19-macros.md#attributes).
 
 **Struct instances are REFERENCE values (Python's object model, not Go's).** `q := p` binds the same
 instance, so a write through either name is visible through both, and a callee can mutate a struct
