@@ -1608,31 +1608,30 @@ fn expand_proof(proof: &str, extra: &str) -> crate::resolver::ResolveError {
 }
 
 #[test]
-fn a_bare_rename_is_a_compile_error_at_the_field() {
-    let extra = "struct BareRename(Schema):\n    id: int\n    @rename\n    zz_bare: str\n";
+fn a_non_literal_rename_is_refused_by_the_macro_at_the_annotation() {
+    // The macro validates its own argument, so the error lands at the annotation, not the derive.
+    let extra = "struct BadRename(Schema):\n    id: int\n    @rename(42)\n    zz_bad: str\n";
     let proof = include_str!("../../tests/chz/macro/schema_test.chz");
     let src = format!("{proof}\n{extra}");
     let line = src
         .lines()
         .enumerate()
-        .filter(|(_, l)| l.trim() == "zz_bare: str")
+        .filter(|(_, l)| l.contains("@rename(42)"))
         .map(|(i, _)| i as u32 + 1)
         .last()
-        .expect("the appended field");
+        .expect("the annotation");
     let e = expand_proof(proof, extra);
-    assert!(e.message.contains("@rename"), "{}", e.message);
     assert!(
-        e.message.contains("@Schema.rename"),
-        "the hint names the namespaced spelling: {}",
+        e.message.contains("takes one string literal"),
+        "{}",
         e.message
     );
-    assert_eq!(e.span.line, line, "the error lands on the decorated field");
+    assert_eq!(e.span.line, line, "the error lands on the annotation");
 }
 
 #[test]
 fn two_fields_on_one_wire_name_is_a_compile_error_at_the_second() {
-    let extra =
-        "struct DupRename(Schema):\n    id: int\n    @Schema.rename(\"id\")\n    zz_dup: int\n";
+    let extra = "struct DupRename(Schema):\n    id: int\n    @rename(\"id\")\n    zz_dup: int\n";
     let proof = include_str!("../../tests/chz/macro/schema_test.chz");
     let src = format!("{proof}\n{extra}");
     let line = src
@@ -1649,7 +1648,7 @@ fn two_fields_on_one_wire_name_is_a_compile_error_at_the_second() {
 
 #[test]
 fn two_renames_on_one_field_is_a_compile_error() {
-    let extra = "struct DoubleRename(Schema):\n    @Schema.rename(\"a\")\n    @Schema.rename(\"b\")\n    zz_double: str\n";
+    let extra = "struct DoubleRename(Schema):\n    @rename(\"a\")\n    @rename(\"b\")\n    zz_double: str\n";
     let proof = include_str!("../../tests/chz/macro/schema_test.chz");
     let src = format!("{proof}\n{extra}");
     let line = src
@@ -1667,7 +1666,7 @@ fn two_renames_on_one_field_is_a_compile_error() {
 // ----- the wire-name policy is std.codec's (T4) ----------------------------------------------
 
 /// A module that lists the std `Schema` protocol and binds the names its generated bodies spell.
-const CODEC_ENTRY: &str = "import Schema from std.codec\n\
+const CODEC_ENTRY: &str = "import Schema, rename, rename_all from std.codec\n\
      import Shape, ShapeField, Value from std.experiment\n";
 
 /// Expand `body` after [`CODEC_ENTRY`] and return the error.
@@ -1695,12 +1694,12 @@ fn an_unknown_or_non_literal_wire_style_is_refused_at_the_type_name() {
     for (label, attr, want) in [
         (
             "an unknown style",
-            "@Schema.rename_all(\"Bogus\")\n",
+            "@rename_all(\"Bogus\")\n",
             "unknown wire-name style",
         ),
         (
             "a non-literal style",
-            "@Schema.rename_all(1)\n",
+            "@rename_all(1)\n",
             "takes a string literal",
         ),
     ] {
@@ -1717,8 +1716,8 @@ fn an_unknown_or_non_literal_wire_style_is_refused_at_the_type_name() {
 
 #[test]
 fn two_policies_on_one_type_are_refused_at_the_type_name() {
-    let body = "@Schema.rename_all(\"camelCase\")\n\
-                @Schema.rename_all(\"snake_case\")\n\
+    let body = "@rename_all(\"camelCase\")\n\
+                @rename_all(\"snake_case\")\n\
                 struct U(Schema):\n    name: str\n";
     let want_line = line_of(&format!("{CODEC_ENTRY}{body}"), "struct U");
     let e = codec_err(body);
@@ -1727,14 +1726,8 @@ fn two_policies_on_one_type_are_refused_at_the_type_name() {
 }
 
 #[test]
-fn a_bare_rename_names_the_namespaced_spelling() {
-    let e = codec_err("struct U(Schema):\n    @rename(\"x\")\n    name: str\n");
-    assert!(e.message.contains("@Schema.rename"), "{}", e.message);
-}
-
-#[test]
 fn the_policy_is_applied_before_the_duplicate_wire_name_check() {
-    let body = "@Schema.rename_all(\"camelCase\")\n\
+    let body = "@rename_all(\"camelCase\")\n\
                 struct U(Schema):\n    \
                     user_name: str\n    \
                     userName: str\n";
@@ -1745,41 +1738,35 @@ fn the_policy_is_applied_before_the_duplicate_wire_name_check() {
 }
 
 #[test]
-fn a_misspelled_or_bare_schema_attribute_is_refused_not_ignored() {
-    // The namespace is open at the resolver, so only the derive can tell a typo from an attribute
-    // another tool reads. A silent drop is the exact bug the namespacing removes.
-    for (label, src, want) in [
-        (
-            "a misspelled header member",
-            "@Schema.renameAll(\"camelCase\")\nstruct U(Schema):\n    name: str\n",
-            "unknown Schema attribute `@Schema.renameAll`",
-        ),
-        (
-            "a misspelled field member",
-            "struct U(Schema):\n    @Schema.rename2(\"id\")\n    name: str\n",
-            "unknown Schema attribute `@Schema.rename2`",
-        ),
-        (
-            "a bare header policy",
-            "@rename_all(\"camelCase\")\nstruct U(Schema):\n    name: str\n",
-            "@Schema.rename_all",
-        ),
-    ] {
-        let e = codec_err(src);
-        assert!(e.message.contains(want), "{label}: {}", e.message);
-    }
+fn a_rename_without_its_import_is_an_unknown_macro() {
+    // No user-invented attributes: the name resolves as a macro in the module that writes it, so
+    // the import is what makes `@rename` legal.
+    let dir = crate::test_support::TmpDir::new();
+    let entry = dir.write(
+        "main.chz",
+        "import Schema from std.codec\n\
+         import Shape, ShapeField, Value from std.experiment\n\
+         struct U(Schema):\n    @rename(\"id\")\n    name: str\n",
+    );
+    let e = super::build_graph(&entry, None, None)
+        .map(|_| ())
+        .expect_err("an unimported attribute macro is unknown");
+    assert!(
+        e.message.contains("unknown macro `@rename`"),
+        "{}",
+        e.message
+    );
 }
 
 #[test]
 fn a_schema_attribute_in_a_position_the_derive_never_reads_names_its_position() {
-    let on_field =
-        codec_err("struct U(Schema):\n    @Schema.rename_all(\"camelCase\")\n    name: str\n");
+    let on_field = codec_err("struct U(Schema):\n    @rename_all(\"camelCase\")\n    name: str\n");
     assert!(
         on_field.message.contains("belongs on the type's header"),
         "{}",
         on_field.message
     );
-    let on_type = codec_err("@Schema.rename(\"x\")\nstruct U(Schema):\n    name: str\n");
+    let on_type = codec_err("@rename(\"x\")\nstruct U(Schema):\n    name: str\n");
     assert!(
         on_type.message.contains("belongs on a field"),
         "{}",

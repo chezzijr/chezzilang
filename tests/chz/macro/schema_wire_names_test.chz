@@ -1,29 +1,29 @@
-# T4: `@Schema.rename_all` on the type sets every field's wire name; a field's `@Schema.rename`
+# T3: `@rename_all` on the type sets every field's wire name; a field's `@rename`
 # overrides it. `shape`, `dump`, `build`, `encode` and `decode` all read the one `wire_name` helper.
 
 import std.json
-import Schema, decode, encode from std.codec
+import Schema, decode, encode, rename, rename_all from std.codec
 import Shape, ShapeField, Value, value_of from std.experiment
 
-@Schema.rename_all("camelCase")
+@rename_all("camelCase")
 struct User(Schema):
     user_name: str
-    @Schema.rename("id")
+    @rename("id")
     user_id: int
 
-@Schema.rename_all("snake_case")
+@rename_all("snake_case")
 struct Snake(Schema):
     userName: str
 
-@Schema.rename_all("PascalCase")
+@rename_all("PascalCase")
 struct Pascal(Schema):
     user_name: str
 
-@Schema.rename_all("kebab-case")
+@rename_all("kebab-case")
 struct Kebab(Schema):
     userName: str
 
-@Schema.rename_all("camelCase")
+@rename_all("camelCase")
 struct Acronym(Schema):
     HTTPCode: str
     http_url: str

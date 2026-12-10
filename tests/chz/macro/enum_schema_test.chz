@@ -3,9 +3,23 @@
 # decoded from a document and encoded back through the same `Shape`/`Value` scaffolding as M5.
 
 import std.meta
+import Attr from std.meta
 import Item from std.meta
 import std.json
 import Shape, ShapeVariant, Value, value_of, json_of_value from std.experiment
+
+# The variant-level `@rename("wire")` macro: its returned `Attr` is attached by the expander and read
+# by `wire_name` below. The argument is validated here, at the annotation.
+@macro
+fn rename(wire: std.meta.Expr) -> Attr:
+    match wire.kind:
+        std.meta.ExprKind.Str(_):
+            pass
+        _:
+            return std.meta.compile_error(
+                "`@rename` takes one string literal: `@rename(\"wire\")`", wire.span
+            )
+    return Attr("rename", [wire.to_source()])
 
 protocol Schema:
     @generated_by(derive_schema)
@@ -29,7 +43,7 @@ enum Choice(Schema):
 # construction and pattern matching keep the source spelling and only the wire is renamed.
 enum AccountState(Schema):
     Active
-    @Schema.rename("suspended")
+    @rename("suspended")
     Suspended(int)
 
 # ----- the macro -----------------------------------------------------------------------------
@@ -40,29 +54,24 @@ fn str_expr(s: str) -> std.meta.Expr:
 fn int_expr(n: int) -> std.meta.Expr:
     return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Int(n))
 
-# The wire name of a field or variant: its `@Schema.rename("…")` argument, else its Chezzi name.
-# Every member generator reads this one helper, so `shape`, `build` and `dump` cannot disagree.
+# The wire name of a field or variant: its `@rename("…")` argument, else its Chezzi name. Every
+# member generator reads this one helper, so `shape`, `build` and `dump` cannot disagree.
 # `Attr.args` holds each argument's rendered source, so a string literal still carries its quotes.
-# A BARE `@rename` is refused with the namespaced spelling: it would be silently dead.
 fn wire_name(name: str, attrs: List[std.meta.Attr], span: std.meta.Span) -> str:
     wire := name
     renamed := false
     for a in attrs:
-        if a.name == "rename":
-            return std.meta.compile_error(
-                "`@rename` is not a Schema attribute: write `@Schema.rename(\"wire\")`", span
-            )
-        if a.name != "Schema.rename":
+        if a.name != "rename":
             continue
         if renamed:
-            return std.meta.compile_error("`@Schema.rename` is written once per name", span)
+            return std.meta.compile_error("`@rename` is written once per name", span)
         if a.args.len() != 1:
             return std.meta.compile_error(
-                "`@Schema.rename` takes one string: `@Schema.rename(\"wire\")`", span
+                "`@rename` takes one string: `@rename(\"wire\")`", span
             )
         arg := a.args[0]
         if not arg.starts_with("\"") or not arg.ends_with("\""):
-            return std.meta.compile_error("`@Schema.rename` takes a string literal", span)
+            return std.meta.compile_error("`@rename` takes a string literal", span)
         wire = arg.strip_prefix("\"").strip_suffix("\"")
         renamed = true
     return wire

@@ -2,9 +2,23 @@
 # generated `T.build` call, and a struct round-trips through `json.encode` → `decode`.
 
 import std.meta
+import Attr from std.meta
 import Item from std.meta
 import std.json
 import Shape, ShapeField, Value, value_of, json_of_value from std.experiment
+
+# The field-level `@rename("wire")` macro: its returned `Attr` is attached by the expander and read
+# by `wire_name` below. The argument is validated here, at the annotation.
+@macro
+fn rename(wire: std.meta.Expr) -> Attr:
+    match wire.kind:
+        std.meta.ExprKind.Str(_):
+            pass
+        _:
+            return std.meta.compile_error(
+                "`@rename` takes one string literal: `@rename(\"wire\")`", wire.span
+            )
+    return Attr("rename", [wire.to_source()])
 
 protocol Schema:
     @generated_by(derive_schema)
@@ -27,29 +41,24 @@ struct User(Schema):
 fn str_expr(s: str) -> std.meta.Expr:
     return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Str(s))
 
-# The wire name of a field: its `@Schema.rename("…")` argument, else its Chezzi name. Every member
+# The wire name of a field: its `@rename("…")` argument, else its Chezzi name. Every member
 # generator reads this one helper, so `shape`, `build` and `dump` cannot disagree. `Attr.args` holds
-# each argument's rendered source, so a string literal still carries its quotes. A BARE `@rename` is
-# refused with the namespaced spelling: it is not `Schema`'s spelling and would be silently dead.
+# each argument's rendered source, so a string literal still carries its quotes.
 fn wire_name(name: str, attrs: List[std.meta.Attr], span: std.meta.Span) -> str:
     wire := name
     renamed := false
     for a in attrs:
-        if a.name == "rename":
-            return std.meta.compile_error(
-                "`@rename` is not a Schema attribute: write `@Schema.rename(\"wire\")`", span
-            )
-        if a.name != "Schema.rename":
+        if a.name != "rename":
             continue
         if renamed:
-            return std.meta.compile_error("`@Schema.rename` is written once per field", span)
+            return std.meta.compile_error("`@rename` is written once per field", span)
         if a.args.len() != 1:
             return std.meta.compile_error(
-                "`@Schema.rename` takes one string: `@Schema.rename(\"wire\")`", span
+                "`@rename` takes one string: `@rename(\"wire\")`", span
             )
         arg := a.args[0]
         if not arg.starts_with("\"") or not arg.ends_with("\""):
-            return std.meta.compile_error("`@Schema.rename` takes a string literal", span)
+            return std.meta.compile_error("`@rename` takes a string literal", span)
         wire = arg.strip_prefix("\"").strip_suffix("\"")
         renamed = true
     return wire
@@ -214,7 +223,7 @@ test fn a_missing_field_is_a_decode_error():
 # and access keep the source spelling and only the wire is renamed.
 struct Account(Schema):
     id: int
-    @Schema.rename("user_name")
+    @rename("user_name")
     name: str
 
 test fn a_renamed_field_reports_its_wire_name_in_shape():

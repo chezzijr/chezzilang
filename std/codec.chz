@@ -16,14 +16,41 @@
 # `Value` in the meantime.
 #
 # The derive started as the proof in `tests/chz/macro/schema_test.chz` (which keeps a simpler
-# single-spelling `wire_name`); the shipped copy adds `@Schema.rename_all`. Structs only, scalar
+# single-spelling `wire_name`); the shipped copy adds the `@rename_all` policy. Structs only, scalar
 # fields.
+#
+# Wire names are chosen by two ATTRIBUTE MACROS: `@rename("key")` on a field and
+# `@rename_all("style")` on the type header. Every `@name` is a macro call, so a module imports the
+# macros it uses (`import Schema, rename, rename_all from std.codec`); each returns the `Attr` the
+# expander attaches and this derive reads.
 
 import std.meta
 import std.json
 import capitalize from std.string
+import Attr from std.meta
 import Item from std.meta
 import Shape, ShapeField, Value, json_of_value, value_of from std.experiment
+
+# ----- the attribute macros --------------------------------------------------------------------
+
+# `@rename("wire")` on a field: the field's document key, overriding the type policy. The macro
+# validates its argument, so `@rename(42)` is refused at the annotation, not in the derive.
+@macro
+fn rename(wire: std.meta.Expr) -> Attr:
+    match wire.kind:
+        std.meta.ExprKind.Str(_):
+            pass
+        _:
+            return std.meta.compile_error(
+                "`@rename` takes one string literal: `@rename(\"wire\")`", wire.span
+            )
+    return Attr("rename", [wire.to_source()])
+
+# `@rename_all("style")` on the type header: the default key for every field. The style itself is
+# checked by the derive, which reads it at the type's name span.
+@macro
+fn rename_all(style: std.meta.Expr) -> Attr:
+    return Attr("rename_all", [style.to_source()])
 
 protocol Schema:
     @generated_by(derive_schema)
@@ -42,7 +69,7 @@ fn str_expr(s: str) -> std.meta.Expr:
 
 # ----- the wire name ---------------------------------------------------------------------------
 
-# The styles `@Schema.rename_all` accepts (D5).
+# The styles `@rename_all` accepts (D6).
 fn is_wire_style(s: str) -> bool:
     return s == "snake_case" or s == "camelCase" or s == "PascalCase" or s == "kebab-case"
 
@@ -102,31 +129,20 @@ fn wire_style(s: std.meta.Struct) -> str:
     style := ""
     found := false
     for a in s.attrs:
-        if a.name == "rename_all":
+        if a.name == "rename":
             return std.meta.compile_error(
-                "`@rename_all` is not a Schema attribute: write `@Schema.rename_all(\"camelCase\")`",
-                s.span
+                "`@rename` belongs on a field, not the type's header", s.span
             )
-        if a.name == "Schema.rename":
-            return std.meta.compile_error(
-                "`@Schema.rename` belongs on a field, not the type's header", s.span
-            )
-        if a.name != "Schema.rename_all":
-            # The namespace is open at the resolver, so only the derive can tell a typo from an
-            # attribute another tool reads. A silent drop is the bug namespacing exists to remove.
-            if a.name.starts_with("Schema."):
-                return std.meta.compile_error(
-                    "unknown Schema attribute `@" + a.name + "`: this derive reads `@Schema.rename_all`",
-                    s.span
-                )
+        if a.name != "rename_all":
+            # Any other attribute (from another macro) is not this derive's to read.
             continue
         if found:
-            return std.meta.compile_error("`@Schema.rename_all` is written once per type", s.span)
+            return std.meta.compile_error("`@rename_all` is written once per type", s.span)
         if a.args.len() != 1:
-            return std.meta.compile_error("`@Schema.rename_all` takes one style string", s.span)
+            return std.meta.compile_error("`@rename_all` takes one style string", s.span)
         arg := a.args[0]
         if not arg.starts_with("\"") or not arg.ends_with("\""):
-            return std.meta.compile_error("`@Schema.rename_all` takes a string literal", s.span)
+            return std.meta.compile_error("`@rename_all` takes a string literal", s.span)
         style = arg.strip_prefix("\"").strip_suffix("\"")
         if not is_wire_style(style):
             return std.meta.compile_error(
@@ -136,40 +152,29 @@ fn wire_style(s: std.meta.Struct) -> str:
         found = true
     return style
 
-# The wire name of a field: its `@Schema.rename("…")` argument (which overrides the policy), else the
-# type policy applied to the field's Chezzi name, else that name. Every member generator reads this
-# one helper, so `shape`, `build` and `dump` cannot disagree. `Attr.args` holds each argument's
-# rendered source, so a string literal still carries its quotes. A BARE `@rename` is refused: it is
-# not `Schema`'s spelling and would be silently dead.
+# The wire name of a field: its `@rename("…")` argument (which overrides the policy), else the type
+# policy applied to the field's Chezzi name, else that name. Every member generator reads this one
+# helper, so `shape`, `build` and `dump` cannot disagree. `Attr.args` holds each argument's rendered
+# source, so a string literal still carries its quotes.
 fn wire_name(name: str, attrs: List[std.meta.Attr], style: str, span: std.meta.Span) -> str:
     wire := ""
     renamed := false
     for a in attrs:
-        if a.name == "rename":
+        if a.name == "rename_all":
             return std.meta.compile_error(
-                "`@rename` is not a Schema attribute: write `@Schema.rename(\"wire\")`", span
+                "`@rename_all` belongs on the type's header, not a field", span
             )
-        if a.name == "Schema.rename_all":
-            return std.meta.compile_error(
-                "`@Schema.rename_all` belongs on the type's header, not a field", span
-            )
-        if a.name != "Schema.rename":
-            # See `wire_style`: an unknown `Schema.*` member is a typo, not a foreign attribute.
-            if a.name.starts_with("Schema."):
-                return std.meta.compile_error(
-                    "unknown Schema attribute `@" + a.name + "`: this derive reads `@Schema.rename`",
-                    span
-                )
+        if a.name != "rename":
             continue
         if renamed:
-            return std.meta.compile_error("`@Schema.rename` is written once per field", span)
+            return std.meta.compile_error("`@rename` is written once per field", span)
         if a.args.len() != 1:
             return std.meta.compile_error(
-                "`@Schema.rename` takes one string: `@Schema.rename(\"wire\")`", span
+                "`@rename` takes one string: `@rename(\"wire\")`", span
             )
         arg := a.args[0]
         if not arg.starts_with("\"") or not arg.ends_with("\""):
-            return std.meta.compile_error("`@Schema.rename` takes a string literal", span)
+            return std.meta.compile_error("`@rename` takes a string literal", span)
         wire = arg.strip_prefix("\"").strip_suffix("\"")
         renamed = true
     if renamed:
