@@ -15,11 +15,13 @@
 # experiment -> json would be a cycle). `decode`/`encode` below are the codec-side pair over
 # `Value` in the meantime.
 #
-# The derive is the productionized copy of the proof in `tests/chz/macro/schema_test.chz`:
-# structs only, scalar fields, `@rename` wire names.
+# The derive started as the proof in `tests/chz/macro/schema_test.chz` (which keeps a simpler
+# single-spelling `wire_name`); the shipped copy adds `@Schema.rename_all`. Structs only, scalar
+# fields.
 
 import std.meta
 import std.json
+import capitalize from std.string
 import Item from std.meta
 import Shape, ShapeField, Value, json_of_value, value_of from std.experiment
 
@@ -38,42 +40,160 @@ protocol Schema:
 fn str_expr(s: str) -> std.meta.Expr:
     return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Str(s))
 
-# The wire name of a field: its `@rename("…")` argument, else its Chezzi name. Every member
-# generator reads this one helper, so `shape`, `build` and `dump` cannot disagree. `Attr.args` holds
-# each argument's rendered source, so a string literal still carries its quotes.
-fn wire_name(name: str, attrs: List[std.meta.Attr], span: std.meta.Span) -> str:
-    wire := name
-    renamed := false
-    for a in attrs:
-        if a.name != "rename":
+# ----- the wire name ---------------------------------------------------------------------------
+
+# The styles `@Schema.rename_all` accepts (D5).
+fn is_wire_style(s: str) -> bool:
+    return s == "snake_case" or s == "camelCase" or s == "PascalCase" or s == "kebab-case"
+
+fn is_upper(c: str) -> bool:
+    return c.upper() == c and c.lower() != c
+
+fn is_lower(c: str) -> bool:
+    return c.lower() == c and c.upper() != c
+
+# A name's words, split on `_` and on a lower→upper boundary. An acronym run splits before its last
+# capital, so `HTTPCode` → `HTTP`, `Code`; `http_url` → `http`, `url`; `userName` → `user`, `Name`.
+fn words_of(name: str) -> List[str]:
+    cs := name.chars()
+    words: List[str] = []
+    word := ""
+    for i in 0..cs.len():
+        c := cs[i]
+        if c == "_":
+            if word != "":
+                words.push(word)
+                word = ""
             continue
-        if renamed:
-            return std.meta.compile_error("`@rename` is written once per field", span)
+        if is_upper(c) and word != "":
+            # `word` is non-empty here, so `i > 0` holds.
+            if is_lower(cs[i - 1]):
+                words.push(word)
+                word = ""
+            elif is_upper(cs[i - 1]) and i + 1 < cs.len() and is_lower(cs[i + 1]):
+                words.push(word)
+                word = ""
+        word = word + c
+    if word != "":
+        words.push(word)
+    return words
+
+# `words` re-joined in `style`. Every word is lowered first, so an acronym is cased as one word.
+fn styled(words: List[str], style: str) -> str:
+    lowered: List[str] = []
+    for w in words:
+        lowered.push(w.lower())
+    if style == "kebab-case":
+        return "-".join(lowered)
+    if style == "snake_case":
+        return "_".join(lowered)
+    out := ""
+    for i in 0..lowered.len():
+        if i == 0 and style == "camelCase":
+            out = out + lowered[0]
+        else:
+            out = out + capitalize(lowered[i])
+    return out
+
+# The type's one wire-name policy, or `""` for none. A `Struct` view carries no attribute span, so
+# every policy error points at the type's name span. The policy is read once, from the declaration's
+# own attributes, and only a known style is accepted.
+fn wire_style(s: std.meta.Struct) -> str:
+    style := ""
+    found := false
+    for a in s.attrs:
+        if a.name == "rename_all":
+            return std.meta.compile_error(
+                "`@rename_all` is not a Schema attribute: write `@Schema.rename_all(\"camelCase\")`",
+                s.span
+            )
+        if a.name == "Schema.rename":
+            return std.meta.compile_error(
+                "`@Schema.rename` belongs on a field, not the type's header", s.span
+            )
+        if a.name != "Schema.rename_all":
+            # The namespace is open at the resolver, so only the derive can tell a typo from an
+            # attribute another tool reads. A silent drop is the bug namespacing exists to remove.
+            if a.name.starts_with("Schema."):
+                return std.meta.compile_error(
+                    "unknown Schema attribute `@" + a.name + "`: this derive reads `@Schema.rename_all`",
+                    s.span
+                )
+            continue
+        if found:
+            return std.meta.compile_error("`@Schema.rename_all` is written once per type", s.span)
         if a.args.len() != 1:
-            return std.meta.compile_error("`@rename` takes one string: `@rename(\"wire\")`", span)
+            return std.meta.compile_error("`@Schema.rename_all` takes one style string", s.span)
         arg := a.args[0]
         if not arg.starts_with("\"") or not arg.ends_with("\""):
-            return std.meta.compile_error("`@rename` takes a string literal", span)
+            return std.meta.compile_error("`@Schema.rename_all` takes a string literal", s.span)
+        style = arg.strip_prefix("\"").strip_suffix("\"")
+        if not is_wire_style(style):
+            return std.meta.compile_error(
+                "unknown wire-name style '" + style + "': write snake_case, camelCase, PascalCase or kebab-case",
+                s.span
+            )
+        found = true
+    return style
+
+# The wire name of a field: its `@Schema.rename("…")` argument (which overrides the policy), else the
+# type policy applied to the field's Chezzi name, else that name. Every member generator reads this
+# one helper, so `shape`, `build` and `dump` cannot disagree. `Attr.args` holds each argument's
+# rendered source, so a string literal still carries its quotes. A BARE `@rename` is refused: it is
+# not `Schema`'s spelling and would be silently dead.
+fn wire_name(name: str, attrs: List[std.meta.Attr], style: str, span: std.meta.Span) -> str:
+    wire := ""
+    renamed := false
+    for a in attrs:
+        if a.name == "rename":
+            return std.meta.compile_error(
+                "`@rename` is not a Schema attribute: write `@Schema.rename(\"wire\")`", span
+            )
+        if a.name == "Schema.rename_all":
+            return std.meta.compile_error(
+                "`@Schema.rename_all` belongs on the type's header, not a field", span
+            )
+        if a.name != "Schema.rename":
+            # See `wire_style`: an unknown `Schema.*` member is a typo, not a foreign attribute.
+            if a.name.starts_with("Schema."):
+                return std.meta.compile_error(
+                    "unknown Schema attribute `@" + a.name + "`: this derive reads `@Schema.rename`",
+                    span
+                )
+            continue
+        if renamed:
+            return std.meta.compile_error("`@Schema.rename` is written once per field", span)
+        if a.args.len() != 1:
+            return std.meta.compile_error(
+                "`@Schema.rename` takes one string: `@Schema.rename(\"wire\")`", span
+            )
+        arg := a.args[0]
+        if not arg.starts_with("\"") or not arg.ends_with("\""):
+            return std.meta.compile_error("`@Schema.rename` takes a string literal", span)
         wire = arg.strip_prefix("\"").strip_suffix("\"")
         renamed = true
-    return wire
+    if renamed:
+        return wire
+    if style == "":
+        return name
+    return styled(words_of(name), style)
 
-fn shape_field(f: std.meta.Field) -> std.meta.Expr:
-    key := wire_name(f.name, f.attrs, f.span)
+fn shape_field(f: std.meta.Field, style: str) -> std.meta.Expr:
+    key := wire_name(f.name, f.attrs, style, f.span)
     return @quote: ShapeField($(str_expr(key)), $(str_expr(f.ty.text)))
 
-fn struct_shape(s: std.meta.Struct) -> std.meta.Expr:
+fn struct_shape(s: std.meta.Struct, style: str) -> std.meta.Expr:
     parts: List[std.meta.Expr] = []
     for f in s.fields:
-        parts.push(shape_field(f))
+        parts.push(shape_field(f, style))
     return @quote: Shape($(str_expr(s.name)), [$(parts...)], [])
 
 # `(v.field("id")?).as_int()?` — the inner `?` propagates a missing field, the outer one a wrong
 # kind, so `build` reports a bad document instead of faulting. The parentheses are load-bearing:
 # `v.field(…)?` followed by `.` would parse as an optional chain (`?.`), which a quote cannot
 # capture yet.
-fn read_field(v: std.meta.Expr, f: std.meta.Field) -> std.meta.Expr:
-    key := wire_name(f.name, f.attrs, f.span)
+fn read_field(v: std.meta.Expr, f: std.meta.Field, style: str) -> std.meta.Expr:
+    key := wire_name(f.name, f.attrs, style, f.span)
     match f.ty.text:
         "int":
             return @quote: ($(v).field($(str_expr(key)))?).as_int()?
@@ -88,13 +208,13 @@ fn read_field(v: std.meta.Expr, f: std.meta.Field) -> std.meta.Expr:
                 "derive_schema: unsupported field type '" + f.ty.text + "'", f.span
             )
 
-fn struct_build(s: std.meta.Struct, sig: std.meta.Member) -> std.meta.Expr:
+fn struct_build(s: std.meta.Struct, sig: std.meta.Member, style: str) -> std.meta.Expr:
     if sig.params.len() != 1:
         return std.meta.compile_error("build must take one `Value` parameter", sig.span)
     v := std.meta.ident(sig.params[0].name)
     reads: List[std.meta.Expr] = []
     for f in s.fields:
-        reads.push(read_field(v, f))
+        reads.push(read_field(v, f, style))
     return @quote: ?$(std.meta.ident(s.name))($(reads...))
 
 fn self_field(f: std.meta.Field) -> std.meta.Expr:
@@ -118,10 +238,10 @@ fn dump_field(f: std.meta.Field) -> std.meta.Expr:
                 "derive_schema: unsupported field type '" + f.ty.text + "'", f.span
             )
 
-fn struct_dump(s: std.meta.Struct) -> std.meta.Expr:
+fn struct_dump(s: std.meta.Struct, style: str) -> std.meta.Expr:
     flat: List[std.meta.Expr] = []
     for f in s.fields:
-        flat.push(str_expr(wire_name(f.name, f.attrs, f.span)))
+        flat.push(str_expr(wire_name(f.name, f.attrs, style, f.span)))
         flat.push(dump_field(f))
     obj := std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Map(flat))
     return @quote: Value.Obj($(obj))
@@ -130,11 +250,13 @@ fn struct_dump(s: std.meta.Struct) -> std.meta.Expr:
 fn derive_schema(sig: std.meta.Member, item: Item) -> std.meta.Expr:
     match item:
         Item.Struct(s):
+            style := wire_style(s)
             # One validation pass over the whole type: two fields (renamed or not) may not share a
-            # wire name, or a document could not tell them apart. The SECOND field owns the error.
+            # wire name, or a document could not tell them apart. The check runs on the POST-policy
+            # name, and the SECOND field owns the error.
             seen: List[str] = []
             for f in s.fields:
-                w := wire_name(f.name, f.attrs, f.span)
+                w := wire_name(f.name, f.attrs, style, f.span)
                 if seen.contains(w):
                     return std.meta.compile_error(
                         "derive_schema: two fields share the wire name '" + w + "'", f.span
@@ -142,11 +264,11 @@ fn derive_schema(sig: std.meta.Member, item: Item) -> std.meta.Expr:
                 seen.push(w)
             match sig.name:
                 "shape":
-                    return struct_shape(s)
+                    return struct_shape(s, style)
                 "build":
-                    return struct_build(s, sig)
+                    return struct_build(s, sig, style)
                 "dump":
-                    return struct_dump(s)
+                    return struct_dump(s, style)
                 _:
                     return std.meta.compile_error(
                         "no generated member '" + sig.name + "'", sig.span

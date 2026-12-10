@@ -105,7 +105,7 @@ struct TypeExpr:
         return self.text
 
 # One attribute as a macro sees it: `@name` or `@name(args…)`. `args` holds each argument's
-# rendered source text in source order, so `@rename("user_name")` reaches a derive as
+# rendered source text in source order, so `@Schema.rename("user_name")` reaches a derive as
 # `["\"user_name\""]` and needs no second parser. `to_source()` renders the attribute back.
 struct Attr:
     name: str
@@ -117,7 +117,7 @@ struct Attr:
         return "@" + self.name + "(" + ", ".join(self.args) + ")"
 
 # One struct field: its name, its declared type and the span of the field's name. `attrs` holds
-# the field's attributes in source order, as data a derive can read (`@rename("wire")`).
+# the field's attributes in source order, as data a derive can read (`@Schema.rename("wire")`).
 struct Field:
     name: str
     ty: TypeExpr

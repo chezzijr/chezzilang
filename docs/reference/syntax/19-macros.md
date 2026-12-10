@@ -169,9 +169,14 @@ generic `decode[T: Schema]` / `encode[T: Schema]` pair over `Value`. `std.json` 
 `std.json`, so json → codec → experiment → json would be a cycle).
 
 In the `std.experiment` schema proof, an enum variant travels as its bare name (unit), `{"V": p}`
-(one payload) or `{"V": [p0, p1, …]}` (two or more). A field or variant `@rename("wire")` changes
-the document key or tag while code keeps the source name — presentation only, decided by the macro
-reading `Field.attrs` / `Variant.attrs`.
+(one payload) or `{"V": [p0, p1, …]}` (two or more), and the proof's enum derive reads a variant's
+`@Schema.rename("tag")` the same way. `std.codec`'s `Schema` derive reads two protocol-owned
+attributes on a struct: a field's `@Schema.rename("wire")` replaces its document key, and one
+`@Schema.rename_all("style")` on the type derives every field's key from its Chezzi name (`style` is
+`snake_case`, `camelCase`, `PascalCase` or `kebab-case`; a field's own `@Schema.rename` wins). The
+document key changes while code keeps the source name — presentation only, decided by the macro
+reading `Struct.attrs` / `Field.attrs`. A bare `@rename` is a compile error that names the namespaced
+spelling.
 
 ### Macros from other modules
 

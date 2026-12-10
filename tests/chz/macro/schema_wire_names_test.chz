@@ -1,0 +1,75 @@
+# T4: `@Schema.rename_all` on the type sets every field's wire name; a field's `@Schema.rename`
+# overrides it. `shape`, `dump`, `build`, `encode` and `decode` all read the one `wire_name` helper.
+
+import std.json
+import Schema, decode, encode from std.codec
+import Shape, ShapeField, Value, value_of from std.experiment
+
+@Schema.rename_all("camelCase")
+struct User(Schema):
+    user_name: str
+    @Schema.rename("id")
+    user_id: int
+
+@Schema.rename_all("snake_case")
+struct Snake(Schema):
+    userName: str
+
+@Schema.rename_all("PascalCase")
+struct Pascal(Schema):
+    user_name: str
+
+@Schema.rename_all("kebab-case")
+struct Kebab(Schema):
+    userName: str
+
+@Schema.rename_all("camelCase")
+struct Acronym(Schema):
+    HTTPCode: str
+    http_url: str
+
+fn parse_value(s: str) -> Value!:
+    return value_of(json.parse(s)?)
+
+test fn shape_uses_the_policy_and_the_field_override():
+    assert User.shape().to_source() == "User(userName: str, id: int)"
+
+test fn dump_uses_the_policy_and_the_field_override():
+    dumped := User("ann", 7).dump()
+    match parse_value(r"""{"userName": "ann", "id": 7}"""):
+        ?want:
+            assert dumped == want
+        !e:
+            assert false
+
+test fn build_reads_the_policy_names():
+    match parse_value(r"""{"userName": "bob", "id": 9}"""):
+        ?v:
+            match User.build(v):
+                ?u:
+                    assert u.user_name == "bob"
+                    assert u.user_id == 9
+                !e:
+                    assert false
+        !e:
+            assert false
+
+test fn encode_and_decode_use_the_policy_names():
+    match encode[User](User("ann", 7)):
+        ?text:
+            assert text.contains("userName")
+            assert text.contains("\"id\"")
+            match decode[User](text):
+                ?u:
+                    assert u.user_name == "ann"
+                    assert u.user_id == 7
+                !e:
+                    assert false
+        !e:
+            assert false
+
+test fn every_style_and_word_boundary():
+    assert Snake.shape().to_source() == "Snake(user_name: str)"
+    assert Pascal.shape().to_source() == "Pascal(UserName: str)"
+    assert Kebab.shape().to_source() == "Kebab(user-name: str)"
+    assert Acronym.shape().to_source() == "Acronym(httpCode: str, httpUrl: str)"
