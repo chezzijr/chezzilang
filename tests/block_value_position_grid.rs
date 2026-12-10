@@ -280,13 +280,14 @@ fn rows() -> Vec<Row> {
             "wait:\n    ch.send({F}): pass\n    else: pass\n",
         ),
         // The macro surface takes an <expr>, never a block value: an attribute argument, a macro
-        // call argument and a splice hole all refuse a multi-line form. The macro call uses
-        // PRELUDE's `grid_id` so the cell is not an unknown-macro error after parsing.
+        // call argument and a splice hole all refuse a multi-line form. The attribute uses the
+        // compiler form `@generated_by`, whose argument is never run, so the cell tests the
+        // `attrArgs` grammar alone.
         (
             "attribute argument",
             &["attrArgs"],
             0,
-            "@w({F})\nfn f():\n    pass\n",
+            "@generated_by({F})\nfn f():\n    pass\n",
         ),
         (
             "macro call argument",
