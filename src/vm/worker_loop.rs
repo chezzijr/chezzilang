@@ -1129,7 +1129,7 @@ impl Vm {
                     // reconcile concurrency with a sequential stop-at-fault order, so multi-task-with-
                     // fault output ordering is a separate, pre-existing nondeterminism (see the
                     // single-producer case covered by the test
-                    // `parallel_faulting_task_flushes_partial_output_3engine`).
+                    // `parallel_faulting_task_flushes_partial_output`).
                     if first_hard_fault.is_none() && hard_halt(&err) {
                         first_hard_fault = Some((err.clone(), trace.clone()));
                     }

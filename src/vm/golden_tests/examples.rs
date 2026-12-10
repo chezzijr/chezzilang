@@ -157,17 +157,6 @@ fn cancel_cascade_crosses_tasks() {
     );
 }
 
-/// `std.cancel` tree-propagation golden (VM): `examples/cancel_tree.chz` byte-matches `.expected`.
-/// Deterministic (manual cancel + pre-ready/zero timers, same task) → a golden test.
-#[test]
-fn golden_cancel_tree_via_run_file() {
-    let path = fixture("examples/cancel_tree.chz");
-    let expected = std::fs::read_to_string(fixture("examples/cancel_tree.expected")).unwrap();
-    let (out, _err, res, _) = run_file(&path);
-    assert!(res.is_ok(), "{res:?}");
-    assert_eq!(out, expected);
-}
-
 /// C-ABI FFI golden: the `extern "lib":` block calls
 /// `cos`/`sqrt` (libm) and `strlen` (libc) via dlopen+libffi on the VM, byte-matches `.expected`.
 /// Runs wherever the `libc`/`libm` aliases resolve; otherwise prints a SKIP line naming the reason.
@@ -282,39 +271,6 @@ fn golden_ffi_int_chz_via_run_file() {
     assert_eq!(out, expected);
 }
 
-/// A complete self-contained program (merge sort + binary search + stats over std.math) runs on
-/// the VM, byte-matches `.expected`.
-#[test]
-fn golden_overflow_via_run_file() {
-    // The integer-overflow policy, end-to-end: every overflow (arith, neg, div, math.abs) is a
-    // recoverable fault, identical.
-    let path = fixture("examples/overflow.chz");
-    let expected = std::fs::read_to_string(fixture("examples/overflow.expected")).unwrap();
-    let (out, _err, res, _) = run_file(&path);
-    assert!(res.is_ok(), "{res:?}");
-    assert_eq!(out, expected);
-}
-
-#[test]
-fn golden_stats_app_via_run_file() {
-    let path = fixture("examples/stats.chz");
-    let expected = std::fs::read_to_string(fixture("examples/stats.expected")).unwrap();
-    let (out, _err, res, _) = run_file(&path);
-    assert!(res.is_ok(), "{res:?}");
-    assert_eq!(out, expected);
-}
-
-/// G3 golden: `examples/stdlib_cmp.chz` — `import std.cmp`, generic `min`/`max`/`clamp` over
-/// int/float/str/struct, and `list.sort()` over Comparable structs. Byte-matches `.expected`.
-#[test]
-fn golden_stdlib_cmp_via_run_file() {
-    let path = fixture("examples/stdlib_cmp.chz");
-    let expected = std::fs::read_to_string(fixture("examples/stdlib_cmp.expected")).unwrap();
-    let (out, _err, res, _) = run_file(&path);
-    assert!(res.is_ok(), "{res:?}");
-    assert_eq!(out, expected);
-}
-
 /// std.flag: `--name value` + `--count=3` `=`-form + a trailing positional.
 #[test]
 fn flag_parse_value_and_eq_form_parity() {
@@ -403,17 +359,6 @@ fn flag_usage_deterministic_parity() {
     );
 }
 
-/// std.flag golden: `examples/flag_demo.chz` exercises every case in one program, byte-matches
-/// `.expected`.
-#[test]
-fn golden_flag_demo_via_run_file() {
-    let path = fixture("examples/flag_demo.chz");
-    let expected = std::fs::read_to_string(fixture("examples/flag_demo.expected")).unwrap();
-    let (out, _err, res, _) = run_file(&path);
-    assert!(res.is_ok(), "{res:?}");
-    assert_eq!(out, expected);
-}
-
 /// std.log golden: `examples/log_demo.chz` exercises gating, all 4 level formats, set_level, an
 /// injectable prefix, the pure `format_line`, and stderr-default + stdout target in one program.
 /// Log lines land on STDERR, so `.expected` pins the STDERR stream; discrimination asserts prove the
@@ -429,30 +374,6 @@ fn golden_log_demo_via_run_file() {
     // (stderr) logger's messages do NOT — and vice versa.
     assert!(out.contains("WARN pure") && out.contains("INFO stdout-line"));
     assert!(!out.contains("served") && !err.contains("stdout-line"));
-}
-
-/// std.string helpers golden: `examples/str_more.chz` — the additive ends_with/index_of/count/
-/// replace/strip_prefix/strip_suffix funcs, end-to-end on the VM, byte-identical to `.expected`.
-#[test]
-fn golden_str_more_via_run_file() {
-    let path = fixture("examples/str_more.chz");
-    let expected = std::fs::read_to_string(fixture("examples/str_more.expected")).unwrap();
-    let (out, _err, res, _) = run_file(&path);
-    assert!(res.is_ok(), "{res:?}");
-    assert_eq!(out, expected);
-}
-
-/// str receiver-method golden: `examples/str_methods.chz` — the gap #1 forwarder methods
-/// (ends_with/replace/repeat/reverse/pad_left/index_of/count/strip_prefix/strip_suffix/
-/// split_lines/strip) + gap #7 safe parse (to_int/to_float), end-to-end on the VM,
-/// byte-identical to `.expected`.
-#[test]
-fn golden_str_methods_via_run_file() {
-    let path = fixture("examples/str_methods.chz");
-    let expected = std::fs::read_to_string(fixture("examples/str_methods.expected")).unwrap();
-    let (out, _err, res, _) = run_file(&path);
-    assert!(res.is_ok(), "{res:?}");
-    assert_eq!(out, expected);
 }
 
 /// `iter.reduce` has no seed, so an empty list has no accumulator to start from. It used to leak the
@@ -502,17 +423,6 @@ main()
         out.ends_with("6\n7\n"),
         "non-empty reduce unaffected: {out:?}"
     );
-}
-
-/// std.iter helpers golden: `examples/iter_more.chz` — the additive take/drop/any/all/find/
-/// flatten funcs, end-to-end on the VM, byte-identical to `.expected`.
-#[test]
-fn golden_iter_more_via_run_file() {
-    let path = fixture("examples/iter_more.chz");
-    let expected = std::fs::read_to_string(fixture("examples/iter_more.expected")).unwrap();
-    let (out, _err, res, _) = run_file(&path);
-    assert!(res.is_ok(), "{res:?}");
-    assert_eq!(out, expected);
 }
 
 // --- lazy iterator adapters (gaps §3) — count/repeat/cycle/chain/islice/imap/ifilter ---
@@ -590,115 +500,6 @@ fn test_lazy_imap_ifilter_compose() {
     assert_eq!(out, "[2, 4, 6, 8]\n[0, 2, 4]\n");
 }
 
-/// std.rand goldens — run as ONE test so they execute sequentially. The PRNG is a process-global
-/// (shared by the VM + every test in the run); two *separate* `#[test]`s seeding-then-drawing
-/// would interleave on that global under the test harness's parallel runner and diverge. Drawn
-/// sequentially within one test body, each program's `rand.seed()`-then-draw stream is
-/// deterministic and byte-identical against `.expected`.
-/// (This is the same concurrent-draw limit documented in docs/reference/stdlib/ §std.rand — the goldens
-/// avoid it by serializing.)
-///
-/// - `rand_seeded`: all four scalar fns (seed/int/float/bool), seeded → deterministic values.
-/// - `rand_shape`: UNSEEDED (OS-entropy path); asserts only range/shape, prints fixed "ok" lines
-///   (value-independent, so byte-identical against `.expected` despite the nondeterministic seed).
-/// - `rand_iter`: std.iter `shuffle`/`choice`/`sample` (pure Chezzi over native `rand.int`).
-#[test]
-fn golden_rand_via_run_file() {
-    // Serialize against the rand unit tests (shared process-global RNG); see TEST_RNG_LOCK.
-    let _g = crate::native::rand::TEST_RNG_LOCK
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
-    for rel in [
-        "examples/rand_seeded.chz",
-        "examples/rand_shape.chz",
-        "examples/rand_iter.chz",
-    ] {
-        let path = fixture(rel);
-        let expected =
-            std::fs::read_to_string(fixture(&format!("{}.expected", &rel[..rel.len() - 4])))
-                .unwrap();
-        let (out, _err, res, _) = run_file(&path);
-        assert!(res.is_ok(), "{rel}: {res:?}");
-        assert_eq!(out, expected, "stdout mismatch for {rel}");
-    }
-}
-
-/// std.path golden: `examples/path.chz` — the pure-Chezzi unix path-STRING ops
-/// (is_abs/is_rel/basename/dirname/split/ext/stem/with_ext/normalize/join), end-to-end on the
-/// VM, byte-identical to `.expected`.
-#[test]
-fn golden_path_via_run_file() {
-    let path = fixture("examples/path.chz");
-    let expected = std::fs::read_to_string(fixture("examples/path.expected")).unwrap();
-    let (out, _err, res, _) = run_file(&path);
-    assert!(res.is_ok(), "{res:?}");
-    assert_eq!(out, expected);
-}
-
-/// std.datetime golden: `examples/datetime.chz` — the pure-Chezzi civil-calendar module
-/// (from_epoch/to_epoch/formatters/duration/leap/weekday on FIXED epochs only, no clock),
-/// end-to-end on the VM, byte-identical to `.expected`.
-#[test]
-fn golden_datetime_via_run_file() {
-    let path = fixture("examples/datetime.chz");
-    let expected = std::fs::read_to_string(fixture("examples/datetime.expected")).unwrap();
-    let (out, _err, res, _) = run_file(&path);
-    assert!(res.is_ok(), "{res:?}");
-    assert_eq!(out, expected);
-}
-
-/// std.concurrency.collection golden: `examples/concurrent_collection.chz` — the pure-Chezzi
-/// thread-safe `ConcurrentMap`/`ConcurrentCounter` wrappers over `RwShared[Map[...]]`. The program
-/// is DETERMINISTIC by construction (single-write-lock RMW for the counter, each-own-key for the
-/// map), so its output is identical against `.expected`.
-#[test]
-fn golden_concurrent_collection_via_run_file() {
-    let path = fixture("examples/concurrent_collection.chz");
-    let expected =
-        std::fs::read_to_string(fixture("examples/concurrent_collection.expected")).unwrap();
-    let (out, _err, res, _) = run_file(&path);
-    assert!(res.is_ok(), "{res:?}");
-    assert_eq!(out, expected);
-}
-
-/// std.collections golden: `examples/collections.chz` — the pure-Chezzi Heap/Deque/Counter
-/// module (min/max heap + from_list, two-stack deque both ends, Counter most_common ties),
-/// end-to-end on the VM, byte-identical to `.expected`.
-#[test]
-fn golden_collections_via_run_file() {
-    let path = fixture("examples/collections.chz");
-    let expected = std::fs::read_to_string(fixture("examples/collections.expected")).unwrap();
-    let (out, _err, res, _) = run_file(&path);
-    assert!(res.is_ok(), "{res:?}");
-    assert_eq!(out, expected);
-}
-
-/// M8-M5 golden: `examples/json_decode.chz` — type-directed `json.decode[T]` into struct /
-/// typed map / list / scalar, with Option fields, extra-key tolerance, and an error case.
-/// Byte-identical against its `.expected`.
-#[test]
-fn golden_json_decode_via_run_file() {
-    let path = fixture("examples/json_decode.chz");
-    let expected = std::fs::read_to_string(fixture("examples/json_decode.expected")).unwrap();
-    let (out, _err, res, _) = run_file(&path);
-    assert!(res.is_ok(), "{res:?}");
-    assert_eq!(out, expected);
-}
-
-/// std.process polish golden: `examples/process_polish.chz` — the structured `run`/`run_args`
-/// forms. Proves (a) a non-zero exit is `Ok(ProcResult)` carrying both streams + code (stdout NOT
-/// discarded), (b) `run_args` runs WITHOUT a shell so `$(...)`/`;`/`&&` are passed literally
-/// (injection-safe), (c) a spawn failure is a catchable `Err`. Byte-identical against a literal
-/// golden.
-#[test]
-fn golden_process_polish_via_run_file() {
-    let path = fixture("examples/process_polish.chz");
-    let expected = std::fs::read_to_string(fixture("examples/process_polish.expected")).unwrap();
-    let (out, _err, res, _) = run_file(&path);
-    assert!(res.is_ok(), "{res:?}");
-    assert_eq!(out, expected);
-}
-
 /// M8+ golden: `examples/fs_mutations.chz` — the std.fs mutation surface (mkdir/append/rename/
 /// copy/remove_file/remove_dir) as a self-cleaning round-trip. The script writes into the
 /// gitignored `examples/.fs_scratch` and tears it down; the test pre/post-removes the scratch so a
@@ -722,121 +523,6 @@ fn golden_fs_mutations_via_run_file() {
         "fs_mutations.chz left examples/.fs_scratch behind"
     );
     let _ = std::fs::remove_dir_all(&scratch);
-}
-
-/// std.encoding + std.crypto goldens — deterministic str<->str codecs / digests (no entropy), so
-/// they need no lock and are byte-identical against a literal golden + `.expected`.
-#[test]
-fn golden_encoding_crypto_via_run_file() {
-    for rel in ["examples/encoding.chz", "examples/crypto.chz"] {
-        let path = fixture(rel);
-        let expected =
-            std::fs::read_to_string(fixture(&format!("{}.expected", &rel[..rel.len() - 4])))
-                .unwrap();
-        let (out, _err, res, _) = run_file(&path);
-        assert!(res.is_ok(), "{rel}: {res:?}");
-        assert_eq!(out, expected, "stdout mismatch for {rel}");
-    }
-}
-
-/// std.uuid golden — `examples/uuid_shape.chz` uses `uuid_seed(N)` so the v4() stream is
-/// deterministic and byte-identical against a literal golden. The UUID RNG is a process-global
-/// shared by every test; serialize against the uuid unit tests (see TEST_UUID_LOCK) so a
-/// concurrent seeded draw can't interleave on the global and diverge (the documented
-/// concurrent-draw limit, surfacing in the parallel test runner — same as std.rand's golden).
-#[test]
-fn golden_uuid_via_run_file() {
-    let _g = crate::native::uuid::TEST_UUID_LOCK
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
-    let path = fixture("examples/uuid_shape.chz");
-    let expected = std::fs::read_to_string(fixture("examples/uuid_shape.expected")).unwrap();
-    let (out, _err, res, _) = run_file(&path);
-    assert!(res.is_ok(), "{res:?}");
-    assert_eq!(out, expected);
-}
-
-/// Comprehensions golden: `examples/comprehensions.chz` — list/set/map comprehensions, a guard,
-/// and a range source. Byte-matches `.expected`.
-#[test]
-fn golden_comprehensions_via_run_file() {
-    let path = fixture("examples/comprehensions.chz");
-    let expected = std::fs::read_to_string(fixture("examples/comprehensions.expected")).unwrap();
-    let (out, _err, res, _) = run_file(&path);
-    assert!(res.is_ok(), "{res:?}");
-    assert_eq!(out, expected);
-}
-
-/// Nested-clause comprehensions golden: `examples/comprehensions_nested.chz` — 2- and 3-clause
-/// list comps, a guard after a non-final clause, a later clause referencing an earlier variable,
-/// and nested set + map forms. Byte-matches `.expected`.
-#[test]
-fn golden_comprehensions_nested_via_run_file() {
-    let path = fixture("examples/comprehensions_nested.chz");
-    let expected =
-        std::fs::read_to_string(fixture("examples/comprehensions_nested.expected")).unwrap();
-    let (out, _err, res, _) = run_file(&path);
-    assert!(res.is_ok(), "{res:?}");
-    assert_eq!(out, expected);
-}
-
-/// Stateful-iterator comprehension golden: `examples/comprehension_iter_state.chz` — a
-/// comprehension whose element/guard read a struct iterator's LIVE, per-`next()` state. The
-/// iterator must be driven lazily (interleaved with the body), so this byte-matches `.expected`
-/// (regression for the eager-drain bug).
-#[test]
-fn golden_comprehension_iter_state_via_run_file() {
-    let path = fixture("examples/comprehension_iter_state.chz");
-    let expected =
-        std::fs::read_to_string(fixture("examples/comprehension_iter_state.expected")).unwrap();
-    let (out, _err, res, _) = run_file(&path);
-    assert!(res.is_ok(), "{res:?}");
-    assert_eq!(out, expected);
-}
-
-/// Radix-literal golden: `examples/hex.chz` — hex/binary/octal literals feeding bitwise +
-/// arithmetic. Byte-matches `.expected`.
-#[test]
-fn golden_hex_via_run_file() {
-    let path = fixture("examples/hex.chz");
-    let expected = std::fs::read_to_string(fixture("examples/hex.expected")).unwrap();
-    let (out, _err, res, _) = run_file(&path);
-    assert!(res.is_ok(), "{res:?}");
-    assert_eq!(out, expected);
-}
-
-/// List concat/extend + map merge/update golden: `examples/concat_merge.chz`. New-vs-mutate
-/// semantics + arg-wins-on-key-clash. Byte-matches `.expected`.
-#[test]
-fn golden_concat_merge_via_run_file() {
-    let path = fixture("examples/concat_merge.chz");
-    let expected = std::fs::read_to_string(fixture("examples/concat_merge.expected")).unwrap();
-    let (out, _err, res, _) = run_file(&path);
-    assert!(res.is_ok(), "{res:?}");
-    assert_eq!(out, expected);
-}
-
-/// Tuple-destructuring `for` + `std.iter` golden: `examples/for_tuple.chz` — destructure a list
-/// of tuples, one-var whole-tuple, triples, `enumerate`/`zip`, comprehension combo. Byte-matches
-/// `.expected`, identical on every run (a two-name loop over a list of tuples is the ordinary tuple unpack).
-#[test]
-fn golden_for_tuple_via_run_file() {
-    let path = fixture("examples/for_tuple.chz");
-    let expected = std::fs::read_to_string(fixture("examples/for_tuple.expected")).unwrap();
-    let (out, _err, res, _) = run_file(&path);
-    assert!(res.is_ok(), "{res:?}");
-    assert_eq!(out, expected);
-}
-
-/// Optional chaining + null-coalescing golden: `examples/optchain.chz` — `?.field`, `?.method()`,
-/// `??`, chaining + None short-circuit. Desugared to `match`; byte-matches `.expected`.
-#[test]
-fn golden_optchain_via_run_file() {
-    let path = fixture("examples/optchain.chz");
-    let expected = std::fs::read_to_string(fixture("examples/optchain.expected")).unwrap();
-    let (out, _err, res, _) = run_file(&path);
-    assert!(res.is_ok(), "{res:?}");
-    assert_eq!(out, expected);
 }
 
 /// Runtime stack trace: a faulting nested call reports the error line + the call chain (innermost
@@ -1344,148 +1030,6 @@ fn executor_task_fault_trace_matches() {
         (8, 5),
         "the fault is at main's own `panic`"
     );
-}
-
-/// Non-constant default golden: `examples/default_expr.chz` — defaults that are arithmetic on
-/// literals, a global times a literal, and a function call (free fns + struct fields). Byte-matches
-/// `.expected`.
-#[test]
-fn golden_default_expr_via_run_file() {
-    let path = fixture("examples/default_expr.chz");
-    let expected = std::fs::read_to_string(fixture("examples/default_expr.expected")).unwrap();
-    let (out, _err, res, _) = run_file(&path);
-    assert!(res.is_ok(), "{res:?}");
-    assert_eq!(out, expected);
-}
-
-/// Function-typed field call golden: `examples/fn_field.chz` — `recv.f(args)` where `f` is a
-/// `fn`-typed field resolves to field-access-then-call (on `self` and on an external receiver),
-/// not a method. Byte-matches `.expected`.
-#[test]
-fn golden_fn_field_via_run_file() {
-    let path = fixture("examples/fn_field.chz");
-    let expected = std::fs::read_to_string(fixture("examples/fn_field.expected")).unwrap();
-    let (out, _err, res, _) = run_file(&path);
-    assert!(res.is_ok(), "{res:?}");
-    assert_eq!(out, expected);
-}
-
-/// `sort_by_key` golden: `examples/sort_by_key.chz` — sort in place by a derived key (int/str
-/// keys, stable, descending-via-negation, and a Comparable *struct* key). Byte-matches
-/// `.expected`.
-#[test]
-fn golden_sort_by_key_via_run_file() {
-    let path = fixture("examples/sort_by_key.chz");
-    let expected = std::fs::read_to_string(fixture("examples/sort_by_key.expected")).unwrap();
-    let (out, _err, res, _) = run_file(&path);
-    assert!(res.is_ok(), "{res:?}");
-    assert_eq!(out, expected);
-}
-
-/// `const T` golden: `examples/const_binding.chz` — the immutable binding modifier. A module-global
-/// const, a runtime-initialized const (const ≠ constexpr), reading + aliasing a const, SHALLOW
-/// mutation of a `const` List (name frozen, contents mutable), and a const local. `const` is
-/// compile-time-only (never lowered).
-#[test]
-fn golden_const_binding_via_run_file() {
-    let path = fixture("examples/const_binding.chz");
-    let expected = std::fs::read_to_string(fixture("examples/const_binding.expected")).unwrap();
-    let (out, _err, res, _) = run_file(&path);
-    assert!(res.is_ok(), "{res:?}");
-    assert_eq!(out, expected);
-}
-
-/// Tuple destructuring + match-on-tuple + guards golden: `examples/tuple_match.chz` — `a, b :=
-/// fn()`, typed tuple value + `.0`/`.1`, `match` literal/binding/guard arms, `Some((a, b))`.
-/// Coverage for behavior that already worked. Byte-matches `.expected`.
-#[test]
-fn golden_tuple_match_via_run_file() {
-    let path = fixture("examples/tuple_match.chz");
-    let expected = std::fs::read_to_string(fixture("examples/tuple_match.expected")).unwrap();
-    let (out, _err, res, _) = run_file(&path);
-    assert!(res.is_ok(), "{res:?}");
-    assert_eq!(out, expected);
-}
-
-/// `std.os.exit(code)` golden: `examples/exit.chz` halts at the negative branch with status 2.
-/// Byte-matches `.expected` and reports exit code 2.
-#[test]
-fn golden_exit_via_run_file() {
-    let path = fixture("examples/exit.chz");
-    let expected = std::fs::read_to_string(fixture("examples/exit.expected")).unwrap();
-    let (vo, _ve, vr, vc) = run_file(&path);
-    assert!(vr.is_ok(), "exit is a clean halt: {vr:?}");
-    assert_eq!(vo, expected, "stdout");
-    assert_eq!(vc, Some(2), "exit code");
-}
-
-/// M8-M2 golden: `examples/json_dynamic.chz` — `import std.json`, the pure-Chezzi `Json` enum
-/// parse/stringify round-trip + accessors + unicode escapes + an error case. Byte-matches
-/// `.expected`.
-#[test]
-fn golden_json_dynamic_via_run_file() {
-    let path = fixture("examples/json_dynamic.chz");
-    let expected = std::fs::read_to_string(fixture("examples/json_dynamic.expected")).unwrap();
-    let (out, _err, res, _) = run_file(&path);
-    assert!(res.is_ok(), "{res:?}");
-    assert_eq!(out, expected);
-}
-
-/// M9 golden: `examples/regex_demo.chz` — `import std.regex` (is_match / find with capture
-/// groups / find_all / replace_all / split + a bad-pattern Err). Byte-matches `.expected`.
-#[test]
-fn golden_regex_demo_via_run_file() {
-    let path = fixture("examples/regex_demo.chz");
-    let expected = std::fs::read_to_string(fixture("examples/regex_demo.expected")).unwrap();
-    let (out, _err, res, _) = run_file(&path);
-    assert!(res.is_ok(), "{res:?}");
-    assert_eq!(out, expected);
-}
-
-/// Golden: `examples/knapsack.chz` fills an int DP table with `cmp.max` (std.cmp generic over
-/// Comparable). Runs on the VM, byte-matches `.expected`.
-#[test]
-fn golden_knapsack_via_run_file() {
-    let path = fixture("examples/knapsack.chz");
-    let expected = std::fs::read_to_string(fixture("examples/knapsack.expected")).unwrap();
-    let (out, _err, res, _) = run_file(&path);
-    assert!(res.is_ok(), "{res:?}");
-    assert_eq!(out, expected);
-}
-
-/// `Iterator[T]` golden: a generic fn bounded `[S: Iterator[T], T]` over list/str/set/struct,
-/// with the element type flowing into returns.
-#[test]
-fn golden_iterator_bound_via_run_file() {
-    let path = fixture("examples/iterator_bound.chz");
-    let expected = std::fs::read_to_string(fixture("examples/iterator_bound.expected")).unwrap();
-    let (out, _err, res, _) = run_file(&path);
-    assert!(res.is_ok(), "{res:?}");
-    assert_eq!(out, expected);
-}
-
-/// Lazy iterator adapters (Take/Mapped over an infinite Count) — the no-`yield` story. The inner
-/// `self.inner.next()` recovers the element type through the `I: Iterator[T]` bound.
-#[test]
-fn golden_iter_adapters_via_run_file() {
-    let path = fixture("examples/iter_adapters.chz");
-    let expected = std::fs::read_to_string(fixture("examples/iter_adapters.expected")).unwrap();
-    let (out, _err, res, _) = run_file(&path);
-    assert!(res.is_ok(), "{res:?}");
-    assert_eq!(out, expected);
-}
-
-/// `Iterable[T]` + `.iter()` — a list flows into the Take/Mapped adapter pipeline, `.iter()`+manual
-/// `.next()` on every collection, a pure-`Iterable` struct drives `for`, an `[S: Iterable[T]]` fn
-/// over a list AND a struct iterator, empty/idempotent cursors, `List(xs.iter())` round-trip. Byte-
-/// identical across runs.
-#[test]
-fn golden_iterable_via_run_file() {
-    let path = fixture("examples/iterable.chz");
-    let expected = std::fs::read_to_string(fixture("examples/iterable.expected")).unwrap();
-    let (out, _err, res, _) = run_file(&path);
-    assert!(res.is_ok(), "{res:?}");
-    assert_eq!(out, expected);
 }
 
 #[test]

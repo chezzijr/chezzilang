@@ -28,86 +28,7 @@ fn vm_panic_runs_defers_during_unwind() {
     assert_eq!(run(src), "cleanup ran\nrecovered: kaboom\n");
 }
 
-/// `panic` golden: a `recover:` catching a bare `panic(msg)` as `Err`, a `defer` running during
-/// the panic unwind, and the bottom-typed `panic` in if-expression value position. Byte-identical
-/// on the VM against its `.expected`.
-#[test]
-fn golden_panic_chz_matches_expected() {
-    let src = include_str!("../../../examples/panic.chz");
-    let expected = include_str!("../../../examples/panic.expected");
-    let vm_out = run_capture(src).expect("vm run");
-    assert_eq!(vm_out, expected);
-}
-
-/// `defer` golden: LIFO order, method + free-fn calls, the `?` short-circuit path, args evaluated
-/// at the defer statement (per-iteration snapshot), the `defer:` block form (in-block order,
-/// LIFO-as-a-unit, by-value snapshot at the defer point, `?`-path), defers running before a
-/// `recover:` catch, and a fault inside a deferred call. Byte-identical on the VM against
-/// its `.expected`.
-#[test]
-fn golden_defer_chz_matches_expected() {
-    let src = include_str!("../../../examples/defer.chz");
-    let expected = include_str!("../../../examples/defer.expected");
-    let vm_out = run_capture(src).expect("vm run");
-    assert_eq!(vm_out, expected);
-}
-
 // ----- concurrency C4 (spawn / parallel: / Channel / Shared) -----
-
-/// C1 golden: `parallel:` nursery + both `spawn` forms run to completion at the dedent (FIFO),
-/// the parent resuming only after the join. Byte-identical on the VM against the
-/// `.expected` file.
-#[test]
-fn golden_parallel_chz_matches_expected() {
-    let src = include_str!("../../../examples/parallel.chz");
-    let expected = include_str!("../../../examples/parallel.expected");
-    let vm_out = run_capture(src).expect("vm run");
-    assert_eq!(vm_out, expected);
-}
-
-/// B3.3-threads sub-step 1: the `--parallel` engine is selectable (`run_capture` sets
-/// `Vm::parallel`). A `parallel:` with task-order output (no cross-task blocking) yields the
-/// expected result — proving the flag plumbs through without changing
-/// well-ordered output.
-#[test]
-fn parallel_engine_runs_simple_program() {
-    let src = include_str!("../../../examples/parallel.chz");
-    let expected = include_str!("../../../examples/parallel.expected");
-    assert_eq!(run_capture(src).expect("parallel run"), expected);
-}
-
-/// Golden: a `spawn` outside `parallel:` is a daemon that only a channel waits for, and a `spawn` in
-/// `parallel:` joins at the block's end. Byte-identical against the golden.
-#[test]
-fn golden_implicit_nursery_chz_matches_expected() {
-    let src = include_str!("../../../examples/implicit_nursery.chz");
-    let expected = include_str!("../../../examples/implicit_nursery.expected");
-    let vm_out = run_capture(src).expect("vm run");
-    assert_eq!(vm_out, expected);
-    assert_eq!(run_capture(src).expect("parallel run"), expected);
-}
-
-/// B3.3-threads golden: N real OS-thread tasks `update` one `Shared[int]` concurrently; the box
-/// serialises every write, so the count is exactly the spawn count (lost-update race fixed by the
-/// `update_lock`). Deterministic-by-construction (order-independent) — proves the bounded pool +
-/// `Shared` cross-thread atomicity.
-#[test]
-fn golden_parallel_shared_chz_matches_expected() {
-    let src = include_str!("../../../examples/parallel_shared.chz");
-    let expected = include_str!("../../../examples/parallel_shared.expected");
-    assert_eq!(run_capture(src).expect("parallel run"), expected);
-}
-
-/// `RwShared[T]` golden: N tasks each `write` a distinct key into one shared `RwShared[map]`
-/// (exclusive write lock; the whole RMW is serialised under `--parallel` so no update is lost),
-/// the nursery joins, then the parent `read`s the whole map back. Order-independent, so it
-/// matches `.expected` on every schedule.
-#[test]
-fn golden_rwshared_concurrent_matches_expected() {
-    let src = include_str!("../../../examples/rwshared.chz");
-    let expected = include_str!("../../../examples/rwshared.expected");
-    assert_eq!(run_capture(src).expect("vm run"), expected);
-}
 
 /// Crossing identity: a `RwShared` mutated from a spawned task is observed by the parent — the
 /// handle crosses as a SHARED `Arc` core (not a deep-copy), so both reach the one box.
@@ -115,26 +36,6 @@ fn golden_rwshared_concurrent_matches_expected() {
 fn rwshared_mutation_from_spawn_is_observed_by_parent() {
     let src = "import RwShared from std.concurrency\nfn bump(r: RwShared[int]):\n    r.write(fn(x): x + 1)\nfn main():\n    r := RwShared(0)\n    parallel:\n        spawn bump(r)\n    print(r.get())\nmain()\n";
     assert_eq!(run_capture(src).expect("vm run"), "1\n");
-}
-
-/// B3.3-threads golden: the collector task `recv`s before any producer runs, so on the real-thread
-/// engine it BLOCKS on the channel condvar and is woken by producer `send`s from pool threads.
-/// It sorts what it gathers → the printed order is fixed however threads interleave
-/// (deterministic-by-construction). Exercises condvar `recv` + flush-on-join.
-#[test]
-fn golden_parallel_channel_chz_matches_expected() {
-    let src = include_str!("../../../examples/parallel_channel.chz");
-    let expected = include_str!("../../../examples/parallel_channel.expected");
-    assert_eq!(run_capture(src).expect("parallel run"), expected);
-}
-
-/// The "correct pattern" companion to the cross-nursery deadlock: two mutually-dependent
-/// blocking tasks as SIBLINGS in one nursery interleave fine (nesting them would deadlock).
-#[test]
-fn golden_parallel_cross_nursery_ok_chz_matches_expected() {
-    let src = include_str!("../../../examples/parallel_cross_nursery_ok.chz");
-    let expected = include_str!("../../../examples/parallel_cross_nursery_ok.expected");
-    assert_eq!(run_capture(src).expect("vm run"), expected);
 }
 
 // ---- Channel.close() + closed semantics ----
@@ -608,18 +509,6 @@ main()
     assert_eq!(run_capture(src).expect("parallel run"), "15\n");
 }
 
-/// Channel.close() golden: producer sends a run + `close()`s; consumer `for v in ch:` drains then
-/// ends cleanly (the consumer parks on the empty channel, woken by the producer's send/close).
-/// The output matches `.expected`. Pins the headline `for`-over-channel + `try_send`-after-close
-/// surface.
-#[test]
-fn golden_parallel_channel_close_chz_matches_expected() {
-    let src = include_str!("../../../examples/parallel_channel_close.chz");
-    let expected = include_str!("../../../examples/parallel_channel_close.expected");
-    let vm_out = run_capture(src).expect("vm run");
-    assert_eq!(vm_out, expected);
-}
-
 #[test]
 fn parallel_send_after_close_faults() {
     let src = "\
@@ -637,17 +526,6 @@ main()
         "{}",
         err.message
     );
-}
-
-/// B3.6 golden: `Executor` tasks run on the bounded pool. Three submitted closures capture the
-/// result `Channel` (sendable → crosses as a shared `Arc`) and `send` from pool threads; `shutdown`
-/// drains them onto the pool and joins, then main sorts what it gathered → fixed printed order
-/// however threads interleave.
-#[test]
-fn golden_executor_pool_chz_matches_expected() {
-    let src = include_str!("../../../examples/executor_pool.chz");
-    let expected = include_str!("../../../examples/executor_pool.expected");
-    assert_eq!(run_capture(src).expect("parallel run"), expected);
 }
 
 /// D1 (historical: lazy module snapshot): a `--parallel` task that calls a sibling free function

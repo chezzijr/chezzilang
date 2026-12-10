@@ -1,3 +1,4 @@
+# golden: exit 2
 import std.os
 
 # `std.os.exit(code)` lets a script signal failure: it halts immediately with the given process

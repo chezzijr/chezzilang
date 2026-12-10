@@ -67,9 +67,7 @@ fn bounded_channel_cap_method() {
 fn negative_channel_cap_faults() {
     let src = "c := Channel[int](-1)\nprint(c.len())\n";
     let e = run_err(src);
-    assert!(e.contains("Channel capacity must be >= 0"), "serial: {e}");
-    let ep = run_capture(src).expect_err("M:N should fault").message;
-    assert_eq!(e, ep, "serial and M:N fault text must match");
+    assert!(e.contains("Channel capacity must be >= 0"), "{e}");
 }
 
 /// `Channel[T](0)` is Chezzi's rendezvous channel (Go's `make(chan T)`), while `Channel[T]()`
@@ -138,7 +136,7 @@ fn bounded_channel_nursery_send_deadlock_names_full_send() {
 
 /// Bounded fan-out golden: a single producer sends 0..5 into a cap-2 channel while a consumer
 /// drains 5 in order. Backpressure (producer parks when full) changes WHICH task runs WHEN but not
-/// the value sequence — so the output is byte-identical serial vs M:N. Single producer ⇒ no
+/// the value sequence — so the output is one literal golden. Single producer ⇒ no
 /// multi-sender contention nondeterminism.
 #[test]
 fn bounded_channel_fanout_golden() {
@@ -158,18 +156,6 @@ fn bounded_channel_fanout_golden() {
 }
 
 // ===== §6d `wait:` SEND-arms (Go-`select` symmetry) =====
-
-/// The combined send-arm golden (`examples/wait_send.chz`): Phase A mixes recv + send + `else` at the
-/// top level (source-order winner, deterministic single fiber); Phase B blocks a bounded send-arm in a
-/// nursery until the consumer's `recv` frees the cap-1 slot (the M:N park + receiver-wake path). Single
-/// producer/consumer + consumer-only output ⇒ byte-identical against `.expected`.
-#[test]
-fn golden_wait_send() {
-    let src = include_str!("../../../examples/wait_send.chz");
-    let expected = include_str!("../../../examples/wait_send.expected");
-    let out = run(src);
-    assert_eq!(out, expected, "output drifted from wait_send.expected");
-}
 
 /// Stress the send-arm park + receiver-wake (the delicate M:N scheduler change): a bounded cap-1
 /// send-arm producer that parks on every full slot, drained by a single consumer, run many trials on
@@ -217,8 +203,6 @@ fn wait_send_arm_closed_channel_faults() {
         e.contains("send on a closed channel"),
         "closed send arm must fault, got: {e}"
     );
-    let ep = run_capture(src).expect_err("M:N should fault").message;
-    assert_eq!(e, ep, "serial and M:N closed-send fault text must match");
 }
 
 /// A full bounded send-arm reached INSIDE a native callback (`list.map`, `native_reentry > 0`)
@@ -369,8 +353,8 @@ fn bounded_channel_inline_builder_full_send_faults_not_hang() {
 
 // ----- std.concurrency.pmap: scoped parallel-map helpers (Item 2) -----
 
-/// `pmap` returns results in SUBMISSION order (sort-by-index, never completion order) —
-/// byte-identical serial vs M:N. Uses the real embedded std module, so it also proves discovery.
+/// `pmap` returns results in SUBMISSION order (sort-by-index, never completion order), asserted
+/// against a literal golden. Uses the real embedded std module, so it also proves discovery.
 #[test]
 fn pmap_submission_order() {
     let src = "import pmap from std.concurrency.pmap\n\
@@ -701,7 +685,7 @@ fn pmap_limited_bounds_in_flight() {
 }
 
 /// `Executor.submit` returns a `Task[T]` handle whose `.get()`, awaited in SUBMISSION order, is
-/// byte-identical serial vs M:N (the value is deterministic; only timing varies).
+/// asserted against a literal golden (the value is deterministic; only timing varies).
 #[test]
 fn task_submit_get_submission_order() {
     let src = "import Executor, Task from std.concurrency.executor\n\

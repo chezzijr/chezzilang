@@ -378,20 +378,6 @@ fn parallel_recover_inside_worker_does_not_catch_cancel() {
     );
 }
 
-/// C2 golden: `Channel[T]` fan-out — workers `send` at the dedent, the parent `recv`s after the
-/// join. The three workers send **concurrently**, so the queued strings arrive in either order (see
-/// `channel.chz`'s own header comment) — the line SET is asserted against `expected`, not the exact
-/// order. The second assertion compares two runs **against each other**, a stability check, not
-/// an expectation.
-#[test]
-fn golden_channel_chz_matches_expected() {
-    let src = include_str!("../../../examples/channel.chz");
-    let expected = include_str!("../../../examples/channel.expected");
-    let vm_out = run_capture(src).expect("vm run");
-    assert_same_lines(expected, &vm_out);
-    assert_same_lines(&vm_out, &run_capture(src).expect("second run"));
-}
-
 /// `Atomic[int].add` cross-thread atomicity: N real-OS-thread fibers each `add(1)` one shared
 /// box; the join sum must be exactly N (no lost read-modify-write — the whole point of `Atomic`).
 #[test]
@@ -496,112 +482,6 @@ fn golden_channel_block_chz_matches_expected() {
     crate::vm::assert_same_lines(&vm_out, expected);
     // Same result under GC stress — parked fibers survive collection.
     crate::vm::assert_same_lines(&run_capture_stress(src), expected);
-}
-
-/// Cross-nursery circular wakeup — the case-A flat-scheduler fix (M:N / `--parallel` ONLY).
-/// `inner` spawns a NESTED nursery; the OUTER `parallel:` spawns sibling O and then calls
-/// `inner(a, b)`. O recvs a → sends b; inner's spawned fiber sends a → recvs b. Pre-fix this
-/// faulted `deadlock` (the inner nursery's inline owner drained only its private queue and could
-/// never RUN the outer sibling O). With the M:N flat scheduler (one global `MnSched`, scope-scoped
-/// owner stop) the inline owner's OS thread drains the GLOBAL queue, so it runs O, which unblocks I.
-/// Mirrors `golden_channel_block`. Wrapped in a 30s
-/// `recv_timeout` watchdog so a regression fails LOUD instead of hanging CI.
-#[test]
-fn golden_parallel_cross_nursery_circular_chz_matches_expected() {
-    let src = include_str!("../../../examples/parallel_cross_nursery_circular.chz");
-    let expected = include_str!("../../../examples/parallel_cross_nursery_circular.expected");
-    let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let _ = tx.send(run_capture(src));
-    });
-    match rx.recv_timeout(std::time::Duration::from_secs(30)) {
-        Ok(r) => assert_eq!(r.expect("parallel run"), expected),
-        Err(_) => panic!(
-            "hung — cross-nursery flat scheduler regressed (lost wakeup or owner stopped too early)"
-        ),
-    }
-}
-
-/// Cross-nursery flat scheduler — a MULTI-TASK inner nursery (regression guard for the early-enlist
-/// vs deadlock-predicate race): with >1 inner task, helper workers exist, so the outer sibling `O`
-/// MUST be enlisted before any worker can run an inner fiber to a park. M:N-only, 30s watchdog.
-#[test]
-fn golden_parallel_cross_nursery_fanout_chz_matches_expected() {
-    let src = include_str!("../../../examples/parallel_cross_nursery_fanout.chz");
-    let expected = include_str!("../../../examples/parallel_cross_nursery_fanout.expected");
-    let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let _ = tx.send(run_capture(src));
-    });
-    match rx.recv_timeout(std::time::Duration::from_secs(30)) {
-        Ok(r) => assert_eq!(r.expect("parallel run"), expected),
-        Err(_) => panic!(
-            "hung — multi-task inner cross-nursery regressed (early-enlist/deadlock-predicate race)"
-        ),
-    }
-}
-
-/// Cross-nursery flat scheduler — an INLINE-BODY `send` (issued on the builder VM, `self.mn ==
-/// None`, sched held only by the builder) must wake an enlisted, parked outer sibling. Before
-/// the routing fix this false-faulted `deadlock` under `--parallel` (value queued, receiver never
-/// made runnable); the right output is "O got 42". 30s watchdog.
-/// The inline builder and the sched it held are gone (plan 2026-11-18-every-wait-parks
-/// Task 6): `main` is a fiber, so every nursery here is a fiber-owned scope and the wait parks;
-/// the test keeps the program and its expected outcome.
-#[test]
-fn golden_parallel_cross_nursery_inline_send_chz_matches_expected() {
-    let src = include_str!("../../../examples/parallel_cross_nursery_inline_send.chz");
-    let expected = include_str!("../../../examples/parallel_cross_nursery_inline_send.expected");
-    let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let _ = tx.send(run_capture(src));
-    });
-    match rx.recv_timeout(std::time::Duration::from_secs(30)) {
-        Ok(r) => assert_eq!(r.expect("parallel run"), expected),
-        Err(_) => {
-            panic!("hung — inline-body send to an enlisted sibling regressed (lost wakeup)")
-        }
-    }
-}
-
-/// Cross-nursery flat scheduler — an INLINE-BODY `close` (and the `send` before it) issued on the
-/// builder VM must wake an enlisted sibling RANGING over the channel (`for v in t:`): it receives the
-/// value, then observes the close and ends. Same routing fix as inline-send, exercising the `close`
-/// arm. M:N-only, 30s watchdog.
-#[test]
-fn golden_parallel_cross_nursery_inline_close_chz_matches_expected() {
-    let src = include_str!("../../../examples/parallel_cross_nursery_inline_close.chz");
-    let expected = include_str!("../../../examples/parallel_cross_nursery_inline_close.expected");
-    let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let _ = tx.send(run_capture(src));
-    });
-    match rx.recv_timeout(std::time::Duration::from_secs(30)) {
-        Ok(r) => assert_eq!(r.expect("parallel run"), expected),
-        Err(_) => panic!(
-            "hung — inline-body close to an enlisted ranging sibling regressed (lost wakeup)"
-        ),
-    }
-}
-
-/// Cross-nursery flat scheduler — independent multi-level nesting (no shared channel) golden: four
-/// levels deep (`main`→`top`→`mid`→`inner`), each level a `parallel:` with a sibling `spawn`. The old
-/// "2+ enlisting levels" gate wrongly faulted this; it now RUNS. Order is deterministic by
-/// data-dependency (each nested call joins — flushing its print — before that level's own sibling
-/// runs), so this golden exact-matches. Regression guard for the gate removal.
-/// 30s watchdog.
-#[test]
-fn golden_parallel_cross_nursery_multilevel_chz_matches_expected() {
-    let src = include_str!("../../../examples/parallel_cross_nursery_multilevel.chz");
-    let expected = include_str!("../../../examples/parallel_cross_nursery_multilevel.expected");
-    let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let _ = tx.send(run_capture(src));
-    });
-    match rx.recv_timeout(std::time::Duration::from_secs(30)) {
-        Ok(r) => assert_eq!(r.expect("parallel run"), expected),
-        Err(_) => panic!("hung — independent multi-level nesting golden regressed"),
-    }
 }
 
 /// Cross-nursery flat scheduler — independent multi-level nesting (no shared channel): three nested
@@ -750,38 +630,6 @@ fn parallel_cross_nursery_genuine_nested_deadlock_still_faults() {
     }
 }
 
-/// gaps.md B5 — a `send` from inside a NESTED (child, eager) `parallel:` nursery must wake a receiver
-/// parked on that channel in the OUTER nursery. Uncontended 1-send / 1-recv → deterministic, so
-/// every run
-/// matches the golden. Before the child→parent wake-routing fix (`MnSched::parent_wake`)
-/// the run spuriously faulted `deadlock`: the value landed in the shared `ChannelCore`
-/// but the eager child sched's `send_wake` only scanned its OWN park set, so the outer parked receiver
-/// was never made runnable and the parent quiesced to a false deadlock (the right output is
-/// "receiver
-/// got 1"). 10 rounds (repeated on purpose) under a 30s watchdog so a lost-wakeup regression fails
-/// loud instead of hanging.
-#[test]
-fn golden_parallel_cross_nursery_nested_send_to_outer_recv_matches_expected() {
-    let src =
-        include_str!("../../../examples/parallel_cross_nursery_nested_send_to_outer_recv.chz");
-    let expected =
-        include_str!("../../../examples/parallel_cross_nursery_nested_send_to_outer_recv.expected");
-    for _ in 0..10 {
-        let (tx, rx) = std::sync::mpsc::channel();
-        let s = src.to_string();
-        std::thread::spawn(move || {
-            let _ = tx.send(run_capture(&s));
-        });
-        match rx.recv_timeout(std::time::Duration::from_secs(30)) {
-            Ok(r) => assert_eq!(
-                r.expect("parallel run (no spurious cross-nursery deadlock)"),
-                expected
-            ),
-            Err(_) => panic!("hung — cross-nursery child→parent wake regressed (lost wakeup)"),
-        }
-    }
-}
-
 /// gaps.md B5 detector-accuracy guard — the child→parent wake routing must NOT weaken the deadlock
 /// detector. The B5 shape with NO send anywhere (the nested grandchild does other work, never sends)
 /// is a GENUINE deadlock: the outer receiver parks forever. It must STILL fault `deadlock` on M:N
@@ -863,23 +711,6 @@ fn parallel_cross_nursery_parent_to_child_send_wakes_the_deeper_receiver() {
         Err(_) => {
             panic!("hung — parent→child send must wake the deeper receiver, never hang/panic")
         }
-    }
-}
-
-/// Cross-nursery flat scheduler — a `spawn:` issued AFTER a nursery was early-enlisted (which drained
-/// its task vec) must NOT be silently dropped: the late task runs at the join. Before the fix the
-/// "already enlisted" join branch discarded the refilled vec. M:N-only, 30s watchdog. (charge #3.)
-#[test]
-fn golden_parallel_cross_nursery_late_spawn_chz_matches_expected() {
-    let src = include_str!("../../../examples/parallel_cross_nursery_late_spawn.chz");
-    let expected = include_str!("../../../examples/parallel_cross_nursery_late_spawn.expected");
-    let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let _ = tx.send(run_capture(src));
-    });
-    match rx.recv_timeout(std::time::Duration::from_secs(30)) {
-        Ok(r) => assert_eq!(r.expect("parallel run"), expected),
-        Err(_) => panic!("hung — late-spawn-into-enlisted-nursery regressed"),
     }
 }
 
@@ -1182,26 +1013,6 @@ fn fibers_cross_level_wakeup() {
 fn fibers_recover_inside_child_is_isolated() {
     let src = "fn boom():\n    xs := [1]\n    print(xs[9])\nfn child():\n    r := recover:\n        boom()\n        0\n    print(\"caught\")\nfn main():\n    parallel:\n        spawn child()\n        spawn:\n            print(\"sibling ok\")\nmain()\n";
     assert_eq!(run(src), "caught\nsibling ok\n");
-}
-
-/// C3 golden: `Shared[T]` cross-task box — three tasks bump one serialised counter. Byte-identical
-/// against its `.expected` file.
-#[test]
-fn golden_shared_chz_matches_expected() {
-    let src = include_str!("../../../examples/shared.chz");
-    let expected = include_str!("../../../examples/shared.expected");
-    let vm_out = run_capture(src).expect("vm run");
-    assert_eq!(vm_out, expected);
-}
-
-/// C5 golden: the `Executor` escape hatch — submit/shutdown (FIFO drain), `defer ex.shutdown()`,
-/// cancel (discard). Byte-identical against its `.expected` file.
-#[test]
-fn golden_executor_chz_matches_expected() {
-    let src = include_str!("../../../examples/executor.chz");
-    let expected = include_str!("../../../examples/executor.expected");
-    let vm_out = run_capture(src).expect("vm run");
-    assert_eq!(vm_out, expected);
 }
 
 // Micro-tests that pin the VM's channel/shared/spawn semantics directly (not just via the example

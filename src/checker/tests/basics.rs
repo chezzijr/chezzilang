@@ -747,32 +747,21 @@ fn nested_fn_shadows_struct_ctor_accepted() {
     );
 }
 
-// SOUNDNESS: an inferred (un-annotated) struct method return must FLOW to call sites through the
+// SOUNDNESS: an EXPLICIT struct method return must FLOW to call sites through the
 // build_graph/check_graph path (module-prefixed keys), not just the single-module bare-key path.
-// Pre-fix the single-module `inferred_method_return` above passes while the CLI/entry path silently
-// accepts `int` assigned to `str` (the bare-key vs module-key divergence).
-#[test]
-fn inferred_struct_method_return_flows_to_callsite() {
-    entry_rejects(
-        "struct P:\n    x: int\n    fn val(self) -> int:\n        return 5\nfn main():\n    s: str = P(3).val()\n    print(s)\nmain()\n",
-        "cannot assign int to variable of type str",
-    );
-}
-
-#[test]
-fn inferred_struct_method_return_correct_site_ok() {
-    // BOUNDARY: an inferred method return used at a correctly-typed site must still compile.
-    entry_ok(
-        "struct P:\n    x: int\n    fn val(self) -> int:\n        return 5\nfn main():\n    n: int = P(3).val()\n    print(n)\nmain()\n",
-    );
-}
-
 #[test]
 fn explicit_struct_method_return_flows_to_callsite() {
-    // BOUNDARY: an EXPLICIT annotation must still flow (already worked) on the entry path.
     entry_rejects(
         "struct P:\n    x: int\n    fn val(self) -> int:\n        return 5\nfn main():\n    s: str = P(3).val()\n    print(s)\nmain()\n",
         "cannot assign int to variable of type str",
+    );
+}
+
+#[test]
+fn struct_method_return_correct_site_ok() {
+    // BOUNDARY: a method return used at a correctly-typed site must still compile.
+    entry_ok(
+        "struct P:\n    x: int\n    fn val(self) -> int:\n        return 5\nfn main():\n    n: int = P(3).val()\n    print(n)\nmain()\n",
     );
 }
 
@@ -796,9 +785,9 @@ fn struct_method_body_correct_ok() {
 }
 
 #[test]
-fn inferred_struct_compare_rejected_for_comparable() {
-    // An inferred `compare(self,o)` body yielding bool must be REJECTED where Comparable (needs
-    // `-> int`) is required (the `<` operator), exactly like an explicit `-> bool`.
+fn struct_compare_returning_bool_rejected_for_comparable() {
+    // An explicit `compare(self, o) -> bool` must be REJECTED where Comparable (needs `-> int`)
+    // is required (the `<` operator).
     entry_rejects(
         "struct P:\n    x: int\n    fn compare(self, other: P) -> bool:\n        return self.x < other.x\n    fn eq(self, other: P) -> bool:\n        return self.x == other.x\nfn main():\n    a := P(1)\n    b := P(2)\n    c := a < b\n    print(c)\nmain()\n",
         "compare",
@@ -806,8 +795,8 @@ fn inferred_struct_compare_rejected_for_comparable() {
 }
 
 #[test]
-fn inferred_compare_generic_bound_rejected() {
-    // A generic bound `[T: Comparable]` over a struct whose `compare` infers bool must reject at
+fn struct_compare_returning_bool_rejected_at_a_generic_bound() {
+    // A generic bound `[T: Comparable]` over a struct whose `compare` returns bool must reject at
     // check, not fault later.
     entry_rejects(
         "import Comparable from std.cmp\nstruct P:\n    x: int\n    fn compare(self, other: P) -> bool:\n        return self.x < other.x\n    fn eq(self, other: P) -> bool:\n        return self.x == other.x\nfn cmp[T: Comparable](a: T, b: T) -> int:\n    return a.compare(b)\nfn main():\n    print(cmp(P(1), P(2)))\nmain()\n",
@@ -816,9 +805,9 @@ fn inferred_compare_generic_bound_rejected() {
 }
 
 #[test]
-fn inferred_enum_method_return_flows_to_callsite() {
-    // Enum methods have the same hole: an un-annotated `fn val(self) -> int: return 5` returns int, which
-    // must not be silently assignable to a str slot.
+fn explicit_enum_method_return_flows_to_callsite() {
+    // Enum methods have the same rule: an explicit `fn val(self) -> int: return 5` returns int,
+    // which must not be silently assignable to a str slot.
     entry_rejects(
         "enum Color:\n    Red\n    Blue\n    fn val(self) -> int:\n        return 5\nfn main():\n    s: str = Color.Red.val()\n    print(s)\nmain()\n",
         "cannot assign int to variable of type str",
@@ -826,16 +815,16 @@ fn inferred_enum_method_return_flows_to_callsite() {
 }
 
 #[test]
-fn inferred_enum_method_return_correct_site_ok() {
+fn enum_method_return_correct_site_ok() {
     entry_ok(
         "enum Color:\n    Red\n    Blue\n    fn val(self) -> int:\n        return 5\nfn main():\n    n: int = Color.Red.val()\n    print(n)\nmain()\n",
     );
 }
 
 #[test]
-fn recursive_inferred_struct_method_no_spurious_error() {
-    // BOUNDARY: a recursive un-annotated method must still infer `int` via the fixpoint and not
-    // start spuriously erroring.
+fn recursive_struct_method_no_spurious_error() {
+    // BOUNDARY: a recursive method must still type-check via the fixpoint and not start
+    // spuriously erroring.
     entry_ok(
         "struct P:\n    x: int\n    fn f(self, c: bool) -> int:\n        if c:\n            return self.f(false)\n        return 0\nfn main():\n    n: int = P(1).f(true)\n    print(n)\nmain()\n",
     );

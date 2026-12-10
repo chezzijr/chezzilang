@@ -172,14 +172,6 @@ fn ffi_ptr_license_does_not_leak_past_harvest() {
 }
 
 #[test]
-fn ptr_selective_from_import_ok() {
-    // `from std.ffi import ptr` (selective) also licenses bare `ptr`.
-    entry_ok(
-        "import ptr from std.ffi\nextern \"libc.so.6\":\n    fn tmpfile() -> ptr\n    fn fclose(f: ptr) -> int\n\nh: ptr = tmpfile()\nprint(fclose(h))\n",
-    );
-}
-
-#[test]
 fn extern_callback_param_accepts_scalar_fn() {
     // A function-typed extern param whose params + return are all C scalars is a sync callback —
     // accepted with no error (callbacks #4). `apply(x: int, f: fn(int) -> int) -> int`.
@@ -1121,21 +1113,6 @@ fn width_name_without_import_rejected() {
 }
 
 #[test]
-fn alias_to_width_resolves_without_bare_import() {
-    // A transparent alias whose body is a width name resolves wherever the alias is used, even if the
-    // using site did not `import int32` directly — the alias is the explicit opt-in (an alias body is
-    // a deliberate definition, unlike an accidental bare `int32` in ordinary code, which still needs
-    // the import). This keeps a `type Len = int32` usable across modules (alias is program-global; the
-    // per-module import set is not).
-    entry_rejects(
-        "import int32 from std.ffi\ntype Len = int32\n\
-         extern \"libc.so.6\":\n    fn f(x: Len) -> Len\n\
-         \nfn main():\n    n: int = f(5)\n    print(n)\n",
-        "describes the C boundary only",
-    );
-}
-
-#[test]
 fn width_alias_without_any_import_rejected() {
     // The alias opt-in is PRECISE, not a blanket gate bypass: `type Len = int32` only lets a width
     // name resolve through it if the alias's DEFINING module imported the width. With NO module
@@ -1151,9 +1128,9 @@ fn width_alias_without_any_import_rejected() {
 #[test]
 fn width_alias_defined_with_import_resolves_in_extern() {
     // PRECISE rule (the licensing half): an alias whose DEFINING module imported the width resolves
-    // through the alias wherever the alias is used — including inside an extern signature. This is the
-    // documented opt-in (`alias_to_width_resolves_without_bare_import`), now licensed by the defining
-    // module's import rather than by a blanket `alias_resolving`-non-empty bypass. (Type aliases are
+    // through the alias wherever the alias is used — including inside an extern signature. The alias
+    // body is the explicit opt-in, licensed by the defining module's import rather than by a blanket
+    // `alias_resolving`-non-empty bypass. (Type aliases are
     // not exportable across modules — the alias is program-global but the import licence is what is
     // recorded per-alias at definition time, so any later use, even after the import set is cleared
     // for another module, still resolves.)

@@ -1139,8 +1139,6 @@ match regex.find("([a-z]+)@([a-z]+)", "xx ann@host"):
     assert_eq!(out, "ann@host 3 ann,host\n");
 }
 
-// ----- break / continue parity (must produce the right output) -----
-
 // ----- Phase 0 scalar fills: the Result-returning str parses -----
 
 #[test]

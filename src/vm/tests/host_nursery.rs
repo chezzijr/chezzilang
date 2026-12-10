@@ -198,7 +198,7 @@ fn daemon_does_not_delay_its_frames_defers() {
 /// deterministically. So a multi-task-with-fault case is intentionally
 /// NOT asserted as byte-identical (it would flake); see the residual-race note in `reduce_task_slots`.
 #[test]
-fn parallel_faulting_task_flushes_partial_output_3engine() {
+fn parallel_faulting_task_flushes_partial_output() {
     let src = "fn bad():\n    print(\"SOLO-PARTIAL\")\n    panic(\"boom\")\n\
                    fn main():\n\
                    \x20   r := recover:\n\
@@ -301,21 +301,6 @@ main()
     }
 }
 
-/// Phase 5a-containers REGRESSION GUARD: the List/Map/Set method-surface migration to file-backed
-/// `native struct` decls in std/prelude.chz is CHECKER-ONLY — the literals/ctors still lower to the
-/// native build opcodes and runtime method dispatch is by name (untouched). This drives a
-/// representative call of EVERY builtin List/Map/Set method (append/pop/contains/index_of/concat/
-/// extend/sum/reverse + residual map/filter/fold/sort; Map has/get/keys/values/remove/merge/update/
-/// len; Set add/has/remove/union/intersection/difference/len) and asserts byte-identical output
-/// against a literal golden. A diverged harvested sig or a
-/// runtime regression would change this output.
-#[test]
-fn container_methods_3engine_parity() {
-    let src = include_str!("../../../examples/container_methods.chz");
-    let expected = include_str!("../../../examples/container_methods.expected");
-    assert_mc_parity(src, expected);
-}
-
 /// Phase 6 BEHAVIOR-PRESERVING GUARD: the List HOFs `map`/`filter`/`fold`/`sort_by`/`sort_by_key`
 /// are now file-backed `native fn` decls (routed through the generic solver's closure-return
 /// loop-back) instead of the bespoke `infer_list_hof` arm. That migration is CHECKER-ONLY — runtime
@@ -323,7 +308,7 @@ fn container_methods_3engine_parity() {
 /// map→filter→fold, a nested map, and in-place sort_by/sort_by_key, asserting byte-identical output
 /// against a literal golden.
 #[test]
-fn list_hof_3engine_parity() {
+fn list_hof_runs() {
     let src = "fn main():\n\
             \x20   a := [1, 2, 3].map(fn(x: int) -> int: x * 2)\n\
             \x20   print(a)\n\
@@ -345,20 +330,6 @@ fn list_hof_3engine_parity() {
             \x20   print(sk)\n\
             main()\n";
     let expected = "[2, 4, 6]\n[2, 3, 4]\n[2, 4]\n6\n10\n[[1, 1], [2, 2]]\n[1, 2, 3]\n[3, 2, 1]\n";
-    assert_mc_parity(src, expected);
-}
-
-/// Phase 5c-protocols BEHAVIOR-PRESERVING GUARD: all 18 reserved-protocol SHAPES are now file-backed
-/// in std/prelude.chz, but conformance (`satisfies`/`iterable_elem`) + operator binding stay Rust-wired
-/// and untouched. This drives int/float INTRINSIC arithmetic, a user 4-op struct under `+ - * /` AND
-/// through `[T: Arithmetic]`, `[T: Comparable]` max over a Comparable struct, a user `Iterator` struct
-/// in a `for`, builtin Index/Slice, and a user IndexSet struct (`[]` get + set) — asserting
-/// byte-identical output against a literal golden. A
-/// diverged protocol shape or a conformance/operator regression would change this output.
-#[test]
-fn protocols_5c_3engine_parity() {
-    let src = include_str!("../../../examples/protocols_5c.chz");
-    let expected = include_str!("../../../examples/protocols_5c.expected");
     assert_mc_parity(src, expected);
 }
 

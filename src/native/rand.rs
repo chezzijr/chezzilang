@@ -20,8 +20,8 @@
 use super::{Host, HostError, Kind, NativeFn, NativeRet, expect_args};
 use std::sync::{Mutex, OnceLock};
 
-/// A process-wide lock serializing every test that draws from the shared global RNG (the unit tests
-/// here AND the run-file goldens in `vm`). The harness runs tests on multiple threads, so
+/// A process-wide lock serializing every test that draws from the shared global RNG (every test
+/// in this module). The harness runs tests on multiple threads, so
 /// two tests that each `seed()`-then-draw would otherwise interleave on the shared global and
 /// diverge — this is the same concurrent-draw limit documented for `--parallel`, surfacing in the
 /// test runner. Hold it across a whole `seed()`-then-draw sequence to keep that sequence atomic.
@@ -290,15 +290,14 @@ mod tests {
         assert!((0..5).contains(&i));
     }
 
-    /// Reproduces the missing-`TEST_RNG_LOCK` flake in the phase-4d golden
-    /// (`vm::tests::golden_std_native_4d_chz_matches_expected`): its
-    /// `examples/std_native_4d.chz` does `rand.seed(1)` then `rand.int(0,100)` as TWO separate native
-    /// calls on the shared process-global RNG, expecting `65`. The per-call state mutex makes each
+    /// Reproduces the missing-`TEST_RNG_LOCK` flake: a program runs `rand.seed(1)` then
+    /// `rand.int(0,100)` as TWO separate native calls on the shared process-global RNG, expecting
+    /// `65`. The per-call state mutex makes each
     /// call atomic but NOT the seed→draw SEQUENCE, so a sibling rand test reseeding between them
     /// corrupts the draw. Holding `TEST_RNG_LOCK` across the whole sequence (as every other rand test
     /// does) is what serializes it. A background reseeder — modelling any concurrently-scheduled rand
     /// test, which also holds `TEST_RNG_LOCK` — hammers the global; while we hold the lock it is
-    /// excluded and the draw stays the golden's deterministic `65`. Drop the guard below and the
+    /// excluded and the draw stays the deterministic `65`. Drop the guard below and the
     /// reseeder slips between our `seed(1)` and `int(0,100)` → the draw drifts off `65` (the flake).
     #[test]
     fn seed_then_int_sequence_is_atomic_only_under_rng_lock() {
@@ -306,7 +305,7 @@ mod tests {
         use std::sync::atomic::{AtomicBool, Ordering};
 
         // THE guard: hold TEST_RNG_LOCK across the entire seed→draw sequence. Removing this line
-        // reproduces the golden's flake (the reseeder interleaves; the assertion below fails).
+        // reproduces the flake (the reseeder interleaves; the assertion below fails).
         let _g = TEST_RNG_LOCK.lock().unwrap_or_else(|e| e.into_inner());
 
         let stop = Arc::new(AtomicBool::new(false));
@@ -334,7 +333,7 @@ mod tests {
             assert_eq!(
                 v, 65,
                 "seed(1);int(0,100) drifted off 65 — the seed→draw sequence was not serialized on \
-                 TEST_RNG_LOCK (the phase-4d golden's flake)"
+                 TEST_RNG_LOCK (the missing-lock flake)"
             );
         }
 

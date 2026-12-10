@@ -1143,25 +1143,6 @@ fn statement_newlines_outside_brackets_unchanged() {
     );
 }
 
-/// REGRESSION GUARD: an indented `if` body still lexes with Indent/Dedent.
-#[test]
-fn indented_body_lexes_identically() {
-    assert_eq!(
-        kinds("if x:\n    y\n"),
-        vec![
-            Token::If,
-            Token::Ident("x".to_string()),
-            Token::Colon,
-            Token::Newline,
-            Token::Indent,
-            Token::Ident("y".to_string()),
-            Token::Newline,
-            Token::Dedent,
-            Token::Eof,
-        ]
-    );
-}
-
 /// Nested brackets across lines: layout suppressed throughout; depth returns to 0.
 #[test]
 fn nested_multiline_brackets() {

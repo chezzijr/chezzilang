@@ -28,7 +28,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 /// A process-wide lock serializing every test that draws from the shared global UUID RNG (the unit
-/// tests here AND the run-file golden). Same concurrent-draw limit as `std.rand`'s `TEST_RNG_LOCK`.
+/// tests here). Same concurrent-draw limit as `std.rand`'s `TEST_RNG_LOCK`.
 #[cfg(any(test, feature = "test-api"))]
 pub static TEST_UUID_LOCK: Mutex<()> = Mutex::new(());
 

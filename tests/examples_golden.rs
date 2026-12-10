@@ -10,7 +10,11 @@
 //! - `# golden: unordered` — compare the sorted line sets (concurrent prints whose order is not
 //!   causally forced);
 //! - `# golden: stderr` — compare stderr instead of stdout;
+//! - `# golden: exit <code>` — the run must exit with `<code>` (default `0`);
 //! - no header — stdout must match byte for byte.
+//!
+//! The exit status is checked in every mode: a program that prints the right output and then faults
+//! must fail here, as it did in the per-example tests this aggregate replaced.
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
@@ -33,20 +37,46 @@ fn goldens(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-fn mode(src: &str) -> &'static str {
-    let header = src.lines().take_while(|l| l.starts_with('#'));
-    for line in header {
-        if line.starts_with("# golden: unordered") {
-            return "unordered";
-        }
-        if line.starts_with("# golden: stderr") {
-            return "stderr";
-        }
-    }
-    "exact"
+#[derive(Clone, Copy, PartialEq)]
+enum Mode {
+    Exact,
+    Unordered,
+    Stderr,
 }
 
-fn run(root: &Path, src: &Path) -> Result<(String, String), String> {
+struct Golden {
+    mode: Mode,
+    exit: i32,
+}
+
+fn golden(src: &str) -> Golden {
+    let mut g = Golden {
+        mode: Mode::Exact,
+        exit: 0,
+    };
+    for line in src.lines().take_while(|l| l.starts_with('#')) {
+        let Some(directives) = line.strip_prefix("# golden:") else {
+            continue;
+        };
+        let words: Vec<&str> = directives.split_whitespace().collect();
+        for (i, word) in words.iter().enumerate() {
+            if *word == "unordered" {
+                g.mode = Mode::Unordered;
+            } else if *word == "stderr" {
+                g.mode = Mode::Stderr;
+            } else if *word == "exit" {
+                g.exit = words
+                    .get(i + 1)
+                    .expect("# golden: exit needs an integer")
+                    .parse()
+                    .expect("# golden: exit needs an integer");
+            }
+        }
+    }
+    g
+}
+
+fn run(root: &Path, src: &Path) -> Result<(Option<i32>, String, String), String> {
     let mut child = Command::new(env!("CARGO_BIN_EXE_chezzi"))
         .arg("run")
         .arg(src)
@@ -69,6 +99,7 @@ fn run(root: &Path, src: &Path) -> Result<(String, String), String> {
     }
     let out = child.wait_with_output().map_err(|e| e.to_string())?;
     Ok((
+        out.status.code(),
         String::from_utf8_lossy(&out.stdout).into_owned(),
         String::from_utf8_lossy(&out.stderr).into_owned(),
     ))
@@ -104,16 +135,31 @@ fn every_example_with_an_expected_file_produces_it() {
                     let text = std::fs::read_to_string(src).expect("read example");
                     let want = std::fs::read_to_string(src.with_extension("expected"))
                         .expect("read .expected");
+                    let g = golden(&text);
                     let miss = match run(&root, src) {
                         Err(e) => Some(e),
-                        Ok((out, err)) => match mode(&text) {
-                            "unordered" if sorted(&out) == sorted(&want) => None,
-                            "stderr" if err == want => None,
-                            "exact" if out == want => None,
-                            m => Some(format!(
-                                "{m} mismatch\n--- got stdout ---\n{out}--- got stderr ---\n{err}"
-                            )),
-                        },
+                        Ok((code, out, err)) => {
+                            let output_ok = match g.mode {
+                                Mode::Exact => out == want,
+                                Mode::Unordered => sorted(&out) == sorted(&want),
+                                Mode::Stderr => err == want,
+                            };
+                            if code == Some(g.exit) && output_ok {
+                                None
+                            } else {
+                                let mut why = Vec::new();
+                                if code != Some(g.exit) {
+                                    why.push(format!("expected exit {}, got {code:?}", g.exit));
+                                }
+                                if !output_ok {
+                                    why.push("output differs from .expected".to_string());
+                                }
+                                Some(format!(
+                                    "{}\n--- got stdout ---\n{out}--- got stderr ---\n{err}",
+                                    why.join("; ")
+                                ))
+                            }
+                        }
                     };
                     if let Some(m) = miss {
                         misses.lock().unwrap().push(format!("{rel}: {m}"));

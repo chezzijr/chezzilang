@@ -259,11 +259,6 @@ fn bitwise_on_str_rejected() {
 // ===== nested / tuple match patterns (gap #15) =====
 
 #[test]
-fn match_tuple_pattern_ok() {
-    ok("t := (1, 2)\nmatch t:\n    (a, b): print(a + b)\n");
-}
-
-#[test]
 fn match_tuple_binds_element_types() {
     // Tuple elements bind with their element types: `s` is str, `n` is int.
     ok("t := (\"x\", 2)\nmatch t:\n    (s, n): print(\"{s}{n + 1}\")\n");

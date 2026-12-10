@@ -7,11 +7,6 @@ use super::*;
 // ===== Go-style Result[T, E] + Error protocol (M11 Phase A) =====
 
 #[test]
-fn result_two_type_params_ok() {
-    ok("fn q() -> int!str:\n    return !\"bad\"\n");
-}
-
-#[test]
 fn bang_shorthand_with_error_type_ok() {
     // `T!E` == `Result[T, E]`.
     ok("fn q() -> int!str:\n    return !\"bad\"\n");

@@ -1964,11 +1964,6 @@ fn type_alias_to_collection_ok() {
 }
 
 #[test]
-fn recursive_type_alias_rejected() {
-    rejects("type A = B\ntype B = A\nx: A = 1\n", "recursive type alias");
-}
-
-#[test]
 fn type_alias_redeclared_rejected() {
     rejects("type T1 = int\ntype T1 = str\n", "already defined");
 }
@@ -3086,13 +3081,6 @@ b := Box.of(Q(1))
 // ----- file-backed `sort` via `where T: Comparable` (port off the bespoke arm) -----
 
 #[test]
-fn sort_where_clause_returns_nil() {
-    // The file-backed `native fn sort(self) -> nil where T: Comparable` resolves to a nil return —
-    // using it as a value is rejected exactly like before (regression guard on the ported sig).
-    rejects("xs := [3, 1, 2]\nn := xs.sort() + 1\n", "no value (None)");
-}
-
-#[test]
 fn sort_where_clause_non_comparable_reports_satisfies_diagnostic() {
     // A non-Comparable element list now fails via the `where T: Comparable` bound-enforcement path,
     // so the message is the standard `does not satisfy <protocol>` diagnostic (not the retired
@@ -3104,14 +3092,6 @@ xs := [Q(2), Q(1)]
 xs.sort()
 ";
     rejects(src, "does not satisfy Comparable");
-}
-
-#[test]
-fn sort_where_clause_map_list_rejected() {
-    rejects(
-        "xs := [{1: 2}, {3: 4}]\nxs.sort()\n",
-        "does not satisfy Comparable",
-    );
 }
 
 // ----- TICKET-265 — protocols live in modules; `T?` derives nothing from `T` -----

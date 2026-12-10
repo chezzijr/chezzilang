@@ -6,14 +6,6 @@ use super::*;
 // ----- C5 (A2): program-exit auto-drain -----
 
 #[test]
-fn golden_executor_autodrain_matches_expected() {
-    let src = include_str!("../../../examples/executor_autodrain.chz");
-    let expected = include_str!("../../../examples/executor_autodrain.expected");
-    let vm_out = run_capture(src).expect("vm run");
-    assert_eq!(vm_out, expected);
-}
-
-#[test]
 fn executor_autodrain_not_redrained_after_explicit_shutdown() {
     // The job runs exactly once: an explicit `shutdown()` joins the worker, and nothing joins it
     // again at main's end. Cross-task order is not the contract (a buffered sink flushes the

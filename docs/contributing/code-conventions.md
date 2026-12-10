@@ -76,7 +76,13 @@ The full text of every convention, moved out of `AGENTS.md` (which every agent t
   timing/scheduler behavior. Golden `examples/*.chz` + `.expected` stay fine for print-shape demos:
   `tests/examples_golden.rs` runs EVERY example that has a `.expected` (discovered from disk); an
   example whose prints race declares `# golden: unordered` in its header, one that pins stderr
-  `# golden: stderr`.
+  `# golden: stderr`, and one that exits non-zero `# golden: exit <code>` (the exit status is
+  checked in every mode, so a program that prints the right output and then faults fails).
+  **That one runner is the owner of every example golden.** Do not add a
+  per-example `src/vm` twin (`golden_<name>_chz_matches_expected` and the like): 195 such twins
+  were deleted on 2026-12-10 because the aggregate already compared the same `.expected` from
+  disk. Only the cases the aggregate cannot express stay, such as an FFI platform skip, GC
+  stress, a second stream's routing, a filesystem scratch round-trip, and a hang watchdog.
   When you delete a Rust behavioral test after porting, the `tests/chz` gates must stay green. Full
   rationale + ranked runner follow-ups: `docs/design/roadmap.md §3b`; the suite's own guide:
   `tests/chz/README.md`.

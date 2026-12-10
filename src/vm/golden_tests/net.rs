@@ -964,33 +964,6 @@ main()
     );
 }
 
-/// D6c — the bundled `examples/socket_timeout.chz` golden: a `--parallel` program that demonstrates
-/// both an `accept(timeout_ms)` and a `read(n, timeout_ms)` timeout branch, run end-to-end against
-/// its `.expected` output. Net examples need `--parallel` (fibers only park on the netpoller inside
-/// a nursery), so — like `echo_server.chz` — this is exercised here directly rather than via a plain
-/// golden-file comparison. Watchdog-guarded so a regression faults instead of hanging the test binary.
-#[test]
-fn example_socket_timeout_matches_expected() {
-    let manifest = crate::native::std_embed::checkout_root();
-    let entry = manifest.join("examples/socket_timeout.chz");
-    let expected = std::fs::read_to_string(manifest.join("examples/socket_timeout.expected"))
-        .expect("read examples/socket_timeout.expected");
-    let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let _ = tx.send(run_file_with(&entry, crate::native::HostConfig::default()));
-    });
-    match rx.recv_timeout(std::time::Duration::from_secs(30)) {
-        Ok((out, _err, res, _code)) => {
-            assert!(res.is_ok(), "socket_timeout.chz faulted: {res:?}");
-            assert_eq!(
-                out, expected,
-                "socket_timeout.chz output diverged from its golden"
-            );
-        }
-        Err(_) => panic!("socket_timeout.chz hung — D6c timeout regressed"),
-    }
-}
-
 /// D6b — the production-ready gate (regression for the documented HANG): a `parallel:` runs a
 /// fiber parked on `accept` (no client ever connects, so it parks on the netpoller forever) beside
 /// a sibling that faults. Before D6b's `poller::drain_family`, the faulting sibling tripped cancel
