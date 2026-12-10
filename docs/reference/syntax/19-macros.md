@@ -63,6 +63,8 @@ always wins.)
 | Syntax | Meaning |
 |---|---|
 | `@quote: expr` | one quoted expression (or a block holding one expression statement) |
+| indented `@quote:` of `let`/`return`/expression statements | a `std.meta.ExprKind.Block` of `std.meta.Stmt` values |
+| indented `@quote:` of `fn` declarations | one `std.meta.Member` (one `fn`) or a `List[Member]` (several) |
 | `$(e)` | splice the syntax value `e` here |
 | `$(xs...)` | splice every element of a list |
 | `$name` | sugar for `$(name)` |
@@ -71,7 +73,7 @@ always wins.)
 Literal parts of a quotation carry the call site's span; spliced (hole) parts keep their own, so a
 diagnostic can point at the user's field. Quotation-introduced constructors resolve through an
 internal `$meta` alias that no user binding can shadow. A binder a macro builds into its result
-(today: a `match` arm binding) is hygienic when its name is unspellable — a `$` name, which
+(today: a `match` arm binding or a block `let` binder) is hygienic when its name is unspellable — a `$` name, which
 `gensym("tmp")` produces: the caller cannot write that name, and the expander freshens every `$`
 binder as it splices, so two sites of one macro never share a binder. `gensym` is task-safe within
 a run. A plain-spelled binder keeps capture-by-spelling semantics: inside its arm it shadows a
@@ -85,9 +87,15 @@ for the source the user wrote. A macro decides what to do with it, which is how 
 
 ### Generating protocol members: `@generated_by(m)`
 
-A protocol marks a member as generated, and each type that lists the protocol gets a body from the
-macro `m`. The macro is called with the member's signature (`std.meta.Member`) and the type's
-declaration (`std.meta.Item`: `Struct(s)` or `Enum(e)`) and returns the body expression.
+A protocol marks a member as generated, and each type that lists the protocol gets the member from
+the macro `m`. The macro is called with the member's signature (`std.meta.Member`) and the type's
+declaration (`std.meta.Item`: `Struct(s)` or `Enum(e)`). It returns one of three shapes, selected
+by the result's wire tag: an `Expr` body (an `ExprKind.Block` is a statement-list body), one
+`Member`, or a `List[Member]`. A returned member carries its own signature — parameters, return
+type, type parameters and where-bounds — so a derive can also add helper methods beside the
+required one. A member whose name matches the marked member supplies it with that signature; the
+checker still owns conformance, so a wrong signature is an ordinary conformance error, never an
+expander refusal. Two returned members with one name are a compile error at the marked member.
 
 ```chezzi
 import std.meta
@@ -105,10 +113,19 @@ struct Point(Described):
 print(Point(1, 2).describe())    # "struct Point"
 ```
 
-The generated body is spliced as an ordinary method, so the checker and compiler need to know
+The generated member is spliced as an ordinary method, so the checker and compiler need to know
 nothing about macros. A `@generated_by` marking must be in the **entry module**; the macro itself
-may be imported. Only a directly listed protocol triggers (parents do not), and a generic protocol
-is refused.
+may be imported. A type triggers the protocols it lists — and the checker requires listing a
+protocol's parents too, so a generated parent member triggers from that listing. When two listed
+protocols mark the same member name, the first listed **on the type** provides the body, and a
+user-written method always wins. A generic protocol binds by substitution: `struct S(P[int])`
+generates `P`'s member with `T := int`, and `struct B[T: Schema](P[T])` carries the bound as a
+receiver bound.
+
+In the `std.experiment` schema proof, an enum variant travels as its bare name (unit), `{"V": p}`
+(one payload) or `{"V": [p0, p1, …]}` (two or more). A field or variant `@rename("wire")` changes
+the document key or tag while code keeps the source name — presentation only, decided by the macro
+reading `Field.attrs` / `Variant.attrs`.
 
 ### Macros from other modules
 
@@ -131,7 +148,8 @@ method or a field default (the sandbox refuses user code).
 
 ### Seeing an expansion
 
-`chezzi expand <file>` runs the macros and prints one line per expansion, in source order:
+`chezzi expand <file>` runs the macros and prints one line per expansion — one per spliced member,
+for a member-list result — in source order:
 
 ```chezzi
 protocol Schema:
@@ -156,19 +174,26 @@ the compile step relies on.
 
 The syntax types and helpers a macro uses, imported from `std.meta`:
 
-- Views: `Expr`, `ExprKind`, `Span`, `Pat`, `Arm`, `TypeExpr`, `Field`, `Param`, `Member`, `Struct`,
-  `Variant`, `Enum`, `Item`.
+- Views: `Expr`, `ExprKind`, `Span`, `Stmt`, `Pat`, `Arm`, `TypeExpr`, `Field`, `Param`, `Member`,
+  `Struct`, `Variant`, `Enum`, `Item`, `Attr`.
 - Helpers: `ident(name)`, `gensym(prefix)`, `with_span(e, span)`, `compile_error(msg, span)`.
 
 `compile_error(msg, span)` aborts compilation with `msg` at `span`; a `Span(0, 0)` falls back to
-the invocation site. Every view also has `to_source()`; `Expr` has the `kind` field.
+the invocation site. Every view also has `to_source()`; `Expr` has the `kind` field. `Field.attrs`
+and `Variant.attrs` carry the declaration's attributes as `Attr(name, args)` data, with each
+argument as its rendered source text; whether an attribute means anything is the macro's decision.
+`Struct.type_params` and `Enum.type_params` list the declaration's type-parameter names.
 
 ### Limits in this build
 
-- One expression per generated body (no statement lists).
-- Expression macros only: a macro cannot introduce an item or a statement (`struct`, `fn`, …).
-- No macro-generated macros, no nested quotations, no member (signature) quotes.
-- Generated members are body-only: a macro cannot change a signature.
-- One payload per enum variant; no parent-protocol triggering; generic protocols are refused.
+- A quotation's statements are `let`, `return` and expression statements only: a loop, assignment
+  or nested declaration inside `@quote:` is refused at that statement.
+- No macro-generated macros, no nested quotations, and no statement macros: an expression call
+  site takes one expression (a `Block` or `Member` result is refused there), and a `@generated_by`
+  result is a body, one member, or a list of members — never a whole new item.
+- Call sites and `@generated_by` markings stay in the entry module.
+- A generated `build` cannot construct a value of a type-parameter type: generics are erased, so a
+  `Holder[T]` value carries no witness for `T` whatever the bound. Write such a member yourself —
+  a user-written member overrides derivation for that member only.
 - `@macro` and `@quote:` are not yet enforced outside the expander: a `@macro` function is also
   callable at run time, and `@quote:` is accepted in any function.
