@@ -534,17 +534,6 @@ impl Checker {
     }
 }
 
-/// Re-attach the checker-side metadata a `native fn` decl CANNOT express, on top of a native module's
-/// `ModuleSig` (harvested from its file-backed `std/M.chz`).
-/// Runs in the graph loop for EVERY native module (idempotent for those it doesn't cover). It attaches
-/// editor hover docs (`MODULE_FN_DOCS`) — a concise one-line blurb on each authored fn's `FnSig.doc`
-/// (excluded from `fn_sig_eq`, so purely informational; `record_method_hover` forwards it at the
-/// `module.fn` hover site). Drift-guarded by `module_fn_docs_all_resolve`. Module constants are
-/// `NAME: const T = value` lets in the std file, harvested by `harvest_native_module`.
-/// Moved out of the (now-deleted) per-module `native_module_sig` arms so the file-backed migration
-/// (phase 4d) keeps hover/const byte-identical. The synthetic struct LAYOUTS (Match/Response/
-/// ProcResult) + request's optional-tail fns are NOT here either — they are file-backed (4b/4f) and
-/// harvested from the parsed `.chz` by `harvest_native_module`.
 /// The type or protocol name a top-level declaration declares, if any.
 pub(super) fn declared_type_name(kind: &StmtKind) -> Option<&str> {
     match kind {
@@ -661,20 +650,12 @@ pub fn std_protocol_owner(name: &str) -> Option<&'static str> {
         .map(|p| p.module.as_str())
 }
 
+/// Re-attach the checker-side metadata a `native fn` decl CANNOT express, on top of a native module's
+/// `ModuleSig` (harvested from its file-backed `std/M.chz`). Runs in the graph loop for EVERY native
+/// module (idempotent for those it doesn't cover). A fn's hover doc is NOT here: `std/*.chz`'s own
+/// `#` comment above the decl is its one-line doc, carried by `harvest_native_fn_sig` onto
+/// `FnSig::doc` (the single source `record_method_hover` and every other hover path read).
 pub(super) fn attach_native_module_metadata(name: &str, sig: &mut ModuleSig) {
-    if let Some((_, docs)) = MODULE_FN_DOCS.iter().find(|(m, _)| *m == name) {
-        for (fname, doc) in *docs {
-            if let Some(m) = sig.members.get_mut(*fname) {
-                // The member's doc is the ONE source both hover spellings read (`module.fn` as a
-                // value and `module.fn(...)` as a call); a later `FnSig` override must refresh it
-                // too, or the two would show different text for the same symbol.
-                m.doc = Some((*doc).to_string());
-                if let Some(f) = m.certain_fn.as_mut() {
-                    f.doc = m.doc.clone();
-                }
-            }
-        }
-    }
     // Phase 4c-concurrency — two method sigs a plain harvested sig CANNOT express, re-attached here.
     // Both are closure params whose expressible constraint is arity + (for `read`) the box's element
     // type, but whose RETURN must be `?` (any R) — a shape `std/concurrency.chz` declares as an
@@ -707,96 +688,3 @@ pub(super) fn attach_native_module_metadata(name: &str, sig: &mut ModuleSig) {
         }
     }
 }
-
-/// Editor hover (Tier C): concise one-line `(module, [(fn, doc)])` blurbs for native stdlib module
-/// functions, paraphrased from `docs/reference/stdlib/ §4`. Applied to `FnSig.doc` in `native_module_sig`
-/// and surfaced verbatim at the `module.fn` hover site. Drift-guarded by `module_fn_docs_all_resolve`
-/// (every listed fn must exist). Coverage is `std.math` / `std.io` / `std.os`; a fn of a module not
-/// listed here hovers doc-less.
-#[allow(clippy::type_complexity)]
-pub(super) const MODULE_FN_DOCS: &[(&str, &[(&str, &str)])] = &[
-    (
-        "std.math",
-        &[
-            (
-                "abs",
-                "absolute value (numeric-polymorphic: int→int, float→float)",
-            ),
-            ("floor", "round down to the nearest integer (toward -inf)"),
-            ("ceil", "round up to the nearest integer (toward +inf)"),
-            (
-                "round",
-                "round to the nearest integer (half away from zero)",
-            ),
-            ("pow", "pow(base, exp): base raised to exp"),
-            ("sqrt", "square root (NaN for a negative argument)"),
-            ("sin", "sine of an angle in radians"),
-            ("cos", "cosine of an angle in radians"),
-            ("tan", "tangent of an angle in radians"),
-            ("asin", "arcsine in radians (NaN outside [-1, 1])"),
-            ("acos", "arccosine in radians (NaN outside [-1, 1])"),
-            ("atan", "arctangent in radians"),
-            (
-                "atan2",
-                "atan2(y, x): angle of the vector (x, y) in radians",
-            ),
-            ("exp", "e raised to the power x"),
-            ("ln", "natural (base-e) logarithm (-inf at 0, NaN below)"),
-            ("log2", "base-2 logarithm"),
-            ("log10", "base-10 logarithm"),
-            (
-                "log",
-                "log(value, base): logarithm of value in the given base",
-            ),
-            ("is_nan", "true if x is NaN"),
-            ("is_inf", "true if x is +inf or -inf"),
-            ("is_finite", "true if x is neither NaN nor infinite"),
-        ],
-    ),
-    (
-        "std.io",
-        &[
-            ("print", "write a line to stdout (with a trailing newline)"),
-            ("eprint", "write a line to stderr (with a trailing newline)"),
-            (
-                "read_line",
-                "read one line from stdin, newline stripped (None at EOF)",
-            ),
-            (
-                "flush",
-                "flush this process's stdout (a no-op: streamed output is unbuffered)",
-            ),
-            (
-                "input",
-                "input(prompt): print the prompt (no newline), flush, read one line (None at EOF)",
-            ),
-            ("read_file", "read a whole file as text (may fail)"),
-            (
-                "write_file",
-                "write/overwrite a file with the given text (may fail)",
-            ),
-        ],
-    ),
-    (
-        "std.os",
-        &[
-            (
-                "args",
-                "program arguments (positionals after the script path)",
-            ),
-            ("env", "look up an environment variable (None if unset)"),
-            ("getcwd", "the current working directory (may fail)"),
-            (
-                "exit",
-                "halt the program with an exit code (does NOT run defers)",
-            ),
-        ],
-    ),
-    (
-        "std.time",
-        &[(
-            "timer",
-            "one-shot timeout channel — timer(ms) delivers `true` once after ms milliseconds",
-        )],
-    ),
-];

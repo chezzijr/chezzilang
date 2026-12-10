@@ -40,9 +40,13 @@
 # waits at most n ms and then gives `!"timeout"`; a negative value polls once, as `0`.
 
 native struct Socket(Eq, Stringable):
+    # up to `n` bytes decoded as UTF-8 (`!e` on binary data, EOF, or a timeout)
     native fn read(self, n: int, timeout_ms: int? = None) -> str!
+    # write `data` as UTF-8, returning the byte count (`!e` on a socket error or timeout)
     native fn write(self, data: str, timeout_ms: int? = None) -> int!
+    # up to `n` bytes, undecoded, draining any carried tail first (`!e` on a socket error or timeout)
     native fn read_bytes(self, n: int, timeout_ms: int? = None) -> bytes!
+    # write `data` byte-for-byte, returning the count (`!e` on a socket error or timeout)
     native fn write_bytes(self, data: bytes, timeout_ms: int? = None) -> int!
     # `None`, never `T!E` — a flush error on close is SWALLOWED (matches CPython's `socket.close()`,
     # also `-> None`; Go's `Close() error` reports it, a divergence). Contrast `io.Writer.close(self) ->
@@ -50,10 +54,14 @@ native struct Socket(Eq, Stringable):
     native fn close(self) -> None
 
 native struct Listener(Eq, Stringable):
+    # the next connection (`!e` on a socket error or timeout)
     native fn accept(self, timeout_ms: int? = None) -> Socket!
+    # the local address as `host:port`
     native fn addr(self) -> str!
     # Same swallow as `Socket.close` above.
     native fn close(self) -> None
 
+# open a TCP connection to `addr` (`!e` when the dial fails)
 native fn connect(addr: str) -> Socket!
+# bind and listen on `addr`, e.g. `"127.0.0.1:8080"` (`!e` when the bind fails)
 native fn listen(addr: str) -> Listener!

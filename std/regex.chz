@@ -21,9 +21,15 @@ native struct Match:
     end: int
     groups: List[str]
 
+# true when `pat` matches anywhere in `s` (`!e` on a bad pattern)
 native fn is_match(pat: str, s: str) -> bool!
+# the first match of `pat` in `s` (`None` when none; `!e` on a bad pattern)
 native fn find(pat: str, s: str) -> Match?!
+# every non-overlapping match of `pat` in `s` (`!e` on a bad pattern)
 native fn find_all(pat: str, s: str) -> List[Match]!
+# the TEXT of every non-overlapping match of `pat` in `s` (`!e` on a bad pattern)
 native fn find_all_text(pat: str, s: str) -> List[str]!
+# `s` with every match of `pat` replaced by `repl` (`!e` on a bad pattern)
 native fn replace_all(pat: str, s: str, repl: str) -> str!
+# split `s` on every match of `pat` (`!e` on a bad pattern)
 native fn split(pat: str, s: str) -> List[str]!

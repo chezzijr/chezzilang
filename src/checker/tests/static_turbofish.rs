@@ -2013,30 +2013,6 @@ fn crossing_crossing_grid_compile_cells() {
     }
 }
 
-/// Drift guard (editor hover, Tier C): every `(module, fn)` named in an authored module-fn doc slice
-/// MUST exist in that module's `native_module_sig`, so the module-fn hover doc can only annotate a
-/// function that is really exported. A renamed/removed native fn fails here.
-#[test]
-fn module_fn_docs_all_resolve() {
-    for (module, docs) in crate::checker::graph_pass::MODULE_FN_DOCS {
-        // Build the EFFECTIVE sig via the graph: math/io/os are file-backed (phase 4d), so their fns
-        // are harvested from `std/<M>.chz` and the docs are re-attached by `attach_native_module_metadata`
-        // — the graph is the only place their sig exists.
-        let bare = module.strip_prefix("std.").unwrap_or(module);
-        let sig = native_module_sig_via_graph(bare);
-        for (fname, doc) in *docs {
-            let f = sig.certain_fn(fname).unwrap_or_else(|| {
-                panic!("{module} doc slice lists fn '{fname}' but the module has no such function")
-            });
-            assert_eq!(
-                f.doc.as_deref(),
-                Some(*doc),
-                "{module}.{fname} hover doc not attached after phase-4d migration"
-            );
-        }
-    }
-}
-
 /// The builtin × operator-protocol grid, written out and read through `has_intrinsic_row` (the
 /// generated std `native struct` lists + hand rows). One row per receiver kind.
 #[test]

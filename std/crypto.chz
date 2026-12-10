@@ -9,6 +9,7 @@
 # dispatched via `native_members("std.crypto")`). Each fn hashes the str's UTF-8 bytes → lowercase-hex
 # `str` (infallible).
 
+# SHA-256 of the string's UTF-8 bytes, as lowercase hex
 native fn sha256(s: str) -> str
 # SHA-256 of raw binary data — e.g. sha256_bytes(io.read_bytes(p)). Takes a `bytes`; convert a
 # `bytearray` buffer with `bytes.from_iter(ba)`.
@@ -16,10 +17,13 @@ native fn sha256_bytes(b: bytes) -> str
 # SHA-1 (FIPS 180-4). NOT collision-resistant (SHAttered, 2017) — for git object ids / legacy
 # protocol interop / non-security checksums only, never signatures or integrity vs an adversary.
 native fn sha1(s: str) -> str
+# SHA-1 of raw bytes, as lowercase hex (legacy interop only, not collision-resistant)
 native fn sha1_bytes(b: bytes) -> str
 # SHA-512 (FIPS 180-4).
 native fn sha512(s: str) -> str
+# SHA-512 of raw bytes, as lowercase hex
 native fn sha512_bytes(b: bytes) -> str
+# MD5 of the string's UTF-8 bytes, as lowercase hex (checksums only, not a security hash)
 native fn md5(s: str) -> str
 # HMAC-SHA-256 (RFC 2104) — keyed message authentication. Both args are raw `bytes`; convert a
 # `str` with `bytes.from_iter(s.encode())` or use a `b"..."` byte literal.

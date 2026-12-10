@@ -13,12 +13,16 @@
 
 import std.path
 
+# the program arguments after the script path
 native fn args() -> List[str]
+# the value of an environment variable (`None` when unset)
 native fn env(key: str) -> str?
+# halt the program with `code` as the exit status (does not run `defer`s)
 native fn exit(code: int) -> None
 
 # W7-8 — the INTERNAL byte seam (raw OS `bytes` in/out); see std/fs.chz for the convention.
 native fn _getcwd() -> bytes!
+# set the process working directory from the path bytes (`!e` on failure)
 native fn _chdir(path: bytes) -> None!
 
 # `getcwd()` hands back a `path.Path` — the raw cwd bytes, NOT a lossily-decoded `str` (a non-UTF-8
@@ -34,8 +38,11 @@ fn getcwd() -> path.Path!:
 # hostname is `str?`: `None` on the rare `gethostname` syscall failure — a `""` fallback was
 # indistinguishable from a real, if absurd, hostname.
 native fn getpid() -> int
+# the OS this binary was built for: `"linux"`, `"macos"`, `"windows"`, …
 native fn platform() -> str
+# the machine's hostname (`None` when the gethostname call fails)
 native fn hostname() -> str?
+# the `HOME` environment value (`None` when unset)
 native fn home_dir() -> str?
 # `temp_dir()` hands back a `path.Path` for the same reason `getcwd()` does (W7-8): `$TMPDIR` is raw
 # OS bytes, so decoding it would leave a path-returning API through which a U+FFFD path — one that

@@ -27,11 +27,19 @@ native struct Response:
     body: bytes
     headers: Map[str, str]
 
+# a GET of `url` (`!e` on a transport error or non-2xx status)
 native fn get(url: str, timeout_ms: int = 0) -> Response!
+# a GET of `url` returning the raw body bytes (`!e` on a transport error or non-2xx status)
 native fn get_bytes(url: str, timeout_ms: int = 0) -> bytes!
+# a POST of `body` to `url` (`!e` on a transport error)
 native fn post(url: str, body: str, timeout_ms: int = 0) -> Response!
+# an arbitrary `method` request with `body` and extra `headers` (`!e` on a transport error)
 native fn request(method: str, url: str, body: str, headers: Map[str, str], timeout_ms: int = 0) -> Response!
+# a PUT of `body` to `url` (`!e` on a transport error)
 native fn put(url: str, body: str) -> Response!
+# a PATCH of `body` to `url` (`!e` on a transport error)
 native fn patch(url: str, body: str) -> Response!
+# a DELETE of `url` (`!e` on a transport error)
 native fn delete(url: str) -> Response!
+# a HEAD of `url` (`!e` on a transport error)
 native fn head(url: str) -> Response!

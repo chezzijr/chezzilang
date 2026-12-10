@@ -22,8 +22,11 @@ native struct ProcResult:
     stderr: bytes
     code: int
 
+# run `command` through the shell and return its stdout, or `!e` on a non-zero exit
 native fn cmd(command: str) -> str!
+# run `command` through the shell, capturing both streams and the exit code
 native fn run(command: str) -> ProcResult!
+# run `command` with `args` (no shell), capturing both streams and the exit code
 native fn run_args(command: str, args: List[str]) -> ProcResult!
 
 # W6-4 — stdout-only byte capture on SUCCESS. `ProcResult` now carries both streams byte-exactly, so
@@ -31,4 +34,5 @@ native fn run_args(command: str, args: List[str]) -> ProcResult!
 # status line) — `?bytes` means the command SUCCEEDED. A non-zero exit with meaningful stdout
 # (`grep`/`diff`) belongs on `run`/`run_args`, which carry `code` + both byte streams.
 native fn run_bytes(command: str) -> bytes!
+# run `command` with `args` (no shell), returning stdout bytes or `!e` on a non-zero exit
 native fn run_args_bytes(command: str, args: List[str]) -> bytes!

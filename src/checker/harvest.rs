@@ -372,6 +372,10 @@ impl Checker {
         let variadic = decl.params.iter().skip(skip).position(|p| p.is_variadic);
         let mut sig = FnSig::plain(params, ret);
         sig.min_params = crate::ast::min_callable_params(&decl.params[skip..], false);
+        // The decl's own `#` comment above it in `std/*.chz` IS its one-line doc — the single source
+        // every hover/completion path reads (`FnSig::doc`). Covers a module-level `native fn` and a
+        // `native struct` method alike, since both harvest through here.
+        sig.doc = decl.doc.clone();
         // Carry the `where T: Bound` clause onto the harvested sig — for a native METHOD (e.g.
         // `List.sort`'s `where T: Comparable`) it is enforced at each call site by the container
         // method-dispatch arm (the `T` names the enclosing native struct's type param, in scope here).

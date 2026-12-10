@@ -112,6 +112,86 @@ mod tests {
         }
     }
 
+    /// `std/*.chz` is the ONE owner of a native decl's one-line doc: the harvest copies it onto
+    /// `FnSig::doc`, which is what hover and completion read. So a `native fn` / `native ctor`
+    /// without an adjacent `#` comment above it is silently doc-less in the editor — this walks
+    /// every embedded std AST (the same artifact the checker harvests) and fails on the first one.
+    #[test]
+    fn every_native_decl_in_std_carries_a_doc() {
+        use crate::ast::StmtKind;
+        let mut missing: Vec<String> = Vec::new();
+        for (index, (rel, _)) in STD_FILES.iter().enumerate() {
+            let (module, _) = decode_ast(index).unwrap_or_else(|| panic!("std/{rel}: no artifact"));
+            let mut check = |decl: &crate::ast::NativeDecl, owner: &str| {
+                let has_doc = decl.doc.as_deref().is_some_and(|d| !d.trim().is_empty());
+                if !has_doc {
+                    missing.push(format!("std/{rel}: {owner}{}", decl.name));
+                }
+            };
+            for stmt in &module.stmts {
+                match &stmt.kind {
+                    StmtKind::Native(decl) => check(decl, ""),
+                    StmtKind::NativeStruct { name, methods, .. }
+                    | StmtKind::NativeEnum { name, methods, .. } => {
+                        for m in methods {
+                            check(m, &format!("{name}."));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        assert!(
+            missing.is_empty(),
+            "{} native decls have no `#` doc line above them in std/ — the editor hovers them \
+             with a signature and no text:\n  {}",
+            missing.len(),
+            missing.join("\n  ")
+        );
+    }
+
+    /// TICKET-228 (D6) — the std docs an editor shows must not name a REMOVED spelling. `std/*.chz`
+    /// own a native decl's hover text, so this walks the same embedded docs the harvest copies onto
+    /// `FnSig::doc` and fails on the first one that names `Option`/`Result`/`Some`/`Ok`/`Err`
+    /// (`T?`/`T!E` replaced those names).
+    #[test]
+    fn std_native_docs_name_no_removed_spelling() {
+        use crate::ast::StmtKind;
+        let mut bad: Vec<String> = Vec::new();
+        let mut scan = |doc: &str, where_: &str| {
+            for word in doc.split(|c: char| !(c.is_alphanumeric() || c == '_')) {
+                if ["Option", "Result", "Some", "Ok", "Err"].contains(&word) {
+                    bad.push(format!("{where_}: {doc}"));
+                }
+            }
+        };
+        for (index, (rel, _)) in STD_FILES.iter().enumerate() {
+            let (module, _) = decode_ast(index).unwrap_or_else(|| panic!("std/{rel}: no artifact"));
+            for stmt in &module.stmts {
+                match &stmt.kind {
+                    StmtKind::Native(decl) => {
+                        if let Some(doc) = &decl.doc {
+                            scan(doc, &format!("std/{rel}: {}", decl.name));
+                        }
+                    }
+                    StmtKind::NativeStruct { name, methods, .. }
+                    | StmtKind::NativeEnum { name, methods, .. } => {
+                        for m in methods {
+                            if let Some(doc) = &m.doc {
+                                scan(doc, &format!("std/{rel}: {name}.{}", m.name));
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        assert!(
+            bad.is_empty(),
+            "a std doc names a removed spelling: {bad:?}"
+        );
+    }
+
     /// Every id of a decoded module moves, binding targets included (`ids_in_block` skips those).
     #[test]
     fn two_decodes_of_a_std_artifact_share_no_node_id() {

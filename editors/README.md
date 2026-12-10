@@ -18,7 +18,8 @@ The LSP is the primary, auto-extending path; the TextMate grammar is a static fa
 checker-inferred type of the symbol under the cursor). A hover on a declared function, method or
 struct constructor lists its parameter names (`fn(a: int, b: str) -> bool`), a declaration's
 doc-comment appears above the type, and an unrelated error elsewhere in the file does not disable
-hover.
+hover. Stdlib and builtin functions/methods are documented the same way: their text is the `#`
+comment above the `native fn` in `std/*.chz` (`math.sqrt`, `xs.push`, `s.upper`).
 
 ### 1. Build the server
 

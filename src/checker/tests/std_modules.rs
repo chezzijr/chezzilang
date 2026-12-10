@@ -870,11 +870,11 @@ fn hybrid_native_module_bodied_fn_is_a_member() {
     entry_ok("import std.math\nprint(math.divmod(9, 2))\nprint(math.gcd(12, 18))\n");
 }
 
-/// Hover doc preserved after migration: math.sqrt (and an io/os fn) still carry the authored blurb via
-/// `attach_native_module_metadata`, even though math/io/os fns are now harvested (absent from the raw
-/// `native_module_sig`).
+/// Hover docs come from the decl's own `#` comment in `std/*.chz` — the ONE owner, harvested onto
+/// `FnSig::doc` for a bodyless `native fn` and a bodied hybrid `fn` alike. Guarded rather than
+/// restated: the checker must carry the same text `cargo doc`-style readers find in the std file.
 #[test]
-fn math_io_os_fn_hover_doc_preserved() {
+fn std_fn_hover_doc_comes_from_its_decl() {
     let math = native_module_sig_via_graph("math");
     assert_eq!(
         math.certain_fn("sqrt").unwrap().doc.as_deref(),
@@ -883,12 +883,12 @@ fn math_io_os_fn_hover_doc_preserved() {
     let io = native_module_sig_via_graph("io");
     assert_eq!(
         io.certain_fn("print").unwrap().doc.as_deref(),
-        Some("write a line to stdout (with a trailing newline)")
+        Some("write `s` and a newline to stdout")
     );
     let os = native_module_sig_via_graph("os");
     assert_eq!(
-        os.certain_fn("getcwd").unwrap().doc.as_deref(),
-        Some("the current working directory (may fail)")
+        os.certain_fn("args").unwrap().doc.as_deref(),
+        Some("the program arguments after the script path")
     );
 }
 

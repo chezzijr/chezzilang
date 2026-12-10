@@ -42,9 +42,13 @@ protocol StructuralEq:
     pass
 
 native struct Shared[T](Eq, Stringable):
+    # the live value (write it only inside `update`)
     native fn get(self) -> T
+    # store `v`
     native fn set(self, v: T) -> None
+    # run `f` on the live value under the guard; the value it returns is the new value
     native fn update(self, f: fn(T) -> T) -> None
+    # run `f` under the guard and return its result (a mutation it makes persists)
     native fn read(self, f)
 
 # `RwShared[T]` has exactly four methods for every `T`: `get`, `set`, `read`, `write`. A shared
@@ -54,21 +58,30 @@ native struct Shared[T](Eq, Stringable):
 # (TICKET-243). The `_` container primitives of a box (`RWSHARED_VIEWS`, `src/checker/expr.rs`) are
 # such names; only std calls them.
 native struct RwShared[T](Eq, Stringable):
+    # the live value under a shared read (write it only inside `write`)
     native fn get(self) -> T
+    # replace the value
     native fn set(self, v: T) -> None
+    # run `f` on the live value with exclusive access; the value it returns is the new value
     native fn write(self, f: fn(T) -> T) -> None
+    # run `f` under a read guard and return its result
     native fn read(self, f)
 
 native struct Atomic[T](Eq, Stringable):
+    # the current value
     native fn load(self) -> T
+    # store `v`
     native fn store(self, v: T) -> None
+    # store `v` and return the previous value
     native fn exchange(self, v: T) -> T
+    # store `new` when the value equals `expected`; true when it did
     native fn cas(self, expected: T, new: T) -> bool
     # An `int` `T` FAULTS `integer overflow in Add`/`integer overflow in Sub` on i64 overflow (same
     # checked path `AtomicInt` uses below). Go's `atomic.Int64.Add` WRAPS and never panics — a stated
     # divergence for concurrency specifically, justified by Chezzi's language-wide recoverable-overflow
     # rule (measured, Go 1.26: `add(i64::MAX, 1)` wraps to `i64::MIN`).
     native fn add(self, v: T) -> T
+    # subtract `v`, returning the new value (numeric `T` only)
     native fn sub(self, v: T) -> T
 
 # `AtomicInt` — the monomorphic, LOCK-FREE int atomic (Rust `AtomicI64` / Java `AtomicInteger` /
@@ -77,9 +90,15 @@ native struct Atomic[T](Eq, Stringable):
 # ALWAYS valid (int is always numeric — no residual numeric gate) and keep the i64-overflow FAULT via a
 # checked compare_exchange CAS-loop (NOT raw fetch_add, which wraps silently).
 native struct AtomicInt(Eq, Stringable):
+    # the current value
     native fn load(self) -> int
+    # store `v`
     native fn store(self, v: int) -> None
+    # store `v` and return the previous value
     native fn exchange(self, v: int) -> int
+    # store `new` when the value equals `expected`; true when it did
     native fn cas(self, expected: int, new: int) -> bool
+    # add `v`, returning the new value (faults on i64 overflow)
     native fn add(self, v: int) -> int
+    # subtract `v`, returning the new value (faults on i64 overflow)
     native fn sub(self, v: int) -> int

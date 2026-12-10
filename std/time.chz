@@ -10,9 +10,15 @@
 # front-end reads ONLY the signature. `timer` is an ordinary member too: the engine builds its
 # channel (`Kind::InterceptTimer`).
 
+# wall-clock time in Unix-epoch seconds
 native fn now() -> int
+# wall-clock time in Unix-epoch milliseconds
 native fn now_ms() -> int
+# a monotonic clock in seconds, for measuring elapsed time
 native fn monotonic() -> float
+# suspend the current task for `ms` milliseconds (cancellable)
 native fn sleep_ms(ms: int) -> None
+# epoch seconds `ts` as `YYYY-MM-DD HH:MM:SS` in UTC
 native fn format(ts: int) -> str
+# a channel that delivers `true` once after `ms` milliseconds
 native fn timer(ms: int) -> Channel[bool]

@@ -56,6 +56,10 @@ struct Point:
   `enum`, `protocol`, `type` alias, top-level binding) are its doc.
   - LSP hover shows the doc for free functions, methods, struct constructors and top-level bindings.
     For `enum`, `protocol` and `type` aliases the doc is parsed and attached but does not show on hover.
+  - The stdlib follows the same rule: the `#` line above a `native fn` / `native ctor` in
+    `std/*.chz` is what hover shows for that builtin or std function (`math.sqrt`, `xs.push`,
+    `s.upper`), and it is the only copy of that one-line text. `std/` is embedded in the binary as
+    source, so no reinstall is needed after a plain `cargo build`.
   - A hover on a DECLARED function, method or struct constructor also lists its parameter names
     (`fn(a: int, b: str) -> bool`), including a variadic slot (`...xs: T`) and keyword-only
     parameters. A synthetic builtin constructor with no named parameters (`Shared(0)`) shows only

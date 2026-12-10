@@ -21,19 +21,28 @@
 # is `fn(...Any) -> None`, as a call through it packs like the direct call. range + List/Map/Set:
 # phase 2b (still hard-coded).
 
+# write the values to stdout, separated by `sep` and followed by `end`
 native fn print(...args: Any, sep: str = " ", end: str = "\n") -> None
+# the Unicode codepoint of a one-character string
 native fn ord(c: str) -> int
+# the one-character string for a Unicode codepoint
 native fn chr(n: int) -> str
+# fault with `msg` (recoverable with `recover:`)
 native fn panic(msg: str)
 
 # A call on a scalar type's name sets no field, so it gives the zero value (`int()` is `0`, Python
 # `int()`, Rust `i64::default()`). A conversion is a method on the source value (`n.to_float()`,
 # `f.to_int()`, `s.to_int()`), and display is interpolation (`"{x}"`, Go `fmt.Sprint`).
 native ctor int() -> int
+# zero float: `0.0`
 native ctor float() -> float
+# zero bool: `false`
 native ctor bool() -> bool
+# empty string: `""`
 native ctor str() -> str
+# empty byte sequence
 native ctor bytes() -> bytes
+# empty mutable byte buffer
 native ctor bytearray() -> bytearray
 
 # The three builtin container types' METHOD surface (phase 5a-containers). List/Map/Set are RESERVED
@@ -62,11 +71,17 @@ native ctor bytearray() -> bytearray
 # generator, `m.items()`, a Map (its `(k, v)` pairs), a str (its chars), bytes (its ints).
 
 native struct List[T](Comparable, Eq, Stringable, Contains[T], Iterable[T], Index[int, T], IndexSet[int, T], Slice[List[T]], Add, Sized, Collection[T]):
+    # a list of the elements of any iterable (`List.from_iter(xs)` copies `xs`)
     native fn from_iter[S: Iterable[T]](xs: S) -> List[T]
+    # the number of elements
     native fn len(self) -> int
+    # append `v` to the end
     native fn push(self, v: T) -> None
+    # remove and return the last element (`None` when empty)
     native fn pop(self) -> Option[T]
+    # reverse the list in place
     native fn reverse(self) -> None
+    # true when `item` is in the list
     native fn contains(self, item: T) -> bool where T: Eq
     # SENTINEL, NOT A CARRIER — `-1` on a miss, the shape of Python's `str.find` (`'hi'.find('zz')` is
     # `-1`, measured). HAZARD: indexing is Python-negative, so `xs[xs.index_of(v)]` on a miss silently
@@ -76,39 +91,62 @@ native struct List[T](Comparable, Eq, Stringable, Contains[T], Iterable[T], Inde
     # `ValueError` rather than returning `-1`: the sentinel here is the uniform Chezzi choice across
     # `List` and `str`, kept because changing it is a breaking API change, not because lists inherit it.
     native fn index_of(self, v: T) -> int where T: Eq
+    # a new list of this list's elements, then `other`'s
     native fn concat(self, other: List[T]) -> List[T]
+    # append every element of `other` to this list
     native fn extend(self, other: List[T]) -> None
+    # sort in place, ascending
     native fn sort(self) -> None where T: Comparable
     # Fold `T`'s `+` across the list (empty list -> `T`'s zero). An `int` list FAULTS `integer overflow
     # in Add` if the running total overflows i64 — CPython's `sum()` never overflows (arbitrary
     # precision), so this is the same upward divergence as the language-wide integer-overflow fault.
     native fn sum(self) -> T where T: Add
+    # a new list of `f(x)` for each element
     native fn map[U](self, f: fn(T) -> U) -> List[U]
+    # a new list of the elements `p` accepts
     native fn filter(self, p: fn(T) -> bool) -> List[T]
+    # fold `f` over the elements left to right, starting from `init`
     native fn fold[U](self, init: U, f: fn(U, T) -> U) -> U
+    # sort in place with `cmp` (negative before, positive after, zero equal)
     native fn sort_by(self, cmp: fn(T, T) -> int) -> None
+    # sort in place by the key `f` returns, ascending
     native fn sort_by_key[K: Comparable](self, f: fn(T) -> K) -> None
+    # the smallest element (`None` when empty)
     native fn min(self) -> Option[T] where T: Comparable
+    # the largest element (`None` when empty)
     native fn max(self) -> Option[T] where T: Comparable
+    # the element whose key `f` is smallest (`None` when empty)
     native fn min_by[K: Comparable](self, f: fn(T) -> K) -> Option[T]
+    # the element whose key `f` is largest (`None` when empty)
     native fn max_by[K: Comparable](self, f: fn(T) -> K) -> Option[T]
+    # the first element (`None` when empty)
     native fn first(self) -> Option[T]
+    # the last element (`None` when empty)
     native fn last(self) -> Option[T]
+    # a new list with the elements in reverse order
     native fn reversed(self) -> List[T]
     # A new list that holds `n` copies of the elements, in order (Rust `vec.repeat(n)`, the rules of
     # `str.repeat`): `n <= 0` is `[]`, and a total that cannot be allocated faults
     # `list repeat capacity overflow`. `*` on a List is not a repeat: it means multiply only.
     native fn repeat(self, n: int) -> List[T]
+    # insert `x` at index `i`, shifting the rest right (an index past the end appends)
     native fn insert(self, i: int, x: T) -> None
     # TICKET-278 — remove the element at index `i` and return it (Rust `Vec::remove`); `i` follows the
     # `xs[i]` negative-index rule and a bad index faults like `xs[i]` does.
     native fn remove(self, i: int) -> T
+    # a new list with ALL duplicates removed, first-occurrence order
     native fn unique(self) -> List[T] where T: Eq
+    # a new list with CONSECUTIVE equal elements collapsed
     native fn dedup(self) -> List[T] where T: Eq
+    # split into new lists of at most `n` elements (faults unless `n > 0`)
     native fn chunk(self, n: int) -> List[List[T]]
+    # every overlapping run of `n` elements (faults unless `n > 0`)
     native fn windows(self, n: int) -> List[List[T]]
+    # the leading elements `pred` accepts
     native fn take_while(self, pred: fn(T) -> bool) -> List[T]
+    # the elements from the first one `pred` rejects
     native fn drop_while(self, pred: fn(T) -> bool) -> List[T]
+    # how many elements `pred` accepts
     native fn count(self, pred: fn(T) -> bool) -> int
     # The CARRIER twin of `index_of`: a miss is `None`, not a `-1` that indexes as the last element.
     # Reach for this (or `Map.get`, the same shape for keys) when a miss must not be silently usable.
@@ -119,30 +157,47 @@ native struct List[T](Comparable, Eq, Stringable, Contains[T], Iterable[T], Inde
 native struct Map[K: Hashable, V](Eq, Stringable, Contains[K], Iterable[(K, V)], Index[K, V], IndexSet[K, V], Sized):
     # Last wins on a repeated key, as in the `{k: v}` literal; `Map.from_iter(m)` copies `m`.
     native fn from_iter[S: Iterable[(K, V)]](pairs: S) -> Map[K, V]
+    # the number of entries
     native fn len(self) -> int
+    # true when `k` is a key of the map
     native fn contains(self, k: K) -> bool
+    # the value stored under `k` (`None` when absent)
     native fn get(self, k: K) -> Option[V]
+    # the keys, in insertion order
     native fn keys(self) -> List[K]
+    # the values, in key insertion order
     native fn values(self) -> List[V]
+    # remove `k` and return its value (`None` when absent)
     native fn remove(self, k: K) -> Option[V]
     # TICKET-278 — store `v` under `k` and return the value it replaced (Rust `HashMap::insert`).
     native fn insert(self, k: K, v: V) -> Option[V]
+    # a new map of this map's entries with `other`'s added (last wins)
     native fn merge(self, other: Map[K, V]) -> Map[K, V]
+    # insert every entry of `other` into this map (last wins)
     native fn update(self, other: Map[K, V]) -> None
     # TICKET-160 — insertion order, identical to keys(); Map.from_iter(m.items()) == m.
     native fn items(self) -> List[(K, V)]
+    # a new map holding the same entries (shallow)
     native fn copy(self) -> Map[K, V]
 
 native struct Set[T: Hashable](Eq, Stringable, Contains[T], Iterable[T], Sub, BitAnd, BitOr, BitXor, Sized, Collection[T]):
+    # a set of the distinct elements of any iterable
     native fn from_iter[S: Iterable[T]](xs: S) -> Set[T]
+    # the number of elements
     native fn len(self) -> int
+    # true when `v` is in the set
     native fn contains(self, v: T) -> bool
     # TICKET-278 — `true` when `v` was new (Rust `HashSet::insert`).
     native fn insert(self, v: T) -> bool
+    # remove `v`; true when it was present
     native fn remove(self, v: T) -> bool
+    # a new set of the elements in either set
     native fn union(self, other: Set[T]) -> Set[T]
+    # a new set of the elements in both sets
     native fn intersection(self, other: Set[T]) -> Set[T]
+    # a new set of the elements in this set but not `other`
     native fn difference(self, other: Set[T]) -> Set[T]
+    # a new set holding the same elements (shallow)
     native fn copy(self) -> Set[T]
 
 # `Channel[T]` — the reserved concurrency primitive. Identity stays the reserved `Ty::Channel(T)`
@@ -165,6 +220,7 @@ native struct Channel[T](Eq, Stringable, Iterable[T], Sized):
     # receive too, with no fault (Rust `mpsc::Receiver::recv` gives a `RecvError`, Go's
     # `v, ok := <-ch` gives `ok` false). `try_recv` (below) is the non-blocking, `T?` sibling.
     native fn recv(self) -> T!RecvError
+    # the next value without blocking (`None` when closed, drained, or empty)
     native fn try_recv(self) -> Option[T]
     # `close()` marks the channel closed (idempotent); a later `send` faults, `recv` drains then gives
     # `!RecvError`, and `for v in ch:` ends cleanly once drained.
@@ -173,6 +229,7 @@ native struct Channel[T](Eq, Stringable, Iterable[T], Sized):
     # `recv`/`try_recv`/`wait`, fanning out to any number of receivers (the primitive behind
     # `std.cancel`'s `done()`). Idempotent; takes no args.
     native fn trip(self) -> None where T: bool
+    # how many values are queued right now
     native fn len(self) -> int
     # `cap()` reports the channel's capacity: `-1` for an unbounded `Channel[T]()`, `0` for a
     # rendezvous `Channel[T](0)`, or the bound passed to `Channel[T](cap)`.
@@ -186,17 +243,27 @@ native struct Channel[T](Eq, Stringable, Iterable[T], Sized):
 # scalars are non-generic) — the file-backed replacement for the retired bespoke `str_method_sig` /
 # `bytes_method_sig` / `bytearray_method_sig` arms.
 native struct str(Comparable, Eq, Stringable, Hashable, Error, PathLike, Contains[str], Iterable[str], Index[int, str], Slice[str], Add, Sized, Collection[str]):
+    # the number of Unicode codepoints
     native fn len(self) -> int
+    # a new string with every letter uppercased
     native fn upper(self) -> str
+    # a new string with every letter lowercased
     native fn lower(self) -> str
+    # a new string without leading or trailing whitespace
     native fn trim(self) -> str
     # `str` conforms to `Error`: `error()` returns the string itself.
     native fn error(self) -> str
+    # split on `sep` into a list of strings
     native fn split(self, sep: str) -> List[str]
+    # the codepoints as a list of one-character strings
     native fn chars(self) -> List[str]
+    # join the parts into one string, this string between each
     native fn join(self, parts: List[str]) -> str
+    # true when this string begins with `prefix`
     native fn starts_with(self, prefix: str) -> bool
+    # true when `item` occurs in this string
     native fn contains(self, item: str) -> bool
+    # true when this string ends with `suffix`
     native fn ends_with(self, suffix: str) -> bool
     # `encode()` -> `bytes`: UTF-8 encode (str is UTF-8 internally; copies the bytes out). No
     # encoding-name argument — UTF-8 only (other codecs are an explicit future non-goal).
@@ -205,27 +272,35 @@ native struct str(Comparable, Eq, Stringable, Hashable, Error, PathLike, Contain
     # std.string codepoint-loop oracle for valid inputs (`repeat` raises a recoverable capacity-overflow
     # fault instead of aborting on a huge count).
     native fn replace(self, old: str, new: str) -> str
+    # a new string holding `n` copies (`n <= 0` is `""`)
     native fn repeat(self, n: int) -> str
     # A NEW string with the codepoints in reverse order (`s[::-1]` is removed). `str` is immutable, so
     # there is no in-place `reverse`: `reversed()` returns a new value on `List`, `str`, `bytes` and
     # `bytearray`; `reverse()` changes in place and exists on `List` and `bytearray` only.
     native fn reversed(self) -> str
+    # a new string padded on the left to `width` with `fill`
     native fn pad_left(self, width: int, fill: str) -> str
+    # a new string padded on the right to `width` with `fill`
     native fn pad_right(self, width: int, fill: str) -> str
     # SENTINEL, NOT A CARRIER — `-1` on a miss, exactly Python's `str.find`. Same hazard as
     # `List.index_of`: `s[s.index_of(t)]` on a miss silently yields the LAST character, and Python does
     # the same (`'hello'['hello'.find('zz')]` is `'o'`, measured). `contains` is the miss-visible check;
     # there is no `T?` twin on `str` (`List.position` is the list one).
     native fn index_of(self, needle: str) -> int
+    # how many non-overlapping times `needle` occurs
     native fn count(self, needle: str) -> int
+    # a new string without the leading `prefix` (unchanged when absent)
     native fn strip_prefix(self, prefix: str) -> str
+    # a new string without the trailing `suffix` (unchanged when absent)
     native fn strip_suffix(self, suffix: str) -> str
+    # split into lines (`\n`, `\r\n`; no trailing empty line)
     native fn split_lines(self) -> List[str]
     # `strip` is a trim alias.
     native fn strip(self) -> str
     # Numeric parse (trims, like Python `int()` / `float()`): a bad input gives an error that names
     # the cause (`!"to_int: cannot parse 'x' as int"`), never a fault.
     native fn to_int(self) -> int!
+    # parse the string as a float, or `!e` when it is not one
     native fn to_float(self) -> float!
 
 # `bool` has no declared methods: ordering, equality, hashing, display and structural equality are
@@ -237,15 +312,18 @@ native struct bool(Eq, Comparable, Hashable, Stringable, StructuralEq):
 # nearest float). `float` to `int` truncates toward zero and gives `None` for NaN, the infinities and
 # a value outside i64 (Rust `f64::to_i64` in `num-traits`), so no NaN becomes a silent number.
 native struct int(Comparable, Eq, Stringable, Hashable, Add, Sub, Mul, Div, Mod, Neg, BitAnd, BitOr, BitXor, Shl, Shr, From[bool], TryFrom[str]):
+    # the int as a float (rounds to the nearest representable past 2^53)
     native fn to_float(self) -> float
     # The int as `len` bytes (1 to 8), big- or little-endian (Rust `to_be_bytes`, Python
     # `n.to_bytes(len, "big")`). Unsigned by default, as Python: a negative int needs `signed=true`
     # (two's complement). A value that does not fit gives an error that names it.
     native fn to_be_bytes(self, len: int, signed: bool = false) -> bytes!
+    # the int as `len` little-endian bytes (`signed=true` for a negative int)
     native fn to_le_bytes(self, len: int, signed: bool = false) -> bytes!
     # The int that 0 to 8 bytes hold (`b""` is 0, Python `int.from_bytes`). Unsigned by default: an
     # 8-byte value above i64::MAX gives an error that names `signed=true`.
     native fn from_be_bytes(b: bytes, signed: bool = false) -> int!
+    # the int that up to 8 little-endian bytes hold
     native fn from_le_bytes(b: bytes, signed: bool = false) -> int!
     # Rust `i64::from(true)`: `true` is 1, `false` is 0.
     fn from(x: bool) -> int:
@@ -255,6 +333,7 @@ native struct int(Comparable, Eq, Stringable, Hashable, Add, Sub, Mul, Div, Mod,
         return x.to_int()
 
 native struct float(Comparable, Eq, Stringable, Add, Sub, Mul, Div, Mod, Neg, From[bool], TryFrom[str]):
+    # the int this float truncates to (`None` for NaN, ±inf, or outside i64)
     native fn to_int(self) -> Option[int]
     # Rust `f64::from(true)`: `true` is 1.0, `false` is 0.0. No `float.from(int)`: an int past
     # 2^53 does not round-trip (rustc: `f64: From<i64>` is E0277); write `n.to_float()`.
@@ -272,27 +351,39 @@ native struct bytes(Comparable, Eq, Stringable, Hashable, PathLike, Contains[int
     native fn from_iter[S: Iterable[int]](xs: S) -> bytes
     # `n` zero bytes (Python `bytes(n)`); a negative `n` faults.
     native fn zeroed(n: int) -> bytes
+    # the bytes as a string, or `!e` when they are not valid UTF-8
     native fn decode(self) -> str!
     # W7-8 — the DISPLAY twin of `decode()`: each maximal invalid UTF-8 subsequence becomes one U+FFFD
     # (Python `b.decode(errors="replace")`), so it cannot fail. `path.Path.str()` is built on it.
     native fn decode_lossy(self) -> str
+    # the number of bytes
     native fn len(self) -> int
+    # a new byte sequence with the bytes in reverse order
     native fn reversed(self) -> bytes
 
 # `bytearray` (mutable byte buffer): `len`, `push(int)` (appends one byte, 0-255 validated at runtime),
 # `pop() -> int?` (removes the last), `decode() -> str!` (UTF-8, as `bytes.decode()`),
 # `copy() -> bytearray` (a new buffer), `extend(bytes|bytearray|List[int])`.
 native struct bytearray(Comparable, Eq, Stringable, PathLike, Contains[int], Contains[bytes], Contains[bytearray], Iterable[int], Index[int, int], IndexSet[int, int], Slice[bytearray], Add, Sized, Collection[int]):
+    # a new buffer of the byte values of any iterable of ints
     native fn from_iter[S: Iterable[int]](xs: S) -> bytearray
+    # a new buffer of `n` zero bytes
     native fn zeroed(n: int) -> bytearray
+    # the number of bytes
     native fn len(self) -> int
+    # append one byte (int in 0..=255)
     native fn push(self, b: int) -> None
     # Takes any byte-sequence shape (bytes|bytearray|List[int]); the checker types the argument before the table lookup.
     native fn extend(self, other) -> None
+    # remove and return the last byte (`None` when empty)
     native fn pop(self) -> Option[int]
+    # the bytes as a string, or `!e` when they are not valid UTF-8
     native fn decode(self) -> str!
+    # a new buffer holding the same bytes
     native fn copy(self) -> bytearray
+    # reverse the bytes in place
     native fn reverse(self) -> None
+    # a new buffer with the bytes in reverse order
     native fn reversed(self) -> bytearray
 
 # The two carrier ENUMS. These decls ARE the enums behind `T?` and `T!E`: the checker harvests them

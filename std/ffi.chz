@@ -38,6 +38,7 @@ native type float32 = float     # C float; Chezzi sees float
 
 # --- the NULL sentinel + its test ---
 native fn null() -> ptr
+# true when `p` is the NULL pointer
 native fn is_null(p: ptr) -> bool
 
 # --- loads: read C-owned memory behind a `ptr`. Each has a base form `(ptr) -> T` and an
@@ -48,62 +49,114 @@ native fn is_null(p: ptr) -> bool
 #     is nothing for `recover:` to catch, unlike every other fault in this file/docs/reference/stdlib/'s fault
 #     table. `store_*`/`alloc`/`free` below carry the identical hazard.
 native fn load_int(p: ptr) -> int
+# read the C int at byte offset `off` from `p` (a NULL `p` is an error)
 native fn load_int_at(p: ptr, off: int) -> int
+# read a int8 at `p` (a NULL `p` is an error)
 native fn load_int8(p: ptr) -> int
+# read a int8 at byte offset `off` from `p` (a NULL `p` is an error)
 native fn load_int8_at(p: ptr, off: int) -> int
+# read a int16 at `p` (a NULL `p` is an error)
 native fn load_int16(p: ptr) -> int
+# read a int16 at byte offset `off` from `p` (a NULL `p` is an error)
 native fn load_int16_at(p: ptr, off: int) -> int
+# read a int32 at `p` (a NULL `p` is an error)
 native fn load_int32(p: ptr) -> int
+# read a int32 at byte offset `off` from `p` (a NULL `p` is an error)
 native fn load_int32_at(p: ptr, off: int) -> int
+# read a int64 at `p` (a NULL `p` is an error)
 native fn load_int64(p: ptr) -> int
+# read a int64 at byte offset `off` from `p` (a NULL `p` is an error)
 native fn load_int64_at(p: ptr, off: int) -> int
+# read a uint8 at `p` (a NULL `p` is an error)
 native fn load_uint8(p: ptr) -> int
+# read a uint8 at byte offset `off` from `p` (a NULL `p` is an error)
 native fn load_uint8_at(p: ptr, off: int) -> int
+# read a uint16 at `p` (a NULL `p` is an error)
 native fn load_uint16(p: ptr) -> int
+# read a uint16 at byte offset `off` from `p` (a NULL `p` is an error)
 native fn load_uint16_at(p: ptr, off: int) -> int
+# read a uint32 at `p` (a NULL `p` is an error)
 native fn load_uint32(p: ptr) -> int
+# read a uint32 at byte offset `off` from `p` (a NULL `p` is an error)
 native fn load_uint32_at(p: ptr, off: int) -> int
+# read a uint64 at `p` (a NULL `p` is an error)
 native fn load_uint64(p: ptr) -> int
+# read a uint64 at byte offset `off` from `p` (a NULL `p` is an error)
 native fn load_uint64_at(p: ptr, off: int) -> int
+# read a float at `p` (a NULL `p` is an error)
 native fn load_float(p: ptr) -> float
+# read a float at byte offset `off` from `p` (a NULL `p` is an error)
 native fn load_float_at(p: ptr, off: int) -> float
+# read a C float at `p` (a NULL `p` is an error)
 native fn load_float32(p: ptr) -> float
+# read a C float at byte offset `off` from `p` (a NULL `p` is an error)
 native fn load_float32_at(p: ptr, off: int) -> float
+# read a bool at `p` (a NULL `p` is an error)
 native fn load_bool(p: ptr) -> bool
+# read a bool at byte offset `off` from `p` (a NULL `p` is an error)
 native fn load_bool_at(p: ptr, off: int) -> bool
+# read a pointer at `p` (a NULL `p` is an error)
 native fn load_ptr(p: ptr) -> ptr
+# read a pointer at byte offset `off` from `p` (a NULL `p` is an error)
 native fn load_ptr_at(p: ptr, off: int) -> ptr
+# read a C string at `p` (a NULL `p` is an error)
 native fn load_str(p: ptr) -> str
+# read a C string at byte offset `off` from `p` (a NULL `p` is an error)
 native fn load_str_at(p: ptr, off: int) -> str
 
 # --- stores: write C-owned memory behind a `ptr`. Each has a base form `(ptr, v) -> None` and an
 #     `_at(ptr, off: int, v) -> None` byte-offset form (the offset comes BEFORE the value). The value
 #     is of the matching kind; there is NO `str` store. `str` has no store counterpart.
 native fn store_int(p: ptr, v: int) -> None
+# write the C int `v` at byte offset `off` from `p` (a NULL `p` is an error)
 native fn store_int_at(p: ptr, off: int, v: int) -> None
+# write the C int8 `v` at `p` (a NULL `p` is an error)
 native fn store_int8(p: ptr, v: int8) -> None
+# write the C int8 `v` at byte offset `off` from `p` (a NULL `p` is an error)
 native fn store_int8_at(p: ptr, off: int, v: int8) -> None
+# write the C int16 `v` at `p` (a NULL `p` is an error)
 native fn store_int16(p: ptr, v: int16) -> None
+# write the C int16 `v` at byte offset `off` from `p` (a NULL `p` is an error)
 native fn store_int16_at(p: ptr, off: int, v: int16) -> None
+# write the C int32 `v` at `p` (a NULL `p` is an error)
 native fn store_int32(p: ptr, v: int32) -> None
+# write the C int32 `v` at byte offset `off` from `p` (a NULL `p` is an error)
 native fn store_int32_at(p: ptr, off: int, v: int32) -> None
+# write the C int64 `v` at `p` (a NULL `p` is an error)
 native fn store_int64(p: ptr, v: int64) -> None
+# write the C int64 `v` at byte offset `off` from `p` (a NULL `p` is an error)
 native fn store_int64_at(p: ptr, off: int, v: int64) -> None
+# write the C uint8 `v` at `p` (a NULL `p` is an error)
 native fn store_uint8(p: ptr, v: uint8) -> None
+# write the C uint8 `v` at byte offset `off` from `p` (a NULL `p` is an error)
 native fn store_uint8_at(p: ptr, off: int, v: uint8) -> None
+# write the C uint16 `v` at `p` (a NULL `p` is an error)
 native fn store_uint16(p: ptr, v: uint16) -> None
+# write the C uint16 `v` at byte offset `off` from `p` (a NULL `p` is an error)
 native fn store_uint16_at(p: ptr, off: int, v: uint16) -> None
+# write the C uint32 `v` at `p` (a NULL `p` is an error)
 native fn store_uint32(p: ptr, v: uint32) -> None
+# write the C uint32 `v` at byte offset `off` from `p` (a NULL `p` is an error)
 native fn store_uint32_at(p: ptr, off: int, v: uint32) -> None
+# write the C uint64 `v` at `p` (a NULL `p` is an error)
 native fn store_uint64(p: ptr, v: uint64) -> None
+# write the C uint64 `v` at byte offset `off` from `p` (a NULL `p` is an error)
 native fn store_uint64_at(p: ptr, off: int, v: uint64) -> None
+# write the C double `v` at `p` (a NULL `p` is an error)
 native fn store_float(p: ptr, v: float) -> None
+# write the C double `v` at byte offset `off` from `p` (a NULL `p` is an error)
 native fn store_float_at(p: ptr, off: int, v: float) -> None
+# write the C float `v` at `p` (a NULL `p` is an error)
 native fn store_float32(p: ptr, v: float32) -> None
+# write the C float `v` at byte offset `off` from `p` (a NULL `p` is an error)
 native fn store_float32_at(p: ptr, off: int, v: float32) -> None
+# write the C bool `v` at `p` (a NULL `p` is an error)
 native fn store_bool(p: ptr, v: bool) -> None
+# write the C bool `v` at byte offset `off` from `p` (a NULL `p` is an error)
 native fn store_bool_at(p: ptr, off: int, v: bool) -> None
+# write the C pointer `v` at `p` (a NULL `p` is an error)
 native fn store_ptr(p: ptr, v: ptr) -> None
+# write the C pointer `v` at byte offset `off` from `p` (a NULL `p` is an error)
 native fn store_ptr_at(p: ptr, off: int, v: ptr) -> None
 
 # --- C-buffer alloc layer — libc malloc/calloc/free-backed raw buffers for C array/buffer APIs
@@ -111,7 +164,9 @@ native fn store_ptr_at(p: ptr, off: int, v: ptr) -> None
 #     `ptr`; `free` releases it. The buffer is MANUALLY freed (never auto-freed) — `defer ffi.free(p)`.
 #     A negative size or OOM is a recoverable runtime error; `free(ffi.null())` is a no-op.
 native fn alloc(nbytes: int) -> ptr
+# allocate `nbytes` zeroed bytes (`free` it yourself; a negative size or OOM is an error)
 native fn alloc_zeroed(nbytes: int) -> ptr
+# release a buffer from `alloc`/`alloc_zeroed` (`null()` is a no-op)
 native fn free(p: ptr) -> None
 
 # --- explicit wrap: Go's `int8(v)` / Rust's `v as i8`. A value passed to C must fit its width (a
@@ -119,13 +174,21 @@ native fn free(p: ptr) -> None
 #     wraps it first, like a C cast. `cast_int64`/`cast_uint64` return `v` unchanged (an int holds
 #     their bits); `cast_float32` rounds to the nearest C float (`inf` when out of range).
 native fn cast_int8(v: int) -> int
+# wrap `v` to a C int16, like a C cast to that width
 native fn cast_int16(v: int) -> int
+# wrap `v` to a C int32, like a C cast to that width
 native fn cast_int32(v: int) -> int
+# wrap `v` to a C int64, like a C cast to that width
 native fn cast_int64(v: int) -> int
+# wrap `v` to a C uint8, like a C cast to that width
 native fn cast_uint8(v: int) -> int
+# wrap `v` to a C uint16, like a C cast to that width
 native fn cast_uint16(v: int) -> int
+# wrap `v` to a C uint32, like a C cast to that width
 native fn cast_uint32(v: int) -> int
+# wrap `v` to a C uint64, like a C cast to that width
 native fn cast_uint64(v: int) -> int
+# round `v` to the nearest C float, like a C cast to float (`inf` when out of range)
 native fn cast_float32(v: float) -> float
 
 # --- range constants, like C's <stdint.h>/<float.h>. The C-boundary check reads each width's range

@@ -12,7 +12,11 @@
 #
 # `float`/`int`/`bool` reuse reserved scalar/ctor names as FUNCTION names — legal for module members.
 
+# reseed the process-wide PRNG (the same stream the other fns draw from)
 native fn seed(seed: int) -> None
+# a uniform float in `[0.0, 1.0)`
 native fn float() -> float
+# a uniform int in `[lo, hi)` (faults when `hi <= lo`)
 native fn int(lo: int, hi: int) -> int
+# a fair coin flip
 native fn bool() -> bool

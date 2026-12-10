@@ -20,26 +20,47 @@ e: const float = 2.718281828459045
 inf: const float = 1.0 / 0.0
 nan: const float = 0.0 / 0.0
 
+# absolute value (int→int, float→float)
 native fn abs[T: Num](x: T) -> T
+# the largest integer not greater than `x`, as a float
 native fn floor(x: float) -> float
+# the smallest integer not less than `x`, as a float
 native fn ceil(x: float) -> float
+# the nearest integer to `x`, half away from zero, as a float
 native fn round(x: float) -> float
+# `base` raised to the power `exp`
 native fn pow(base: float, exp: float) -> float
+# square root (NaN for a negative argument)
 native fn sqrt(x: float) -> float
+# sine of an angle in radians
 native fn sin(x: float) -> float
+# cosine of an angle in radians
 native fn cos(x: float) -> float
+# tangent of an angle in radians
 native fn tan(x: float) -> float
+# arcsine in radians (NaN outside [-1, 1])
 native fn asin(x: float) -> float
+# arccosine in radians (NaN outside [-1, 1])
 native fn acos(x: float) -> float
+# arctangent in radians
 native fn atan(x: float) -> float
+# the angle in radians of the vector (x, y)
 native fn atan2(y: float, x: float) -> float
+# `e` raised to the power `x`
 native fn exp(x: float) -> float
+# natural (base-e) logarithm (-inf at 0, NaN below)
 native fn ln(x: float) -> float
+# base-2 logarithm
 native fn log2(x: float) -> float
+# base-10 logarithm
 native fn log10(x: float) -> float
+# logarithm of `value` in the given `base`
 native fn log(value: float, base: float) -> float
+# true when `x` is NaN
 native fn is_nan(x: float) -> bool
+# true when `x` is +inf or -inf
 native fn is_inf(x: float) -> bool
+# true when `x` is neither NaN nor infinite
 native fn is_finite(x: float) -> bool
 
 # Number theory / integer math (Python `math` semantics). `sign` is a `[T: Num]` generic like `abs`
@@ -50,6 +71,7 @@ native fn is_finite(x: float) -> bool
 # — CPython's `math.gcd`/`math.lcm`/`abs` never overflow (arbitrary precision), so this is the same
 # upward divergence as the language-wide integer-overflow fault, not a new rule.
 native fn gcd(a: int, b: int) -> int
+# least common multiple (faults on i64 overflow)
 native fn lcm(a: int, b: int) -> int
 # `divmod` is a BODIED Chezzi fn living alongside the native decls in this same file (the hybrid
 # native+Chezzi module form — Rust-backed `native fn` sigs and a pure-Chezzi `fn` in one `.chz`).
@@ -58,15 +80,22 @@ native fn lcm(a: int, b: int) -> int
 # here, `(-4, 1)` in Python). `b == 0` faults cleanly like `a / b`.
 fn divmod(a: int, b: int) -> (int, int):
     return (a / b, a % b)
+# -1, 0 or 1 for negative, zero or positive (int→int, float→float; NaN passes through)
 native fn sign[T: Num](x: T) -> T
 # Truncate toward zero to an `int` (Python `math.trunc`). Faults recoverably on a non-finite `x`
 # (`trunc(): NaN is out of integer range` / `trunc(): inf is out of integer range`) or one outside i64
 # range (`trunc(): 9223372036854776000 is out of integer range`) — CPython raises `ValueError`/
 # `OverflowError` at the same two boundaries.
 native fn trunc(x: float) -> int
+# length of the vector (x, y): sqrt(x² + y²) without intermediate overflow
 native fn hypot(x: float, y: float) -> float
+# cube root (defined for a negative argument)
 native fn cbrt(x: float) -> float
+# `n!` for 0 <= n <= 20, or `!e` outside that range
 native fn factorial(n: int) -> int!
+# `n choose k`, or `!e` for a negative argument or an i64 overflow
 native fn comb(n: int, k: int) -> int!
+# `n! / (n-k)!`, or `!e` for a negative argument or an i64 overflow
 native fn perm(n: int, k: int) -> int!
+# parse `s` in the given base (2..=36), or `!e` when it is not a number in it
 native fn parse_int_base(s: str, base: int) -> int!

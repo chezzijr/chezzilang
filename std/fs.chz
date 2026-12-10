@@ -35,21 +35,37 @@ native struct FileInfo:
 # used to be decoded lossily and come back U+FFFD-substituted, naming nothing (W7-8).
 # A `_` name is internal to std: the checker hides it from user modules (TICKET-243).
 native fn _list_dir(path: bytes) -> List[bytes]!
+# true when the path bytes name an existing entry (raw-byte seam of `exists`)
 native fn _exists(path: bytes) -> bool
+# true when the path bytes name a regular file
 native fn _is_file(path: bytes) -> bool
+# true when the path bytes name a directory
 native fn _is_dir(path: bytes) -> bool
+# the file size in bytes (`!e` on a missing or unreadable path)
 native fn _size(path: bytes) -> int!
+# the path's metadata as a `FileInfo` (`!e` on a missing or unreadable path)
 native fn _stat(path: bytes) -> FileInfo!
+# every entry under the path as full path bytes, dir before its children (`!e` on the first unreadable dir)
 native fn _walk(path: bytes) -> List[bytes]!
+# the paths whose bytes match the pattern (`!e` on a bad pattern)
 native fn _glob(pattern: bytes) -> List[bytes]!
+# the absolute real path with symlinks resolved (`!e` when the path does not exist)
 native fn _canonicalize(path: bytes) -> bytes!
+# create the directory and any missing parents (`!e` on failure)
 native fn _mkdir(path: bytes) -> None!
+# remove the file (`!e` on failure)
 native fn _remove_file(path: bytes) -> None!
+# remove the empty directory (`!e` when it is not empty)
 native fn _remove_dir(path: bytes) -> None!
+# rename `src` to `dst`, replacing `dst` (`!e` on failure)
 native fn _rename(src: bytes, dst: bytes) -> None!
+# copy `src`'s bytes over `dst` (`!e` on failure)
 native fn _copy(src: bytes, dst: bytes) -> None!
+# append `text` to the file, creating it if absent (`!e` on failure)
 native fn _append(path: bytes, text: str) -> None!
+# set the unix permission bits of the path (`!e` off unix, or on failure)
 native fn _chmod(path: bytes, mode: int) -> None!
+# write `contents` through a same-directory temp then rename over the path (`!e` on failure)
 native fn _atomic_write(path: bytes, contents: str) -> None!
 
 # --- the PUBLIC surface: `PathLike` in, `path.Path` out ---

@@ -12,18 +12,27 @@
 # Every fn takes a `str` (operating on its UTF-8 bytes) and returns `str` (encode) or `str!`
 # (decode — malformed input or non-UTF-8 decoded bytes are a recoverable fault).
 
+# standard base64 (RFC 4648, `=` padded) of the string's UTF-8 bytes
 native fn base64_encode(s: str) -> str
+# URL-safe base64 (`-`/`_`, `=` padded) of the string's UTF-8 bytes
 native fn base64_encode_url(s: str) -> str
+# decode standard base64 (`!e` on bad input or undecodable bytes)
 native fn base64_decode(s: str) -> str!
+# decode URL-safe base64 (`!e` on bad input or undecodable bytes)
 native fn base64_decode_url(s: str) -> str!
 # Binary base64 (R1): these carry raw `bytes` across the native seam, so ARBITRARY binary data
 # round-trips (the str forms UTF-8-validate the decode and so err on binary). `base64_encode_bytes`
 # takes a `bytes`; convert a `bytearray` buffer with `bytes.from_iter(ba)`.
 native fn base64_encode_bytes(b: bytes) -> str
+# decode base64 to raw bytes, arbitrary data included (`!e` on bad input)
 native fn base64_decode_bytes(s: str) -> bytes!
+# the string's UTF-8 bytes as lowercase hex (two chars per byte)
 native fn hex_encode(s: str) -> str
+# decode lowercase or uppercase hex (`!e` on bad input or undecodable bytes)
 native fn hex_decode(s: str) -> str!
+# percent-encode every byte outside the unreserved set (RFC 3986)
 native fn url_encode(s: str) -> str
+# undo percent-encoding, `+` included (`!e` on a malformed escape or undecodable bytes)
 native fn url_decode(s: str) -> str!
 # `query_encode(params) -> str` — build a `k=v&...` query string with sorted keys + both sides
 # percent-encoded (pure CPU, infallible).

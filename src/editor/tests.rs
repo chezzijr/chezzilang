@@ -302,15 +302,14 @@ fn hover_native_type_import_shows_doc() {
 #[test]
 fn hover_timer_import_shows_func_doc() {
     // `timer` is an ordinary std.time FUNCTION (`timer(ms) -> Channel[bool]`); its import-line token
-    // (`import timer from std.time`, `timer` at line0 col7) shows its decl's doc.
+    // (`import timer from std.time`, `timer` at line0 col7) shows the `#` comment above its decl in
+    // `std/time.chz` — the one owner of the text.
     let src = "import timer from std.time\nfn main():\n    t := timer(10)\n    print(1)\n";
     let h = hov(src, 0, 7).expect("hover on timer import token");
-    assert!(
-        h.doc
-            .as_deref()
-            .is_some_and(|d| d.contains("one-shot timeout channel")),
-        "timer import should carry its blurb, got: {:?}",
-        h.doc
+    assert_eq!(
+        h.doc.as_deref(),
+        Some("a channel that delivers `true` once after `ms` milliseconds"),
+        "timer import should carry its std decl comment"
     );
 }
 
@@ -709,13 +708,31 @@ fn hover_builtin_type_token_str_shows_doc() {
 }
 
 #[test]
+fn hover_native_method_shows_its_std_comment() {
+    // A builtin method's doc is the `#` comment above its `native fn` in `std/prelude.chz` — the one
+    // owner of the text (no hand-written table).
+    let h = hov("xs := List[int]()\nxs.push(1)\n", 1, 3).expect("hover on push");
+    assert_eq!(h.doc.as_deref(), Some("append `v` to the end"));
+}
+
+#[test]
+fn hover_native_struct_method_shows_its_std_comment() {
+    // Same path for a scalar's method table (`native struct str` in the prelude).
+    let h = hov("s := \"x\"\nu := s.upper()\nprint(u)\n", 1, 7).expect("hover on upper");
+    assert_eq!(
+        h.doc.as_deref(),
+        Some("a new string with every letter uppercased")
+    );
+}
+
+#[test]
 fn hover_module_fn_sqrt_shows_doc() {
-    // Hovering `math.sqrt` surfaces the authored stdlib-fn blurb.
+    // Hovering `math.sqrt` surfaces the `#` comment above its decl in `std/math.chz`.
     let h = hov("import std.math\nr := math.sqrt(2.0)\n", 1, 10).expect("hover on math.sqrt");
     let doc = h
         .doc
         .as_deref()
-        .expect("math.sqrt should carry a Tier-C doc");
+        .expect("math.sqrt should carry its std decl comment");
     assert!(
         doc.to_lowercase().contains("square root"),
         "expected 'square root' blurb, got: {doc:?}"

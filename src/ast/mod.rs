@@ -399,6 +399,12 @@ pub struct NativeDecl {
     /// site (e.g. `List.sort`'s `where T: Comparable`); runtime-inert (the compiler never reads it).
     pub where_bounds: Vec<TypeParam>,
     pub span: Span,
+    /// Doc-comment: the contiguous run of `#` comment lines immediately above this `native fn` /
+    /// `native ctor` (blank line detaches; one leading `# ` stripped per line). `std/*.chz` is the
+    /// ONE owner of a native decl's one-line doc: the harvest copies this onto `FnSig::doc`, which
+    /// is what hover and completion read. Purely informational (surfaced by the editor surface);
+    /// runtime-inert — never read by desugar/compiler/vm (mirrors `FnDecl::doc`).
+    pub doc: Option<String>,
 }
 
 /// The target of a `defer` statement: a single call (`defer f(x)` / `defer obj.m(x)`) or an

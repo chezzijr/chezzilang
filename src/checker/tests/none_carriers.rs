@@ -1131,19 +1131,6 @@ fn carrier_alias_is_not_a_variant_head() {
     );
 }
 
-/// TICKET-228 (D6) — hover prints these docs; none names a removed spelling.
-#[test]
-fn module_fn_docs_name_no_removed_spelling() {
-    for (module, docs) in crate::checker::graph_pass::MODULE_FN_DOCS {
-        for (name, doc) in *docs {
-            let hit = doc
-                .split(|c: char| !(c.is_alphanumeric() || c == '_'))
-                .find(|w| ["Option", "Result", "Some", "Ok", "Err"].contains(w));
-            assert_eq!(hit, None, "{module}.{name}: {doc}");
-        }
-    }
-}
-
 /// The only error `src` reports is `want` (exact text).
 fn only_error(src: &str, want: &str) {
     let got: Vec<String> = check_src(src).into_iter().map(|e| e.message).collect();

@@ -460,6 +460,9 @@ impl Parser {
             ret,
             where_bounds,
             span,
+            // `span` is the `native` keyword line — the same key every other decl's `doc_above`
+            // uses. The comment run above the decl is its one-line doc (`std/*.chz` owns it).
+            doc: self.doc_above(span.line),
         }))
     }
 

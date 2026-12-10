@@ -8,8 +8,11 @@
 # Every declaration is BODY-LESS: the implementations stay native (name-keyed in `src/native/io.rs`,
 # dispatched via `native_members("std.io")`). The backends compile NOTHING for a `native fn`.
 
+# write `s` and a newline to stdout
 native fn print(s: str) -> None
+# write `s` and a newline to stderr
 native fn eprint(s: str) -> None
+# one line from stdin, newline stripped (`None` at EOF)
 native fn read_line() -> str?
 # Drain ALL remaining stdin to EOF as one str (Python `sys.stdin.read()`); "" at a clean EOF. Shares
 # the ONE stdin source with `read_line` (a later read then sees EOF). Non-UTF-8 real stdin is a
@@ -21,18 +24,25 @@ native fn read_all() -> str
 # Read one Unicode scalar as a 1-char str (Chezzi has no `char` scalar); None at a clean EOF, a
 # runtime FAULT on a partial/invalid UTF-8 sequence at EOF.
 native fn read_char() -> str?
+# flush stdout (a no-op: output through this module is unbuffered)
 native fn flush() -> None
 # TTY detection (gaps §6) — true when the given stream is a real terminal, false when piped/redirected
 # (Python `sys.stdout.isatty()`, Go `isatty`-equivalent). Lets a CLI colorize only when not piped.
 native fn isatty() -> bool
+# true when stdin is a terminal
 native fn isatty_stdin() -> bool
+# true when stderr is a terminal
 native fn isatty_stderr() -> bool
+# print `prompt` (no newline), flush, then read one line (`None` at EOF)
 native fn input(prompt: str) -> str?
 # W7-8 — the INTERNAL byte seam (raw OS `bytes` path in); see std/fs.chz for the convention. The
 # PUBLIC wrappers below take a `PathLike`, so a bare `str` literal still works with no annotation.
 native fn _read_file(path: bytes) -> str!
+# write `text` to the path bytes, truncating (`!e` on an I/O error)
 native fn _write_file(path: bytes, text: str) -> None!
+# read the whole file as bytes (`!e` on an I/O error)
 native fn _read_bytes(path: bytes) -> bytes!
+# write `data` to the path bytes (`!e` on an I/O error)
 native fn _write_bytes(path: bytes, data: bytes) -> None!
 
 fn read_file(p: PathLike) -> str!:
@@ -67,12 +77,18 @@ fn write_bytes(p: PathLike, data: bytes) -> None!:
 # `close()` is the contract. `flush()` on unbuffered `stdout` is an honest no-op; `buffered(...).flush()`
 # is the real thing. Every fallible entry returns a `T!E` (open: perms/missing dir; write: ENOSPC).
 native struct Writer(Eq, Stringable):
+    # write `data` as UTF-8, returning the byte count (`!e` on an I/O error)
     native fn write(self, data: str) -> int!
+    # write `data` byte-for-byte, returning the count (`!e` on an I/O error)
     native fn write_bytes(self, data: bytes) -> int!
+    # push any buffered bytes to the host (`!e` on an I/O error)
     native fn flush(self) -> None!
+    # flush and close the handle (idempotent; `!e` on an I/O error)
     native fn close(self) -> None!
 
+# open the path bytes for writing, truncating (`!e` on a permissions/missing-dir error)
 native fn _create(path: bytes) -> Writer!
+# open the path bytes for appending, creating if absent (`!e` on an error)
 native fn _append(path: bytes) -> Writer!
 
 fn create(p: PathLike) -> Writer!:
@@ -81,8 +97,11 @@ fn create(p: PathLike) -> Writer!:
 fn append(p: PathLike) -> Writer!:
     return _append(p.as_path())
 
+# a writer over this process's stdout
 native fn stdout() -> Writer
+# a writer over this process's stderr
 native fn stderr() -> Writer
+# wrap `w` so writes accumulate and reach the host once per flush, full buffer, or close
 native fn buffered(w: Writer, size: int = 8192) -> Writer
 
 # Reader / file-handle type (R2b) — the READ twin of `Writer`: line/chunk streaming of a large file,
@@ -123,8 +142,11 @@ native fn buffered(w: Writer, size: int = 8192) -> Writer
 # surfaces from the underlying `read_line()` exactly as the `while` form — carry and stickiness
 # included, so a `lines()` loop cannot step over an undecodable line (drain it with `read_bytes`).
 native struct Reader(Eq, Stringable):
+    # the next line with its terminator stripped (`None` at EOF; faults on non-UTF-8)
     native fn read_line(self) -> str?
+    # up to `n` bytes (empty at EOF; `!e` on a closed reader or an I/O error)
     native fn read_bytes(self, n: int) -> bytes!
+    # release the file descriptor (idempotent)
     native fn close(self) -> None!
     fn lines(self) -> Iterator[str]:
         while true:
@@ -132,6 +154,7 @@ native struct Reader(Eq, Stringable):
                 ?l: yield l
                 None: break
 
+# open the path bytes read-only (`!e` on a permissions/missing-file error)
 native fn _open(path: bytes) -> Reader!
 
 fn open(p: PathLike) -> Reader!:
