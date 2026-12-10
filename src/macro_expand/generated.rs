@@ -12,19 +12,20 @@ use super::*;
 /// signature, the macro, and the span of the `@generated_by` attribute.
 pub(super) struct GenMember {
     protocol: String,
+    /// The module that DECLARES the protocol (and usually the macro): the macro name resolves in
+    /// this module's scope, not the entry's (D40).
+    home: usize,
     /// The protocol's own type parameters (names + bounds), in declaration order. A type that lists
     /// the protocol instantiates them (`G[int]`), so the generated signature substitutes them.
     type_params: Vec<TypeParam>,
     sig: MethodSig,
     macro_name: String,
-    pub(super) attr_span: Span,
 }
 
 /// The module's `std.meta` spellings, resolved on demand: a job only needs the constructors it
 /// actually builds (a fieldless struct never builds a `Field`).
 pub(super) struct MetaNames<'a> {
     stmts: &'a [Stmt],
-    span: Span,
 }
 
 /// Which declaration a generated-member job derives for.
@@ -51,7 +52,13 @@ pub(super) fn expand_generated_members(
     entries: &mut Vec<(Span, String)>,
     with_source: bool,
 ) -> Result<(), ResolveError> {
-    let marked = marked_members(&graph.modules[entry].ast.stmts)?;
+    // A marking may live in any module (T1, D39): collect them all, the ENTRY first so a
+    // same-module marking keeps today's first-match order. Identity is still the source spelling
+    // here; T2 keys it to the declaring module.
+    let mut marked: Vec<GenMember> = Vec::new();
+    for home in std::iter::once(entry).chain((0..graph.modules.len()).filter(|&i| i != entry)) {
+        marked.extend(marked_members(&graph.modules[home].ast.stmts, home)?);
+    }
     if marked.is_empty() {
         return Ok(());
     }
@@ -166,7 +173,6 @@ pub(super) fn expand_generated_members(
     {
         let names = MetaNames {
             stmts: &graph.modules[entry].ast.stmts,
-            span: marked[0].sig.name_span,
         };
         struct Plan {
             target: Target,
@@ -210,20 +216,24 @@ pub(super) fn expand_generated_members(
                 map,
             });
         }
-        // Group by the macro's spelling, first-seen order, so results pair back by plan index.
-        let mut groups: Vec<(String, Vec<usize>)> = Vec::new();
+        // Group by the macro's DECLARING module and spelling, first-seen order, so results pair
+        // back by plan index. Two modules may each own a macro with the same name; one runner
+        // program serves one module's macro.
+        let mut groups: Vec<((usize, String), Vec<usize>)> = Vec::new();
         for (i, p) in plans.iter().enumerate() {
-            let name = marked[p.marked].macro_name.clone();
-            match groups.iter_mut().find(|(n, _)| *n == name) {
+            let at = &marked[p.marked];
+            let key = (at.home, at.macro_name.clone());
+            match groups.iter_mut().find(|(k, _)| *k == key) {
                 Some((_, idxs)) => idxs.push(i),
-                None => groups.push((name, vec![i])),
+                None => groups.push((key, vec![i])),
             }
         }
         let mut results: Vec<Option<(Decoded, Vec<String>)>> = plans.iter().map(|_| None).collect();
-        for (name, idxs) in groups {
+        for ((home, name), idxs) in groups {
             let first = &plans[idxs[0]];
             let g0 = &marked[first.marked];
-            let m = resolve_macro(graph, entry, &name, g0.sig.name_span)?;
+            // Resolve in the MARKING's module: the macro is its sibling or its own `from`-import.
+            let m = resolve_macro(graph, home, &name, g0.sig.name_span)?;
             let batch: Vec<Job> = idxs
                 .iter()
                 .map(|&i| Job {
@@ -401,8 +411,9 @@ fn enum_decl(
     )
 }
 
-/// The `@generated_by` members a module's protocol declarations mark.
-pub(super) fn marked_members(stmts: &[Stmt]) -> Result<Vec<GenMember>, ResolveError> {
+/// The `@generated_by` members a module's protocol declarations mark. `home` is the module the
+/// statements came from: it owns the macro each marking names.
+pub(super) fn marked_members(stmts: &[Stmt], home: usize) -> Result<Vec<GenMember>, ResolveError> {
     let mut marked = Vec::new();
     for stmt in stmts {
         let StmtKind::Protocol {
@@ -432,10 +443,10 @@ pub(super) fn marked_members(stmts: &[Stmt]) -> Result<Vec<GenMember>, ResolveEr
             }
             marked.push(GenMember {
                 protocol: name.clone(),
+                home,
                 type_params: type_params.clone(),
                 sig: m.clone(),
                 macro_name: generated_macro_name(attr)?,
-                attr_span: attr.span,
             });
         }
     }
@@ -469,17 +480,14 @@ fn generated_macro_name(attr: &Attr) -> Result<String, ResolveError> {
 }
 
 impl<'a> MetaNames<'a> {
-    /// This module's spelling of one `std.meta` member, or a resolve error naming the import.
+    /// This module's spelling of one `std.meta` member. A module with no `std.meta` import falls
+    /// back to the runner's unspellable `$meta` alias: the views are built for the DRIVER, which
+    /// lives in the entry, and the expander injects that alias into the entry whenever a driver
+    /// (a call) exists. That is what lets a user import only the PROTOCOL from a dep/std module
+    /// (T1) instead of also importing `std.meta`'s views.
     pub(super) fn get(&self, member: &str) -> Result<String, ResolveError> {
-        crate::desugar::meta_member_name(self.stmts, member).ok_or_else(|| {
-            err(
-                self.span,
-                format!(
-                    "`@generated_by` needs `{member}` from `std.meta`: add `import std.meta` \
-                     (or import `{member}` from std.meta) to this module"
-                ),
-            )
-        })
+        Ok(crate::desugar::meta_member_name(self.stmts, member)
+            .unwrap_or_else(|| format!("{META_ALIAS}.{member}")))
     }
 
     /// Wrap a concrete view as `Item.Struct(view)` / `Item.Enum(view)`.
@@ -490,30 +498,8 @@ impl<'a> MetaNames<'a> {
     /// "None is not callable". A variant constructor resolves structurally, like `Struct(...)`.
     /// [`runner_module`] guarantees the bare `Item` binding.
     fn item(&self, variant: &str, view: Expr, span: Span) -> Result<Expr, ResolveError> {
-        if !binds_bare_meta(self.stmts, "Item") {
-            return Err(err(
-                self.span,
-                "a `@generated_by` macro that takes `Item` must import it: add `import Item from \
-                 std.meta` to this module"
-                    .to_string(),
-            ));
-        }
-        Ok(ctor(&format!("Item.{variant}"), vec![view], span))
+        Ok(ctor(&format!("{ITEM_ALIAS}.{variant}"), vec![view], span))
     }
-}
-
-/// Does the module bind `member` as a BARE name from `std.meta` (`import Item from std.meta`)? A
-/// module import (`import std.meta`) gives only the qualified `${prefix}.Item`, which the driver
-/// cannot use for a variant path.
-fn binds_bare_meta(stmts: &[Stmt], member: &str) -> bool {
-    stmts.iter().any(|s| {
-        matches!(
-            &s.kind,
-            StmtKind::Import(Import::From { path, names, .. })
-                if path == &["std".to_string(), "meta".to_string()]
-                    && names.iter().any(|(n, a)| n == member && a.is_none())
-        )
-    })
 }
 
 /// `std.meta.Struct(name, [type_params], [fields], span)` for a struct declaration.

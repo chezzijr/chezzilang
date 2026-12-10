@@ -72,6 +72,11 @@ const MACRO_FUEL: u64 = 10_000_000;
 /// (plan M7 hygiene, D22).
 const META_ALIAS: &str = "$meta";
 
+/// The `std.meta.Item` binding the driver's `Item.Struct(view)` / `Item.Enum(view)` path needs. A
+/// variant path cannot go through a module alias, so the enum TYPE gets its own unspellable alias
+/// (T1): the user then imports only the protocol, not `std.meta`'s views.
+const ITEM_ALIAS: &str = "$macro_item";
+
 /// `pub fn expand` — rewrite every `MacroCall` in `graph`'s entry module, in source order, until none
 /// remain, after expanding every `@generated_by` protocol member. Runs before desugar, so the
 /// spliced AST is desugared/checked like written code.
@@ -226,6 +231,10 @@ pub fn compile_entry(
 
 /// A `MacroCall` in a module other than the entry cannot be expanded (plan D7: the entry is the only
 /// call site). Refuse it by name at its own span instead of letting the compiler hit an unknown node.
+///
+/// A `@generated_by` MARKING is not a call site: it may live in any module (T1, D39), so a
+/// dependency or `std` module can own the protocol. The marking only runs when an ENTRY type lists
+/// that protocol; an unused marking is inert.
 fn refuse_cross_module_calls(graph: &mut ModuleGraph, entry: usize) -> Result<(), ResolveError> {
     for (idx, module) in graph.modules.iter_mut().enumerate() {
         if idx == entry || module.is_std() {
@@ -236,14 +245,6 @@ fn refuse_cross_module_calls(graph: &mut ModuleGraph, entry: usize) -> Result<()
                 call.span,
                 "`@macro` expansion is entry-only in this build: a macro call must live in the \
                  entry module (a macro DECLARED in another module is imported by name)"
-                    .to_string(),
-            ));
-        }
-        if let Some(g) = generated::marked_members(&module.ast.stmts)?.first() {
-            return Err(err(
-                g.attr_span,
-                "`@generated_by` expansion is entry-only in this build: the marked protocol must \
-                 live in the entry module"
                     .to_string(),
             ));
         }
@@ -419,17 +420,17 @@ struct MacroRef {
 /// is allowed only at the ENTRY site, which `refuse_cross_module_calls` has already enforced.
 fn resolve_macro(
     graph: &ModuleGraph,
-    entry: usize,
+    scope: usize,
     name: &str,
     span: Span,
 ) -> Result<MacroRef, ResolveError> {
-    if declares_fn(&graph.modules[entry].ast.stmts, name) {
+    if declares_fn(&graph.modules[scope].ast.stmts, name) {
         return Ok(MacroRef {
-            home: entry,
+            home: scope,
             decl_name: name.to_string(),
         });
     }
-    for ri in &graph.modules[entry].imports {
+    for ri in &graph.modules[scope].imports {
         let Import::From { names, .. } = &ri.import else {
             continue;
         };
@@ -530,6 +531,15 @@ fn run_batch(
     let kept = reachable(&stmts, &m.decl_name);
     sandbox_check(&stmts, &kept)?;
     let spots: Vec<(Span, Vec<Expr>)> = jobs.iter().map(|j| (j.span, j.args.clone())).collect();
+    // The driver always lives in the ENTRY, so it must be able to NAME the macro. Same-module: the
+    // macro is a sibling fn under `call_name`. Another module (a dep or std protocol's marking): the
+    // entry binds it through a synthesized from-import under an unspellable alias (T1, D40), so no
+    // user binding can shadow it and the user imports only the PROTOCOL.
+    let callee = if home == entry {
+        call_name.to_string()
+    } else {
+        format!("$macro_call_{}_{home}", m.decl_name)
+    };
     // The CHECK graph keeps declarations as written: only methods a protocol requires are retained
     // (so the method-less sandbox still refuses a helper calling a user method) and their bodies are
     // stubbed. The RUN graph, built after the check, clears every method.
@@ -537,8 +547,10 @@ fn run_batch(
     if home == entry {
         let mut reduced = check_reduce(stmts, &kept, &table);
         refuse_nested_calls(&mut reduced)?;
-        reduced.extend(driver_stmts(call_name, &spots, &driver, with_source, shape));
+        reduced.extend(driver_stmts(&callee, &spots, &driver, with_source, shape));
         runner.modules[entry].ast.stmts = reduced;
+        inject_meta_alias(&mut runner, entry);
+        inject_item_alias(&mut runner, entry);
     } else {
         // A non-entry home keeps every DECLARATION for the check (the entry's `from`-import still
         // names its members, so dropping them would report "has no member") but is reduced like the
@@ -548,8 +560,11 @@ fn run_batch(
         runner.modules[home].ast.stmts = reduced;
         let entry_stmts = std::mem::take(&mut runner.modules[entry].ast.stmts);
         let mut entry_out = check_reduce(entry_stmts, &Kept::default(), &table);
-        entry_out.extend(driver_stmts(call_name, &spots, &driver, with_source, shape));
+        entry_out.extend(driver_stmts(&callee, &spots, &driver, with_source, shape));
         runner.modules[entry].ast.stmts = entry_out;
+        inject_meta_alias(&mut runner, entry);
+        inject_item_alias(&mut runner, entry);
+        inject_macro_alias(&mut runner, entry, home, &m.decl_name, &callee);
         kept_home = Some(kept);
     }
     bind_meta_alias(&mut runner, entry);
@@ -665,6 +680,18 @@ fn bind_meta_alias(graph: &mut ModuleGraph, module: usize) {
     if !contains_quote(&mut graph.modules[module].ast.stmts)
         && !contains_call(&mut graph.modules[module].ast.stmts)
     {
+        return;
+    }
+    inject_meta_alias(graph, module);
+}
+
+/// The unconditional half of [`bind_meta_alias`]: bind `std.meta` under [`META_ALIAS`]. The macro
+/// runner calls it directly for the entry when a generated-member driver builds `std.meta` VIEWS
+/// there under that alias (a user module that imports only a protocol has no `std.meta` spelling).
+fn inject_meta_alias(graph: &mut ModuleGraph, module: usize) {
+    if graph.modules[module].ast.stmts.iter().any(|s| {
+        matches!(&s.kind, StmtKind::Import(Import::Module { alias: Some(a), .. }) if a == META_ALIAS)
+    }) {
         return;
     }
     let Some(meta) = graph
@@ -1399,14 +1426,68 @@ fn sandboxed_name(module: &str) -> Option<(&'static str, &'static str)> {
         .copied()
 }
 
-/// The synthesized drivers, ONE per job: `fn <base>_<k>(): print(<macro>(<arg>…).encode())`. `args`
+/// Bind a dep module's macro into the entry for the synthesized driver (T1, D40): a `from`-import
+/// under an unspellable alias, so the user imports only the PROTOCOL and no user binding can shadow
+/// the driver's callee. The span is synthesized (nowhere), like the `$meta` alias: the checker does
+/// not register a nowhere span in `import_binds`, so it never pairs with or collides with a real
+/// import.
+fn inject_macro_alias(graph: &mut ModuleGraph, entry: usize, home: usize, decl: &str, alias: &str) {
+    let dotted = graph.modules[home].dotted.clone();
+    inject_from_alias(graph, entry, &dotted, decl, alias);
+}
+
+/// Bind the `std.meta.Item` enum type under [`ITEM_ALIAS`] in the entry: the driver's
+/// `Item.Struct(view)` variant path cannot go through a module alias.
+fn inject_item_alias(graph: &mut ModuleGraph, entry: usize) {
+    inject_from_alias(
+        graph,
+        entry,
+        &["std".to_string(), "meta".to_string()],
+        "Item",
+        ITEM_ALIAS,
+    );
+}
+
+/// Bind `decl` from the module at `dotted` under `alias` in `entry` (see [`inject_macro_alias`]).
+fn inject_from_alias(
+    graph: &mut ModuleGraph,
+    entry: usize,
+    dotted: &[String],
+    decl: &str,
+    alias: &str,
+) {
+    let Some(home) = graph.modules.iter().position(|m| m.dotted == dotted) else {
+        return;
+    };
+    let span = Span::default();
+    let import = Import::From {
+        path: dotted.to_vec(),
+        names: vec![(decl.to_string(), Some(alias.to_string()))],
+        name_spans: vec![span],
+    };
+    graph.modules[entry].ast.stmts.insert(
+        0,
+        Stmt {
+            kind: StmtKind::Import(import.clone()),
+            span,
+        },
+    );
+    let target = graph.modules[home].id.clone();
+    graph.modules[entry].imports.push(ResolvedImport {
+        target,
+        import,
+        span,
+    });
+}
+
+/// The synthesized drivers, ONE per job: `fn <base>_<k>(): print(<callee>(<arg>…).encode())`. `args`
 /// are already `std.meta` values: quoted source expressions for a `@macro` call, or compiler-built
 /// views for `@generated_by`. A macro declared to return `List[Member]` gets a `for` loop that
 /// prints one (source, wire) pair per member; every other return type keeps the expression driver
 /// byte for byte. All drivers live in one program (one compile); each runs in its own fresh VM (own
 /// state and fuel), so a batch keeps per-call-site semantics.
 fn driver_stmts(
-    macro_name: &str,
+    callee: &str,
     jobs: &[(Span, Vec<Expr>)],
     base: &str,
     with_source: bool,
@@ -1458,10 +1539,7 @@ fn driver_stmts(
                     ty: None,
                     value: Expr::new(
                         ExprKind::Call {
-                            callee: Box::new(Expr::new(
-                                ExprKind::Ident(macro_name.to_string()),
-                                span,
-                            )),
+                            callee: Box::new(Expr::new(ExprKind::Ident(callee.to_string()), span)),
                             args: args.clone(),
                             named: Vec::new(),
                             type_args: Vec::new(),
