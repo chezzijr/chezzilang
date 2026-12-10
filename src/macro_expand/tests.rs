@@ -1847,6 +1847,46 @@ fn a_listed_alias_or_type_alias_is_named_by_the_protocols_declared_name() {
 }
 
 #[test]
+fn an_imported_type_alias_listing_owns_the_protocols_declared_name() {
+    // The checker follows a `type` alias to the protocol it names, including one imported from
+    // another module. The ownership check must reach the same identity, or a legal listing reads
+    // as absent.
+    let dir = crate::test_support::TmpDir::new();
+    dir.write(
+        "ns.chz",
+        "protocol Tagged:\n    pass\ntype TagAlias = Tagged\n",
+    );
+    let entry = dir.write(
+        "main.chz",
+        "import Tagged, TagAlias from ns\n\
+         struct U(TagAlias):\n    @Tagged.rename(\"x\")\n    name: str\n",
+    );
+    super::build_graph(&entry, None, None).expect("an imported alias resolves to Tagged");
+}
+
+#[test]
+fn two_type_aliases_to_same_named_protocols_are_ambiguous() {
+    // Each alias names a DIFFERENT protocol that happens to be declared `Schema`; the owner check
+    // must compare identities after the alias, not collapse both onto the alias target's name.
+    let dir = crate::test_support::TmpDir::new();
+    dir.write("a.chz", SCHEMA_LIB);
+    dir.write("b.chz", SCHEMA_LIB);
+    let entry = dir.write(
+        "main.chz",
+        "import a\n\
+         import b\n\
+         type A = a.Schema\n\
+         type B = b.Schema\n\
+         struct U(A, B):\n    @Schema.rename(\"x\")\n    name: str\n",
+    );
+    let e = match super::build_graph(&entry, None, None) {
+        Ok(_) => panic!("two protocols named `Schema` behind aliases are ambiguous"),
+        Err(e) => e,
+    };
+    assert!(e.message.contains("ambiguous"), "{}", e.message);
+}
+
+#[test]
 fn an_unnamespaced_attr_is_still_accepted_and_ignored() {
     // D2: only a NAMESPACED attribute is validated. A bare unknown one keeps today's open rule.
     let dir = crate::test_support::TmpDir::new();

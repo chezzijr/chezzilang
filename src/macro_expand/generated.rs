@@ -208,63 +208,80 @@ fn listing_owner(
     module: usize,
     spelling: &str,
 ) -> (Option<(ModuleId, String)>, String) {
-    if let Some(id) = resolve_listed_protocol(graph, table, module, spelling) {
-        return (Some(id.clone()), id.1);
-    }
-    let mut name = spelling.rsplit('.').next().unwrap_or(spelling).to_string();
+    let mut module = module;
+    let mut spelling = spelling.to_string();
     // Bounded: `type A = B` + `type B = A` is a cycle the checker reports; do not spin here.
     for _ in 0..16 {
-        let Some(target) = graph.modules[module]
-            .ast
-            .stmts
-            .iter()
-            .find_map(|s| match &s.kind {
-                StmtKind::TypeAlias {
-                    name: alias, ty, ..
-                } if *alias == name => Some(ty),
-                StmtKind::TypeAlias { .. }
-                | StmtKind::Let { .. }
-                | StmtKind::Assign { .. }
-                | StmtKind::Fn(_)
-                | StmtKind::Struct { .. }
-                | StmtKind::Protocol { .. }
-                | StmtKind::Enum { .. }
-                | StmtKind::If { .. }
-                | StmtKind::For { .. }
-                | StmtKind::While { .. }
-                | StmtKind::Match { .. }
-                | StmtKind::Return(_)
-                | StmtKind::Yield(_)
-                | StmtKind::Defer(_)
-                | StmtKind::Parallel { .. }
-                | StmtKind::Spawn(_)
-                | StmtKind::Wait { .. }
-                | StmtKind::Break
-                | StmtKind::Continue
-                | StmtKind::Pass
-                | StmtKind::Import(_)
-                | StmtKind::Extern { .. }
-                | StmtKind::Native(_)
-                | StmtKind::NativeStruct { .. }
-                | StmtKind::NativeEnum { .. }
-                | StmtKind::NativeType { .. }
-                | StmtKind::Assert { .. }
-                | StmtKind::Expr(_) => None,
-            })
-        else {
-            break;
-        };
-        let next = match target {
-            Type::Named { name, .. } => name.clone(),
-            Type::Qualified { name, .. } => name.clone(),
-            Type::Generic(..) | Type::Func { .. } | Type::Tuple(_) | Type::Nil(_) => break,
-        };
-        if next == name {
-            break;
+        // An import binding may name a type alias rather than a protocol; only a keyed declaration
+        // is an identity. Otherwise follow the alias below.
+        if let Some(id) = resolve_listed_protocol(graph, table, module, &spelling)
+            && table.by_key.contains_key(&id)
+        {
+            return (Some(id.clone()), id.1);
         }
-        name = next;
+        match alias_target(graph, module, &spelling) {
+            Some((next_module, next_spelling)) => {
+                module = next_module;
+                spelling = next_spelling;
+            }
+            None => break,
+        }
     }
+    // No import chain and no alias reach a declaration: a global prelude protocol (`Any`) or a
+    // dotted member is spelled by its declared name.
+    let name = spelling.rsplit('.').next().unwrap_or(&spelling).to_string();
     (None, name)
+}
+
+/// One `type` alias step from `spelling` in `module`: the module that writes the next spelling and
+/// that spelling. A local alias wins over an imported one, as the checker's scope does.
+fn alias_target(graph: &ModuleGraph, module: usize, spelling: &str) -> Option<(usize, String)> {
+    if let Some(ty) = local_alias(&graph.modules[module], spelling) {
+        return alias_type_target(module, ty);
+    }
+    for ri in &graph.modules[module].imports {
+        let Import::From { names, .. } = &ri.import else {
+            continue;
+        };
+        for (member, alias) in names {
+            if alias.as_deref().unwrap_or(member.as_str()) != spelling {
+                continue;
+            }
+            let Some(target) = graph.modules.iter().position(|m| m.id == ri.target) else {
+                continue;
+            };
+            if let Some(ty) = local_alias(&graph.modules[target], member) {
+                return alias_type_target(target, ty);
+            }
+        }
+    }
+    None
+}
+
+/// The `type name = <ty>` declaration for `name` in `module`, if one exists.
+fn local_alias<'a>(module: &'a crate::resolver::LoadedModule, name: &str) -> Option<&'a Type> {
+    for stmt in &module.ast.stmts {
+        if let StmtKind::TypeAlias {
+            name: alias, ty, ..
+        } = &stmt.kind
+            && alias == name
+        {
+            return Some(ty);
+        }
+    }
+    None
+}
+
+/// The (module, spelling) an alias's target type names, or `None` for a target that cannot name a
+/// protocol directly (a generic instantiation, a function type, a tuple, `None`).
+fn alias_type_target(module: usize, ty: &Type) -> Option<(usize, String)> {
+    match ty {
+        Type::Named { name, .. } => Some((module, name.clone())),
+        Type::Qualified {
+            module: m, name, ..
+        } => Some((module, format!("{m}.{name}"))),
+        Type::Generic(..) | Type::Func { .. } | Type::Tuple(_) | Type::Nil(_) => None,
+    }
 }
 
 /// A namespaced attribute is only legal on a type's header, field or variant; a fn, a method or a
