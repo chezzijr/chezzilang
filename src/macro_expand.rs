@@ -27,9 +27,9 @@
 //! (macro-generated macros are a non-goal).
 
 use crate::ast::{
-    Attr, Expr, ExprKind, FnDecl, Import, MacroCallInfo, MethodSig, NodeId, Param, Pattern, Quote,
-    Span, Stmt, StmtKind, Type, TypeParam, type_source, visit_expr_all, visit_exprs_in_block,
-    visit_exprs_in_block_all,
+    Attr, Bound, Expr, ExprKind, FnDecl, Import, MacroCallInfo, MethodSig, NodeId, Param, Pattern,
+    Quote, Span, Stmt, StmtKind, Type, TypeParam, type_param_text, type_source, visit_expr_all,
+    visit_exprs_in_block, visit_exprs_in_block_all,
 };
 use crate::base::module_id::ResolvedImport;
 use crate::native::HostConfig;

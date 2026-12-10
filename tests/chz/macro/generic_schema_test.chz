@@ -1,0 +1,223 @@
+# T34 / coverage 9.5: generic type parameters and generic-field recursion.
+#
+# The derive reads the type's type-parameter NAMES (`Struct.type_params`, a List[str]) and each
+# field's type as TEXT, so "is this field generic" is a name comparison:
+#   - a scalar field (int/float/str/bool) is read/written as today;
+#   - a field whose text is one of the type's parameters records that text in `shape`, delegates
+#     `dump` to the instance (`self.item.dump()`), and REFUSES to generate `build` at the field
+#     (a type parameter is erased; the user writes `build` for the concrete item);
+#   - a plain named field (`Point`) delegates both ways (`Point.build(…)`, `self.a.dump()`);
+#   - anything else is refused at the field, exactly as before.
+#
+# `Holder[T: Schema]` writes `build` itself because a type parameter cannot be constructed; the
+# generated `shape`/`dump` still work and `Holder(User(…)).dump()` delegates to `User.dump()`.
+
+import std.meta
+import Item from std.meta
+import std.json
+import Shape, ShapeField, Value, value_of, json_of_value from std.experiment
+
+protocol Schema:
+    @generated_by(derive_generic)
+    fn shape() -> Shape
+    @generated_by(derive_generic)
+    fn build(v: Value) -> Self!
+    @generated_by(derive_generic)
+    fn dump(self) -> Value
+
+struct User(Schema):
+    id: int
+    name: str
+
+struct Point(Schema):
+    x: int
+    y: int
+
+struct Pair(Schema):
+    a: Point
+    b: Point
+
+struct Holder[T: Schema](Schema):
+    item: T
+
+    # A type parameter is erased: `build` must be written for the concrete item. This one reports
+    # that no generic builder exists rather than pretending to construct a `T` (the checker would
+    # refuse a static call through the enclosing type's param anyway).
+    fn build(v: Value) -> Holder[T]!:
+        return !("Holder[T].build: write a builder for the concrete item type")
+
+# ----- the derive ----------------------------------------------------------------------------
+
+fn str_expr(s: str) -> std.meta.Expr:
+    return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Str(s))
+
+fn ident_expr(name: str) -> std.meta.Expr:
+    return std.meta.ident(name)
+
+fn field_expr(obj: std.meta.Expr, name: str) -> std.meta.Expr:
+    return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Field(obj, name))
+
+fn try_expr(e: std.meta.Expr) -> std.meta.Expr:
+    return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Try(e))
+
+fn call_expr(callee: std.meta.Expr, args: List[std.meta.Expr]) -> std.meta.Expr:
+    return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Call(callee, args))
+
+fn self_field(f: std.meta.Field) -> std.meta.Expr:
+    return field_expr(ident_expr("self"), f.name)
+
+# `true` when `text` names one of the type's own parameters (the erased ones).
+fn is_type_param(s: std.meta.Struct, text: str) -> bool:
+    for t in s.type_params:
+        if t == text:
+            return true
+    return false
+
+# A single identifier, no generic/optional/qualified/func punctuation: `Point`, not `List[int]`,
+# `Point?`, `geo.Point` or `(int, int)`.
+fn is_plain_named(text: str) -> bool:
+    if text.len() == 0:
+        return false
+    for bad in ["[", "]", "(", ")", "?", "!", ".", " ", ",", "|"]:
+        if text.contains(bad):
+            return false
+    return true
+
+fn shape_field(f: std.meta.Field) -> std.meta.Expr:
+    return @quote: ShapeField($(str_expr(f.name)), $(str_expr(f.ty.text)))
+
+fn struct_shape(s: std.meta.Struct) -> std.meta.Expr:
+    parts: List[std.meta.Expr] = []
+    for f in s.fields:
+        parts.push(shape_field(f))
+    return @quote: Shape($(str_expr(s.name)), [$(parts...)], [])
+
+# `v.field("a")?` as a syntax node, ready to be an argument or a receiver. `Value` has no named
+# fields, so the key is the `field(...)` method, not a field access.
+fn field_read(v: std.meta.Expr, key: str) -> std.meta.Expr:
+    return try_expr(call_expr(field_expr(v, "field"), [str_expr(key)]))
+
+fn read_field(v: std.meta.Expr, s: std.meta.Struct, f: std.meta.Field) -> std.meta.Expr:
+    key := f.name
+    if f.ty.text == "int":
+        return @quote: ($(v).field($(str_expr(key)))?).as_int()?
+    if f.ty.text == "float":
+        return @quote: ($(v).field($(str_expr(key)))?).as_float()?
+    if f.ty.text == "str":
+        return @quote: ($(v).field($(str_expr(key)))?).as_str()?
+    if f.ty.text == "bool":
+        return @quote: ($(v).field($(str_expr(key)))?).as_bool()?
+    if is_type_param(s, f.ty.text):
+        return std.meta.compile_error(
+            "derive_generic: cannot construct erased type parameter '" + f.ty.text +
+            "' for field '" + f.name + "'; write `build` yourself",
+            f.span,
+        )
+    if is_plain_named(f.ty.text):
+        # `Point.build(v.field("a")?)?` — the inner `?` is the missing field, the outer one the
+        # nested build's own failure.
+        return try_expr(call_expr(field_expr(ident_expr(f.ty.text), "build"), [field_read(v, key)]))
+    return std.meta.compile_error(
+        "derive_generic: unsupported field type '" + f.ty.text + "'", f.span
+    )
+
+fn struct_build(s: std.meta.Struct, sig: std.meta.Member) -> std.meta.Expr:
+    if sig.params.len() != 1:
+        return std.meta.compile_error("build must take one `Value` parameter", sig.span)
+    v := std.meta.ident(sig.params[0].name)
+    reads: List[std.meta.Expr] = []
+    for f in s.fields:
+        reads.push(read_field(v, s, f))
+    return @quote: ?$(std.meta.ident(s.name))($(reads...))
+
+fn dump_field(s: std.meta.Struct, f: std.meta.Field) -> std.meta.Expr:
+    access := self_field(f)
+    if f.ty.text == "int":
+        return @quote: Value.Int($(access))
+    if f.ty.text == "float":
+        return @quote: Value.Float($(access))
+    if f.ty.text == "str":
+        return @quote: Value.Str($(access))
+    if f.ty.text == "bool":
+        return @quote: Value.Bool($(access))
+    if is_type_param(s, f.ty.text) or is_plain_named(f.ty.text):
+        return @quote: $(access).dump()
+    return std.meta.compile_error(
+        "derive_generic: unsupported field type '" + f.ty.text + "'", f.span
+    )
+
+fn struct_dump(s: std.meta.Struct) -> std.meta.Expr:
+    flat: List[std.meta.Expr] = []
+    for f in s.fields:
+        flat.push(str_expr(f.name))
+        flat.push(dump_field(s, f))
+    obj := std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Map(flat))
+    return @quote: Value.Obj($(obj))
+
+@macro
+fn derive_generic(sig: std.meta.Member, item: Item) -> std.meta.Expr:
+    match item:
+        Item.Struct(s):
+            match sig.name:
+                "shape":
+                    return struct_shape(s)
+                "build":
+                    return struct_build(s, sig)
+                "dump":
+                    return struct_dump(s)
+                _:
+                    return std.meta.compile_error(
+                        "no generated member '" + sig.name + "'", sig.span
+                    )
+        Item.Enum(_):
+            return std.meta.compile_error(
+                "derive_generic handles structs only", sig.span
+            )
+
+# ----- the library code the tests call -------------------------------------------------------
+
+fn decode[T: Schema](s: str) -> T!:
+    return T.build(value_of(json.parse(s)?)?)
+
+fn encode[T: Schema](v: T) -> str!:
+    return ?json.stringify(json_of_value(v.dump())?)
+
+fn parse_value(s: str) -> Value!:
+    return value_of(json.parse(s)?)
+
+# ----- tests ---------------------------------------------------------------------------------
+
+test fn a_nested_struct_round_trips():
+    p := Pair(Point(1, 2), Point(3, 4))
+    match decode[Pair](json.encode(p)):
+        ?back:
+            assert back == p
+        !e:
+            assert false
+
+test fn a_nested_struct_shape_records_the_field_types():
+    assert Pair.shape().to_source() == "Pair(a: Point, b: Point)"
+
+test fn a_nested_struct_dump_delegates_to_the_field():
+    dumped := Pair(Point(1, 2), Point(3, 4)).dump()
+    match parse_value(r"""{"a": {"x": 1, "y": 2}, "b": {"x": 3, "y": 4}}"""):
+        ?want:
+            assert dumped == want
+        !e:
+            assert false
+
+test fn a_generic_struct_shape_records_the_parameter_text():
+    assert Holder.shape().to_source() == "Holder(item: T)"
+
+test fn a_generic_struct_dump_delegates_to_the_item():
+    h := Holder(User(1, "ann"))
+    match h.dump():
+        Value.Obj(m):
+            match m["item"]:
+                Value.Obj(inner):
+                    assert inner["id"] == Value.Int(1)
+                    assert inner["name"] == Value.Str("ann")
+                _:
+                    assert false, "expected the item object"
+        _:
+            assert false, "expected an object"

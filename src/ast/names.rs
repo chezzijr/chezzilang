@@ -1,7 +1,7 @@
 //! AST: the spelling facts of a name (the dotted spelling of a path, the private (`$`) names) and of
 //! a type (its surface source text).
 
-use super::{Expr, ExprKind, Type, Variadic};
+use super::{Bound, Expr, ExprKind, Type, TypeParam, Variadic};
 
 /// The dotted spelling of a Field chain over an Ident head (`a.b.K` -> `"a.b.K"`); `None` for any
 /// other shape, and for an Ident alone.
@@ -152,6 +152,26 @@ fn postfix_base(t: &Type) -> String {
 
 fn type_list(ts: &[Type]) -> String {
     ts.iter().map(type_source).collect::<Vec<_>>().join(", ")
+}
+
+/// A type-parameter declaration as its SOURCE text: `T`, `T: Schema`, `T: Add + Mul`, or a
+/// parameterized bound `S: Iterator[T]`. The one renderer for the `where` texts a member view carries
+/// (the quote lowering and the `@generated_by` input view both read it).
+pub fn type_param_text(t: &TypeParam) -> String {
+    if t.bounds.is_empty() {
+        return t.name.clone();
+    }
+    let bounds: Vec<String> = t.bounds.iter().map(bound_text).collect();
+    format!("{}: {}", t.name, bounds.join(" + "))
+}
+
+/// A protocol bound as its source text: `Schema`, `Iterator[T]`.
+pub fn bound_text(b: &Bound) -> String {
+    if b.args.is_empty() {
+        return b.name.clone();
+    }
+    let args: Vec<String> = b.args.iter().map(type_source).collect();
+    format!("{}[{}]", b.name, args.join(", "))
 }
 
 /// The sigil of a private spelling; `$` does not lex.

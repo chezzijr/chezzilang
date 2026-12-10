@@ -12,7 +12,9 @@ use super::*;
 /// signature, the macro, and the span of the `@generated_by` attribute.
 pub(super) struct GenMember {
     protocol: String,
-    type_params: Vec<String>,
+    /// The protocol's own type parameters (names + bounds), in declaration order. A type that lists
+    /// the protocol instantiates them (`G[int]`), so the generated signature substitutes them.
+    type_params: Vec<TypeParam>,
     sig: MethodSig,
     macro_name: String,
     pub(super) attr_span: Span,
@@ -55,7 +57,7 @@ pub(super) fn expand_generated_members(
     }
     // Plan the jobs: a struct or enum that lists the protocol and lacks the member. The first
     // marked member of a name wins, so two protocols cannot both splice the same method.
-    let mut jobs: Vec<(Target, usize)> = Vec::new();
+    let mut jobs: Vec<(Target, usize, Vec<Type>)> = Vec::new();
     let mut planned: HashSet<(Target, String)> = HashSet::new();
     for (idx, stmt) in graph.modules[entry].ast.stmts.iter().enumerate() {
         let (target, protocols, methods) = match &stmt.kind {
@@ -105,22 +107,12 @@ pub(super) fn expand_generated_members(
                 if methods.iter().any(|m| m.name == g.sig.name) {
                     continue;
                 }
-                if !g.type_params.is_empty() {
-                    return Err(err(
-                        g.sig.name_span,
-                        format!(
-                            "`@generated_by` does not support the generic protocol `{}` yet: its \
-                             generated signature would carry unbound type parameters",
-                            g.protocol
-                        ),
-                    ));
-                }
                 let key = match target {
                     Target::Struct(i) => (Target::Struct(i), g.sig.name.clone()),
                     Target::Enum(i) => (Target::Enum(i), g.sig.name.clone()),
                 };
                 if planned.insert(key) {
-                    jobs.push((target, j));
+                    jobs.push((target, j, lp.bound.args.clone()));
                 }
             }
         }
@@ -182,29 +174,40 @@ pub(super) fn expand_generated_members(
             sig: Expr,
             item: Expr,
             driver: String,
+            /// The protocol signature with its type parameters substituted by the listing's
+            /// arguments. The generated method uses THIS, not the raw `sig` view the macro saw.
+            bound: MethodSig,
+            /// Receiver `where` bounds to carry onto the generated `FnDecl` (owner-param arguments).
+            where_bounds: Vec<TypeParam>,
+            /// Protocol parameter name → listing argument, for a whole-member result too.
+            map: HashMap<String, Type>,
         }
         let mut plans: Vec<Plan> = Vec::new();
-        for (target, j) in jobs {
+        for (target, j, args) in jobs {
             let g = &marked[j];
-            let item = match target {
+            let (item, owner_tps) = match target {
                 Target::Struct(idx) => {
-                    let (name, fields, span) = struct_decl(&graph.modules[entry], idx);
-                    let view = struct_view(&name, &fields, span, &names)?;
-                    names.item("Struct", view, span)?
+                    let (name, type_params, fields, span) = struct_decl(&graph.modules[entry], idx);
+                    let view = struct_view(&name, &type_params, &fields, span, &names)?;
+                    (names.item("Struct", view, span)?, type_params)
                 }
                 Target::Enum(idx) => {
-                    let (name, variants, span) = enum_decl(&graph.modules[entry], idx);
-                    let view = enum_view(&name, &variants, span, &names)?;
-                    names.item("Enum", view, span)?
+                    let (name, type_params, variants, span) = enum_decl(&graph.modules[entry], idx);
+                    let view = enum_view(&name, &type_params, &variants, span, &names)?;
+                    (names.item("Enum", view, span)?, type_params)
                 }
             };
-            let sig = member_view(&g.sig, &names)?;
+            let sig = member_view(&g.sig, &g.type_params, &names)?;
+            let (bound, where_bounds, map) = bind_sig(&g.sig, &g.type_params, &args, &owner_tps);
             plans.push(Plan {
                 target,
                 marked: j,
                 sig,
                 item,
                 driver: format!("$macro_gen_{}_{}", driver_tag(target), g.sig.name),
+                bound,
+                where_bounds,
+                map,
             });
         }
         // Group by the macro's spelling, first-seen order, so results pair back by plan index.
@@ -268,13 +271,13 @@ pub(super) fn expand_generated_members(
             let target = p.target;
             match result {
                 Decoded::Expr(e) => {
-                    let decl = generated_method(&at.sig, Decoded::Expr(e));
+                    let decl = generated_method(&p.bound, &p.where_bounds, Decoded::Expr(e));
                     if defined.insert((target, decl.name.clone())) {
                         generated.push((target, decl));
                     }
                 }
                 Decoded::Block(stmts) => {
-                    let decl = generated_method(&at.sig, Decoded::Block(stmts));
+                    let decl = generated_method(&p.bound, &p.where_bounds, Decoded::Block(stmts));
                     if defined.insert((target, decl.name.clone())) {
                         generated.push((target, decl));
                     }
@@ -320,7 +323,7 @@ pub(super) fn expand_generated_members(
                                 ),
                             ));
                         }
-                        generated.push((target, spliced_member(m)));
+                        generated.push((target, spliced_member(m, &p.map, &p.where_bounds)?));
                     }
                 }
             }
@@ -357,9 +360,10 @@ fn driver_tag(target: Target) -> String {
 fn struct_decl(
     module: &crate::resolver::LoadedModule,
     idx: usize,
-) -> (String, Vec<crate::ast::Field>, Span) {
+) -> (String, Vec<TypeParam>, Vec<crate::ast::Field>, Span) {
     let StmtKind::Struct {
         name,
+        type_params,
         fields,
         name_span,
         ..
@@ -367,15 +371,21 @@ fn struct_decl(
     else {
         unreachable!("a struct job holds a struct index")
     };
-    (name.clone(), fields.clone(), *name_span)
+    (
+        name.clone(),
+        type_params.clone(),
+        fields.clone(),
+        *name_span,
+    )
 }
 
 fn enum_decl(
     module: &crate::resolver::LoadedModule,
     idx: usize,
-) -> (String, Vec<crate::ast::Variant>, Span) {
+) -> (String, Vec<TypeParam>, Vec<crate::ast::Variant>, Span) {
     let StmtKind::Enum {
         name,
+        type_params,
         variants,
         name_span,
         ..
@@ -383,7 +393,12 @@ fn enum_decl(
     else {
         unreachable!("an enum job holds an enum index")
     };
-    (name.clone(), variants.clone(), *name_span)
+    (
+        name.clone(),
+        type_params.clone(),
+        variants.clone(),
+        *name_span,
+    )
 }
 
 /// The `@generated_by` members a module's protocol declarations mark.
@@ -417,7 +432,7 @@ pub(super) fn marked_members(stmts: &[Stmt]) -> Result<Vec<GenMember>, ResolveEr
             }
             marked.push(GenMember {
                 protocol: name.clone(),
-                type_params: type_params.iter().map(|t| t.name.clone()).collect(),
+                type_params: type_params.clone(),
                 sig: m.clone(),
                 macro_name: generated_macro_name(attr)?,
                 attr_span: attr.span,
@@ -501,9 +516,10 @@ fn binds_bare_meta(stmts: &[Stmt], member: &str) -> bool {
     })
 }
 
-/// `std.meta.Struct(name, [fields], span)` for a struct declaration.
+/// `std.meta.Struct(name, [type_params], [fields], span)` for a struct declaration.
 fn struct_view(
     name: &str,
+    type_params: &[TypeParam],
     fields: &[crate::ast::Field],
     span: Span,
     names: &MetaNames,
@@ -525,17 +541,19 @@ fn struct_view(
         ));
     }
     let list = Expr::new(ExprKind::List(field_values, None), span);
+    let tps = name_list(type_params, span);
     let strukt = names.get("Struct")?;
     Ok(ctor(
         &strukt,
-        vec![str_lit(name, span), list, span_value(span, names)?],
+        vec![str_lit(name, span), tps, list, span_value(span, names)?],
         span,
     ))
 }
 
-/// `std.meta.Enum(name, [variants], span)` for an enum declaration.
+/// `std.meta.Enum(name, [type_params], [variants], span)` for an enum declaration.
 fn enum_view(
     name: &str,
+    type_params: &[TypeParam],
     variants: &[crate::ast::Variant],
     span: Span,
     names: &MetaNames,
@@ -560,12 +578,24 @@ fn enum_view(
         ));
     }
     let list = Expr::new(ExprKind::List(variant_values, None), span);
+    let tps = name_list(type_params, span);
     let enm = names.get("Enum")?;
     Ok(ctor(
         &enm,
-        vec![str_lit(name, span), list, span_value(span, names)?],
+        vec![str_lit(name, span), tps, list, span_value(span, names)?],
         span,
     ))
+}
+
+/// `["T", "U"]` from a declaration's type parameters.
+fn name_list(type_params: &[TypeParam], span: Span) -> Expr {
+    string_list(type_params.iter().map(|t| t.name.clone()).collect(), span)
+}
+
+/// `[a, b]` as a `List[str]` value of string literals.
+fn string_list(items: Vec<String>, span: Span) -> Expr {
+    let values: Vec<Expr> = items.into_iter().map(|s| str_lit(&s, span)).collect();
+    Expr::new(ExprKind::List(values, None), span)
 }
 
 /// `[Attr(name, [args…]), …]`; each arg's text comes from `(<@quote: arg>).to_source()`.
@@ -605,8 +635,15 @@ fn to_source_call(arg: &Expr, span: Span) -> Expr {
     )
 }
 
-/// `std.meta.Member(name, [params], ret, span)` for a protocol member signature.
-fn member_view(sig: &MethodSig, names: &MetaNames) -> Result<Expr, ResolveError> {
+/// `std.meta.Member(name, [params], ret, [type_params], [where_bounds], body, span)` for a protocol
+/// member signature. A generic protocol's parameters are in scope in every member, so its
+/// `type_params`/`where_bounds` are rendered from the protocol header's own AST `TypeParam`s (no
+/// text round-trip on this, the INPUT, side).
+fn member_view(
+    sig: &MethodSig,
+    type_params: &[TypeParam],
+    names: &MetaNames,
+) -> Result<Expr, ResolveError> {
     let mut params = Vec::with_capacity(sig.params.len());
     for p in &sig.params {
         let param = names.get("Param")?;
@@ -622,10 +659,13 @@ fn member_view(sig: &MethodSig, names: &MetaNames) -> Result<Expr, ResolveError>
     }
     let params = Expr::new(ExprKind::List(params, None), sig.name_span);
     let ret = type_expr_opt(sig.ret.as_ref(), sig.name_span, names)?;
-    // The INPUT view of a marked signature: a generic protocol is refused before this point, so
-    // there are no type parameters or where-bounds yet (T34 fills them), and a required member has
-    // no body to carry.
-    let none = || Expr::new(ExprKind::List(Vec::new(), None), sig.name_span);
+    let tp_names = name_list(type_params, sig.name_span);
+    let where_texts: Vec<String> = type_params
+        .iter()
+        .filter(|t| !t.bounds.is_empty())
+        .map(type_param_text)
+        .collect();
+    let where_bounds = string_list(where_texts, sig.name_span);
     let body = Expr::new(ExprKind::NoneLit, sig.name_span);
     let member = names.get("Member")?;
     Ok(ctor(
@@ -634,8 +674,8 @@ fn member_view(sig: &MethodSig, names: &MetaNames) -> Result<Expr, ResolveError>
             str_lit(&sig.name, sig.name_span),
             params,
             ret,
-            none(),
-            none(),
+            tp_names,
+            where_bounds,
             body,
             span_value(sig.name_span, names)?,
         ],
@@ -668,14 +708,103 @@ fn type_expr_opt(t: Option<&Type>, span: Span, names: &MetaNames) -> Result<Expr
     }
 }
 
-/// The method a `@generated_by` member becomes: the protocol's own signature with the macro's
-/// result as its body.
+/// Substitute a protocol's type-parameter names in a signature's parameter/return types with the
+/// type's LISTING arguments (`struct S(P[int])` → `T := int`; `struct B[T](P[T])` → `T := T`).
+///
+/// The returned `where_bounds` carry the owner's `TypeParam` for each argument that is one of the
+/// owner's own parameter names (a receiver bound; concrete arguments need none). This is the ONE
+/// substitution both generated paths use; a non-generic protocol has an empty map and is identity.
+fn bind_sig(
+    sig: &MethodSig,
+    proto_params: &[TypeParam],
+    args: &[Type],
+    owner_params: &[TypeParam],
+) -> (MethodSig, Vec<TypeParam>, HashMap<String, Type>) {
+    let map: HashMap<String, Type> = proto_params
+        .iter()
+        .map(|p| p.name.clone())
+        .zip(args.iter().cloned())
+        .collect();
+    if map.is_empty() {
+        return (sig.clone(), Vec::new(), map);
+    }
+    let mut bound = sig.clone();
+    for p in bound.params.iter_mut() {
+        if let Some(t) = &p.ty {
+            p.ty = Some(bind_type(t, &map));
+        }
+    }
+    bound.ret = bound.ret.as_ref().map(|t| bind_type(t, &map));
+    let where_bounds = receiver_bounds(proto_params, args, owner_params);
+    (bound, where_bounds, map)
+}
+
+/// The owner `TypeParam`s to carry as receiver bounds: a protocol parameter WITH bounds whose
+/// listing argument is one of the owner's own parameters (`struct B[T: Schema](G[T])`). Concrete
+/// arguments need no bound.
+fn receiver_bounds(
+    proto_params: &[TypeParam],
+    args: &[Type],
+    owner_params: &[TypeParam],
+) -> Vec<TypeParam> {
+    let mut out = Vec::new();
+    for (param, arg) in proto_params.iter().zip(args) {
+        if param.bounds.is_empty() {
+            continue;
+        }
+        let Type::Named { name, .. } = arg else {
+            continue;
+        };
+        if let Some(tp) = owner_params.iter().find(|tp| &tp.name == name) {
+            out.push(tp.clone());
+        }
+    }
+    out
+}
+
+/// The one AST `Type` substitution: a bare name in `map` is replaced by its argument, recursively
+/// through every compound shape.
+fn bind_type(t: &Type, map: &HashMap<String, Type>) -> Type {
+    match t {
+        Type::Named { name, .. } => map.get(name).cloned().unwrap_or_else(|| t.clone()),
+        Type::Qualified { module, name, args } => Type::Qualified {
+            module: module.clone(),
+            name: name.clone(),
+            args: args.iter().map(|a| bind_type(a, map)).collect(),
+        },
+        Type::Generic(head, args, span) => Type::Generic(
+            head.clone(),
+            args.iter().map(|a| bind_type(a, map)).collect(),
+            *span,
+        ),
+        Type::Func {
+            params,
+            ret,
+            labels,
+            variadic,
+        } => Type::Func {
+            params: params.iter().map(|p| bind_type(p, map)).collect(),
+            ret: Box::new(bind_type(ret, map)),
+            labels: labels.clone(),
+            variadic: *variadic,
+        },
+        Type::Tuple(ts) => Type::Tuple(ts.iter().map(|t| bind_type(t, map)).collect()),
+        Type::Nil(span) => Type::Nil(*span),
+    }
+}
+
+/// The method a `@generated_by` member becomes: the (already bound) protocol signature with the
+/// macro's result as its body.
 ///
 /// An expression result keeps the shape it always had: a void member evaluates it as a statement,
 /// every other member returns it. A statement-list result (`Decoded::Block`) becomes the body
 /// as-is; a trailing `Plain` expression becomes the return when the member has a return type (the
 /// same rule a lone expression gets), and a trailing `Ret` stays a return.
-fn generated_method(sig: &MethodSig, result: Decoded) -> FnDecl {
+///
+/// `where_bounds` are RECEIVER bounds (`T: Schema` naming the owner's param), never the method's own
+/// `type_params`: a generated method that declared its own params could not witness a protocol
+/// requirement (`Checker::method_matches`).
+fn generated_method(sig: &MethodSig, where_bounds: &[TypeParam], result: Decoded) -> FnDecl {
     let span = sig.name_span;
     let body = match result {
         Decoded::Expr(e) => {
@@ -707,7 +836,7 @@ fn generated_method(sig: &MethodSig, result: Decoded) -> FnDecl {
         attrs: Vec::new(),
         name_span: span,
         type_params: Vec::new(),
-        where_bounds: Vec::new(),
+        where_bounds: where_bounds.to_vec(),
         params: sig.params.clone(),
         ret: sig.ret.clone(),
         body,
@@ -722,24 +851,45 @@ fn generated_method(sig: &MethodSig, result: Decoded) -> FnDecl {
 /// signature stays the checker's contract — a mismatch is an ordinary conformance error, never an
 /// expander veto. A declaration-only member is spliced with an empty body; the checker then reports
 /// whatever that means for the declared return type, again rather than the expander refusing it.
-fn spliced_member(m: &QuotedMember) -> FnDecl {
-    FnDecl {
+///
+/// The wire carries `where_bounds` as TEXT (`"T: Schema"`); [`merge_member_type_params`] turns them
+/// into real `TypeParam`s merged over the member's own `type_params` names. A generic PROTOCOL's
+/// parameters are substituted in the returned signature too (an own param of the same name shadows
+/// the protocol's), and owner-param receiver bounds ride along.
+fn spliced_member(
+    m: &QuotedMember,
+    map: &HashMap<String, Type>,
+    receiver_bounds: &[TypeParam],
+) -> Result<FnDecl, ResolveError> {
+    let type_params = merge_member_type_params(m)?;
+    let own: HashSet<String> = type_params.iter().map(|t| t.name.clone()).collect();
+    let effective: HashMap<String, Type> = map
+        .iter()
+        .filter(|(name, _)| !own.contains(*name))
+        .map(|(name, arg)| (name.clone(), arg.clone()))
+        .collect();
+    let where_bounds: Vec<TypeParam> = receiver_bounds
+        .iter()
+        .filter(|tp| !own.contains(&tp.name))
+        .cloned()
+        .collect();
+    let params = m
+        .params
+        .iter()
+        .map(|p| Param {
+            ty: p.ty.as_ref().map(|t| bind_type(t, &effective)),
+            ..p.clone()
+        })
+        .collect();
+    let ret = m.ret.as_ref().map(|t| bind_type(t, &effective));
+    Ok(FnDecl {
         name: m.name.clone(),
         attrs: Vec::new(),
         name_span: m.span,
-        type_params: m
-            .type_params
-            .iter()
-            .map(|name| TypeParam {
-                name: name.clone(),
-                name_span: m.span,
-                bounds: Vec::new(),
-            })
-            .collect(),
-        // The wire carries the bounds as TEXT; T34 turns them into `TypeParam`s.
-        where_bounds: Vec::new(),
-        params: m.params.clone(),
-        ret: m.ret.clone(),
+        type_params,
+        where_bounds,
+        params,
+        ret,
         // A declaration-only member is spliced as an empty (`pass`) body: a void member is then a
         // no-op, and a member with a return type gets the checker's ordinary "can fall off the end"
         // error instead of an expander veto.
@@ -753,5 +903,88 @@ fn spliced_member(m: &QuotedMember) -> FnDecl {
         is_test: false,
         inline_expr_body: false,
         doc: None,
+    })
+}
+
+/// The member's own type parameters with the carried `where` TEXTS converted to real bounds and
+/// merged by name (a text with no `:` means the parameter has no bounds).
+fn merge_member_type_params(m: &QuotedMember) -> Result<Vec<TypeParam>, ResolveError> {
+    let mut out: Vec<TypeParam> = m
+        .type_params
+        .iter()
+        .map(|name| TypeParam {
+            name: name.clone(),
+            name_span: m.span,
+            bounds: Vec::new(),
+        })
+        .collect();
+    for text in &m.where_bounds {
+        let tp = type_param_from_text(text, m.span)?;
+        match out.iter_mut().find(|t| t.name == tp.name) {
+            Some(existing) => existing.bounds.extend(tp.bounds),
+            None => out.push(tp),
+        }
+    }
+    Ok(out)
+}
+
+/// Parse one `where` text back into a `TypeParam`: split the FIRST `:` (a bare name has no bounds),
+/// split the bounds on ` + `, and parse each bound type with the one type parser
+/// ([`parse_type_text`]) before reading it as a [`Bound`].
+fn type_param_from_text(text: &str, span: Span) -> Result<TypeParam, ResolveError> {
+    let (name, rest) = match text.split_once(':') {
+        Some((name, rest)) => (name.trim(), Some(rest.trim())),
+        None => (text.trim(), None),
+    };
+    if name.is_empty() {
+        return Err(err(
+            span,
+            format!("a member's where-bound `{text}` names no type parameter"),
+        ));
+    }
+    let mut bounds = Vec::new();
+    if let Some(rest) = rest {
+        if rest.is_empty() {
+            return Err(err(
+                span,
+                format!("a member's where-bound `{text}` has no bound after `:`"),
+            ));
+        }
+        for part in rest.split(" + ") {
+            let part = part.trim();
+            let ty = parse_type_text(part, span).map_err(|message| err(span, message))?;
+            let bound = bound_from_type(&ty).ok_or_else(|| {
+                err(
+                    span,
+                    format!("a member's bound `{part}` is not a protocol name"),
+                )
+            })?;
+            bounds.push(bound);
+        }
+    }
+    Ok(TypeParam {
+        name: name.to_string(),
+        name_span: span,
+        bounds,
+    })
+}
+
+/// Read a parsed bound type as a [`Bound`]: a bare name (`Schema`), a parameterized one
+/// (`Iterator[T]`), or a module-qualified one (`m.Factory`).
+fn bound_from_type(ty: &Type) -> Option<Bound> {
+    match ty {
+        Type::Named { name, .. } => Some(Bound {
+            name: name.clone(),
+            args: Vec::new(),
+        }),
+        Type::Generic(head, args, _) => Some(Bound {
+            name: head.clone(),
+            args: args.clone(),
+        }),
+        Type::Qualified { module, name, args } => Some(Bound {
+            name: format!("{module}.{name}"),
+            args: args.clone(),
+        }),
+        Type::Func { .. } | Type::Tuple(_) | Type::Nil(_) => None,
     }
 }

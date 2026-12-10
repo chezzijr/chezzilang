@@ -147,8 +147,9 @@ struct Param:
 #
 # A derive may RETURN members too (plan D36): `body` holds the indented `@quote:`'s statement list as
 # an `ExprKind.Block` when it builds one, and an input view of a just-announced signature carries
-# `None`. `type_params` are names; `where_bounds` are source texts such as `"T: Schema"`, so a future
-# milestone can turn them into real bounds without a second type parser.
+# `None`. `type_params` are names; `where_bounds` are source texts such as `"T: Schema"`. On the way
+# back in a returned member, T34 converts those texts into real `TypeParam` bounds with the one type
+# parser (`src/macro_expand/generated.rs`).
 struct Member:
     name: str
     params: List[Param]
@@ -187,9 +188,12 @@ struct Member:
         out = out + " " + enc_body(self.body)
         return out + ")"
 
-# A struct declaration as a macro sees it: its name, its fields and the span of its name.
+# A struct declaration as a macro sees it: its name, its type-parameter NAMES (`struct Box[T]` →
+# `["T"]`), its fields and the span of its name. A derive compares a field's `ty.text` against
+# `type_params` to know whether the field is an erased parameter.
 struct Struct:
     name: str
+    type_params: List[str]
     fields: List[Field]
     span: Span
 
@@ -212,9 +216,11 @@ struct Variant:
             parts.push(p.to_source())
         return self.name + "(" + ", ".join(parts) + ")"
 
-# An enum declaration as a macro sees it: its name, its variants and the span of its name.
+# An enum declaration as a macro sees it: its name, its type-parameter NAMES, its variants and the
+# span of its name.
 struct Enum:
     name: str
+    type_params: List[str]
     variants: List[Variant]
     span: Span
 

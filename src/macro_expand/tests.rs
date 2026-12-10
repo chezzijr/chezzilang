@@ -620,14 +620,84 @@ fn a_fieldless_struct_does_not_need_the_field_view() {
 }
 
 #[test]
-fn a_generic_protocol_is_refused_with_a_clear_error() {
-    let e = expand_err(
-        "import std.meta\nprotocol P[T]:\n    @generated_by(m)\n    fn f() -> T\n\
-         struct S(P[int]):\n    fn g() -> int:\n        return 1\n\
-         @macro\n\
-         fn m(sig: std.meta.Member, item: std.meta.Struct) -> std.meta.Expr:\n    return @quote: 1\n",
+fn a_generic_protocol_binds_the_listing_arguments() {
+    // T34 (D37-revised): the old refusal is replaced by BINDING. `S(P[int])` generates `fn f() -> T`
+    // with `T := int`, so the spliced member is concrete and the type conforms.
+    let src = "import std.meta\n\
+               import Item from std.meta\n\
+               protocol P[T]:\n    @generated_by(m)\n    fn f() -> T\n\
+               struct S(P[int]):\n    fn g() -> int:\n        return 1\n\
+               @macro\n\
+               fn m(sig: std.meta.Member, item: Item) -> std.meta.Expr:\n    return @quote: 1\n";
+    let dir = crate::test_support::TmpDir::new();
+    let entry = dir.write("main.chz", src);
+    let graph = super::build_graph(&entry, None, None).expect("a generic protocol binds now");
+    let last = graph.modules.len() - 1;
+    let mut ret = None;
+    for stmt in &graph.modules[last].ast.stmts {
+        if let StmtKind::Struct { methods, .. } = &stmt.kind
+            && let Some(f) = methods.iter().find(|m| m.name == "f")
+        {
+            ret = f.ret.clone();
+        }
+    }
+    assert!(
+        matches!(&ret, Some(Type::Named { name, .. }) if name == "int"),
+        "the spliced return must be `int`, found {ret:?}"
     );
-    assert!(e.contains("generic protocol"), "{e}");
+    crate::checker::check_graph(&graph).expect("S conforms to P[int] through the bound member");
+}
+
+#[test]
+fn a_parameter_field_refuses_to_generate_build_at_the_field() {
+    // A field whose text names one of the type's parameters is erased, so `build` cannot construct
+    // it. The derive reports that AT THE FIELD (the user-override remedy is the named fix).
+    let src = "import std.meta\n\
+               import Item from std.meta\n\
+               protocol Schema:\n    fn dump(self) -> int\n\
+               protocol P:\n    @generated_by(m)\n    fn build(v: int) -> int\n\
+               struct Holder[T: Schema](P):\n    item: T\n\
+               @macro\n\
+               fn m(sig: std.meta.Member, item: Item) -> std.meta.Expr:\n    \
+                   match item:\n        \
+                       Item.Struct(s):\n            \
+                           for f in s.fields:\n                \
+                               if s.type_params.contains(f.ty.text):\n                    \
+                                   return std.meta.compile_error(\"cannot construct erased type parameter '\" + f.ty.text + \"' for field '\" + f.name + \"'; write `build` yourself\", f.span)\n            \
+                           return @quote: 1\n        \
+                       Item.Enum(_):\n            return std.meta.compile_error(\"struct only\", sig.span)\n";
+    let e = expand_res(src);
+    assert!(
+        e.message
+            .contains("cannot construct erased type parameter 'T'"),
+        "{}",
+        e.message
+    );
+    assert!(e.message.contains("field 'item'"), "{}", e.message);
+    assert_eq!((e.span.line, e.span.col), (9, 5), "the field's own span");
+}
+
+#[test]
+fn an_unbounded_type_parameter_is_a_checker_error_naming_schema() {
+    // `Holder[T]` (no `: Schema`) generates `dump` that delegates to the item; the missing bound is
+    // the CHECKER's error, and it names the protocol the generated body needs.
+    let e = check_err(
+        "import std.meta\n\
+         import Item from std.meta\n\
+         protocol Schema:\n    @generated_by(m)\n    fn dump(self) -> int\n    fn build(v: int) -> int\n\
+         fn dump_value[S: Schema](x: S) -> int:\n    return x.dump()\n\
+         struct Holder[T](Schema):\n    item: T\n    fn build(v: int) -> int:\n        return v\n\
+         @macro\n\
+         fn m(sig: std.meta.Member, item: Item) -> std.meta.Expr:\n    \
+             match item:\n        \
+                 Item.Struct(s):\n            \
+                     for f in s.fields:\n                \
+                         if s.type_params.contains(f.ty.text):\n                    \
+                             return @quote: dump_value(self.item)\n            \
+                     return @quote: 1\n        \
+                 Item.Enum(_):\n            return std.meta.compile_error(\"struct only\", sig.span)\n",
+    );
+    assert!(e.message.contains("Schema"), "{}", e.message);
 }
 
 // ----- returned members (T33) ----------------------------------------------------------------

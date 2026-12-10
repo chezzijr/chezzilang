@@ -21,7 +21,7 @@
 //! carry the quote's own span; a spliced hole keeps its own.
 
 use crate::ast::{
-    Bound, Expr, ExprKind, FnDecl, Import, Pattern, Quote, Stmt, StmtKind, TypeParam, type_source,
+    Expr, ExprKind, FnDecl, Import, Pattern, Quote, Stmt, StmtKind, type_param_text, type_source,
 };
 use crate::lexer::Span;
 use crate::resolver::ResolveError;
@@ -298,23 +298,6 @@ fn lower_member(decl: FnDecl, member: &str, access: &MetaAccess) -> Result<Expr,
         ],
         span,
     ))
-}
-
-/// A `where` entry as its source text: `T: Schema`, `T: Add + Mul`, `S: Iterator[T]`.
-fn type_param_text(t: &TypeParam) -> String {
-    if t.bounds.is_empty() {
-        return t.name.clone();
-    }
-    let bounds: Vec<String> = t.bounds.iter().map(bound_text).collect();
-    format!("{}: {}", t.name, bounds.join(" + "))
-}
-
-fn bound_text(b: &Bound) -> String {
-    if b.args.is_empty() {
-        return b.name.clone();
-    }
-    let args: Vec<String> = b.args.iter().map(type_source).collect();
-    format!("{}[{}]", b.name, args.join(", "))
 }
 
 /// `[a, b]` as a `List[str]` value of string literals.
