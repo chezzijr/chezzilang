@@ -102,11 +102,6 @@ fn wire_style(s: std.meta.Struct) -> str:
     style := ""
     found := false
     for a in s.attrs:
-        if a.name == "rename":
-            return std.meta.compile_error(
-                "`@rename` is not a Schema attribute: write `@Schema.rename(\"wire\")` on a field, or `@Schema.rename_all(\"camelCase\")` on the type",
-                s.span
-            )
         if a.name == "rename_all":
             return std.meta.compile_error(
                 "`@rename_all` is not a Schema attribute: write `@Schema.rename_all(\"camelCase\")`",
