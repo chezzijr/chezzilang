@@ -47,6 +47,248 @@ fn report_span(at: &GenMember, type_span: Span, entry: usize) -> Span {
     }
 }
 
+// ----- protocol-namespaced attributes (T2) ----------------------------------------------
+
+/// Refuse a protocol-namespaced attribute (`@Schema.rename`) unless the declaration it decorates is
+/// a type whose listing names that protocol (D1/D2). The prefix must equal the DECLARED name of
+/// exactly one listed protocol: each listing's spelling is resolved to that identity, so an aliased
+/// import (`import Schema as S` + `struct U(S)`) keeps `@Schema.rename` legal, and a same-named
+/// local protocol never satisfies another protocol's attribute. Two listed protocols sharing that
+/// declared name are ambiguous. An unnamespaced attribute keeps today's rule: accepted and ignored.
+///
+/// Runs over EVERY module before expansion reads an attribute, so the refusal names the program's
+/// own code even when no `@generated_by` marking exists (a bare struct would otherwise skip the
+/// generated-member walk entirely).
+pub(super) fn validate_attr_owners(graph: &ModuleGraph) -> Result<(), ResolveError> {
+    let table = protocols(graph);
+    for (module, m) in graph.modules.iter().enumerate() {
+        for stmt in &m.ast.stmts {
+            match &stmt.kind {
+                StmtKind::Struct {
+                    name,
+                    protocols,
+                    fields,
+                    methods,
+                    attrs,
+                    ..
+                } => {
+                    check_owned_attrs(graph, &table, module, "struct", name, protocols, attrs)?;
+                    for f in fields {
+                        check_owned_attrs(
+                            graph, &table, module, "struct", name, protocols, &f.attrs,
+                        )?;
+                    }
+                    refuse_namespaced_on_members(methods.iter().map(|m| m.attrs.as_slice()))?;
+                }
+                StmtKind::Enum {
+                    name,
+                    protocols,
+                    variants,
+                    methods,
+                    attrs,
+                    ..
+                } => {
+                    check_owned_attrs(graph, &table, module, "enum", name, protocols, attrs)?;
+                    for v in variants {
+                        check_owned_attrs(
+                            graph, &table, module, "enum", name, protocols, &v.attrs,
+                        )?;
+                    }
+                    refuse_namespaced_on_members(methods.iter().map(|m| m.attrs.as_slice()))?;
+                }
+                StmtKind::Fn(decl) => {
+                    refuse_namespaced_on_members(std::iter::once(decl.attrs.as_slice()))?
+                }
+                StmtKind::Protocol { methods, .. } => {
+                    refuse_namespaced_on_members(methods.iter().map(|m| m.attrs.as_slice()))?;
+                }
+                StmtKind::Let { .. }
+                | StmtKind::Assign { .. }
+                | StmtKind::TypeAlias { .. }
+                | StmtKind::If { .. }
+                | StmtKind::For { .. }
+                | StmtKind::While { .. }
+                | StmtKind::Match { .. }
+                | StmtKind::Return(_)
+                | StmtKind::Yield(_)
+                | StmtKind::Defer(_)
+                | StmtKind::Parallel { .. }
+                | StmtKind::Spawn(_)
+                | StmtKind::Wait { .. }
+                | StmtKind::Break
+                | StmtKind::Continue
+                | StmtKind::Pass
+                | StmtKind::Import(_)
+                | StmtKind::Extern { .. }
+                | StmtKind::Native(_)
+                | StmtKind::NativeStruct { .. }
+                | StmtKind::NativeEnum { .. }
+                | StmtKind::NativeType { .. }
+                | StmtKind::Assert { .. }
+                | StmtKind::Expr(_) => {}
+            }
+        }
+    }
+    Ok(())
+}
+
+/// One attribute run on a type's header, a field or a variant: every dotted name must be owned by
+/// exactly one protocol the type lists.
+fn check_owned_attrs(
+    graph: &ModuleGraph,
+    table: &Protocols,
+    module: usize,
+    keyword: &str,
+    ty: &str,
+    listed: &[ListedProtocol],
+    attrs: &[Attr],
+) -> Result<(), ResolveError> {
+    for attr in attrs {
+        let Some((prefix, member)) = attr.name.split_once('.') else {
+            continue;
+        };
+        // Each listed protocol's ownership identity and DECLARED name. Import resolution comes first
+        // (it is the only path that knows an alias); a listing it cannot resolve still has a
+        // declared name, because a global prelude protocol, a dotted member and a local `type` alias
+        // each name one with no import chain.
+        let mut owners: Vec<(Option<(ModuleId, String)>, String)> = Vec::new();
+        let mut alias_of: Option<String> = None;
+        for lp in listed {
+            let (id, declared) = listing_owner(graph, table, module, &lp.bound.name);
+            if declared == prefix {
+                let key = (id, declared);
+                if !owners.contains(&key) {
+                    owners.push(key);
+                }
+            } else if lp.bound.name.rsplit('.').next().unwrap_or(&lp.bound.name) == prefix {
+                // The type lists a protocol under a spelling that is not its declared name (an
+                // import alias or a `type` alias): say so, and name the legal spelling.
+                alias_of = Some(declared);
+            }
+        }
+        match owners.len() {
+            1 => {}
+            0 => {
+                let message = match alias_of {
+                    Some(declared) => format!(
+                        "`@{}`: an attribute's prefix is the protocol's DECLARED name, not the \
+                         listing's spelling; `{keyword} {ty}` lists `{declared}`, so write \
+                         `@{declared}.{member}`",
+                        attr.name
+                    ),
+                    None => format!("`@{}` needs `{keyword} {ty}` to list `{prefix}`", attr.name),
+                };
+                return Err(err(attr.span, message));
+            }
+            _ => {
+                return Err(err(
+                    attr.span,
+                    format!(
+                        "`@{}` is ambiguous: `{keyword} {ty}` lists more than one protocol named \
+                         `{prefix}`",
+                        attr.name
+                    ),
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The identity and DECLARED name a listing spelling names for attribute ownership (T2).
+///
+/// Import resolution first: it is the only path that knows an alias. A listing it cannot resolve
+/// still names a protocol the checker accepts: a global prelude protocol (`Any`) or a dotted member
+/// is spelled by its declared name, and a local `type` alias names the protocol it points at, which
+/// the checker follows too. Following the alias chain keeps `type TagAlias = Tagged` +
+/// `@Tagged.rename` legal.
+fn listing_owner(
+    graph: &ModuleGraph,
+    table: &Protocols,
+    module: usize,
+    spelling: &str,
+) -> (Option<(ModuleId, String)>, String) {
+    if let Some(id) = resolve_listed_protocol(graph, table, module, spelling) {
+        return (Some(id.clone()), id.1);
+    }
+    let mut name = spelling.rsplit('.').next().unwrap_or(spelling).to_string();
+    // Bounded: `type A = B` + `type B = A` is a cycle the checker reports; do not spin here.
+    for _ in 0..16 {
+        let Some(target) = graph.modules[module]
+            .ast
+            .stmts
+            .iter()
+            .find_map(|s| match &s.kind {
+                StmtKind::TypeAlias {
+                    name: alias, ty, ..
+                } if *alias == name => Some(ty),
+                StmtKind::TypeAlias { .. }
+                | StmtKind::Let { .. }
+                | StmtKind::Assign { .. }
+                | StmtKind::Fn(_)
+                | StmtKind::Struct { .. }
+                | StmtKind::Protocol { .. }
+                | StmtKind::Enum { .. }
+                | StmtKind::If { .. }
+                | StmtKind::For { .. }
+                | StmtKind::While { .. }
+                | StmtKind::Match { .. }
+                | StmtKind::Return(_)
+                | StmtKind::Yield(_)
+                | StmtKind::Defer(_)
+                | StmtKind::Parallel { .. }
+                | StmtKind::Spawn(_)
+                | StmtKind::Wait { .. }
+                | StmtKind::Break
+                | StmtKind::Continue
+                | StmtKind::Pass
+                | StmtKind::Import(_)
+                | StmtKind::Extern { .. }
+                | StmtKind::Native(_)
+                | StmtKind::NativeStruct { .. }
+                | StmtKind::NativeEnum { .. }
+                | StmtKind::NativeType { .. }
+                | StmtKind::Assert { .. }
+                | StmtKind::Expr(_) => None,
+            })
+        else {
+            break;
+        };
+        let next = match target {
+            Type::Named { name, .. } => name.clone(),
+            Type::Qualified { name, .. } => name.clone(),
+            Type::Generic(..) | Type::Func { .. } | Type::Tuple(_) | Type::Nil(_) => break,
+        };
+        if next == name {
+            break;
+        }
+        name = next;
+    }
+    (None, name)
+}
+
+/// A namespaced attribute is only legal on a type's header, field or variant; a fn, a method or a
+/// protocol member has no protocol listing to own it.
+fn refuse_namespaced_on_members<'a>(
+    runs: impl IntoIterator<Item = &'a [Attr]>,
+) -> Result<(), ResolveError> {
+    for attrs in runs {
+        for attr in attrs {
+            if attr.name.contains('.') {
+                return Err(err(
+                    attr.span,
+                    format!(
+                        "a protocol-namespaced attribute (`@{}`) belongs on a type's header, field \
+                         or variant",
+                        attr.name
+                    ),
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Expand every `@generated_by(m)` protocol member.
 ///
 /// For each struct in the entry module that lists the protocol and has no method of the

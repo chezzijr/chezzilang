@@ -27,9 +27,9 @@
 //! (macro-generated macros are a non-goal).
 
 use crate::ast::{
-    Attr, Bound, Expr, ExprKind, FnDecl, Import, MacroCallInfo, MethodSig, NodeId, Param, Pattern,
-    Quote, Span, Stmt, StmtKind, Type, TypeParam, type_param_text, type_source, visit_expr_all,
-    visit_exprs_in_block, visit_exprs_in_block_all,
+    Attr, Bound, Expr, ExprKind, FnDecl, Import, ListedProtocol, MacroCallInfo, MethodSig, NodeId,
+    Param, Pattern, Quote, Span, Stmt, StmtKind, Type, TypeParam, type_param_text, type_source,
+    visit_expr_all, visit_exprs_in_block, visit_exprs_in_block_all,
 };
 use crate::base::module_id::{ModuleId, ResolvedImport};
 use crate::native::HostConfig;
@@ -103,6 +103,8 @@ fn expand_impl(
     with_source: bool,
 ) -> Result<(), ResolveError> {
     let entry = graph.modules.len().saturating_sub(1);
+    // Before any pass reads an attribute (T2): a namespaced attribute is owned by a listed protocol.
+    generated::validate_attr_owners(graph)?;
     // Before anything reads the module: give its quotes an unshadowable spelling of std.meta.
     bind_meta_alias(graph, entry);
     refuse_cross_module_calls(graph, entry)?;

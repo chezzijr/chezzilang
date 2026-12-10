@@ -1655,6 +1655,199 @@ fn two_renames_on_one_field_is_a_compile_error() {
     assert_eq!(e.span.line, line, "the field carries the error");
 }
 
+// ----- a protocol-namespaced attribute belongs to a listed protocol (T2) ---------------------
+
+/// A dependency module holding one empty protocol, so an entry can list `Schema` under any spelling.
+const SCHEMA_LIB: &str = "protocol Schema:\n    pass\n";
+
+#[test]
+fn a_namespaced_attr_needs_the_type_to_list_its_protocol() {
+    let e = expand_err("struct User:\n    @Schema.rename(\"user_name\")\n    name: str\n");
+    assert!(
+        e.contains("`@Schema.rename` needs `struct User` to list `Schema`"),
+        "{e}"
+    );
+}
+
+#[test]
+fn an_aliased_listing_keeps_the_declared_attribute_spelling() {
+    // D1: the prefix is the protocol's DECLARED name. `import Schema as S` + `struct User(S)` must
+    // not force `@S.rename`; the canonical `@Schema.rename` stays legal.
+    let dir = crate::test_support::TmpDir::new();
+    dir.write("ns.chz", SCHEMA_LIB);
+    let entry = dir.write(
+        "main.chz",
+        "import Schema as S from ns\n\
+         struct User(S):\n    \
+             @Schema.rename(\"user_name\")\n    \
+             name: str\n",
+    );
+    super::build_graph(&entry, None, None).expect("the listing's declared name owns the attribute");
+}
+
+#[test]
+fn two_listed_protocols_with_one_declared_name_make_the_attribute_ambiguous() {
+    let dir = crate::test_support::TmpDir::new();
+    dir.write("a.chz", SCHEMA_LIB);
+    dir.write("b.chz", SCHEMA_LIB);
+    let entry = dir.write(
+        "main.chz",
+        "import a\n\
+         import b\n\
+         struct U(a.Schema, b.Schema):\n    \
+             @Schema.rename(\"x\")\n    \
+             name: str\n",
+    );
+    let e = match super::build_graph(&entry, None, None) {
+        Ok(_) => panic!("two protocols named `Schema` must not satisfy one prefix"),
+        Err(e) => e,
+    };
+    assert!(
+        e.message.contains("ambiguous") && e.message.contains("`Schema`"),
+        "{}",
+        e.message
+    );
+}
+
+#[test]
+fn the_same_protocol_listed_twice_is_not_ambiguous() {
+    // Ambiguity is two DISTINCT protocols sharing a declared name; repeating one listing names one
+    // owner, so the attribute stays legal.
+    let dir = crate::test_support::TmpDir::new();
+    dir.write("ns.chz", SCHEMA_LIB);
+    let entry = dir.write(
+        "main.chz",
+        "import Schema from ns\n\
+         struct U(Schema, Schema):\n    \
+             @Schema.rename(\"x\")\n    \
+             name: str\n",
+    );
+    super::build_graph(&entry, None, None).expect("one protocol, listed twice, is one owner");
+}
+
+#[test]
+fn a_namespaced_attr_on_a_fn_a_method_or_a_protocol_member_is_refused() {
+    // One program per attribute site: the message must name where a namespaced attribute IS legal.
+    for (label, src) in [
+        (
+            "a module fn",
+            "@Schema.rename(\"x\")\nfn f() -> int:\n    return 1\n",
+        ),
+        (
+            "a method",
+            "struct U:\n    @Schema.rename(\"x\")\n    fn f(self) -> int:\n        return 1\n",
+        ),
+        (
+            "a protocol member",
+            "protocol P:\n    @Schema.rename(\"x\")\n    fn f(self) -> int\n",
+        ),
+    ] {
+        let e = expand_err(src);
+        assert!(
+            e.contains("belongs on a type's header, field or variant"),
+            "{label}: {e}"
+        );
+    }
+}
+
+#[test]
+fn a_namespaced_attr_on_an_enum_header_or_variant_checks_the_listing() {
+    // The rule covers enums too, in both attribute positions (T1 plumbed `Enum.attrs`).
+    let header = expand_err("@Schema.rename_all(\"camelCase\")\nenum E:\n    A\n");
+    assert!(
+        header.contains("`@Schema.rename_all` needs `enum E` to list `Schema`"),
+        "{}",
+        header
+    );
+    let variant = expand_err("enum E:\n    @Schema.rename(\"a\")\n    A\n");
+    assert!(
+        variant.contains("`@Schema.rename` needs `enum E` to list `Schema`"),
+        "{}",
+        variant
+    );
+    // A listed enum passes, so the rule does not reject the supported shape.
+    let dir = crate::test_support::TmpDir::new();
+    dir.write("ns.chz", SCHEMA_LIB);
+    let entry = dir.write(
+        "main.chz",
+        "import Schema from ns\n\
+         enum E(Schema):\n    \
+             @Schema.rename(\"a\")\n    \
+             A\n",
+    );
+    super::build_graph(&entry, None, None).expect("a listed enum owns its variant attribute");
+}
+
+#[test]
+fn an_unimported_global_protocol_listing_owns_its_namespaced_attr() {
+    // `Any` is declared in `std.prelude`, so `struct U(Any)` needs no import and no import chain
+    // resolves it; the listing's own name is its declared name. A namespaced attribute on such a
+    // type must not be told to list the protocol it already lists. (A builtin protocol like `Eq`
+    // is NOT in this family: `chezzi check` requires `import Eq from std.cmp` for it.)
+    let dir = crate::test_support::TmpDir::new();
+    let entry = dir.write(
+        "main.chz",
+        "struct U(Any):\n    @Any.tag(\"x\")\n    name: str\n",
+    );
+    super::build_graph(&entry, None, None).expect("a global protocol listing owns its attribute");
+}
+
+#[test]
+fn a_listed_alias_or_type_alias_is_named_by_the_protocols_declared_name() {
+    // D1: the prefix is the DECLARED name. Both an import alias (`import Schema as S`) and a local
+    // `type` alias reach a protocol the checker accepts, so the error for the alias spelling must
+    // name the legal spelling instead of claiming the listing is missing.
+    for (label, src, legal) in [
+        (
+            "an import alias",
+            "import Schema as S from ns\n\
+             struct U(S):\n    @S.rename(\"x\")\n    name: str\n",
+            "`@Schema.rename`",
+        ),
+        (
+            "a type alias",
+            "protocol Tagged:\n    pass\n\
+             type TagAlias = Tagged\n\
+             struct U(TagAlias):\n    @TagAlias.rename(\"x\")\n    name: str\n",
+            "`@Tagged.rename`",
+        ),
+    ] {
+        let dir = crate::test_support::TmpDir::new();
+        dir.write("ns.chz", SCHEMA_LIB);
+        let entry = dir.write("main.chz", src);
+        let e = match super::build_graph(&entry, None, None) {
+            Ok(_) => panic!("{label}: the listing's spelling must not own the attribute"),
+            Err(e) => e,
+        };
+        assert!(e.message.contains(legal), "{label}: {}", e.message);
+    }
+    // The declared spelling is legal in both shapes.
+    for (label, src) in [
+        (
+            "an import alias",
+            "import Schema as S from ns\nstruct U(S):\n    @Schema.rename(\"x\")\n    name: str\n",
+        ),
+        (
+            "a type alias",
+            "protocol Tagged:\n    pass\ntype TagAlias = Tagged\n\
+             struct U(TagAlias):\n    @Tagged.rename(\"x\")\n    name: str\n",
+        ),
+    ] {
+        let dir = crate::test_support::TmpDir::new();
+        dir.write("ns.chz", SCHEMA_LIB);
+        let entry = dir.write("main.chz", src);
+        super::build_graph(&entry, None, None).unwrap_or_else(|e| panic!("{label}: {}", e.message));
+    }
+}
+
+#[test]
+fn an_unnamespaced_attr_is_still_accepted_and_ignored() {
+    // D2: only a NAMESPACED attribute is validated. A bare unknown one keeps today's open rule.
+    let dir = crate::test_support::TmpDir::new();
+    let entry = dir.write("main.chz", "struct U:\n    @rename(\"x\")\n    name: str\n");
+    super::build_graph(&entry, None, None).expect("an unnamespaced attribute stays ignored");
+}
+
 // ----- the wire grid is exhaustive over std/meta's declarations ------------------------------
 
 /// The variant names of `enum <name>` in `std/meta.chz`. A variant is a non-comment line inside the
