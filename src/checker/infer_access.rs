@@ -223,10 +223,25 @@ impl Checker {
                     .get(mname)
                     .and_then(|id| self.module_sigs.get(id))
                     // TICKET-196: the slot's final type (`fn_value_ty` for a `certain_fn`).
-                    .map(|sig| sig.value_ty(name).cloned());
+                    .and_then(|sig| sig.member(name))
+                    .map(|m| (m.ty.clone(), m.holds_fn(), m.doc.clone()));
                 match member {
-                    Some(Some(ty)) => ty,
-                    _ => {
+                    Some((ty, holds_fn, doc)) => {
+                        // Editor hover (probe-gated no-op): a module member read as a value records
+                        // the slot's own doc and its `Func`/`Field` role here, BEFORE the generic
+                        // `hover_record_expr` Field arm runs (first hit wins) — that arm carries no
+                        // doc, so `lib.VALUE` would otherwise show only its type.
+                        if self.hover_probe.is_some() {
+                            let kind = if holds_fn {
+                                HoverKind::Func
+                            } else {
+                                HoverKind::Field
+                            };
+                            self.hover_record_at(name_span, &ty, kind, doc);
+                        }
+                        ty
+                    }
+                    None => {
                         if let Some(owner) = self.private_module_member_owner(mname, name) {
                             self.private_error(name_span, name, owner);
                             return Ty::Unknown;

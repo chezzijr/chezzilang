@@ -392,6 +392,13 @@ impl Checker {
                     self.infer_all(args);
                     return Ty::Unknown;
                 };
+                // Editor hover (probe-gated no-op): the ctor signature the bare `Point(...)` path
+                // records, at the module-qualified name token (`lib.Point(1, 2)`). One builder
+                // (`struct_ctor_display_ty`), so both spellings cannot disagree.
+                if self.hover_probe.is_some() {
+                    let fty = Self::struct_ctor_display_ty(&info, &key);
+                    self.hover_record_at(name_span, &fty, HoverKind::Func, info.doc.clone());
+                }
                 self.infer_qualified_struct_call(&info, name, &key, args, targs, span, expected)
             }
             // `module.Ctor(args)` — a qualified native builtin CONSTRUCTOR (`concurrency.Shared(0)`,

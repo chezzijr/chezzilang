@@ -470,8 +470,8 @@ impl Checker {
                 }
                 // Editor hover (decl-site): record the ALIASED type at the alias-name token. Gated
                 // strictly on the probe so the extra `resolve_type` never runs in normal checking; on
-                // an invalid alias it may add a duplicate error, but hover returns None on ANY error,
-                // so observable behavior is unchanged.
+                // an invalid alias it may add a duplicate error, but the hover path never reads the
+                // error channel, so the recorded hover is unchanged.
                 if self.hover_probe.is_some()
                     && let Some(body) = self.aliases.get(name).cloned()
                 {

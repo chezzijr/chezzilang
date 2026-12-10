@@ -752,9 +752,20 @@ impl Checker {
                             );
                         }
                     } else if let Some(m) = sig.member(member) {
-                        // Editor hover (decl-site): record the imported value's type at the bound name.
+                        // Editor hover (decl-site): record the imported value's type and doc at the
+                        // bound name, and seed `name_docs` so a later bare use (`print(VALUE)`) shows
+                        // the same doc — the qualified read (`lib.VALUE`) uses `MemberSig.doc`, and
+                        // this is the per-name import's only route to it.
                         if self.hover_probe.is_some() {
-                            self.hover_record_at(*name_span, &m.ty, HoverKind::Other, None);
+                            self.hover_record_at(
+                                *name_span,
+                                &m.ty,
+                                HoverKind::Other,
+                                m.doc.clone(),
+                            );
+                            if let Some(doc) = &m.doc {
+                                self.name_docs.insert(bind.clone(), doc.clone());
+                            }
                         }
                         self.declare(bind, m.ty.clone());
                         // The bind is a SNAPSHOT copy of the module global — rebinding it is rejected

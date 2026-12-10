@@ -208,9 +208,11 @@ pub enum HoverKind {
 /// Editor-tooling introspection (LSP hover): re-run the SAME deps-first checking pass as
 /// [`check_graph`] over `graph`, but with a single-position PROBE armed on the ENTRY module. Returns
 /// `Some((type_display, kind))` for the leaf expression / binding / field-name whose anchor position
-/// is the 1-based `(line, col)` token start — and ONLY when the whole program type-checks (mirrors
-/// the "no type when the program doesn't check" contract). `None` otherwise. Behavior-preserving:
-/// the probe only records a type already computed by the normal pass; it changes no checker decision.
+/// is the 1-based `(line, col)` token start. The hit is returned even when the program has errors
+/// elsewhere (an unrelated error must not silence hover), and the display includes function
+/// parameter names ([`Ty::hover_display`]). `None` when nothing was recorded at that position.
+/// Behavior-preserving: the probe only records a type already computed by the normal pass; it
+/// changes no checker decision.
 ///
 /// Consumed by the lib's `editor::hover` (and through it the `chezzi-lsp` server); the default
 /// `chezzi` bin compiles `checker` privately without reaching it, so allow that target's dead-code lint.
@@ -231,12 +233,12 @@ pub fn hover_type(
         c.hover_probe = Some((line, col));
         c.hover_entry = Some(graph.entry.clone());
         c.run_graph_pass(graph, false);
-        if !c.errors.is_empty() {
-            return None;
-        }
+        // Return the probe hit even when the program has errors: an unrelated error elsewhere in
+        // the file must not silence hover on a correct symbol. A symbol that IS the error still
+        // has a type where inference got one (`?` otherwise), which is what the cursor shows.
         c.hover_result
             .take()
-            .map(|(ty, kind, doc)| (ty.to_string(), kind, doc))
+            .map(|(ty, kind, doc)| (ty.hover_display(), kind, doc))
     })
 }
 

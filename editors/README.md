@@ -15,7 +15,10 @@ The LSP is the primary, auto-extending path; the TextMate grammar is a static fa
 
 `chezzi-lsp` is a stdio language server providing **diagnostics** (type/parse errors as you type),
 **semantic tokens** (highlighting straight from the lexer), and **hover** (`K` shows the
-checker-inferred type of the symbol under the cursor).
+checker-inferred type of the symbol under the cursor). A hover on a declared function, method or
+struct constructor lists its parameter names (`fn(a: int, b: str) -> bool`), a declaration's
+doc-comment appears above the type, and an unrelated error elsewhere in the file does not disable
+hover.
 
 ### 1. Build the server
 

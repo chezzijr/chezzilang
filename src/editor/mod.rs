@@ -252,7 +252,8 @@ use crate::lexer::{measure_number, measure_string};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HoverInfo {
     /// The inferred type, ready to drop into a ```` ```chezzi ```` code block (e.g. `int`,
-    /// `fn(int) -> int`, `List[str]`).
+    /// `fn(a: int) -> int`, `List[str]`). A function type shows its parameter names where the
+    /// declaration carries them.
     pub display: String,
     /// What kind of symbol the cursor landed on (secondary metadata; `display` is the payload).
     pub kind: crate::checker::HoverKind,
@@ -266,8 +267,10 @@ pub struct HoverInfo {
 /// `span_diag` / `push_utf16_tokens`). Reverses the UTF-16 → char-column conversion, finds the lexer
 /// token under the cursor, then runs the SAME resolve → desugar → check pipeline as [`diagnostics`]
 /// over the live `source` and returns the type the checker inferred for the smallest expression /
-/// binding / field-name at that token. `None` when the cursor is off any symbol, the program fails to
-/// resolve/check, or the position carries no type (operators, keywords, desugared `?.`/`??`).
+/// binding / field-name at that token. `None` when the cursor is off any symbol, the program fails
+/// to resolve (a lex/parse error, so there is no graph), or the position carries no recorded type
+/// (operators, keywords, desugared `?.`/`??`). A TYPE error elsewhere does NOT return `None`: the
+/// symbol under the cursor still reports the type inference got for it.
 pub fn hover(path: &Path, source: &str, line: u32, character: u32) -> Option<HoverInfo> {
     let source = crate::lexer::strip_bom(source);
     // Reverse the UTF-16 column to a char column on the cursor's line.

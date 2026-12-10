@@ -207,7 +207,8 @@ pub type SumSeedTable = HashMap<CarrierKey, Option<SumSeed>>;
 /// identity and any other callee may hold a function that names its parameters differently.
 #[derive(Debug, Clone, Default)]
 pub struct FnLabels {
-    /// Surface parameter names, parallel to the function type's `params`.
+    /// Surface parameter names, parallel to the DECLARATION's full parameter list: the positional
+    /// `params` first, then the keyword-only `kw`. A name is `None` for an unnamed slot (`self`).
     pub names: Vec<Option<String>>,
     /// The FEWEST arguments a call through this value may supply — `Some(n)` when the underlying
     /// declaration's trailing parameters carry defaults the CALLEE fills itself
@@ -328,9 +329,11 @@ pub enum Ty {
     Func {
         params: Vec<Ty>,
         ret: Box<Ty>,
-        /// Surface-only parameter labels (parallel to `params`); equality-neutral (see [`FnLabels`]).
-        /// Built with the fn's/closure's param names (or an annotation's optional labels) so a value
-        /// call can resolve `g(name="Bob")` to a positional slot. IGNORED by `compatible`/`unify`. Display marks an omittable parameter (`int = …`) using `min_or`.
+        /// Surface-only parameter labels (parallel to the declaration's full parameter list, see
+        /// [`FnLabels::names`]); equality-neutral (see [`FnLabels`]). Built with the fn's/closure's
+        /// param names (or an annotation's optional labels) so a value call can resolve
+        /// `g(name="Bob")` to a positional slot. IGNORED by `compatible`/`unify`. Display marks an
+        /// omittable parameter (`int = …`) using `min_or`.
         labels: FnLabels,
         /// Whether the last param is a variadic pack (`Pack`: its slot is `List[T]`) or a C `...`
         /// follows it (`C`). PART of the type: `compatible`/`unify` compare it.
@@ -873,16 +876,26 @@ pub fn compatible(expected: &Ty, actual: &Ty) -> bool {
 
 impl fmt::Display for Ty {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.fmt_named(f, None)
+        self.fmt_named(f, None, false)
     }
 }
 
-/// A nested type rendered through [`Ty::fmt_named`] with the caller's name map.
-struct Named<'a>(&'a Ty, Option<&'a HashMap<String, String>>);
+impl Ty {
+    /// The editor-hover rendering: [`Display`] plus each function parameter's NAME when the
+    /// function type carries one (`fn(a: int, b: str) -> bool`). This is a MODE of the one
+    /// renderer, never a second renderer: diagnostics keep `Display` (labels are surface-only,
+    /// equality-neutral metadata), while hover opts in. Nested function types opt in too.
+    pub(crate) fn hover_display(&self) -> String {
+        Named(self, None, true).to_string()
+    }
+}
+
+/// A nested type rendered through [`Ty::fmt_named`] with the caller's name map and label mode.
+struct Named<'a>(&'a Ty, Option<&'a HashMap<String, String>>, bool);
 
 impl fmt::Display for Named<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.0.fmt_named(f, self.1)
+        self.0.fmt_named(f, self.1, self.2)
     }
 }
 
@@ -895,7 +908,7 @@ fn has_explicit_error(e: &Ty) -> bool {
 /// The operand of a `?` / `!` suffix. Parenthesized exactly where `parse_type_postfix` would
 /// read the bare spelling differently: a fn type (`fn() -> int?` returns `int?`) and a `Result`
 /// with an explicit error (`int!str?` is `Result[int, Option[str]]`).
-struct Operand<'a>(&'a Ty, Option<&'a HashMap<String, String>>);
+struct Operand<'a>(&'a Ty, Option<&'a HashMap<String, String>>, bool);
 
 impl fmt::Display for Operand<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -934,9 +947,9 @@ impl fmt::Display for Operand<'_> {
             | Ty::Var(_) => false,
         };
         if parens {
-            write!(f, "({})", Named(self.0, self.1))
+            write!(f, "({})", Named(self.0, self.1, self.2))
         } else {
-            write!(f, "{}", Named(self.0, self.1))
+            write!(f, "{}", Named(self.0, self.1, self.2))
         }
     }
 }
@@ -1007,7 +1020,7 @@ impl Ty {
             if names.is_empty() {
                 t.to_string()
             } else {
-                Named(t, Some(&names)).to_string()
+                Named(t, Some(&names), false).to_string()
             }
         })
     }
@@ -1018,7 +1031,7 @@ impl Ty {
         let mut keys = std::collections::BTreeSet::new();
         self.collect_nominal_keys(&mut keys);
         let names: HashMap<String, String> = keys.into_iter().map(|k| (k.clone(), k)).collect();
-        Named(self, Some(&names)).to_string()
+        Named(self, Some(&names), false).to_string()
     }
 
     /// Every nominal (struct/enum/protocol) identity key inside `self`, at any depth, plus the
@@ -1086,6 +1099,7 @@ impl Ty {
         n: &str,
         args: &[Ty],
         names: Option<&HashMap<String, String>>,
+        show_labels: bool,
     ) -> fmt::Result {
         match names.and_then(|m| m.get(n)) {
             Some(q) => write!(f, "{q}")?,
@@ -1097,17 +1111,21 @@ impl Ty {
                 if i > 0 {
                     write!(f, ", ")?;
                 }
-                write!(f, "{}", Named(a, names))?;
+                write!(f, "{}", Named(a, names, show_labels))?;
             }
             write!(f, "]")?;
         }
         Ok(())
     }
 
+    /// `show_labels` prints each function parameter's surface name (`fn(a: int) -> int`). It is
+    /// set only by [`Ty::hover_display`]; `Display` leaves it off so diagnostics keep their
+    /// labels-free, equality-neutral spelling.
     fn fmt_named(
         &self,
         f: &mut fmt::Formatter<'_>,
         names: Option<&HashMap<String, String>>,
+        show_labels: bool,
     ) -> fmt::Result {
         match self {
             Ty::Int => write!(f, "int"),
@@ -1117,27 +1135,32 @@ impl Ty {
             Ty::Bytes => write!(f, "bytes"),
             Ty::ByteArray => write!(f, "bytearray"),
             Ty::Nil => write!(f, "None"),
-            Ty::List(t) => write!(f, "List[{}]", Named(t, names)),
-            Ty::Map(k, v) => write!(f, "Map[{}, {}]", Named(k, names), Named(v, names)),
-            Ty::Set(t) => write!(f, "Set[{}]", Named(t, names)),
+            Ty::List(t) => write!(f, "List[{}]", Named(t, names, show_labels)),
+            Ty::Map(k, v) => write!(
+                f,
+                "Map[{}, {}]",
+                Named(k, names, show_labels),
+                Named(v, names, show_labels)
+            ),
+            Ty::Set(t) => write!(f, "Set[{}]", Named(t, names, show_labels)),
             // The sugar: `T!` when the error is the default `Error` or unconstrained, else `T!E`.
             // A fallible call with no value prints the prefix form the parser reads: `!E`, `!`.
             Ty::Result(t, e) => {
                 if **t != Ty::Nil && !t.is_unknown() {
-                    write!(f, "{}", Operand(t, names))?;
+                    write!(f, "{}", Operand(t, names, show_labels))?;
                 }
                 write!(f, "!")?;
                 if has_explicit_error(e) {
-                    write!(f, "{}", Named(e, names))?;
+                    write!(f, "{}", Named(e, names, show_labels))?;
                 }
                 Ok(())
             }
             Ty::Option(t) if t.is_unknown() => write!(f, "None"),
-            Ty::Option(t) => write!(f, "{}?", Operand(t, names)),
-            Ty::Channel(t) => write!(f, "Channel[{}]", Named(t, names)),
-            Ty::Shared(t) => write!(f, "Shared[{}]", Named(t, names)),
-            Ty::RwShared(t) => write!(f, "RwShared[{}]", Named(t, names)),
-            Ty::Atomic(t) => write!(f, "Atomic[{}]", Named(t, names)),
+            Ty::Option(t) => write!(f, "{}?", Operand(t, names, show_labels)),
+            Ty::Channel(t) => write!(f, "Channel[{}]", Named(t, names, show_labels)),
+            Ty::Shared(t) => write!(f, "Shared[{}]", Named(t, names, show_labels)),
+            Ty::RwShared(t) => write!(f, "RwShared[{}]", Named(t, names, show_labels)),
+            Ty::Atomic(t) => write!(f, "Atomic[{}]", Named(t, names, show_labels)),
             Ty::AtomicInt => write!(f, "AtomicInt"),
             Ty::Socket => write!(f, "Socket"),
             Ty::Listener => write!(f, "Listener"),
@@ -1149,18 +1172,26 @@ impl Ty {
             // diagnostics render the BARE display name (matching runtime display) unless `names`
             // qualifies it because a different type with the same bare name is in the same message.
             Ty::Protocol(n, args) | Ty::Struct(n, args) | Ty::Enum(n, args) => {
-                Self::fmt_nominal(f, n, args, names)
+                Self::fmt_nominal(f, n, args, names, show_labels)
             }
             Ty::Param(n) => write!(f, "{n}"),
             Ty::Module(n) => write!(f, "module {n}"),
             Ty::Func {
                 params,
                 ret,
-                labels,
+                labels: fn_labels,
                 variadic,
             } => {
                 write!(f, "fn(")?;
-                let min = labels.min_or(params.len());
+                let min = fn_labels.min_or(params.len());
+                // A parameter's surface name, when hover mode asked for it and the type carries
+                // one (`FnLabels::names` is parallel to the declaration's full parameter list).
+                let label = |i: usize| -> Option<&str> {
+                    if !show_labels {
+                        return None;
+                    }
+                    fn_labels.names.get(i).and_then(|n| n.as_deref())
+                };
                 for (i, p) in params.iter().enumerate() {
                     if i > 0 {
                         write!(f, ", ")?;
@@ -1170,9 +1201,17 @@ impl Ty {
                         && i + 1 == params.len()
                         && let Ty::List(elem) = p
                     {
-                        write!(f, "...{}", Named(elem, names))?;
+                        if let Some(name) = label(i) {
+                            write!(f, "...{name}: ")?;
+                        } else {
+                            write!(f, "...")?;
+                        }
+                        write!(f, "{}", Named(elem, names, show_labels))?;
                     } else {
-                        write!(f, "{}", Named(p, names))?;
+                        if let Some(name) = label(i) {
+                            write!(f, "{name}: ")?;
+                        }
+                        write!(f, "{}", Named(p, names, show_labels))?;
                     }
                     if i >= min {
                         write!(f, " = …")?;
@@ -1181,17 +1220,24 @@ impl Ty {
                 if *variadic == crate::ast::Variadic::C {
                     write!(f, "{}...", if params.is_empty() { "" } else { ", " })?;
                 }
-                // The keyword-only parameters after a pack are part of the type (`kw_fits`).
-                for (i, k) in labels.kw.iter().enumerate() {
-                    write!(f, ", {}", Named(k, names))?;
+                // The keyword-only parameters after a pack are part of the type (`kw_fits`). Their
+                // names sit after the positional ones in `FnLabels::names`.
+                for (i, k) in fn_labels.kw.iter().enumerate() {
+                    write!(f, ", ")?;
+                    if let Some(name) = label(params.len() + i) {
+                        write!(f, "{name}: ")?;
+                    }
+                    write!(f, "{}", Named(k, names, show_labels))?;
                     if params.len() + i >= min {
                         write!(f, " = …")?;
                     }
                 }
-                write!(f, ") -> {}", Named(ret, names))
+                write!(f, ") -> {}", Named(ret, names, show_labels))
             }
             Ty::Tuple(elems) => f.write_str(&crate::base::words::tuple_text(
-                elems.iter().map(|t| Named(t, names).to_string()),
+                elems
+                    .iter()
+                    .map(|t| Named(t, names, show_labels).to_string()),
             )),
             Ty::Unknown => write!(f, "?"),
             // A pending variable prints a token; the two diagnostic funnels replace it with the
@@ -1257,6 +1303,34 @@ mod tests {
             }
             .to_string(),
             "fn(int, str) -> bool"
+        );
+    }
+
+    #[test]
+    fn hover_display_adds_parameter_names_and_display_does_not() {
+        let n = |s: &str| Some(s.to_string());
+        let f = Ty::Func {
+            params: vec![Ty::Int, Ty::Str],
+            ret: Box::new(Ty::Bool),
+            labels: FnLabels::new(vec![n("a"), n("b")]),
+            variadic: crate::ast::Variadic::No,
+        };
+        // `Display` stays label-free (diagnostics); hover opts in.
+        assert_eq!(f.to_string(), "fn(int, str) -> bool");
+        assert_eq!(f.hover_display(), "fn(a: int, b: str) -> bool");
+        // Variadic + keyword-only names: `print`'s shape (`...args: Any, sep, end`).
+        let mut labels = FnLabels::new(vec![n("args"), n("sep"), n("end")]).with_min(1);
+        labels.kw = vec![Ty::Str, Ty::Str];
+        let v = Ty::Func {
+            params: vec![Ty::List(Box::new(Ty::Unknown))],
+            ret: Box::new(Ty::Nil),
+            labels,
+            variadic: crate::ast::Variadic::Pack,
+        };
+        assert_eq!(v.to_string(), "fn(...?, str = …, str = …) -> None");
+        assert_eq!(
+            v.hover_display(),
+            "fn(...args: ?, sep: str = …, end: str = …) -> None"
         );
     }
 

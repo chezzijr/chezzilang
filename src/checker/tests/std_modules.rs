@@ -700,8 +700,8 @@ fn math_io_os_rand_fs_representative_sigs_exact() {
     let is_nan = math.certain_fn("is_nan").expect("math.is_nan");
     assert_eq!(is_nan.ret, Ty::Bool);
     // math.pi / math.e are float module VALUES (not fns) — const lets harvested from std/math.chz.
-    assert_eq!(math.value_ty("pi"), Some(&Ty::Float));
-    assert_eq!(math.value_ty("e"), Some(&Ty::Float));
+    assert_eq!(math.member("pi").map(|m| &m.ty), Some(&Ty::Float));
+    assert_eq!(math.member("e").map(|m| &m.ty), Some(&Ty::Float));
     // math.abs is a [T: Num] generic (TICKET-214): one declared sig, no side-set.
     let abs = math.certain_fn("abs").expect("math.abs");
     assert_eq!(abs.params, vec![Ty::Param("T".into())]);

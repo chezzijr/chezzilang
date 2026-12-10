@@ -664,12 +664,14 @@ pub fn std_protocol_owner(name: &str) -> Option<&'static str> {
 pub(super) fn attach_native_module_metadata(name: &str, sig: &mut ModuleSig) {
     if let Some((_, docs)) = MODULE_FN_DOCS.iter().find(|(m, _)| *m == name) {
         for (fname, doc) in *docs {
-            if let Some(f) = sig
-                .members
-                .get_mut(*fname)
-                .and_then(|m| m.certain_fn.as_mut())
-            {
-                f.doc = Some((*doc).to_string());
+            if let Some(m) = sig.members.get_mut(*fname) {
+                // The member's doc is the ONE source both hover spellings read (`module.fn` as a
+                // value and `module.fn(...)` as a call); a later `FnSig` override must refresh it
+                // too, or the two would show different text for the same symbol.
+                m.doc = Some((*doc).to_string());
+                if let Some(f) = m.certain_fn.as_mut() {
+                    f.doc = m.doc.clone();
+                }
             }
         }
     }

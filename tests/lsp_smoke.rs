@@ -256,7 +256,7 @@ fn hover_fn_decl_name_round_trip() {
                 if msg.contains("\"id\":2") {
                     // The fn signature is rendered inside the code fence.
                     assert!(
-                        msg.contains("fn(int) -> int"),
+                        msg.contains("fn(bar: int) -> int"),
                         "hover response missing the fn signature at the decl name: {msg}"
                     );
                     assert!(

@@ -270,6 +270,7 @@ impl Checker {
                 target,
                 ty,
                 is_const,
+                doc,
                 ..
             } = &s.kind
             {
@@ -282,6 +283,7 @@ impl Checker {
                                 ty,
                                 certain_fn: None,
                                 is_const: true,
+                                doc: doc.clone(),
                             },
                         );
                     }

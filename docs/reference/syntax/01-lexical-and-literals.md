@@ -56,6 +56,10 @@ struct Point:
   `enum`, `protocol`, `type` alias, top-level binding) are its doc.
   - LSP hover shows the doc for free functions, methods, struct constructors and top-level bindings.
     For `enum`, `protocol` and `type` aliases the doc is parsed and attached but does not show on hover.
+  - A hover on a DECLARED function, method or struct constructor also lists its parameter names
+    (`fn(a: int, b: str) -> bool`), including a variadic slot (`...xs: T`) and keyword-only
+    parameters. A synthetic builtin constructor with no named parameters (`Shared(0)`) shows only
+    its types. Hover still works when another line has a type error.
   - An enum-variant constructor name hovers its signature at the declaration and at a use
     (`Val(int)` → `fn(int) -> Col`, generic `Full(T)` → `fn(T) -> Box[T]`). A variant has no doc of its own.
   - The doc is the contiguous run of comment lines with no blank line before the declaration. Stacked

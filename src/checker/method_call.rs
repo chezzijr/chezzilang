@@ -235,14 +235,16 @@ impl Checker {
                     return fsig.ret;
                 }
                 // W7-21 — a module GLOBAL that HOLDS a function value is callable through the module
-                // (`m.G()`), like CPython's `m.G()` and Go's `pkg.G()`. Editor hover, same as the `fsig` path above: the
-                // member's own `Ty::Func` IS what `record_method_hover` would build from an `FnSig`,
-                // so record it directly (no doc — a slot without `certain_fn` carries none).
+                // (`m.G()`), like CPython's `m.G()` and Go's `pkg.G()`. Editor hover, same as the `fsig`
+                // path above: the member's own `Ty::Func` IS what `record_method_hover` would build from
+                // an `FnSig`, so record it directly with the member's doc (the one source the value
+                // read also uses, so both spellings show the same text).
                 if self.hover_probe.is_some()
                     && let Some(t @ Ty::Func { .. }) = &vty
                 {
                     let t = t.clone();
-                    self.hover_record_at(name_span, &t, HoverKind::Func, None);
+                    let doc = member.as_ref().and_then(|m| m.doc.clone());
+                    self.hover_record_at(name_span, &t, HoverKind::Func, doc);
                 }
                 match vty {
                     // STRICT — a module global holds a function VALUE, and a `Ty::Func` does not say

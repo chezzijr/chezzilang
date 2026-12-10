@@ -213,7 +213,7 @@ fn hover_fn_param_type() {
 fn hover_fn_name() {
     // A bare use of a function name reports its function type.
     let h = hov("fn f(a: int) -> int:\n    return a\nf\n", 2, 0).expect("hover on fn name");
-    assert_eq!(h.display, "fn(int) -> int");
+    assert_eq!(h.display, "fn(a: int) -> int");
 }
 
 #[test]
@@ -409,9 +409,12 @@ fn hover_none_on_operator() {
 }
 
 #[test]
-fn hover_no_check_returns_none() {
-    // The program does not type-check (`zzz` undefined) → hover returns None.
-    assert_eq!(hov("x := zzz\n", 0, 0), None);
+fn hover_on_the_erroneous_symbol_shows_unknown() {
+    // A program with an error still hovers: the erroneous binding reports the `?` inference got
+    // for it, instead of silencing hover on the whole file (see `hover_survives_an_unrelated_error`).
+    let h = hov("x := zzz\n", 0, 0).expect("hover on the erroneous binding");
+    assert_eq!(h.display, "?");
+    assert_eq!(h.kind, crate::checker::HoverKind::Local);
 }
 
 #[test]
@@ -448,7 +451,7 @@ fn hover_free_fn_callee() {
     // Hovering the CALLEE `inc` of a call `inc(3)` reports the function's signature.
     let src = "fn inc(x: int) -> int:\n    return x + 1\ninc(3)\n";
     let h = hov(src, 2, 0).expect("hover on free-fn callee");
-    assert_eq!(h.display, "fn(int) -> int");
+    assert_eq!(h.display, "fn(x: int) -> int");
     assert_eq!(h.kind, crate::checker::HoverKind::Func);
 }
 
@@ -457,7 +460,7 @@ fn hover_struct_ctor_callee() {
     // Hovering the ctor callee `Vec2` of `Vec2(1, 2)` reports a fn from fields to the struct.
     let src = "struct Vec2:\n    x: int\n    y: int\nVec2(1, 2)\n";
     let h = hov(src, 3, 0).expect("hover on struct-ctor callee");
-    assert_eq!(h.display, "fn(int, int) -> Vec2");
+    assert_eq!(h.display, "fn(x: int, y: int) -> Vec2");
     assert_eq!(h.kind, crate::checker::HoverKind::Func);
 }
 
@@ -466,7 +469,7 @@ fn hover_generic_fn_callee() {
     // A generic fn callee reports its DECLARED signature with the type parameters intact.
     let src = "import Arithmetic from std.ops\nfn combine[T: Arithmetic](a: T, b: T) -> T:\n    return a + b\ncombine(1, 2)\n";
     let h = hov(src, 3, 0).expect("hover on generic-fn callee");
-    assert_eq!(h.display, "fn(T, T) -> T");
+    assert_eq!(h.display, "fn(a: T, b: T) -> T");
     assert_eq!(h.kind, crate::checker::HoverKind::Func);
 }
 
@@ -476,7 +479,10 @@ fn hover_builtin_callee_print() {
     // shows its fn type: the variadic `...Any`, then the defaulted keyword-only `sep`/`end` (part of
     // the fn type, `FnLabels::kw_fits`), returning `None`.
     let h = hov("print(\"hi\")\n", 0, 0).expect("hover on builtin print callee");
-    assert_eq!(h.display, "fn(...Any, str = …, str = …) -> None");
+    assert_eq!(
+        h.display,
+        "fn(...args: Any, sep: str = …, end: str = …) -> None"
+    );
     assert_eq!(h.kind, crate::checker::HoverKind::Func);
 }
 
@@ -506,7 +512,7 @@ fn hover_stdlib_module_fn() {
     let src = "import std.math\nx := math.sqrt(2.0)\n";
     // line 1 `x := math.` → `sqrt` at char col 10.
     let h = hov(src, 1, 10).expect("hover on std.math.sqrt");
-    assert_eq!(h.display, "fn(float) -> float");
+    assert_eq!(h.display, "fn(x: float) -> float");
     assert_eq!(h.kind, crate::checker::HoverKind::Func);
 }
 
@@ -515,7 +521,7 @@ fn hover_method_callee() {
     // Hovering a method name in `c.foo(2)` reports the method's CALL signature (receiver stripped).
     let src = "struct C:\n    n: int\n    fn foo(self, n: int) -> int:\n        return n\nc := C(1)\nc.foo(2)\n";
     let h = hov(src, 5, 2).expect("hover on method callee");
-    assert_eq!(h.display, "fn(int) -> int");
+    assert_eq!(h.display, "fn(n: int) -> int");
     assert_eq!(h.kind, crate::checker::HoverKind::Func);
 }
 
@@ -580,7 +586,7 @@ fn hover_static_method_callee() {
 fn hover_builtin_static_method_shows_its_decl() {
     // `List.from_iter` is declared in `std/prelude.chz`; its hover is that declaration's signature.
     let h = hov("xs := List.from_iter([1])\n", 0, 12).expect("hover on List.from_iter");
-    assert_eq!(h.display, "fn(S) -> List[T]");
+    assert_eq!(h.display, "fn(xs: S) -> List[T]");
     assert_eq!(h.kind, crate::checker::HoverKind::Func);
 }
 
@@ -599,7 +605,7 @@ fn hover_builtin_callee_chr() {
     // callee_display_ty -> builtin_sig. `len(...)` is method-only (not a free fn / not reserved-
     // callable), so `len(x)` is an undefined-name error and is out of scope here.
     let h = hov("chr(65)\n", 0, 0).expect("hover on builtin chr callee");
-    assert_eq!(h.display, "fn(int) -> str");
+    assert_eq!(h.display, "fn(n: int) -> str");
     assert_eq!(h.kind, crate::checker::HoverKind::Func);
 }
 
@@ -714,6 +720,18 @@ fn hover_module_fn_sqrt_shows_doc() {
         doc.to_lowercase().contains("square root"),
         "expected 'square root' blurb, got: {doc:?}"
     );
+}
+
+#[test]
+fn hover_native_fn_value_and_call_show_the_same_doc() {
+    // A native module fn's authored doc is attached after the harvest; both the value read
+    // (`os.getcwd`) and the call (`os.getcwd()`) must read that ONE post-attach doc, never the
+    // harvest-time `std/os.chz` comment for one spelling and the authored blurb for the other.
+    let src = "import std.os\ng := os.getcwd\ny := os.getcwd()\n";
+    let value = hov(src, 1, 8).expect("hover on os.getcwd as a value");
+    let call = hov(src, 2, 8).expect("hover on the os.getcwd call");
+    assert!(value.doc.is_some(), "value read lost its doc");
+    assert_eq!(value.doc, call.doc, "value and call must show one doc");
 }
 
 #[test]
@@ -852,7 +870,7 @@ fn hover_free_fn_decl_name() {
     // to strip for a free fn), matching the call-site hover. `foo` token starts at col 3.
     let h = hov("fn foo(bar: int) -> int:\n    return bar\n", 0, 3)
         .expect("hover on free fn decl name");
-    assert_eq!(h.display, "fn(int) -> int");
+    assert_eq!(h.display, "fn(bar: int) -> int");
     assert_eq!(h.kind, crate::checker::HoverKind::Func);
 }
 
@@ -865,7 +883,7 @@ fn hover_free_fn_decl_name_shows_doc() {
         3,
     )
     .expect("hover on free fn decl name with doc");
-    assert_eq!(h.display, "fn(int) -> int");
+    assert_eq!(h.display, "fn(bar: int) -> int");
     assert_eq!(h.doc.as_deref(), Some("doubles it"));
 }
 
@@ -875,7 +893,7 @@ fn hover_generic_free_fn_decl_name() {
     // generic sig Displays its type params. `pick` token starts at col 3.
     let h = hov("fn pick[T](a: T, b: T) -> T:\n    return a\n", 0, 3)
         .expect("hover on generic free fn decl name");
-    assert_eq!(h.display, "fn(T, T) -> T");
+    assert_eq!(h.display, "fn(a: T, b: T) -> T");
     assert_eq!(h.kind, crate::checker::HoverKind::Func);
 }
 
@@ -894,7 +912,7 @@ fn hover_import_module_alias() {
 #[test]
 fn hover_from_import_name() {
     let h = hov("import sqrt from std.math\n", 0, 7).expect("hover on from-import name");
-    assert_eq!(h.display, "fn(float) -> float");
+    assert_eq!(h.display, "fn(x: float) -> float");
     assert_eq!(h.kind, crate::checker::HoverKind::Func);
 }
 
@@ -1157,16 +1175,91 @@ fn hover_module_fn_value_member_call() {
     let dir = std::env::temp_dir().join(format!("chezzi_hov_w721_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("k.chz"), "fn one() -> int:\n    return 1\n").unwrap();
-    std::fs::write(dir.join("l.chz"), "import k\nBARE := k.one\n").unwrap();
-    let src = "import l\nprint(l.BARE())\n";
+    std::fs::write(
+        dir.join("l.chz"),
+        "import k\n# the bare fn value\nBARE := k.one\n",
+    )
+    .unwrap();
+    let src = "import l\nprint(l.BARE())\nprint(l.BARE)\n";
     let entry = dir.join("main.chz");
     std::fs::write(&entry, src).unwrap();
-    // Line 1 (0-based), the `BARE` token starts at char col 8: `print(l.BARE())`.
-    let h = hover(&entry, src, 1, 8);
+    // `BARE` starts at char col 8 on both lines (`print(l.BARE...)`).
+    let call = hover(&entry, src, 1, 8);
+    let value = hover(&entry, src, 2, 8);
     let _ = std::fs::remove_dir_all(&dir);
-    let h = h.expect("hover on a module fn-value member call");
-    assert_eq!(h.display, "fn() -> int");
+    let call = call.expect("hover on a module fn-value member call");
+    let value = value.expect("hover on a module fn-value member read");
+    assert_eq!(call.display, "fn() -> int");
+    assert_eq!(value.display, "fn() -> int");
+    assert_eq!(
+        call.doc.as_deref(),
+        Some("the bare fn value"),
+        "the call form must read the same member doc as the value form"
+    );
+    assert_eq!(value.doc, call.doc);
+    assert_eq!(call.kind, crate::checker::HoverKind::Func);
+}
+
+/// An unrelated type error must not silence hover: the probe still returns the type recorded for
+/// a symbol that checks cleanly on another line.
+#[test]
+fn hover_survives_an_unrelated_error() {
+    let src = "fn f(a: int) -> int:\n    return a\nbad: int = \"no\"\nf(1)\n";
+    let h = hov(src, 3, 0).expect("hover on a good symbol beside an unrelated error");
+    assert_eq!(h.display, "fn(a: int) -> int");
     assert_eq!(h.kind, crate::checker::HoverKind::Func);
+}
+
+/// A struct ctor reached through a module path (`lib.Point`) hovers like the bare `Point`: each
+/// field's name is a label, and the struct's doc crosses the module boundary.
+#[test]
+fn hover_qualified_struct_ctor_shows_fields_and_doc() {
+    let dir = std::env::temp_dir().join(format!("chezzi_hov_qctor_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("lib.chz"),
+        "# a point\nstruct Point:\n    x: int\n    y: int\n",
+    )
+    .unwrap();
+    let src = "import lib\np := lib.Point(1, 2)\n";
+    let entry = dir.join("main.chz");
+    std::fs::write(&entry, src).unwrap();
+    let h = hover(&entry, src, 1, 9);
+    let _ = std::fs::remove_dir_all(&dir);
+    let h = h.expect("hover on a module-qualified struct ctor");
+    assert_eq!(h.display, "fn(x: int, y: int) -> Point");
+    assert_eq!(h.doc.as_deref(), Some("a point"));
+    assert_eq!(h.kind, crate::checker::HoverKind::Func);
+}
+
+/// A module-level value's doc-comment crosses the module boundary on its use-site hover.
+#[test]
+fn hover_module_value_shows_its_doc() {
+    let dir = std::env::temp_dir().join(format!("chezzi_hov_mdoc_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("lib.chz"), "# a constant\nVALUE := 42\n").unwrap();
+    let src = "import lib\nprint(lib.VALUE)\n";
+    let entry = dir.join("main.chz");
+    std::fs::write(&entry, src).unwrap();
+    let qualified = hover(&entry, src, 1, 10);
+    // The per-name import must carry the same doc: on its import line AND at the bare use.
+    let from_src = "import VALUE from lib\nprint(VALUE)\n";
+    let from_entry = dir.join("fromimp.chz");
+    std::fs::write(&from_entry, from_src).unwrap();
+    let import_line = hover(&from_entry, from_src, 0, 7);
+    let bare_use = hover(&from_entry, from_src, 1, 6);
+    let _ = std::fs::remove_dir_all(&dir);
+
+    let qualified = qualified.expect("hover on an imported module value");
+    assert_eq!(qualified.display, "int");
+    assert_eq!(qualified.doc.as_deref(), Some("a constant"));
+    assert_eq!(qualified.kind, crate::checker::HoverKind::Field);
+
+    let import_line = import_line.expect("hover on the from-imported value's name");
+    assert_eq!(import_line.doc.as_deref(), Some("a constant"));
+    let bare_use = bare_use.expect("hover on the from-imported value's use");
+    assert_eq!(bare_use.display, "int");
+    assert_eq!(bare_use.doc.as_deref(), Some("a constant"));
 }
 
 /// A5 — a type error inside an IMPORTED module carries its own path (not the entry's), and its

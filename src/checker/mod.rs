@@ -801,6 +801,10 @@ struct MemberSig {
     certain_fn: Option<FnSig>,
     /// A `const` top-level let, or a native constant.
     is_const: bool,
+    /// The slot's doc-comment, carried across the module boundary for an importer's hover: a
+    /// top-level let's doc (from the defining module's `name_docs`) or a fn's `FnSig::doc`.
+    /// Editor-only; never read by checking or codegen.
+    doc: Option<String>,
 }
 
 impl MemberSig {
@@ -870,18 +874,16 @@ impl ModuleSig {
             .filter_map(|(n, m)| m.certain_fn.as_ref().map(|f| (n, f)))
     }
 
-    fn value_ty(&self, n: &str) -> Option<&Ty> {
-        self.members.get(n).map(|m| &m.ty)
-    }
-
     fn insert_fn(&mut self, n: String, f: FnSig) {
         let ty = fn_value_ty(&f);
+        let doc = f.doc.clone();
         self.members.insert(
             n,
             MemberSig {
                 ty,
                 certain_fn: Some(f),
                 is_const: false,
+                doc,
             },
         );
     }

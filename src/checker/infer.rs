@@ -615,6 +615,23 @@ impl Checker {
         }
     }
 
+    /// The DISPLAY-only constructor signature of a struct: `fn(field: T, …) -> Struct[T…]`, each
+    /// field's name as its label. The ONE builder for both spellings' hover — bare (`Point(…)`)
+    /// and module-qualified (`lib.Point(…)`) — so they cannot disagree.
+    pub(super) fn struct_ctor_display_ty(info: &StructInfo, key: &str) -> Ty {
+        Ty::Func {
+            params: info.fields.iter().map(|(_, t)| t.clone()).collect(),
+            ret: Box::new(Ty::Struct(key.to_string(), param_shape(&info.type_params))),
+            labels: FnLabels::new(
+                info.fields
+                    .iter()
+                    .map(|(field, _)| Some(field.clone()))
+                    .collect(),
+            ),
+            variadic: crate::ast::Variadic::No,
+        }
+    }
+
     /// Editor hover for a `from M import T` user type (struct/enum). Computes the effective
     /// doc — the type's own decl docstring carried across the module boundary, else a `kind (from
     /// module)` fallback — then (1) seeds `name_docs[bind]` so a later bare (`x: T`) / generic-head
@@ -739,21 +756,11 @@ impl Checker {
         // ctor callee must display the FLAT `builtin_container_sig` shape (`fn(?) -> List[?]`), NOT a
         // struct-ctor sig synthesized from the (empty) field list. Skip the struct branch for these so
         // they fall through to `builtin_sig` below (mirrors `resolve_type`'s reserved-type guard).
-        if builtin_container_sig(name).is_none()
-            && let Some(info) = self.structs.get(&self.bare_key(name))
-        {
-            let params: Vec<Ty> = info.fields.iter().map(|(_, t)| t.clone()).collect();
-            let targs: Vec<Ty> = info
-                .type_params
-                .iter()
-                .map(|tp| Ty::Param(tp.name.clone()))
-                .collect();
-            return Some(Ty::Func {
-                params,
-                ret: Box::new(Ty::Struct(name.to_string(), targs)),
-                labels: FnLabels::default(),
-                variadic: crate::ast::Variadic::No,
-            });
+        if builtin_container_sig(name).is_none() {
+            let key = self.bare_key(name);
+            if let Some(info) = self.structs.get(&key) {
+                return Some(Self::struct_ctor_display_ty(info, &key));
+            }
         }
         // A free / constructor builtin (`print`/`range`/`List`/`Channel`/…): a DISPLAY-only signature
         // from `builtin_sig` (the inference arms aren't a single queryable sig). Reserved names can't

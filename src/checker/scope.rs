@@ -49,12 +49,20 @@ impl Checker {
             let Some(ty) = ty else {
                 continue;
             };
+            // A top-level let's doc lives in `name_docs`; a fn's rides its `FnSig`. Either
+            // crosses the boundary so an importer's hover shows the declaration's comment.
+            let doc = self
+                .name_docs
+                .get(name)
+                .cloned()
+                .or_else(|| certain_fn.as_ref().and_then(|f| f.doc.clone()));
             sig.members.insert(
                 name.clone(),
                 MemberSig {
                     ty,
                     certain_fn,
                     is_const: g.is_const(),
+                    doc,
                 },
             );
         }
