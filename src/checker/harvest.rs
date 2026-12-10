@@ -678,7 +678,8 @@ impl Checker {
 
     /// Fill `self.protocols` from the `protocol` declarations in `std/*.chz` (`std_protocol_decls`),
     /// the one source of which protocols exist and their shapes. Runs as stdlib, so the declarations
-    /// resolve names no user module sees.
+    /// resolve names no user module sees; every std-declared nominal type name is made visible for
+    /// the harvest only, so a sig may name a sibling module's struct/enum.
     ///
     /// The shapes depend only on the embedded std sources, so a process harvests them once and
     /// every later checker (`chezzi run` builds two) copies that table. A shape may name a
@@ -693,6 +694,55 @@ impl Checker {
             return;
         }
         let outer_std = std::mem::replace(&mut self.current_module_is_stdlib, true);
+        // A protocol sig may name a nominal type declared in a sibling std module (`Schema` names
+        // `Shape`/`Value` from `std.experiment`): the harvest runs with no declaring module's
+        // scope, so make every embedded std struct/enum name visible for the harvest only (the
+        // caller's sets are restored below; `begin_module` clears them per module regardless).
+        let outer_struct_names = std::mem::take(&mut self.struct_names);
+        let outer_enum_names = std::mem::take(&mut self.enum_names);
+        for (rel, _) in crate::native::std_embed::STD_FILES {
+            let Some(ast) = crate::resolver::std_module_ast(rel) else {
+                continue;
+            };
+            for stmt in &ast.stmts {
+                match &stmt.kind {
+                    StmtKind::Struct { name, .. } | StmtKind::NativeStruct { name, .. } => {
+                        if !is_module_private(name) {
+                            self.struct_names.insert(name.clone());
+                        }
+                    }
+                    StmtKind::Enum { name, .. } | StmtKind::NativeEnum { name, .. } => {
+                        if !is_module_private(name) {
+                            self.enum_names.insert(name.clone());
+                        }
+                    }
+                    StmtKind::TypeAlias { .. }
+                    | StmtKind::Protocol { .. }
+                    | StmtKind::NativeType { .. }
+                    | StmtKind::Let { .. }
+                    | StmtKind::Assign { .. }
+                    | StmtKind::Fn(_)
+                    | StmtKind::If { .. }
+                    | StmtKind::For { .. }
+                    | StmtKind::While { .. }
+                    | StmtKind::Match { .. }
+                    | StmtKind::Return(_)
+                    | StmtKind::Yield(_)
+                    | StmtKind::Defer(_)
+                    | StmtKind::Parallel { .. }
+                    | StmtKind::Spawn(_)
+                    | StmtKind::Wait { .. }
+                    | StmtKind::Break
+                    | StmtKind::Continue
+                    | StmtKind::Pass
+                    | StmtKind::Import(_)
+                    | StmtKind::Extern { .. }
+                    | StmtKind::Native(_)
+                    | StmtKind::Assert { .. }
+                    | StmtKind::Expr(_) => {}
+                }
+            }
+        }
         let mark = self.errors.len() + self.warnings.len();
         for d in super::graph_pass::std_protocol_decls() {
             if let StmtKind::Protocol { type_params, .. } = &d.stmt.kind {
@@ -712,6 +762,8 @@ impl Checker {
             }
         }
         self.current_module_is_stdlib = outer_std;
+        self.struct_names = outer_struct_names;
+        self.enum_names = outer_enum_names;
         // A diagnostic would be this checker's own; a clean harvest is the same for every checker.
         if self.errors.len() + self.warnings.len() == mark {
             let _ = SHAPES.set(

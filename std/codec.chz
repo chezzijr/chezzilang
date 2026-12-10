@@ -1,0 +1,167 @@
+# std.codec — the std-owned `Schema` protocol and its derive (importable markers, T5).
+#
+# `Schema` is marked with `@generated_by(derive_schema)` HERE, beside the macro, so a type in any
+# module that lists it gets `shape`/`build`/`dump` generated with no local derive copy:
+#
+#     import Schema from std.codec
+#     struct User(Schema): ...
+#
+# The protocol's signatures name `Value`/`Shape` from `std.experiment`, and the generated bodies
+# are spliced into the listing module, where those same names must also be bound — so a listing
+# module imports them from `std.experiment` too (see `tests/chz/macro/std_codec_test.chz`).
+#
+# `std.json` deliberately does NOT import this module: the `json.decode[T: Schema]` adapter waits
+# for one shared Value/Json tree (`std.experiment` already imports `std.json`, so json -> codec ->
+# experiment -> json would be a cycle). `decode`/`encode` below are the codec-side pair over
+# `Value` in the meantime.
+#
+# The derive is the productionized copy of the proof in `tests/chz/macro/schema_test.chz`:
+# structs only, scalar fields, `@rename` wire names.
+
+import std.meta
+import std.json
+import Item from std.meta
+import Shape, ShapeField, Value, json_of_value, value_of from std.experiment
+
+protocol Schema:
+    @generated_by(derive_schema)
+    fn shape() -> Shape
+    @generated_by(derive_schema)
+    fn build(v: Value) -> Self!
+    @generated_by(derive_schema)
+    fn dump(self) -> Value
+
+# ----- the derive ------------------------------------------------------------------------------
+
+# A `str` as a string-literal syntax node. A runtime `str` hole is not auto-wrapped (M2 lowers only
+# literal holes), so a macro that wants a name or literal in its output builds one here.
+fn str_expr(s: str) -> std.meta.Expr:
+    return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Str(s))
+
+# The wire name of a field: its `@rename("…")` argument, else its Chezzi name. Every member
+# generator reads this one helper, so `shape`, `build` and `dump` cannot disagree. `Attr.args` holds
+# each argument's rendered source, so a string literal still carries its quotes.
+fn wire_name(name: str, attrs: List[std.meta.Attr], span: std.meta.Span) -> str:
+    wire := name
+    renamed := false
+    for a in attrs:
+        if a.name != "rename":
+            continue
+        if renamed:
+            return std.meta.compile_error("`@rename` is written once per field", span)
+        if a.args.len() != 1:
+            return std.meta.compile_error("`@rename` takes one string: `@rename(\"wire\")`", span)
+        arg := a.args[0]
+        if not arg.starts_with("\"") or not arg.ends_with("\""):
+            return std.meta.compile_error("`@rename` takes a string literal", span)
+        wire = arg.strip_prefix("\"").strip_suffix("\"")
+        renamed = true
+    return wire
+
+fn shape_field(f: std.meta.Field) -> std.meta.Expr:
+    key := wire_name(f.name, f.attrs, f.span)
+    return @quote: ShapeField($(str_expr(key)), $(str_expr(f.ty.text)))
+
+fn struct_shape(s: std.meta.Struct) -> std.meta.Expr:
+    parts: List[std.meta.Expr] = []
+    for f in s.fields:
+        parts.push(shape_field(f))
+    return @quote: Shape($(str_expr(s.name)), [$(parts...)], [])
+
+# `(v.field("id")?).as_int()?` — the inner `?` propagates a missing field, the outer one a wrong
+# kind, so `build` reports a bad document instead of faulting. The parentheses are load-bearing:
+# `v.field(…)?` followed by `.` would parse as an optional chain (`?.`), which a quote cannot
+# capture yet.
+fn read_field(v: std.meta.Expr, f: std.meta.Field) -> std.meta.Expr:
+    key := wire_name(f.name, f.attrs, f.span)
+    match f.ty.text:
+        "int":
+            return @quote: ($(v).field($(str_expr(key)))?).as_int()?
+        "float":
+            return @quote: ($(v).field($(str_expr(key)))?).as_float()?
+        "str":
+            return @quote: ($(v).field($(str_expr(key)))?).as_str()?
+        "bool":
+            return @quote: ($(v).field($(str_expr(key)))?).as_bool()?
+        _:
+            return std.meta.compile_error(
+                "derive_schema: unsupported field type '" + f.ty.text + "'", f.span
+            )
+
+fn struct_build(s: std.meta.Struct, sig: std.meta.Member) -> std.meta.Expr:
+    if sig.params.len() != 1:
+        return std.meta.compile_error("build must take one `Value` parameter", sig.span)
+    v := std.meta.ident(sig.params[0].name)
+    reads: List[std.meta.Expr] = []
+    for f in s.fields:
+        reads.push(read_field(v, f))
+    return @quote: ?$(std.meta.ident(s.name))($(reads...))
+
+fn self_field(f: std.meta.Field) -> std.meta.Expr:
+    return std.meta.Expr(
+        std.meta.Span(0, 0), std.meta.ExprKind.Field(std.meta.ident("self"), f.name)
+    )
+
+fn dump_field(f: std.meta.Field) -> std.meta.Expr:
+    access := self_field(f)
+    match f.ty.text:
+        "int":
+            return @quote: Value.Int($(access))
+        "float":
+            return @quote: Value.Float($(access))
+        "str":
+            return @quote: Value.Str($(access))
+        "bool":
+            return @quote: Value.Bool($(access))
+        _:
+            return std.meta.compile_error(
+                "derive_schema: unsupported field type '" + f.ty.text + "'", f.span
+            )
+
+fn struct_dump(s: std.meta.Struct) -> std.meta.Expr:
+    flat: List[std.meta.Expr] = []
+    for f in s.fields:
+        flat.push(str_expr(wire_name(f.name, f.attrs, f.span)))
+        flat.push(dump_field(f))
+    obj := std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Map(flat))
+    return @quote: Value.Obj($(obj))
+
+@macro
+fn derive_schema(sig: std.meta.Member, item: Item) -> std.meta.Expr:
+    match item:
+        Item.Struct(s):
+            # One validation pass over the whole type: two fields (renamed or not) may not share a
+            # wire name, or a document could not tell them apart. The SECOND field owns the error.
+            seen: List[str] = []
+            for f in s.fields:
+                w := wire_name(f.name, f.attrs, f.span)
+                if seen.contains(w):
+                    return std.meta.compile_error(
+                        "derive_schema: two fields share the wire name '" + w + "'", f.span
+                    )
+                seen.push(w)
+            match sig.name:
+                "shape":
+                    return struct_shape(s)
+                "build":
+                    return struct_build(s, sig)
+                "dump":
+                    return struct_dump(s)
+                _:
+                    return std.meta.compile_error(
+                        "no generated member '" + sig.name + "'", sig.span
+                    )
+        Item.Enum(_):
+            return std.meta.compile_error(
+                "derive_schema handles structs only", sig.span
+            )
+
+# ----- the codec-side decode/encode pair --------------------------------------------------------
+
+fn decode[T: Schema](s: str) -> T!:
+    return T.build(value_of(json.parse(s)?)?)
+
+# The derive-aware inverse of `decode`: `dump` is the wire document, so a renamed field encodes
+# under its wire name (plain `json.encode` walks the Chezzi field names and cannot see the derive).
+fn encode[T: Schema](v: T) -> str!:
+    return ?json.stringify(json_of_value(v.dump())?)

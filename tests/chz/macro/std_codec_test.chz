@@ -1,0 +1,73 @@
+# T5 (importable markers): the std-owned `Schema` protocol. This module imports the protocol and
+# its derive from `std.codec` and declares NO local protocol and NO local derive copy — the
+# generated `shape`/`build`/`dump` come from the marking on the std protocol.
+#
+# `Value`/`Shape`/`ShapeField` are imported from `std.experiment` because the protocol's
+# signatures (and the generated bodies spliced into this module) spell those names here.
+
+import std.json
+import Schema, decode, encode from std.codec
+import Shape, ShapeField, Value, value_of from std.experiment
+
+struct User(Schema):
+    id: int
+    name: str
+
+fn parse_value(s: str) -> Value!:
+    return value_of(json.parse(s)?)
+
+test fn the_std_schema_generates_shape():
+    assert User.shape().to_source() == "User(id: int, name: str)"
+
+test fn the_std_schema_generates_build():
+    match parse_value(r"""{"id": 1, "name": "ann"}"""):
+        ?v:
+            match User.build(v):
+                ?u:
+                    assert u.id == 1
+                    assert u.name == "ann"
+                !e:
+                    assert false
+        !e:
+            assert false
+
+test fn the_std_schema_generates_dump():
+    dumped := User(1, "ann").dump()
+    match parse_value(r"""{"id": 1, "name": "ann"}"""):
+        ?want:
+            assert dumped == want
+        !e:
+            assert false
+
+test fn a_std_schema_type_round_trips_through_json():
+    u := User(7, "bob")
+    match encode[User](u):
+        ?text:
+            match decode[User](text):
+                ?back:
+                    assert back == u
+                !e:
+                    assert false
+        !e:
+            assert false
+
+# Overriding one generated member still wins over the std marking; the other two still generate.
+struct Custom(Schema):
+    id: int
+    name: str
+
+    fn dump(self) -> Value:
+        return Value.Str("custom")
+
+test fn a_user_written_member_wins_over_the_std_marking():
+    assert Custom(1, "ann").dump() == Value.Str("custom")
+    assert Custom.shape().to_source() == "Custom(id: int, name: str)"
+    match parse_value(r"""{"id": 2, "name": "bo"}"""):
+        ?v:
+            match Custom.build(v):
+                ?c:
+                    assert c == Custom(2, "bo")
+                !e:
+                    assert false
+        !e:
+            assert false

@@ -145,7 +145,11 @@ impl Checker {
                     }
                 }
                 StmtKind::Protocol { name, .. } => {
-                    if let Some(info) = self.protocol_shape(name).cloned() {
+                    // The defining module's OWN shape under its bare key (as the struct/enum arms
+                    // above), never a name resolution: a user protocol named like a std one
+                    // (`Schema` beside `std.codec`'s) must export its own shape, not the seeded
+                    // std one `protocol_shape(name)` would find by bare name.
+                    if let Some(info) = self.protocols.get(&self.bare_key(name)).cloned() {
                         let doc = self.name_docs.get(name).cloned();
                         Self::export_protocol(&mut sig, name, info, doc);
                     }

@@ -772,6 +772,9 @@ struct ProtocolFacts {
     is_std: bool,
     /// Its required (body-less) member names.
     required: Vec<String>,
+    /// Its required members marked `@generated_by`. A std protocol's listing drops mid-splice
+    /// only for one of these (T5); its unmarked requirements keep the listing, as before.
+    generated: Vec<String>,
     /// Its parent protocols (`protocol B(A):` → `[A]`), the supertrait rule's input.
     embeds: Vec<crate::ast::Bound>,
 }
@@ -803,11 +806,19 @@ fn protocols(graph: &ModuleGraph) -> Protocols {
                     .map(|m| m.name.clone())
                     .collect();
                 out.required.extend(required.iter().cloned());
+                let generated: Vec<String> = methods
+                    .iter()
+                    .filter(|m| {
+                        m.body.is_none() && m.attrs.iter().any(|a| a.name == "generated_by")
+                    })
+                    .map(|m| m.name.clone())
+                    .collect();
                 out.by_key
                     .entry((module.id.clone(), name.clone()))
                     .or_insert(ProtocolFacts {
                         is_std: module.is_std(),
                         required,
+                        generated,
                         embeds: embeds.clone(),
                     });
             }
@@ -883,10 +894,12 @@ fn resolve_listed_protocol(
 }
 
 /// Keep a type's protocol listing in the CHECK graph unless it is a USER protocol whose required
-/// member is absent. Absent means one of two things: the macro expander is mid-splice (the member is
-/// being generated), or the program genuinely misses it (the final check, on the real graph, still
-/// reports that). A std protocol stays listed: `Comparable`/`Hashable` derive their member, and a
-/// genuinely missing std member is the final check's job. This check graph is never executed.
+/// member is absent, or a STD protocol whose MARKED (`@generated_by`) required member is absent.
+/// Absent means one of two things: the macro expander is mid-splice (the member is being generated),
+/// or the program genuinely misses it (the final check, on the real graph, still reports that). A
+/// std protocol otherwise stays listed: `Comparable`/`Hashable` derive their member, and a genuinely
+/// missing unmarked std member is the final check's job; a marked std member (T5's `Schema`) is
+/// mid-splice here, so its listing drops like a user protocol's. This check graph is never executed.
 ///
 /// Dropping a listing must keep the graph SUPERTRAIT-CONSISTENT: the checker's parent rule is exact
 /// (listing a child does not list its parent), so a kept child whose listed parent was dropped would
@@ -910,11 +923,12 @@ fn keep_listings(
         .and_then(|key| table.by_key.get(&key))
     {
         Some(facts) => {
-            !facts.is_std
-                && !facts
-                    .required
-                    .iter()
-                    .all(|name| methods.iter().any(|m| &m.name == name))
+            let missing = |name: &str| !methods.iter().any(|m| m.name == name);
+            if facts.is_std {
+                facts.generated.iter().any(|name| missing(name))
+            } else {
+                facts.required.iter().any(|name| missing(name))
+            }
         }
         None => false,
     };
