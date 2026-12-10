@@ -340,13 +340,14 @@ fn str_list(items: Vec<String>, span: Span) -> Expr {
     )
 }
 
-/// `Span(line, col)` for a node.
+/// `Span(line, col, file)` for a node.
 fn span_cell(span: Span, access: &MetaAccess) -> Expr {
     call(
         &access.span,
         vec![
             int_lit(i64::from(span.line), span),
             int_lit(i64::from(span.col), span),
+            int_lit(i64::from(span.file), span),
         ],
         span,
     )

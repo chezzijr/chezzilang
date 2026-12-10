@@ -12,11 +12,14 @@
 
 import AtomicInt from std.concurrency
 
-# A source position. `file` is deliberately absent: a macro's requested span is read in the caller's
-# file, and the spans it is handed are the caller's (plan D28).
+# A source position. `file` is the span's OWNING module (0 = synthesized); it is what lets
+# `compile_error` report a span in the file that owns it: a field handed to a derive is the listing
+# type's file, a protocol member's signature is the marking's file, and `Span(0, 0)` falls back to
+# the invocation (plan D28, D42's sibling).
 struct Span:
     line: int
     col: int
+    file: int = 0
 
     fn to_source(self) -> str:
         return "{self.line}:{self.col}"
@@ -553,8 +556,9 @@ fn with_span(e: Expr, s: Span) -> Expr:
     return Expr(s, e.kind)
 
 # Abort compilation with `msg` at `span`. A macro calls this in return position, so `T` is the
-# enclosing function's return type. The runner turns the panic into a compile error AT `span` (the
-# `[compile_error]` prefix is how it reads the span back out of a panic message); a `Span(0, 0)` is
-# synthesized and the error lands on the invocation instead.
+# enclosing function's return type. The runner turns the panic into a compile error AT `span`: the
+# `[compile_error]` prefix carries `line:col:file` so the error lands in the file that owns the span
+# (a listing field vs. the marking's signature), and a `Span(0, 0)` is synthesized, so the error
+# lands on the invocation instead.
 fn compile_error[T](msg: str, span: Span) -> T:
-    panic("[compile_error] {span.line}:{span.col} {msg}")
+    panic("[compile_error] {span.line}:{span.col}:{span.file} {msg}")

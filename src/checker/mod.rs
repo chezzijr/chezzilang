@@ -817,8 +817,9 @@ impl MemberSig {
 /// The one spelling rule for a module-private name: a `_` name, in every module (std or user).
 /// `Checker::std_internal_hidden` reads it for native methods and [`ModuleSig::seal_private`] for
 /// a module's export record. A reader in the DECLARING module keeps access
-/// (`Checker::hides_field`/`member_hidden` compare [`StructInfo::module_idx`]).
-pub(crate) fn is_module_private(name: &str) -> bool {
+/// (`Checker::hides_field`/`member_hidden` compare [`StructInfo::module_idx`]). Public because the
+/// macro expander (its own crate) refuses a cross-module marking that names such a macro.
+pub fn is_module_private(name: &str) -> bool {
     name.starts_with('_')
 }
 

@@ -155,6 +155,8 @@ fn expand_impl(
             &driver,
             &mut fresh,
             with_source,
+            // A call's arguments are quoted source; only a generated member builds `Item` views.
+            false,
         )?;
         for (call, (value, sources)) in calls.iter().zip(values) {
             let source = sources.join("\n");
@@ -399,6 +401,7 @@ fn span_value(span: Span, names: &generated::MetaNames) -> Result<Expr, ResolveE
         vec![
             int_lit(i64::from(span.line), span),
             int_lit(i64::from(span.col), span),
+            int_lit(i64::from(span.file), span),
         ],
         span,
     ))
@@ -506,6 +509,7 @@ fn run_batch(
     driver: &str,
     fresh: &mut u32,
     with_source: bool,
+    needs_item: bool,
 ) -> Result<Vec<(Decoded, Vec<String>)>, ResolveError> {
     let home = m.home;
     let driver = driver.to_string();
@@ -550,7 +554,9 @@ fn run_batch(
         reduced.extend(driver_stmts(&callee, &spots, &driver, with_source, shape));
         runner.modules[entry].ast.stmts = reduced;
         inject_meta_alias(&mut runner, entry);
-        inject_item_alias(&mut runner, entry);
+        if needs_item {
+            inject_item_alias(&mut runner, entry);
+        }
     } else {
         // A non-entry home keeps every DECLARATION for the check (the entry's `from`-import still
         // names its members, so dropping them would report "has no member") but is reduced like the
@@ -563,7 +569,9 @@ fn run_batch(
         entry_out.extend(driver_stmts(&callee, &spots, &driver, with_source, shape));
         runner.modules[entry].ast.stmts = entry_out;
         inject_meta_alias(&mut runner, entry);
-        inject_item_alias(&mut runner, entry);
+        if needs_item {
+            inject_item_alias(&mut runner, entry);
+        }
         inject_macro_alias(&mut runner, entry, home, &m.decl_name, &callee);
         kept_home = Some(kept);
     }
@@ -1764,27 +1772,30 @@ fn run_runners(
 
 // ----- decoding the wire form ----------------------------------------------------------
 
-/// std.meta's `compile_error` panic prefix: `[compile_error] <line>:<col> <message>`.
+/// std.meta's `compile_error` panic prefix: `[compile_error] <line>:<col>:<file> <message>`.
 const COMPILE_ERROR_MARK: &str = "[compile_error] ";
 
 /// The span and message a `compile_error` panic carries, or `None` for any other panic.
 ///
 /// A Chezzi panic has no structured payload, so the requested span travels in the message text
-/// (std/meta.chz's `compile_error` is the only writer of this prefix). `fallback` is the invocation
-/// span: a synthesized `Span(0, 0)` points nowhere, so that diagnostic goes to the invocation.
+/// (std/meta.chz's `compile_error` is the only writer of this prefix). `file` is the span's owning
+/// module (`0` = synthesized): a listing field's span is the entry's, a protocol member's signature
+/// is the marking's, and either diagnostic must name the file that owns it. `fallback` is the
+/// invocation span: a synthesized `Span(0, 0)` points nowhere, so that diagnostic goes there.
 fn compile_error_at(message: &str, fallback: Span) -> Option<(Span, String)> {
     let rest = message.strip_prefix(COMPILE_ERROR_MARK)?;
     let (pos, text) = rest.split_once(' ')?;
-    let (line, col) = pos.split_once(':')?;
-    let line: u32 = line.parse().ok()?;
-    let col: u32 = col.parse().ok()?;
+    let mut parts = pos.split(':');
+    let line: u32 = parts.next()?.parse().ok()?;
+    let col: u32 = parts.next()?.parse().ok()?;
+    let file: u32 = parts.next()?.parse().ok()?;
     let span = if line == 0 && col == 0 {
         fallback
     } else {
         Span {
             line,
             col,
-            file: fallback.file,
+            file: if file == 0 { fallback.file } else { file },
         }
     };
     Some((span, text.to_string()))

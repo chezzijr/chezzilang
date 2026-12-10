@@ -116,8 +116,11 @@ print(Point(1, 2).describe())    # "struct Point"
 The generated member is spliced as an ordinary method, so the checker and compiler need to know
 nothing about macros. A `@generated_by` marking may live in the type's own module or in any
 imported module, `std` included; the macro name in a marking resolves in the **marking's module**
-(a sibling function, or that module's own `from`-import), not in the entry. A marking no entry
-type lists is inert: nothing is generated and nothing errors. A type triggers the protocols it
+(a sibling function, or that module's own `from`-import), not in the entry. That macro must be
+public: a `_` name is module-private and cannot be bound in the listing module, so a marking in
+another module may not name one. A marking that no entry type lists generates nothing and is not
+reported as unused; its own attribute is still validated, so a malformed marking (no macro name,
+two names) is a compile error wherever it is written. A type triggers the protocols it
 lists — and the checker requires listing a
 protocol's parents too, so a generated parent member triggers from that listing. When two listed
 protocols mark the same member name, the first listed **on the type** provides the body, and a
@@ -130,7 +133,10 @@ name, resolved through the listing module's imports — never by spelling alone.
 spellings trigger an imported marking: a bare from-import name (`import Schema from codec`, then
 `struct U(Schema)`), an alias (`import Schema as S from codec`, then `struct U(S)`), and a dotted
 prefix (`import codec`, then `struct U(codec.Schema)`). A same-named protocol declared locally
-does not steal the trigger: each listing gets its own protocol's marking.
+does not steal the trigger: each listing gets its own protocol's marking. A listing spelled through
+a local `type` alias (`type S = Schema`, then `struct U(S)`) is not matched: the checker accepts it
+as the protocol, but the expander resolves declarations and imports only, so no member is generated
+and the checker then reports the missing member.
 
 `std.codec` owns such a marking for its `Schema` protocol, so a type needs no local derive copy:
 
@@ -213,7 +219,9 @@ The syntax types and helpers a macro uses, imported from `std.meta`:
 - Helpers: `ident(name)`, `gensym(prefix)`, `with_span(e, span)`, `compile_error(msg, span)`.
 
 `compile_error(msg, span)` aborts compilation with `msg` at `span`; a `Span(0, 0)` falls back to
-the invocation site. Every view also has `to_source()`; `Expr` has the `kind` field. `Field.attrs`
+the invocation site. A span carries the file it came from, so a derive that refuses a listing
+field points at that field in the listing's file, while a refusal of its own protocol's signature
+points at the marking. Every view also has `to_source()`; `Expr` has the `kind` field. `Field.attrs`
 and `Variant.attrs` carry the declaration's attributes as `Attr(name, args)` data, with each
 argument as its rendered source text; whether an attribute means anything is the macro's decision.
 `Struct.type_params` and `Enum.type_params` list the declaration's type-parameter names.

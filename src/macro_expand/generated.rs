@@ -8,8 +8,8 @@ use super::*;
 
 // ----- generated members: `@generated_by` -----------------------------------------------
 
-/// One marked protocol member to derive: its protocol, the protocol's type-parameter names, the
-/// signature, the macro, and the span of the `@generated_by` attribute.
+/// One marked protocol member to derive: the declaring module and protocol name (its identity), the
+/// protocol's type-parameter names, the member signature, and the macro name.
 pub(super) struct GenMember {
     protocol: String,
     /// The module that DECLARES the protocol (and usually the macro): the macro name resolves in
@@ -256,6 +256,21 @@ pub(super) fn expand_generated_members(
             let g0 = &marked[first.marked];
             // Resolve in the MARKING's module: the macro is its sibling or its own `from`-import.
             let m = resolve_macro(graph, home, &name, g0.sig.name_span)?;
+            // A driver always lives in the ENTRY, so another module's macro is bound there by a
+            // synthesized `from`-import (D43). A module-private (`_`) name is not importable — the
+            // checker drops it from the module's export record — so the alias would surface as an
+            // incomprehensible "unknown name `$macro_call_…`"; refuse it here, in the marking's
+            // own words, instead.
+            if home != entry && crate::checker::is_module_private(&m.decl_name) {
+                return Err(err(
+                    g0.sig.name_span,
+                    format!(
+                        "the macro `{}` in `@generated_by` is module-private: a marking in another \
+                         module must name a public macro (drop the leading `_`)",
+                        m.decl_name
+                    ),
+                ));
+            }
             let batch: Vec<Job> = idxs
                 .iter()
                 .map(|&i| Job {
@@ -273,6 +288,9 @@ pub(super) fn expand_generated_members(
                 &first.driver,
                 fresh,
                 with_source,
+                // A generated member's view is an `std.meta.Item`: bind `Item` under its
+                // unspellable alias for the driver (a call batch never builds one).
+                true,
             )?;
             for (&i, value) in idxs.iter().zip(values) {
                 let at = &marked[plans[i].marked];

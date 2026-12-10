@@ -1484,9 +1484,8 @@ fn a_cross_module_macro_is_sandboxed_in_its_own_module() {
 
 #[test]
 fn a_cross_module_compile_error_span_is_read_in_the_caller() {
-    // `std.meta.Span` carries line/col only, no file. The spans a macro is HANDED (an argument, a
-    // field of the item) are the caller's, so a requested span is read in the call site's file —
-    // driven by this macro's own literal here, which is the same rule the argument case relies on.
+    // A `std.meta.Span` built by the macro (file 0 = synthesized) names no file, so its line/col is
+    // read in the call site's file — the same rule a handed-in span follows through its own file.
     let lib = "import std.meta\n\
                @macro\n\
                fn m() -> std.meta.Expr:\n    \
@@ -2051,4 +2050,97 @@ fn an_unused_marking_in_another_module_needs_no_macro_to_exist() {
     );
     let entry = dir.write("main.chz", "import lib\n");
     super::build_graph(&entry, None, None, None).expect("an unused marking is inert");
+}
+
+#[test]
+fn a_dep_marking_may_not_name_a_module_private_macro() {
+    // A driver lives in the entry, so a dep macro is bound there by a synthesized `from`-import. A
+    // `_` name is sealed from importers, so the alias used to fail as `unknown name
+    // '$macro_call__d_3'` at desugar. The marking must be refused in its own words instead.
+    let lib = "import std.meta\n\
+               import Item from std.meta\n\
+               protocol P:\n    @generated_by(_d)\n    fn f() -> int\n\
+               @macro\n\
+               fn _d(sig: std.meta.Member, item: Item) -> std.meta.Expr:\n    return @quote: 1\n";
+    let e = expand_two(lib, "import P from lib\nstruct S(P):\n    x: int\n")
+        .expect_err("a dep marking may not name a module-private macro")
+        .message;
+    assert!(e.contains("module-private"), "{e}");
+    assert!(e.contains("_d"), "{e}");
+    assert!(!e.contains("$macro_call"), "{e}");
+    // The same module's marking may still use its private helper.
+    let same = "import std.meta\n\
+                import Item from std.meta\n\
+                protocol P:\n    @generated_by(_d)\n    fn f() -> int\n\
+                @macro\n\
+                fn _d(sig: std.meta.Member, item: Item) -> std.meta.Expr:\n    return @quote: 1\n\
+                struct S(P):\n    x: int\n";
+    let dir = crate::test_support::TmpDir::new();
+    let entry = dir.write("main.chz", same);
+    super::build_graph(&entry, None, None).expect("a same-module marking may name a private macro");
+}
+
+#[test]
+fn a_dep_markings_field_span_is_read_in_the_entry_file() {
+    // A listing field's span is the ENTRY's (`std.meta.Span(file)` carries that), so a derive that
+    // refuses the field must name the entry file at the field's line — never the dependency file
+    // at the entry's line (the caret landed on a `#` comment in `std/codec.chz` before the fix).
+    let lib = "import std.meta\nimport Item from std.meta\n\n\
+               protocol P:\n    @generated_by(d)\n    fn f() -> int\n\n\
+               @macro\n\
+               fn d(sig: std.meta.Member, item: Item) -> std.meta.Expr:\n    \
+                   match item:\n        \
+                       Item.Struct(s):\n            \
+                           return std.meta.compile_error(\"bad field\", s.fields[0].span)\n        \
+                       Item.Enum(_):\n            \
+                           return std.meta.compile_error(\"bad item\", sig.span)\n";
+    let dir = crate::test_support::TmpDir::new();
+    dir.write("lib.chz", lib);
+    let entry = dir.write(
+        "main.chz",
+        "import P from lib\n\nstruct S(P):\n    bad: int\n",
+    );
+    let e = super::build_graph(&entry, None, None)
+        .map(|_| ())
+        .expect_err("the derive refuses the field");
+    assert!(e.message.contains("bad field"), "{}", e.message);
+    let path = e.path.expect("the diagnostic carries a file");
+    assert!(
+        path.ends_with("main.chz"),
+        "the field's own file, got {}",
+        path.display()
+    );
+    assert_eq!((e.span.line, e.span.col), (4, 5), "the field's own span");
+}
+
+#[test]
+fn a_dep_markings_signature_span_is_read_in_the_marking_file() {
+    // A protocol member's signature span belongs to the MARKING's module; a derive that refuses the
+    // signature must name that file, even though the generated body is spliced into the entry.
+    let lib = "import std.meta\nimport Item from std.meta\n\n\
+               protocol P:\n    @generated_by(d)\n    fn f() -> int\n\n\
+               @macro\n\
+               fn d(sig: std.meta.Member, item: Item) -> std.meta.Expr:\n    \
+                   return std.meta.compile_error(\"bad sig\", sig.span)\n";
+    let dir = crate::test_support::TmpDir::new();
+    dir.write("lib.chz", lib);
+    let entry = dir.write(
+        "main.chz",
+        "import P from lib\n\nstruct S(P):\n    x: int\n",
+    );
+    let e = super::build_graph(&entry, None, None)
+        .map(|_| ())
+        .expect_err("the derive refuses the signature");
+    assert!(e.message.contains("bad sig"), "{}", e.message);
+    let path = e.path.expect("the diagnostic carries a file");
+    assert!(
+        path.ends_with("lib.chz"),
+        "the signature's own file, got {}",
+        path.display()
+    );
+    assert_eq!(
+        (e.span.line, e.span.col),
+        (6, 8),
+        "the signature's own span"
+    );
 }
