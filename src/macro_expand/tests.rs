@@ -2017,6 +2017,13 @@ fn a_schema_attribute_in_a_position_the_derive_never_reads_names_its_position() 
     );
 }
 
+#[test]
+fn a_bare_rename_on_the_type_header_names_the_namespaced_spelling() {
+    // The header path reads the policy, but a bare `@rename` there must not fall through silently.
+    let e = codec_err("@rename(\"x\")\nstruct U(Schema):\n    name: str\n");
+    assert!(e.message.contains("@Schema.rename"), "{}", e.message);
+}
+
 // ----- the wire grid is exhaustive over std/meta's declarations ------------------------------
 
 /// The variant names of `enum <name>` in `std/meta.chz`. A variant is a non-comment line inside the
