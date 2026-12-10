@@ -60,6 +60,27 @@ fn derive_single(sig: std.meta.Member, item: Item) -> std.meta.Member:
         Item.Enum(_):
             return std.meta.compile_error("derive_single handles structs only", sig.span)
 
+# A returned member whose body ends in a bare expression: the same trailing-expression rule as a
+# body-only block result applies (T39) — the bare expression becomes the return.
+protocol InlineDump:
+    @generated_by(derive_inline)
+    fn dump(self) -> str
+
+struct Inline(InlineDump):
+    id: int
+
+@macro
+fn derive_inline(sig: std.meta.Member, item: Item) -> std.meta.Member:
+    match item:
+        Item.Struct(_):
+            return @quote:
+                fn dump(self) -> str: "inline"
+        Item.Enum(_):
+            return std.meta.compile_error("derive_inline handles structs only", sig.span)
+
+test fn a_returned_member_with_a_bare_trailing_expression_returns_it():
+    assert Inline(1).dump() == "inline"
+
 # ----- tests ---------------------------------------------------------------------------------
 
 test fn a_member_list_splices_every_member():

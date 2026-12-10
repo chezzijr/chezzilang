@@ -814,18 +814,7 @@ fn generated_method(sig: &MethodSig, where_bounds: &[TypeParam], result: Decoded
             };
             vec![Stmt { kind, span }]
         }
-        Decoded::Block(mut stmts) => {
-            if sig.ret.is_some()
-                && let Some(last) = stmts.last_mut()
-                && matches!(last.kind, StmtKind::Expr(_))
-            {
-                let StmtKind::Expr(e) = std::mem::replace(&mut last.kind, StmtKind::Pass) else {
-                    unreachable!("checked above")
-                };
-                last.kind = StmtKind::Return(Some(e));
-            }
-            stmts
-        }
+        Decoded::Block(stmts) => as_returning_body(stmts, sig.ret.is_some()),
         // A member list is spliced by `spliced_member`, never through the marked signature.
         Decoded::Member(_) | Decoded::Members(_) => {
             unreachable!("a returned member is spliced with its own signature")
@@ -845,6 +834,22 @@ fn generated_method(sig: &MethodSig, where_bounds: &[TypeParam], result: Decoded
         inline_expr_body: false,
         doc: None,
     }
+}
+
+/// A statement body for a member with a return type: a trailing bare expression becomes the
+/// return (the one rule both splice paths share — a quoted body reads the same written either
+/// way). Without a return type the statements stand as written.
+fn as_returning_body(mut stmts: Vec<Stmt>, has_ret: bool) -> Vec<Stmt> {
+    if has_ret
+        && let Some(last) = stmts.last_mut()
+        && matches!(last.kind, StmtKind::Expr(_))
+    {
+        let StmtKind::Expr(e) = std::mem::replace(&mut last.kind, StmtKind::Pass) else {
+            unreachable!("checked above")
+        };
+        last.kind = StmtKind::Return(Some(e));
+    }
+    stmts
 }
 
 /// The function a RETURNED member becomes (plan D36): its own signature and body, so the protocol
@@ -892,13 +897,15 @@ fn spliced_member(
         ret,
         // A declaration-only member is spliced as an empty (`pass`) body: a void member is then a
         // no-op, and a member with a return type gets the checker's ordinary "can fall off the end"
-        // error instead of an expander veto.
-        body: m.body.clone().unwrap_or_else(|| {
-            vec![Stmt {
+        // error instead of an expander veto. A carried body gets the same trailing-expression
+        // rule as a body-only block (T39): a bare final expression is the return.
+        body: match &m.body {
+            Some(stmts) => as_returning_body(stmts.clone(), m.ret.is_some()),
+            None => vec![Stmt {
                 kind: StmtKind::Pass,
                 span: m.span,
-            }]
-        }),
+            }],
+        },
         is_generator: false,
         is_test: false,
         inline_expr_body: false,
