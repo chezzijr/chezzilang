@@ -597,6 +597,10 @@ impl Checker {
     /// Record `(ty, kind)` as the hover result if `span` is the armed probe position (entry module,
     /// first hit wins). The single place a probe hit is committed; both the expr-leaf path and the
     /// let-binding path funnel through here. A no-op when no probe is armed.
+    ///
+    /// The hit also carries `members_of_ty(ty)` — the ONE computation of "what may follow a `.`",
+    /// shared by hover and completion. Computed here (not in the editor) because this is where the
+    /// checker still holds the tables; probe-gated, so an ordinary check allocates nothing.
     pub(super) fn hover_record_at(
         &mut self,
         span: Span,
@@ -611,7 +615,12 @@ impl Checker {
             return;
         }
         if span.line == pl && span.col == pc {
-            self.hover_result = Some((ty.clone(), kind, doc));
+            self.hover_result = Some(HoverHit {
+                display: ty.hover_display(),
+                kind,
+                doc,
+                members: self.members_of_ty(ty),
+            });
         }
     }
 

@@ -1471,7 +1471,7 @@ struct Checker {
     /// First probe hit: the inferred type + its classification + the symbol's doc-comment (if any).
     /// First-write-wins (children infer before parents; only leaves/bindings record), so the smallest
     /// covering symbol's type is kept.
-    hover_result: Option<(Ty, HoverKind, Option<String>)>,
+    hover_result: Option<HoverHit>,
     /// EDITOR HOVER: doc-comment for the entry module's non-fn type decls (struct/enum/protocol/
     /// alias) + top-level lets, keyed by simple name. Populated per module from the AST in
     /// `collect_docs`; consulted by the hover Ident/type-name sites. Keyed by simple name is safe
@@ -1549,6 +1549,7 @@ mod infer;
 mod infer_access;
 mod infer_ops;
 pub mod json_decode;
+mod members;
 mod method_call;
 mod pattern;
 mod resolve;
@@ -1584,6 +1585,7 @@ mod witness_sig;
 mod writes;
 pub use entry::*;
 mod tables;
+pub use members::{HoverHit, Member, MemberKind};
 pub use tables::*;
 mod graph_pass;
 mod ty_util;

@@ -207,15 +207,17 @@ pub enum HoverKind {
 
 /// Editor-tooling introspection (LSP hover): re-run the SAME deps-first checking pass as
 /// [`check_graph`] over `graph`, but with a single-position PROBE armed on the ENTRY module. Returns
-/// `Some((type_display, kind))` for the leaf expression / binding / field-name whose anchor position
-/// is the 1-based `(line, col)` token start. The hit is returned even when the program has errors
-/// elsewhere (an unrelated error must not silence hover), and the display includes function
-/// parameter names ([`Ty::hover_display`]). `None` when nothing was recorded at that position.
+/// the [`HoverHit`] (type display + classification + doc + the type's members) for the leaf
+/// expression / binding / field-name whose anchor position is the 1-based `(line, col)` token start.
+/// The hit is returned even when the program has errors elsewhere (an unrelated error must not
+/// silence hover), and the display includes function parameter names ([`Ty::hover_display`]). `None`
+/// when nothing was recorded at that position.
 /// Behavior-preserving: the probe only records a type already computed by the normal pass; it
 /// changes no checker decision.
 ///
-/// Consumed by the lib's `editor::hover` (and through it the `chezzi-lsp` server); the default
-/// `chezzi` bin compiles `checker` privately without reaching it, so allow that target's dead-code lint.
+/// Consumed by the lib's `editor::hover`/`editor::completion` (and through them the `chezzi-lsp`
+/// server); the default `chezzi` bin compiles `checker` privately without reaching it, so allow that
+/// target's dead-code lint.
 ///
 /// Runs on [`crate::on_frontend_stack_scoped`]'s dedicated stack, like every other fn here that drives
 /// `run_graph_pass`. This one was left unwrapped and relied on `editor::hover` wrapping its caller
@@ -223,11 +225,7 @@ pub enum HoverKind {
 /// hover ran the whole checker on a ~2 MiB LSP tokio worker. Wrapping HERE is what makes the doc block
 /// on `EQ_BOUNDS_MAX_NODES` ("every caller is on 1 GiB by construction") true rather than aspirational.
 #[allow(dead_code)]
-pub fn hover_type(
-    graph: &ModuleGraph,
-    line: u32,
-    col: u32,
-) -> Option<(String, HoverKind, Option<String>)> {
+pub fn hover_type(graph: &ModuleGraph, line: u32, col: u32) -> Option<HoverHit> {
     crate::on_frontend_stack_scoped(move || {
         let mut c = Checker::new();
         c.hover_probe = Some((line, col));
@@ -236,9 +234,7 @@ pub fn hover_type(
         // Return the probe hit even when the program has errors: an unrelated error elsewhere in
         // the file must not silence hover on a correct symbol. A symbol that IS the error still
         // has a type where inference got one (`?` otherwise), which is what the cursor shows.
-        c.hover_result
-            .take()
-            .map(|(ty, kind, doc)| (ty.hover_display(), kind, doc))
+        c.hover_result.take()
     })
 }
 

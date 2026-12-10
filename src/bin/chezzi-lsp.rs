@@ -231,6 +231,11 @@ impl LanguageServer for Backend {
                 ),
                 // Hover (`K`): show the checker-inferred type of the symbol under the cursor.
                 hover_provider: Some(HoverProviderCapability::Simple(true)),
+                // Completion: the members of the expression before a `.` (`xs.`, `self.cfg.`, `m.`).
+                completion_provider: Some(CompletionOptions {
+                    trigger_characters: Some(vec![".".to_string()]),
+                    ..Default::default()
+                }),
                 ..Default::default()
             },
         })
@@ -316,8 +321,12 @@ impl LanguageServer for Backend {
             .unwrap_or_default();
         let toks = chezzi::editor::semantic_tokens(&text);
         let flat = chezzi::editor::encode_semantic_tokens(&toks);
-        let data: Vec<SemanticToken> = flat
-            .chunks_exact(5)
+        // `encode_semantic_tokens` emits exactly five `u32`s per token (delta_line, delta_start,
+        // length, token_type, token_modifiers) — `as_chunks` states that in the types.
+        let (rows, rest) = flat.as_chunks::<5>();
+        debug_assert!(rest.is_empty(), "the encoder must emit whole 5-tuples");
+        let data: Vec<SemanticToken> = rows
+            .iter()
             .map(|c| SemanticToken {
                 delta_line: c[0],
                 delta_start: c[1],
@@ -330,6 +339,52 @@ impl LanguageServer for Backend {
             result_id: None,
             data,
         })))
+    }
+
+    /// `textDocument/completion`: the members of the expression before the `.` under the cursor.
+    /// All real work is `chezzi::editor::completion` (hover on the repaired buffer + the checker's
+    /// one member enumerator); this maps its rows to protocol items, including the same Markdown
+    /// rendering hover uses (a std doc may carry a fence or a bare `Heap[T]`).
+    async fn completion(&self, params: CompletionParams) -> Result<Option<CompletionResponse>> {
+        let uri = params.text_document_position.text_document.uri;
+        let pos = params.text_document_position.position;
+        let text = self
+            .docs
+            .lock()
+            .await
+            .get(&uri)
+            .cloned()
+            .unwrap_or_default();
+        let path = uri
+            .to_file_path()
+            .unwrap_or_else(|_| std::path::PathBuf::from(uri.path()));
+        let items: Vec<CompletionItem> =
+            chezzi::editor::completion(&path, &text, pos.line, pos.character)
+                .into_iter()
+                .map(|m| CompletionItem {
+                    label: m.name,
+                    kind: Some(match m.kind {
+                        chezzi::checker::MemberKind::Field => CompletionItemKind::FIELD,
+                        chezzi::checker::MemberKind::Method => CompletionItemKind::METHOD,
+                        chezzi::checker::MemberKind::Static | chezzi::checker::MemberKind::Fn => {
+                            CompletionItemKind::FUNCTION
+                        }
+                        chezzi::checker::MemberKind::Variant => CompletionItemKind::ENUM_MEMBER,
+                        chezzi::checker::MemberKind::Value => CompletionItemKind::VARIABLE,
+                        chezzi::checker::MemberKind::Const => CompletionItemKind::CONSTANT,
+                        chezzi::checker::MemberKind::Type => CompletionItemKind::STRUCT,
+                    }),
+                    detail: (!m.display.is_empty()).then_some(m.display),
+                    documentation: m.doc.map(|d| {
+                        Documentation::MarkupContent(MarkupContent {
+                            kind: MarkupKind::Markdown,
+                            value: escape_brackets_outside_code(&untag_fences(&d)),
+                        })
+                    }),
+                    ..Default::default()
+                })
+                .collect();
+        Ok(Some(CompletionResponse::Array(items)))
     }
 
     async fn hover(&self, params: HoverParams) -> Result<Option<Hover>> {

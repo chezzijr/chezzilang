@@ -813,7 +813,7 @@ pub(super) struct DiagMark {
     /// A NEW `Checker` field written during a body walk must be added here in the same commit.
     /// TICKET-225 — the type-variable store (DEC-157): a walk binds vars and creates them.
     tyvars: super::tyvar::TyVarMark,
-    hover_result: Option<(Ty, HoverKind, Option<String>)>,
+    hover_result: Option<HoverHit>,
     poison_reads: usize,
     /// TICKET-238 -- a nested statement inside the walk raises `stmt_mark.poison` by its reads.
     /// The rollback takes the reads back, so it takes the raise back too.

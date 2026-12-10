@@ -70,6 +70,10 @@ signature, `Error.origin` is one, and the std set is `Sized.is_empty` and `Eq.ne
 
 - **REPL.** Large value for scripting iteration. No `chezzi repl` subcommand exists.
 - **Formatter.** No `chezzi fmt` subcommand exists.
+- **Editor tooling** (`chezzi-lsp`; 2026-12-11: diagnostics, semantic tokens, hover, and member
+  completion after `.`). Still open: go-to-definition/references/rename (the decl spans exist:
+  `FnDecl`/`Field`/`Struct` `name_span`), signature help, document symbols, bare-name completion
+  (locals/imports/keywords), and completion for a receiver ending in `)`/`]` (`f().`, `xs[0].`).
 
 **Closed or declined (one line each; the reasoning is in the history record):**
 

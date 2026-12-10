@@ -4,7 +4,7 @@ Two layers, both single-sourced from the compiler so language changes flow throu
 
 | Layer | What it does | Source of truth |
 | --- | --- | --- |
-| `chezzi-lsp` (LSP server) | Diagnostics + semantic-token highlighting + hover types (`K`) in any LSP editor (neovim, VSCode, …) | The compiler front-end (lexer / parser / checker). A new keyword in the lexer highlights with **no** extra config. |
+| `chezzi-lsp` (LSP server) | Diagnostics + semantic-token highlighting + hover types (`K`) + member completion after `.` in any LSP editor (neovim, VSCode, …) | The compiler front-end (lexer / parser / checker). A new keyword in the lexer highlights with **no** extra config. |
 | `vscode/syntaxes/chezzi.tmLanguage.json` (TextMate grammar) | Static syntax highlighting in VSCode (works with no server) | Generated from the lexer's `KEYWORDS` / `PUNCTUATION` tables — **never hand-edit it.** |
 
 The LSP is the primary, auto-extending path; the TextMate grammar is a static fallback for VSCode.
@@ -20,6 +20,11 @@ struct constructor lists its parameter names (`fn(a: int, b: str) -> bool`), a d
 doc-comment appears above the type, and an unrelated error elsewhere in the file does not disable
 hover. Stdlib and builtin functions/methods are documented the same way: their text is the `#`
 comment above the `native fn` in `std/*.chz` (`math.sqrt`, `xs.push`, `s.upper`).
+
+**Completion** lists what may follow a `.`: a struct's/enum's fields, methods and variants, a
+module's functions/consts/types (`math.`), and a builtin receiver's method table (`xs.`). Each item
+shows its declared signature and doc. A receiver that ends in `)` or `]` (`f().`, `xs[0].`) has no
+token to probe and completes nothing.
 
 ### 1. Build the server
 

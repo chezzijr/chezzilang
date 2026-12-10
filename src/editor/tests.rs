@@ -681,6 +681,110 @@ fn hover_map_ctor_turbofish_callee() {
     assert_eq!(h.kind, crate::checker::HoverKind::Func);
 }
 
+// ===== completion: the members after a `.` =====
+
+fn comp(src: &str, line: u32, ch: u32) -> Vec<String> {
+    completion(
+        Path::new("/nonexistent/chezzi_editor/buf.chz"),
+        src,
+        line,
+        ch,
+    )
+    .into_iter()
+    .map(|m| m.name)
+    .collect()
+}
+
+#[test]
+fn completion_struct_members() {
+    let src = "struct P:\n    x: int\n    y: str\n    fn sum(self) -> int:\n        return self.x\np := P(1, \"a\")\np.\n";
+    let names = comp(src, 6, 2);
+    assert_eq!(names, ["sum", "x", "y"], "sorted field + method labels");
+}
+
+#[test]
+fn completion_enum_variants_and_methods() {
+    let src = "enum Col:\n    Red\n    Blue\n    fn label(self) -> str:\n        return \"c\"\nc := Col.Red\nc.\n";
+    let names = comp(src, 6, 2);
+    assert_eq!(names, ["Blue", "Red", "label"]);
+}
+
+#[test]
+fn completion_module_members() {
+    let src = "import std.math\nfn f():\n    math.\n";
+    let names = comp(src, 2, 9);
+    assert!(names.contains(&"sqrt".to_string()), "got: {names:?}");
+    assert!(names.contains(&"gcd".to_string()), "got: {names:?}");
+    assert!(
+        names.contains(&"pi".to_string()),
+        "const member, got: {names:?}"
+    );
+}
+
+#[test]
+fn completion_builtin_methods() {
+    let src = "xs := List[int]()\nxs.\n";
+    let names = comp(src, 1, 3);
+    assert!(names.contains(&"push".to_string()), "got: {names:?}");
+    assert!(names.contains(&"pop".to_string()), "got: {names:?}");
+    assert!(
+        !names.iter().any(|n| n.starts_with('_')),
+        "private: {names:?}"
+    );
+}
+
+#[test]
+fn completion_filters_by_prefix() {
+    let src = "xs := [1]\nxs.pu\n";
+    assert_eq!(comp(src, 1, 5), ["push"]);
+}
+
+#[test]
+fn completion_includes_the_method_doc_and_detail() {
+    let src = "xs := [1]\nxs.pu\n";
+    let items = completion(Path::new("/nonexistent/chezzi_editor/buf.chz"), src, 1, 5);
+    let push = items.first().expect("push item");
+    assert_eq!(
+        push.display, "fn(v: T) -> None",
+        "declared receiverless sig"
+    );
+    assert_eq!(push.doc.as_deref(), Some("append `v` to the end"));
+    assert_eq!(push.kind, crate::checker::MemberKind::Method);
+}
+
+#[test]
+fn completion_static_methods_are_listed_as_static() {
+    // `from_iter` is reached through the TYPE, but a non-generic value and a type head are the same
+    // `Ty`, so it is listed (marked Static) and the checker's call rule rejects a value call.
+    let src = "xs := [1]\nxs.\n";
+    let items = completion(Path::new("/nonexistent/chezzi_editor/buf.chz"), src, 1, 3);
+    let from_iter = items
+        .iter()
+        .find(|m| m.name == "from_iter")
+        .expect("from_iter listed");
+    assert_eq!(from_iter.kind, crate::checker::MemberKind::Static);
+}
+
+#[test]
+fn completion_none_outside_member_context() {
+    assert!(comp("print(\n", 0, 6).is_empty());
+    assert!(comp("x := 1\n", 0, 6).is_empty());
+}
+
+#[test]
+fn completion_none_after_call_receiver() {
+    // Documented limit: a receiver ending in `)` or `]` has no token to probe.
+    assert!(comp("fn f() -> List[int]:\n    return []\nf().\n", 2, 4).is_empty());
+    assert!(comp("xs := [1]\nxs[0].\n", 1, 6).is_empty());
+}
+
+#[test]
+fn completion_self_members_inside_a_method() {
+    let src = "struct Cfg:\n    name: str\nstruct App:\n    cfg: Cfg\n    fn go(self) -> str:\n        return self.cfg.\n";
+    let names = comp(src, 5, 24);
+    assert_eq!(names, ["name"]);
+}
+
 // ===== builtin / stdlib doc-on-hover (Tier C) =====
 
 #[test]

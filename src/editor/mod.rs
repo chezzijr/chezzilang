@@ -248,7 +248,7 @@ use crate::lexer::{measure_number, measure_string};
 // ---------------------------------------------------------------------------
 
 /// The result of a hover query: the checker-inferred type rendered for display, plus the symbol's
-/// classification (local/param/fn/field/struct/literal).
+/// classification (local/param/fn/field/struct/literal) and the type's members.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HoverInfo {
     /// The inferred type, ready to drop into a ```` ```chezzi ```` code block (e.g. `int`,
@@ -261,6 +261,10 @@ pub struct HoverInfo {
     /// declaration (blank line detaches; stacked lines join with `\n`, one leading `# ` stripped).
     /// `None` when the declaration has no adjacent comment. Rendered ABOVE the type code-fence.
     pub doc: Option<String>,
+    /// What may follow a `.` on this symbol (a struct's fields/methods, a module's members, a
+    /// builtin's method table). Sorted by name. Empty when the type has no members. This is what
+    /// [`completion`] filters by the typed prefix — ONE enumerator, shared with hover.
+    pub members: Vec<crate::checker::Member>,
 }
 
 /// Hover at a **0-based** LSP position (UTF-16 code units, the encoding the server emits — see
@@ -291,8 +295,13 @@ pub fn hover(path: &Path, source: &str, line: u32, character: u32) -> Option<Hov
 fn hover_inner(path: &Path, source: &str, l1: u32, c1: u32) -> Option<HoverInfo> {
     use crate::checker;
     let graph = editor_graph(path, source).ok()?;
-    let (display, kind, doc) = checker::hover_type(&graph, l1, c1)?;
-    Some(HoverInfo { display, kind, doc })
+    let hit = checker::hover_type(&graph, l1, c1)?;
+    Some(HoverInfo {
+        display: hit.display,
+        kind: hit.kind,
+        doc: hit.doc,
+        members: hit.members,
+    })
 }
 
 /// Reverse of the `to_utf16` mapping in `span_diag`: given a line and a 0-based UTF-16 column, return
@@ -1474,3 +1483,6 @@ fn json_str_lit(s: &str) -> String {
 
 #[cfg(test)]
 mod tests;
+
+mod completion;
+pub use completion::completion;

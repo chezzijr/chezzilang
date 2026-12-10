@@ -313,6 +313,92 @@ fn hover_enum_variant_decl_name_round_trip() {
     assert!(saw_hover, "never received a hover response for id 2");
 }
 
+/// Completion round-trip: the server advertises `completionProvider` with the `.` trigger, and a
+/// request after `xs.` returns the members the checker enumerated — with the stdlib doc attached,
+/// rendered through the same Markdown path hover uses.
+#[test]
+fn completion_round_trip() {
+    let (mut stdin, rx, _guard, init_resp) = start_server();
+    assert!(
+        init_resp.contains("completionProvider"),
+        "initialize did not advertise completionProvider: {init_resp}"
+    );
+    assert!(
+        init_resp.contains("\"triggerCharacters\":[\".\"]"),
+        "the `.` trigger is not advertised: {init_resp}"
+    );
+
+    send(
+        &mut stdin,
+        r#"{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file:///tmp/chezzi_lsp_completion.chz","languageId":"chezzi","version":1,"text":"xs := [1, 2]\nxs.pu\n"}}}"#,
+    );
+    send(
+        &mut stdin,
+        r#"{"jsonrpc":"2.0","id":2,"method":"textDocument/completion","params":{"textDocument":{"uri":"file:///tmp/chezzi_lsp_completion.chz"},"position":{"line":1,"character":5}}}"#,
+    );
+
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    let mut saw = false;
+    while std::time::Instant::now() < deadline {
+        match rx.recv_timeout(Duration::from_secs(5)) {
+            Ok(msg) => {
+                if msg.contains("\"id\":2") {
+                    assert!(
+                        msg.contains("\"label\":\"push\""),
+                        "completion missing `push` for the `pu` prefix: {msg}"
+                    );
+                    assert!(
+                        msg.contains("append `v` to the end"),
+                        "completion item missing its std doc: {msg}"
+                    );
+                    assert!(
+                        !msg.contains("\"label\":\"pop\""),
+                        "the typed prefix `pu` must filter out `pop`: {msg}"
+                    );
+                    saw = true;
+                    break;
+                }
+            }
+            Err(_) => break,
+        }
+    }
+    assert!(saw, "never received a completion response for id 2");
+}
+
+/// Outside a member context the same request answers an EMPTY array (never an error), so a client
+/// that fires completion on every keystroke keeps working.
+#[test]
+fn completion_outside_a_member_context_is_empty() {
+    let (mut stdin, rx, _guard, _init_resp) = start_server();
+    send(
+        &mut stdin,
+        r#"{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file:///tmp/chezzi_lsp_completion_none.chz","languageId":"chezzi","version":1,"text":"print(\n"}}}"#,
+    );
+    send(
+        &mut stdin,
+        r#"{"jsonrpc":"2.0","id":2,"method":"textDocument/completion","params":{"textDocument":{"uri":"file:///tmp/chezzi_lsp_completion_none.chz"},"position":{"line":0,"character":6}}}"#,
+    );
+
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    let mut saw = false;
+    while std::time::Instant::now() < deadline {
+        match rx.recv_timeout(Duration::from_secs(5)) {
+            Ok(msg) => {
+                if msg.contains("\"id\":2") {
+                    assert!(
+                        msg.contains("\"result\":[]") && !msg.contains("\"error\""),
+                        "expected an empty array result: {msg}"
+                    );
+                    saw = true;
+                    break;
+                }
+            }
+            Err(_) => break,
+        }
+    }
+    assert!(saw, "never received a completion response for id 2");
+}
+
 /// Extract the flat `u32` array following `"data":[` in a `semanticTokens/full` JSON-RPC response
 /// body (hand-parsed rather than pulling in a JSON dep just for this one field — `tower-lsp` never
 /// emits nested brackets inside this particular array).
@@ -372,7 +458,7 @@ fn semantic_tokens_full_round_trip() {
                         0,
                         "semantic-token data must be a flat multiple of 5: {msg}"
                     );
-                    for chunk in data.chunks_exact(5) {
+                    for chunk in data.as_chunks::<5>().0 {
                         let token_type = chunk[3];
                         assert!(
                             (token_type as usize) < chezzi::editor::SEMANTIC_TOKEN_TYPES.len(),
