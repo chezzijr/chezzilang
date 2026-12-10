@@ -31,7 +31,7 @@ use crate::ast::{
     Quote, Span, Stmt, StmtKind, Type, TypeParam, type_param_text, type_source, visit_expr_all,
     visit_exprs_in_block, visit_exprs_in_block_all,
 };
-use crate::base::module_id::ResolvedImport;
+use crate::base::module_id::{ModuleId, ResolvedImport};
 use crate::native::HostConfig;
 use crate::resolver::{ModuleGraph, ResolveError};
 use crate::vm::{on_vm_stack, run_built_entries_with_fuel};
@@ -545,7 +545,7 @@ fn run_batch(
     // stubbed. The RUN graph, built after the check, clears every method.
     let mut kept_home = None;
     if home == entry {
-        let mut reduced = check_reduce(stmts, &kept, &table);
+        let mut reduced = check_reduce(stmts, &kept, &table, &runner, entry);
         refuse_nested_calls(&mut reduced)?;
         reduced.extend(driver_stmts(&callee, &spots, &driver, with_source, shape));
         runner.modules[entry].ast.stmts = reduced;
@@ -556,10 +556,10 @@ fn run_batch(
         // names its members, so dropping them would report "has no member") but is reduced like the
         // entry: types lose non-required methods and field defaults, unreached fn bodies are stubbed.
         let imported = imported_from(&runner, entry, home);
-        let reduced = check_reduce_home(stmts, &kept, &table, &imported);
+        let reduced = check_reduce_home(stmts, &kept, &table, &imported, &runner, home);
         runner.modules[home].ast.stmts = reduced;
         let entry_stmts = std::mem::take(&mut runner.modules[entry].ast.stmts);
-        let mut entry_out = check_reduce(entry_stmts, &Kept::default(), &table);
+        let mut entry_out = check_reduce(entry_stmts, &Kept::default(), &table, &runner, entry);
         entry_out.extend(driver_stmts(&callee, &spots, &driver, with_source, shape));
         runner.modules[entry].ast.stmts = entry_out;
         inject_meta_alias(&mut runner, entry);
@@ -778,13 +778,15 @@ struct ProtocolFacts {
 
 struct Protocols {
     required: HashSet<String>,
-    by_name: HashMap<String, ProtocolFacts>,
+    /// Keyed by identity (declaring module, declared name): two protocols named `Schema` in
+    /// different modules are different entries, never first-wins over each other (T2, D39).
+    by_key: HashMap<(ModuleId, String), ProtocolFacts>,
 }
 
 fn protocols(graph: &ModuleGraph) -> Protocols {
     let mut out = Protocols {
         required: HashSet::new(),
-        by_name: HashMap::new(),
+        by_key: HashMap::new(),
     };
     for module in &graph.modules {
         for stmt in &module.ast.stmts {
@@ -801,15 +803,83 @@ fn protocols(graph: &ModuleGraph) -> Protocols {
                     .map(|m| m.name.clone())
                     .collect();
                 out.required.extend(required.iter().cloned());
-                out.by_name.entry(name.clone()).or_insert(ProtocolFacts {
-                    is_std: module.is_std(),
-                    required,
-                    embeds: embeds.clone(),
-                });
+                out.by_key
+                    .entry((module.id.clone(), name.clone()))
+                    .or_insert(ProtocolFacts {
+                        is_std: module.is_std(),
+                        required,
+                        embeds: embeds.clone(),
+                    });
             }
         }
     }
     out
+}
+
+/// The identity (declaring module, declared name) a protocol listing spelling names in
+/// `listing_module`, or `None` when it names none (T2, D39).
+///
+/// A bare spelling is the module's own protocol declaration (a local declaration shadows an
+/// import, as in [`resolve_macro`]), else the one `from`-import binding it (bare name or alias).
+/// A dotted `prefix.Name` spelling goes through the one whole-module import bound as `prefix`:
+/// its `as` alias, its last path segment, or the resolver's synthetic full-path bind (`a.b` for
+/// `import a.b`), all of which arrive as [`ResolvedImport`]s. Zero or several DISTINCT identities
+/// is `None`: an ambiguous or unknown spelling never triggers (no silent guess).
+///
+/// Own declarations are read from `table` (the keyed facts), not from the module's statements:
+/// the runner takes a module's statements out of its graph before reducing them, but the table
+/// was built from the whole graph first, so it still knows every declaration.
+fn resolve_listed_protocol(
+    graph: &ModuleGraph,
+    table: &Protocols,
+    listing_module: usize,
+    spelling: &str,
+) -> Option<(ModuleId, String)> {
+    // A `::` spelling is already a checker identity key, never a source listing spelling.
+    if spelling.contains("::") {
+        return None;
+    }
+    let module = &graph.modules[listing_module];
+    let mut found: Vec<(ModuleId, String)> = Vec::new();
+    if let Some((prefix, member)) = spelling.rsplit_once('.') {
+        for ri in &module.imports {
+            let Import::Module { path, alias, .. } = &ri.import else {
+                continue;
+            };
+            let bound = alias
+                .as_deref()
+                .unwrap_or_else(|| path.last().map(String::as_str).unwrap_or_default());
+            if bound == prefix {
+                let cand = (ri.target.clone(), member.to_string());
+                if !found.contains(&cand) {
+                    found.push(cand);
+                }
+            }
+        }
+    } else {
+        let own = (module.id.clone(), spelling.to_string());
+        if table.by_key.contains_key(&own) {
+            return Some(own);
+        }
+        for ri in &module.imports {
+            let Import::From { names, .. } = &ri.import else {
+                continue;
+            };
+            for (member, alias) in names {
+                if alias.as_deref().unwrap_or(member.as_str()) == spelling {
+                    let cand = (ri.target.clone(), member.clone());
+                    if !found.contains(&cand) {
+                        found.push(cand);
+                    }
+                }
+            }
+        }
+    }
+    if found.len() == 1 {
+        found.into_iter().next()
+    } else {
+        None
+    }
 }
 
 /// Keep a type's protocol listing in the CHECK graph unless it is a USER protocol whose required
@@ -827,8 +897,18 @@ fn keep_listings(
     protocols: &mut Vec<crate::ast::ListedProtocol>,
     methods: &[FnDecl],
     table: &Protocols,
+    graph: &ModuleGraph,
+    listing_module: usize,
 ) {
-    let absent = |lp: &crate::ast::ListedProtocol| match table.by_name.get(&lp.bound.name) {
+    // Each listing is matched to its facts by identity (T2): resolve its spelling in the module
+    // that WROTE the type, then key the table by (declaring module, declared name). An
+    // unresolvable spelling has no facts and stays listed, as a bare-name miss did before.
+    let identity = |lp: &crate::ast::ListedProtocol| {
+        resolve_listed_protocol(graph, table, listing_module, &lp.bound.name)
+    };
+    let absent = |lp: &crate::ast::ListedProtocol| match identity(lp)
+        .and_then(|key| table.by_key.get(&key))
+    {
         Some(facts) => {
             !facts.is_std
                 && !facts
@@ -838,23 +918,32 @@ fn keep_listings(
         }
         None => false,
     };
-    let mut dropped: HashSet<String> = protocols
+    let mut dropped: HashSet<(ModuleId, String)> = protocols
         .iter()
         .filter(|lp| absent(lp))
-        .map(|lp| lp.bound.name.clone())
+        .filter_map(&identity)
         .collect();
     // Drop a kept child whose listed PARENT was dropped, until nothing changes. A cycle adds at
     // most one protocol per pass and `dropped` only grows, so a cyclic embed chain terminates.
+    // An embed spelling is written in the CHILD protocol's declaring module, so it resolves there,
+    // not in the listing type's module.
     loop {
         let mut grew = false;
         for lp in protocols.iter() {
-            if dropped.contains(&lp.bound.name) {
+            let Some(key) = identity(lp) else {
+                continue;
+            };
+            if dropped.contains(&key) {
                 continue;
             }
-            if let Some(facts) = table.by_name.get(&lp.bound.name)
-                && facts.embeds.iter().any(|p| dropped.contains(&p.name))
+            if let Some(facts) = table.by_key.get(&key)
+                && let Some(declaring) = graph.modules.iter().position(|m| m.id == key.0)
+                && facts.embeds.iter().any(|p| {
+                    resolve_listed_protocol(graph, table, declaring, &p.name)
+                        .is_some_and(|parent| dropped.contains(&parent))
+                })
             {
-                dropped.insert(lp.bound.name.clone());
+                dropped.insert(key);
                 grew = true;
             }
         }
@@ -862,13 +951,19 @@ fn keep_listings(
             break;
         }
     }
-    protocols.retain(|lp| !dropped.contains(&lp.bound.name));
+    protocols.retain(|lp| identity(lp).is_none_or(|key| !dropped.contains(&key)));
 }
 
 /// Build the CHECK graph's entry module: imports, type declarations as written (methods no protocol
 /// requires are dropped, so a helper calling a user method still fails), the reachable fns/lets, and
 /// the driver. Field and parameter defaults are cleared to match the run graph.
-fn check_reduce(stmts: Vec<Stmt>, kept: &Kept, table: &Protocols) -> Vec<Stmt> {
+fn check_reduce(
+    stmts: Vec<Stmt>,
+    kept: &Kept,
+    table: &Protocols,
+    graph: &ModuleGraph,
+    listing_module: usize,
+) -> Vec<Stmt> {
     stmts
         .into_iter()
         .filter_map(|mut stmt| {
@@ -876,7 +971,7 @@ fn check_reduce(stmts: Vec<Stmt>, kept: &Kept, table: &Protocols) -> Vec<Stmt> {
                 return Some(stmt);
             }
             if matches!(&stmt.kind, StmtKind::Struct { .. } | StmtKind::Enum { .. }) {
-                check_type(&mut stmt, table);
+                check_type(&mut stmt, table, graph, listing_module);
                 return Some(stmt);
             }
             if let StmtKind::Protocol { .. } = &stmt.kind {
@@ -915,6 +1010,8 @@ fn check_reduce_home(
     kept: &Kept,
     table: &Protocols,
     imported: &HashSet<String>,
+    graph: &ModuleGraph,
+    listing_module: usize,
 ) -> Vec<Stmt> {
     stmts
         .into_iter()
@@ -923,7 +1020,7 @@ fn check_reduce_home(
                 return Some(stmt);
             }
             if matches!(&stmt.kind, StmtKind::Struct { .. } | StmtKind::Enum { .. }) {
-                check_type(&mut stmt, table);
+                check_type(&mut stmt, table, graph, listing_module);
                 return Some(stmt);
             }
             if let StmtKind::Protocol { .. } = &stmt.kind {
@@ -979,7 +1076,7 @@ fn imported_from(graph: &ModuleGraph, entry: usize, home: usize) -> HashSet<Stri
 
 /// A struct/enum declaration for the CHECK graph: field defaults cleared, only the methods a protocol
 /// requires kept (each with a stub body), protocol listings filtered.
-fn check_type(stmt: &mut Stmt, table: &Protocols) {
+fn check_type(stmt: &mut Stmt, table: &Protocols, graph: &ModuleGraph, listing_module: usize) {
     if let StmtKind::Struct {
         protocols,
         fields,
@@ -997,7 +1094,7 @@ fn check_type(stmt: &mut Stmt, table: &Protocols) {
             // body at each expansion.
             stub_body(m, "a macro runner does not run this method".to_string());
         }
-        keep_listings(protocols, methods, table);
+        keep_listings(protocols, methods, table, graph, listing_module);
         return;
     }
     if let StmtKind::Enum {
@@ -1008,7 +1105,7 @@ fn check_type(stmt: &mut Stmt, table: &Protocols) {
         for m in methods.iter_mut() {
             stub_body(m, "a macro runner does not run this method".to_string());
         }
-        keep_listings(protocols, methods, table);
+        keep_listings(protocols, methods, table, graph, listing_module);
     }
 }
 

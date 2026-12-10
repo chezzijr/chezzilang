@@ -1,0 +1,36 @@
+# Listing identity (T2, D39): the entry declares its OWN `Schema` whose marking derives
+# "from local", and imports the library's `Schema` (marking derives "from lib") under an alias and
+# dotted. Same declared name, two declaring modules: each listing type gets its own marking's
+# body, and neither steals the other's trigger. The bare from-import spelling is covered in
+# `src/macro_expand/tests.rs` (a bare import would clash with the local `Schema` here).
+
+import std.meta
+import Item from std.meta
+import xmod_codec_lib
+import Schema as LibSchema from xmod_codec_lib
+
+protocol Schema:
+    @generated_by(derive_local)
+    fn dump(self) -> str
+
+@macro
+fn derive_local(sig: std.meta.Member, item: Item) -> std.meta.Expr:
+    match item:
+        Item.Struct(_):
+            return @quote: "from local"
+        Item.Enum(_):
+            return std.meta.compile_error("structs only", sig.span)
+
+struct LocalOne(Schema):
+    id: int
+
+struct DottedOne(xmod_codec_lib.Schema):
+    id: int
+
+struct AliasedOne(LibSchema):
+    id: int
+
+test fn a_local_schema_does_not_steal_the_imported_trigger():
+    assert LocalOne(1).dump() == "from local"
+    assert DottedOne(2).dump() == "from lib"
+    assert AliasedOne(3).dump() == "from lib"

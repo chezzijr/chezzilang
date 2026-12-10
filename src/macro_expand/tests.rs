@@ -786,6 +786,131 @@ fn a_marking_no_entry_type_lists_is_inert() {
     assert!(struct_method(&graph, graph.modules.len() - 1, "Plain", "dump").is_none());
 }
 
+/// The string literal a struct's `dump` returns after expansion, if it has one.
+fn struct_dump_str(
+    graph: &crate::resolver::ModuleGraph,
+    module: usize,
+    ty: &str,
+) -> Option<String> {
+    let dump = struct_method(graph, module, ty, "dump")?;
+    let [stmt] = dump.body.as_slice() else {
+        return None;
+    };
+    let StmtKind::Return(Some(e)) = &stmt.kind else {
+        return None;
+    };
+    match &e.kind {
+        ExprKind::Str(s) => Some(s.clone()),
+        _ => None,
+    }
+}
+
+#[test]
+fn a_local_and_an_imported_protocol_with_one_name_do_not_cross_trigger() {
+    // T2 (D39): identity is the declaring module plus the declared name. The entry's own `Schema`
+    // and `codec.Schema` are two protocols that happen to share a name; each listing type must get
+    // its OWN marking's body, never the other's.
+    let dir = crate::test_support::TmpDir::new();
+    dir.write("codec.chz", CODEC_LIB);
+    let entry = dir.write(
+        "main.chz",
+        "import std.meta\n\
+         import Item from std.meta\n\
+         import codec\n\
+         protocol Schema:\n    \
+             @generated_by(local_derive)\n    \
+             fn dump(self) -> str\n\
+         struct Local(Schema):\n    id: int\n\
+         struct Imported(codec.Schema):\n    id: int\n\
+         @macro\n\
+         fn local_derive(sig: std.meta.Member, item: Item) -> std.meta.Expr:\n    \
+             match item:\n        \
+                 Item.Struct(_):\n            \
+                     return @quote: \"from local\"\n        \
+                 Item.Enum(_):\n            \
+                     return std.meta.compile_error(\"structs only\", sig.span)\n",
+    );
+    let graph = super::build_graph(&entry, None, None).expect("both listings expand");
+    let entry_idx = graph.modules.len() - 1;
+    assert_eq!(
+        struct_dump_str(&graph, entry_idx, "Local").as_deref(),
+        Some("from local"),
+        "the local listing gets the local marking's body"
+    );
+    assert_eq!(
+        struct_dump_str(&graph, entry_idx, "Imported").as_deref(),
+        Some("from codec"),
+        "the dotted listing gets the imported marking's body"
+    );
+    crate::checker::check_graph(&graph).expect("both types conform to their own Schema");
+}
+
+#[test]
+fn all_three_listing_spellings_trigger_an_imported_marking() {
+    // T2: a bare from-import name, an alias, and a dotted module prefix all name the same imported
+    // protocol, so all three trigger its marking.
+    let dir = crate::test_support::TmpDir::new();
+    dir.write("codec.chz", CODEC_LIB);
+    let entry = dir.write(
+        "main.chz",
+        "import Schema from codec\n\
+         import Schema as LibSchema from codec\n\
+         import codec\n\
+         struct ViaBare(Schema):\n    id: int\n\
+         struct ViaAlias(LibSchema):\n    id: int\n\
+         struct ViaDotted(codec.Schema):\n    id: int\n",
+    );
+    let graph = super::build_graph(&entry, None, None).expect("every spelling expands");
+    let entry_idx = graph.modules.len() - 1;
+    for ty in ["ViaBare", "ViaAlias", "ViaDotted"] {
+        assert_eq!(
+            struct_dump_str(&graph, entry_idx, ty).as_deref(),
+            Some("from codec"),
+            "{ty} must get the imported marking's body"
+        );
+    }
+    crate::checker::check_graph(&graph).expect("every type conforms through the generated member");
+}
+
+#[test]
+fn an_aliased_listing_matches_the_markings_declared_name_and_its_aliased_macro() {
+    // T2/D40: the entry spells the protocol `S`, but the marking is matched by its DECLARED name
+    // (`Schema` in `codec2`), and the macro the marking names is itself an alias in that module
+    // (`derive_schema` for `derive_impl` in `impl`): it still resolves to its declared fn.
+    let dir = crate::test_support::TmpDir::new();
+    dir.write(
+        "impl.chz",
+        "import std.meta\n\
+         import Item from std.meta\n\
+         @macro\n\
+         fn derive_impl(sig: std.meta.Member, item: Item) -> std.meta.Expr:\n    \
+             match item:\n        \
+                 Item.Struct(_):\n            \
+                     return @quote: \"from impl\"\n        \
+                 Item.Enum(_):\n            \
+                     return std.meta.compile_error(\"structs only\", sig.span)\n",
+    );
+    dir.write(
+        "codec2.chz",
+        "import derive_impl as derive_schema from impl\n\
+         protocol Schema:\n    \
+             @generated_by(derive_schema)\n    \
+             fn dump(self) -> str\n",
+    );
+    let entry = dir.write(
+        "main.chz",
+        "import Schema as S from codec2\nstruct User(S):\n    id: int\n",
+    );
+    let graph = super::build_graph(&entry, None, None).expect("the aliased listing expands");
+    let entry_idx = graph.modules.len() - 1;
+    assert_eq!(
+        struct_dump_str(&graph, entry_idx, "User").as_deref(),
+        Some("from impl"),
+        "the marking's aliased macro resolves to its declared fn"
+    );
+    crate::checker::check_graph(&graph).expect("User conforms through the generated member");
+}
+
 // ----- quoted-fn params the Member wire cannot carry are refused (T38, review) ----------------
 
 /// A member quote whose `helper` fn carries `params` must be refused during lowering, at the

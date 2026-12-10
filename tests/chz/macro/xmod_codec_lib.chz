@@ -1,0 +1,20 @@
+# Helper MODULE for `xmod_codec_test.chz` — a dependency that owns a marked protocol (T2): the
+# `@generated_by` marking lives HERE, beside its macro, and an entry type that lists `Schema`
+# gets the generated `dump` with no local derive copy.
+#
+# Not a `*_test.chz` file, so `chezzi test` never runs it as an entry on its own.
+
+import std.meta
+import Item from std.meta
+
+protocol Schema:
+    @generated_by(derive_schema)
+    fn dump(self) -> str
+
+@macro
+fn derive_schema(sig: std.meta.Member, item: Item) -> std.meta.Expr:
+    match item:
+        Item.Struct(_):
+            return @quote: "from lib"
+        Item.Enum(_):
+            return std.meta.compile_error("structs only", sig.span)

@@ -53,8 +53,8 @@ pub(super) fn expand_generated_members(
     with_source: bool,
 ) -> Result<(), ResolveError> {
     // A marking may live in any module (T1, D39): collect them all, the ENTRY first so a
-    // same-module marking keeps today's first-match order. Identity is still the source spelling
-    // here; T2 keys it to the declaring module.
+    // same-module marking keeps today's first-match order. Which marking a listing triggers is
+    // decided by identity below (T2): declaring module plus declared name.
     let mut marked: Vec<GenMember> = Vec::new();
     for home in std::iter::once(entry).chain((0..graph.modules.len()).filter(|&i| i != entry)) {
         marked.extend(marked_members(&graph.modules[home].ast.stmts, home)?);
@@ -62,6 +62,8 @@ pub(super) fn expand_generated_members(
     if marked.is_empty() {
         return Ok(());
     }
+    // The keyed protocol facts double as the resolver's own-declaration index (T2).
+    let table = protocols(graph);
     // Plan the jobs: a struct or enum that lists the protocol and lacks the member. The first
     // marked member of a name wins, so two protocols cannot both splice the same method.
     let mut jobs: Vec<(Target, usize, Vec<Type>)> = Vec::new();
@@ -105,10 +107,15 @@ pub(super) fn expand_generated_members(
         // what "first listed wins" means, so `planned` picks the first LISTED protocol that offers
         // a member rather than the first one declared in the module.
         for lp in protocols.iter() {
+            // Resolve the listing spelling in the ENTRY's scope to its identity (declaring
+            // module, declared name) and compare it with each marking's own identity (T2, D39):
+            // an alias or dotted spelling triggers the imported marking, and a same-named local
+            // protocol never does. An unresolvable spelling is not a trigger.
+            let Some(listed) = resolve_listed_protocol(graph, &table, entry, &lp.bound.name) else {
+                continue;
+            };
             for (j, g) in marked.iter().enumerate() {
-                // Only the exact source spelling matches: a module-qualified `lib.P` is another
-                // module's protocol and never a trigger.
-                if g.protocol != lp.bound.name {
+                if graph.modules[g.home].id != listed.0 || g.protocol != listed.1 {
                     continue;
                 }
                 if methods.iter().any(|m| m.name == g.sig.name) {
