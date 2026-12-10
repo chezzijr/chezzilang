@@ -31,8 +31,15 @@ fn std_decls() -> HashMap<String, Decl> {
         let module_name = format!("std.{}", rel.trim_end_matches(".chz").replace('/', "."));
         for stmt in &module.stmts {
             if let StmtKind::Protocol { name, methods, .. } = &stmt.kind {
-                // A body-less line is a requirement; a bodied default is not.
-                let methods: Vec<_> = methods.iter().filter(|m| m.body.is_none()).collect();
+                // A body-less line is a requirement; a bodied default is not. A
+                // `@generated_by` required method is owned by the derive that generates it
+                // (T5's std `Schema`), not by a std protocol method owner.
+                let methods: Vec<_> = methods
+                    .iter()
+                    .filter(|m| {
+                        m.body.is_none() && !m.attrs.iter().any(|a| a.name == "generated_by")
+                    })
+                    .collect();
                 out.insert(
                     name.clone(),
                     Decl {
