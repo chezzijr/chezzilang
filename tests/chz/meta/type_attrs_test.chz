@@ -7,12 +7,12 @@ protocol Attributed:
     @generated_by(derive_attrs)
     fn attrs_text() -> str
 
-@Attributed.rename_all("camelCase")
-@Attributed.tagged(1, "x")
+@rename_all("camelCase")
+@tagged(1, "x")
 struct User(Attributed):
     id: int
 
-@Attributed.rename_all("PascalCase")
+@rename_all("PascalCase")
 enum Kind(Attributed):
     Second
     First
@@ -33,10 +33,10 @@ fn derive_attrs(sig: std.meta.Member, item: Item) -> std.meta.Expr:
     return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Str("[" + ", ".join(parts) + "]"))
 
 test fn a_struct_reports_its_header_attributes_in_source_order():
-    assert User.attrs_text() == "[@Attributed.rename_all(\"camelCase\"), @Attributed.tagged(1, \"x\")]"
+    assert User.attrs_text() == "[@rename_all(\"camelCase\"), @tagged(1, \"x\")]"
 
 test fn an_enum_reports_its_header_attributes():
-    assert Kind.attrs_text() == "[@Attributed.rename_all(\"PascalCase\")]"
+    assert Kind.attrs_text() == "[@rename_all(\"PascalCase\")]"
 
 test fn a_type_without_attributes_reports_an_empty_list():
     assert Plain.attrs_text() == "[]"

@@ -154,39 +154,40 @@ fn nested_quotes_are_rejected() {
 }
 
 #[test]
-fn a_dotted_attribute_name_keeps_its_namespace() {
-    // `@Schema.rename("wire")` is one attribute named `Schema.rename`, not an attribute on
-    // `Schema` followed by junk: the dot is part of the name (one dot, checked by the parser).
-    let mut m = parse_ok("struct S:\n    @Schema.rename(\"wire\")\n    a: int\n");
+fn an_attribute_name_is_one_identifier() {
+    // Every `@name` is a macro call, so a name carries no namespace: `@rename("wire")` is one
+    // attribute named `rename`.
+    let mut m = parse_ok("struct S:\n    @rename(\"wire\")\n    a: int\n");
     let StmtKind::Struct { fields, .. } = m.stmts.remove(0).kind else {
         panic!("expected a struct");
     };
     assert_eq!(fields[0].attrs.len(), 1);
-    assert_eq!(fields[0].attrs[0].name, "Schema.rename");
+    assert_eq!(fields[0].attrs[0].name, "rename");
     assert_eq!(fields[0].attrs[0].args.len(), 1, "the argument is kept");
 }
 
 #[test]
 fn an_attribute_may_decorate_a_struct_or_enum_declaration() {
     let mut m = parse_ok(
-        "@Schema.rename_all(\"camelCase\")\nstruct S:\n    a: int\n\
-         @Schema.rename_all(\"camelCase\")\nenum E:\n    A\n",
+        "@rename_all(\"camelCase\")\nstruct S:\n    a: int\n\
+         @rename_all(\"camelCase\")\nenum E:\n    A\n",
     );
     let StmtKind::Struct { attrs, .. } = m.stmts.remove(0).kind else {
         panic!("expected a struct");
     };
     assert_eq!(attrs.len(), 1);
-    assert_eq!(attrs[0].name, "Schema.rename_all");
+    assert_eq!(attrs[0].name, "rename_all");
     let StmtKind::Enum { attrs, .. } = m.stmts.remove(0).kind else {
         panic!("expected an enum");
     };
-    assert_eq!(attrs[0].name, "Schema.rename_all");
+    assert_eq!(attrs[0].name, "rename_all");
 }
 
 #[test]
-fn a_second_dot_in_an_attribute_name_is_refused() {
-    let e = parse_err("@a.b.c\nfn f():\n    pass\n");
-    assert!(e.message.contains("one `.`"), "{}", e.message);
+fn a_dotted_attribute_name_is_a_parse_error() {
+    // `@a.b` is not an attribute and not a macro call: after the name a call needs `(`.
+    let e = parse_err("@a.b\nfn f():\n    pass\n");
+    assert!(e.message.contains("("), "{}", e.message);
 }
 
 #[test]
