@@ -1,8 +1,9 @@
 # Cross-module macros at the ENTRY SITE (M12): the macro library is `xmod_lib.chz`, imported by
 # name. The full tree runs in `chz_suite_passes` (`tests/chz_suite.rs`).
 #
-# The protocol lives with the type (here, the entry) because `@generated_by` is an entry-site marker;
-# the MACRO that fills it comes from the library. That is the shape a std-owned derive needs.
+# The protocol lives with the type (here, the entry) and the MACRO that fills it comes from the
+# library. A marking may also live in the library itself — see `xmod_codec_test.chz` (imported
+# marking) and `std_codec_test.chz` (the std-owned one).
 
 import std.meta
 import Item from std.meta

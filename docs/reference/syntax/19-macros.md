@@ -114,13 +114,43 @@ print(Point(1, 2).describe())    # "struct Point"
 ```
 
 The generated member is spliced as an ordinary method, so the checker and compiler need to know
-nothing about macros. A `@generated_by` marking must be in the **entry module**; the macro itself
-may be imported. A type triggers the protocols it lists — and the checker requires listing a
+nothing about macros. A `@generated_by` marking may live in the type's own module or in any
+imported module, `std` included; the macro name in a marking resolves in the **marking's module**
+(a sibling function, or that module's own `from`-import), not in the entry. A marking no entry
+type lists is inert: nothing is generated and nothing errors. A type triggers the protocols it
+lists — and the checker requires listing a
 protocol's parents too, so a generated parent member triggers from that listing. When two listed
 protocols mark the same member name, the first listed **on the type** provides the body, and a
 user-written method always wins. A generic protocol binds by substitution: `struct S(P[int])`
 generates `P`'s member with `T := int`, and `struct B[T: Schema](P[T])` carries the bound as a
 receiver bound.
+
+A listing is matched to a marking by identity — the protocol's declaring module plus its declared
+name, resolved through the listing module's imports — never by spelling alone. All three listing
+spellings trigger an imported marking: a bare from-import name (`import Schema from codec`, then
+`struct U(Schema)`), an alias (`import Schema as S from codec`, then `struct U(S)`), and a dotted
+prefix (`import codec`, then `struct U(codec.Schema)`). A same-named protocol declared locally
+does not steal the trigger: each listing gets its own protocol's marking.
+
+`std.codec` owns such a marking for its `Schema` protocol, so a type needs no local derive copy:
+
+```chezzi
+import Schema from std.codec
+import Shape, ShapeField, Value from std.experiment
+
+struct User(Schema):
+    id: int
+    name: str
+
+User.shape().to_source()       # "User(id: int, name: str)" — generated
+User(1, "ann").dump()          # generated Value.Obj({"id": Value.Int(1), "name": Value.Str("ann")})
+```
+
+`Shape`/`ShapeField`/`Value` are imported in the listing module because the protocol's signatures
+— and the generated bodies spliced into it — spell those names there. `std.codec` also provides the
+generic `decode[T: Schema]` / `encode[T: Schema]` pair over `Value`. `std.json` itself has no
+`Schema` adapter yet: that waits for one shared `Value`/`Json` tree (`std.experiment` imports
+`std.json`, so json → codec → experiment → json would be a cycle).
 
 In the `std.experiment` schema proof, an enum variant travels as its bare name (unit), `{"V": p}`
 (one payload) or `{"V": [p0, p1, …]}` (two or more). A field or variant `@rename("wire")` changes
@@ -132,7 +162,7 @@ reading `Field.attrs` / `Variant.attrs`.
 A macro is reached by name through an ordinary import, as in Rust's `use` or Elixir's `import`:
 
 ```chezzi
-import derive_schema from std.experiment   # a dependency module
+import derive_schema from std.codec   # a dependency (here, std) module
 import twice as double from helpers        # alias: @double(1)
 
 protocol Schema:
@@ -141,9 +171,11 @@ protocol Schema:
 ```
 
 Resolution: the macro's **definition** may live anywhere in the module graph (a sibling file, a
-nested dependency path such as `vendor.derive`, later a `std` module). A call site must be in the
-entry module in this build. A macro in its own module reaches that module's helper functions
-transitively; it may not call a function belonging to a third module, and it may not use a user
+nested dependency path such as `vendor.derive`, or a `std` module such as `std.codec`). A call
+site must be in the entry module in this build; a `@generated_by` marking may live in any module,
+and the macro it names resolves in the marking's module. A macro in its own module reaches that
+module's helper functions transitively; it may not call a function belonging to a third module, and
+it may not use a user
 method or a field default (the sandbox refuses user code).
 
 ### Seeing an expansion
@@ -168,7 +200,9 @@ That is the body the macro returned, rendered by `to_source()`, so it reads like
 be spliced in. Two things it does not show: the post-expansion type check (`chezzi check` owns
 that), and splice hygiene — a binder a macro named with `gensym` reads `v$1` here and is spliced as
 `v$1$0`. Running `chezzi expand` twice on one file prints the same bytes, which is the determinism
-the compile step relies on.
+the compile step relies on. A marking in another module reports at the **entry type's** line — the
+report is about this file — never at a span in the dependency file; a same-module marking reports
+at its signature, as above.
 
 ### `std.meta`
 
@@ -191,7 +225,9 @@ argument as its rendered source text; whether an attribute means anything is the
 - No macro-generated macros, no nested quotations, and no statement macros: an expression call
   site takes one expression (a `Block` or `Member` result is refused there), and a `@generated_by`
   result is a body, one member, or a list of members — never a whole new item.
-- Call sites and `@generated_by` markings stay in the entry module.
+- Macro call sites stay in the entry module (a call inside another module is refused by name);
+  `@generated_by` markings may live in any module, but a marking only runs when an entry type lists
+  its protocol.
 - A generated `build` cannot construct a value of a type-parameter type: generics are erased, so a
   `Holder[T]` value carries no witness for `T` whatever the bound. Write such a member yourself —
   a user-written member overrides derivation for that member only.
