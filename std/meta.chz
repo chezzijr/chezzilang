@@ -192,13 +192,15 @@ struct Member:
         return out + ")"
 
 # A struct declaration as a macro sees it: its name, its type-parameter NAMES (`struct Box[T]` →
-# `["T"]`), its fields and the span of its name. A derive compares a field's `ty.text` against
-# `type_params` to know whether the field is an erased parameter.
+# `["T"]`), its fields, the span of its name and the declaration's own attributes in source order.
+# A derive compares a field's `ty.text` against `type_params` to know whether the field is an erased
+# parameter.
 struct Struct:
     name: str
     type_params: List[str]
     fields: List[Field]
     span: Span
+    attrs: List[Attr]
 
     fn to_source(self) -> str:
         return "struct " + self.name
@@ -219,13 +221,14 @@ struct Variant:
             parts.push(p.to_source())
         return self.name + "(" + ", ".join(parts) + ")"
 
-# An enum declaration as a macro sees it: its name, its type-parameter NAMES, its variants and the
-# span of its name.
+# An enum declaration as a macro sees it: its name, its type-parameter NAMES, its variants, the
+# span of its name and the declaration's own attributes in source order.
 struct Enum:
     name: str
     type_params: List[str]
     variants: List[Variant]
     span: Span
+    attrs: List[Attr]
 
     fn to_source(self) -> str:
         return "enum " + self.name

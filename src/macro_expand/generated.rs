@@ -456,13 +456,15 @@ pub(super) fn expand_generated_members(
             let g = &marked[j];
             let (item, owner_tps, type_span) = match target {
                 Target::Struct(idx) => {
-                    let (name, type_params, fields, span) = struct_decl(&graph.modules[entry], idx);
-                    let view = struct_view(&name, &type_params, &fields, span, &names)?;
+                    let (name, type_params, fields, span, attrs) =
+                        struct_decl(&graph.modules[entry], idx);
+                    let view = struct_view(&name, &type_params, &fields, span, &attrs, &names)?;
                     (names.item("Struct", view, span)?, type_params, span)
                 }
                 Target::Enum(idx) => {
-                    let (name, type_params, variants, span) = enum_decl(&graph.modules[entry], idx);
-                    let view = enum_view(&name, &type_params, &variants, span, &names)?;
+                    let (name, type_params, variants, span, attrs) =
+                        enum_decl(&graph.modules[entry], idx);
+                    let view = enum_view(&name, &type_params, &variants, span, &attrs, &names)?;
                     (names.item("Enum", view, span)?, type_params, span)
                 }
             };
@@ -646,12 +648,19 @@ fn driver_tag(target: Target) -> String {
 fn struct_decl(
     module: &crate::resolver::LoadedModule,
     idx: usize,
-) -> (String, Vec<TypeParam>, Vec<crate::ast::Field>, Span) {
+) -> (
+    String,
+    Vec<TypeParam>,
+    Vec<crate::ast::Field>,
+    Span,
+    Vec<Attr>,
+) {
     let StmtKind::Struct {
         name,
         type_params,
         fields,
         name_span,
+        attrs,
         ..
     } = &module.ast.stmts[idx].kind
     else {
@@ -662,18 +671,26 @@ fn struct_decl(
         type_params.clone(),
         fields.clone(),
         *name_span,
+        attrs.clone(),
     )
 }
 
 fn enum_decl(
     module: &crate::resolver::LoadedModule,
     idx: usize,
-) -> (String, Vec<TypeParam>, Vec<crate::ast::Variant>, Span) {
+) -> (
+    String,
+    Vec<TypeParam>,
+    Vec<crate::ast::Variant>,
+    Span,
+    Vec<Attr>,
+) {
     let StmtKind::Enum {
         name,
         type_params,
         variants,
         name_span,
+        attrs,
         ..
     } = &module.ast.stmts[idx].kind
     else {
@@ -684,6 +701,7 @@ fn enum_decl(
         type_params.clone(),
         variants.clone(),
         *name_span,
+        attrs.clone(),
     )
 }
 
@@ -778,12 +796,13 @@ impl<'a> MetaNames<'a> {
     }
 }
 
-/// `std.meta.Struct(name, [type_params], [fields], span)` for a struct declaration.
+/// `std.meta.Struct(name, [type_params], [fields], span, [attrs])` for a struct declaration.
 fn struct_view(
     name: &str,
     type_params: &[TypeParam],
     fields: &[crate::ast::Field],
     span: Span,
+    attrs: &[Attr],
     names: &MetaNames,
 ) -> Result<Expr, ResolveError> {
     let mut field_values = Vec::with_capacity(fields.len());
@@ -807,17 +826,24 @@ fn struct_view(
     let strukt = names.get("Struct")?;
     Ok(ctor(
         &strukt,
-        vec![str_lit(name, span), tps, list, span_value(span, names)?],
+        vec![
+            str_lit(name, span),
+            tps,
+            list,
+            span_value(span, names)?,
+            attr_list(attrs, span, names)?,
+        ],
         span,
     ))
 }
 
-/// `std.meta.Enum(name, [type_params], [variants], span)` for an enum declaration.
+/// `std.meta.Enum(name, [type_params], [variants], span, [attrs])` for an enum declaration.
 fn enum_view(
     name: &str,
     type_params: &[TypeParam],
     variants: &[crate::ast::Variant],
     span: Span,
+    attrs: &[Attr],
     names: &MetaNames,
 ) -> Result<Expr, ResolveError> {
     let mut variant_values = Vec::with_capacity(variants.len());
@@ -844,7 +870,13 @@ fn enum_view(
     let enm = names.get("Enum")?;
     Ok(ctor(
         &enm,
-        vec![str_lit(name, span), tps, list, span_value(span, names)?],
+        vec![
+            str_lit(name, span),
+            tps,
+            list,
+            span_value(span, names)?,
+            attr_list(attrs, span, names)?,
+        ],
         span,
     ))
 }

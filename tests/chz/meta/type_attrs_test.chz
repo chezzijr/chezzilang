@@ -1,0 +1,42 @@
+# T3: a derive sees the type header's attributes (`Struct.attrs` / `Enum.attrs`), in source order.
+
+import std.meta
+import Item from std.meta
+
+protocol Attributed:
+    @generated_by(derive_attrs)
+    fn attrs_text() -> str
+
+@Attributed.rename_all("camelCase")
+@Attributed.tagged(1, "x")
+struct User(Attributed):
+    id: int
+
+@Attributed.rename_all("PascalCase")
+enum Kind(Attributed):
+    Second
+    First
+
+struct Plain(Attributed):
+    id: int
+
+@macro
+fn derive_attrs(sig: std.meta.Member, item: Item) -> std.meta.Expr:
+    parts: List[str] = []
+    match item:
+        Item.Struct(s):
+            for a in s.attrs:
+                parts.push(a.to_source())
+        Item.Enum(e):
+            for a in e.attrs:
+                parts.push(a.to_source())
+    return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Str("[" + ", ".join(parts) + "]"))
+
+test fn a_struct_reports_its_header_attributes_in_source_order():
+    assert User.attrs_text() == "[@Attributed.rename_all(\"camelCase\"), @Attributed.tagged(1, \"x\")]"
+
+test fn an_enum_reports_its_header_attributes():
+    assert Kind.attrs_text() == "[@Attributed.rename_all(\"PascalCase\")]"
+
+test fn a_type_without_attributes_reports_an_empty_list():
+    assert Plain.attrs_text() == "[]"

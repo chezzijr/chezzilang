@@ -231,8 +231,9 @@ The syntax types and helpers a macro uses, imported from `std.meta`:
 `compile_error(msg, span)` aborts compilation with `msg` at `span`; a `Span(0, 0)` falls back to
 the invocation site. A span carries the file it came from, so a derive that refuses a listing
 field points at that field in the listing's file, while a refusal of its own protocol's signature
-points at the marking. Every view also has `to_source()`; `Expr` has the `kind` field. `Field.attrs`
-and `Variant.attrs` carry the declaration's attributes as `Attr(name, args)` data, with each
+points at the marking. Every view also has `to_source()`; `Expr` has the `kind` field.
+`Field.attrs`, `Variant.attrs`, `Struct.attrs` and `Enum.attrs` carry attributes as
+`Attr(name, args)` data (a type's own `attrs` are the ones written above its declaration), with each
 argument as its rendered source text; whether an attribute means anything is the macro's decision.
 `Struct.type_params` and `Enum.type_params` list the declaration's type-parameter names.
 
