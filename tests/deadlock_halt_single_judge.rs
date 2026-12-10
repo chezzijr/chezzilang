@@ -5,6 +5,11 @@
 
 use std::process::Command;
 
+#[path = "support/spread.rs"]
+mod spread;
+
+use spread::spread_cells;
+
 /// The one deadlock header (plan 2026-11-17): every task of the run is blocked. Every row of this
 /// file ends with every task asleep (Go twin: fatal `all goroutines are asleep`); the report's
 /// position is task 1's wait, and `main` is task 1.
@@ -601,24 +606,12 @@ fn deadlock_verdict_grid_ends_at_the_first_party_site() {
         }
     }
     let total = cells.len();
-    let next = std::sync::atomic::AtomicUsize::new(0);
-    let bad = std::sync::Mutex::new(Vec::new());
-    std::thread::scope(|s| {
-        for _ in 0..4 {
-            s.spawn(|| {
-                loop {
-                    let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    let Some((path, row, t, seed)) = cells.get(i) else {
-                        break;
-                    };
-                    if let Some(b) = run_cell(path, row, t, *seed) {
-                        bad.lock().unwrap().push(b);
-                    }
-                }
-            });
-        }
+    let bad = spread_cells(4, total, |i| {
+        let (path, row, t, seed) = &cells[i];
+        run_cell(path, row, t, *seed)
+            .map(|b| vec![b])
+            .unwrap_or_default()
     });
-    let bad = bad.into_inner().unwrap();
     assert!(
         bad.is_empty(),
         "deadlock grid: {} bad cells of {total}; first: {}",

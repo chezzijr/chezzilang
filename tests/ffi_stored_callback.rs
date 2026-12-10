@@ -25,30 +25,11 @@
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::PathBuf;
 use std::process::Command;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
-static COUNTER: AtomicUsize = AtomicUsize::new(0);
+#[path = "support/tmp_dir.rs"]
+mod tmp_dir;
 
-/// A unique temp directory, removed on drop.
-struct TmpDir(PathBuf);
-impl TmpDir {
-    fn new() -> Self {
-        let n = COUNTER.fetch_add(1, Ordering::SeqCst);
-        let dir = std::env::temp_dir().join(format!("chezzi_w68_{}_{}", std::process::id(), n));
-        std::fs::create_dir_all(&dir).unwrap();
-        TmpDir(dir)
-    }
-    fn write(&self, rel: &str, contents: &str) -> PathBuf {
-        let p = self.0.join(rel);
-        std::fs::write(&p, contents).unwrap();
-        p
-    }
-}
-impl Drop for TmpDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
+use tmp_dir::TmpDir;
 
 /// `chezzi run <entry>` with **core dumps disabled** in the child. One of these tests aborts the
 /// child on purpose; without this the suite deposits a core dump per run on any host with

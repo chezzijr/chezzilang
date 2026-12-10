@@ -22,9 +22,13 @@
 
 use std::io::Read;
 use std::process::{Command, Stdio};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
+
+#[path = "support/spread.rs"]
+mod spread;
+
+use spread::spread_cells;
 
 /// Runs `chezzi <sub> <file>` at `threads` workers with `CHEZZI_SCHED_SEED` removed; `None` = still
 /// running after `limit` (killed).
@@ -792,22 +796,7 @@ fn check_cell(c: &Cell) -> Vec<String> {
 #[test]
 fn every_op_is_cut_only_where_it_would_wait() {
     let cells = cells();
-    let next = AtomicUsize::new(0);
-    let misses = Mutex::new(Vec::new());
-    std::thread::scope(|sc| {
-        for _ in 0..4 {
-            sc.spawn(|| {
-                loop {
-                    let i = next.fetch_add(1, Ordering::Relaxed);
-                    let Some(c) = cells.get(i) else { break };
-                    let m = check_cell(c);
-                    misses.lock().unwrap().extend(m);
-                }
-            });
-        }
-    });
-    let mut misses = misses.into_inner().unwrap();
-    misses.sort();
+    let misses = spread_cells(4, cells.len(), |i| check_cell(&cells[i]));
     assert!(
         misses.is_empty(),
         "{} misses over {} cells x 4 worker counts:\n{}",

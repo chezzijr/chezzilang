@@ -8,12 +8,16 @@
 
 use std::io::Write;
 use std::process::{Command, Stdio};
-#[cfg(unix)]
-use std::sync::atomic::{AtomicUsize, Ordering};
+
+#[path = "support/tmp_dir.rs"]
+mod tmp_dir;
+
 #[cfg(unix)]
 use std::sync::mpsc;
 #[cfg(unix)]
 use std::time::Duration;
+
+use tmp_dir::TmpDir;
 
 /// Pipe `source` into `chezzi <subcmd> /dev/stdin` and return (stdout, stderr, exit code).
 fn piped(subcmd: &str, source: &str) -> (String, String, i32) {
@@ -83,32 +87,6 @@ fn check_on_an_empty_pipe_is_an_error() {
     assert!(stderr.contains("is empty"), "stderr={stderr:?}");
 }
 
-#[cfg(unix)]
-static FIFO_COUNTER: AtomicUsize = AtomicUsize::new(0);
-
-/// A unique temp directory, removed on drop — mirrors `tests/exit_status.rs::TmpDir`.
-#[cfg(unix)]
-struct TmpDir(std::path::PathBuf);
-#[cfg(unix)]
-impl TmpDir {
-    fn new() -> Self {
-        let n = FIFO_COUNTER.fetch_add(1, Ordering::SeqCst);
-        let dir =
-            std::env::temp_dir().join(format!("chezzi_pipe_entry_{}_{}", std::process::id(), n));
-        std::fs::create_dir_all(&dir).unwrap();
-        TmpDir(dir)
-    }
-    fn path(&self, rel: &str) -> std::path::PathBuf {
-        self.0.join(rel)
-    }
-}
-#[cfg(unix)]
-impl Drop for TmpDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
 /// `chezzi run` on a named FIFO must execute the piped program and terminate — a named FIFO hangs
 /// today because the entry is read twice (once to check readability, once by the resolver), and the
 /// second open of a FIFO with no live writer blocks forever.
@@ -121,7 +99,7 @@ impl Drop for TmpDir {
 #[test]
 fn run_on_a_named_fifo_executes_the_program() {
     let t = TmpDir::new();
-    let fifo = t.path("prog.chz");
+    let fifo = t.join("prog.chz");
     let status = Command::new("mkfifo")
         .arg(&fifo)
         .status()
@@ -183,7 +161,7 @@ fn run_on_a_named_fifo_executes_the_program() {
 #[test]
 fn check_on_a_named_fifo_renders_the_caret() {
     let t = TmpDir::new();
-    let fifo = t.path("bad.chz");
+    let fifo = t.join("bad.chz");
     let status = Command::new("mkfifo")
         .arg(&fifo)
         .status()

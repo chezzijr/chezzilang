@@ -5,6 +5,11 @@
 
 use std::process::Command;
 
+#[path = "support/spread.rs"]
+mod spread;
+
+use spread::spread_cells;
+
 const PROG: &str = r#"import std.os
 import std.time
 import std.concurrency
@@ -47,7 +52,6 @@ fn held_job_never_starts_after_exit() {
 
 use std::io::{BufRead, BufReader, Read};
 use std::process::Stdio;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
@@ -557,28 +561,18 @@ fn job_owner_grid() {
             }
         }
     }
-    let next = AtomicUsize::new(0);
-    let misses = Mutex::new(Vec::new());
-    std::thread::scope(|sc| {
-        for _ in 0..6 {
-            sc.spawn(|| {
-                loop {
-                    let i = next.fetch_add(1, Ordering::Relaxed);
-                    let Some(&(p, h, s, e, t, seed)) = cells.get(i) else {
-                        break;
-                    };
-                    let g = run(&prog(p, h, s, e), t, seed, HANG);
-                    if let Some(why) = check(p, h, s, e, &g) {
-                        misses.lock().unwrap().push(format!(
-                            "{p:?} x {h:?} x {s:?} x {e:?} T={t} seed={seed:?}: {why}\n{}",
-                            g.show()
-                        ));
-                    }
-                }
-            });
+    let misses = spread_cells(6, cells.len(), |i| {
+        let &(p, h, s, e, t, seed) = &cells[i];
+        let g = run(&prog(p, h, s, e), t, seed, HANG);
+        match check(p, h, s, e, &g) {
+            Some(why) => vec![format!(
+                "{p:?} x {h:?} x {s:?} x {e:?} T={t} seed={seed:?}: {why}\n{}",
+                g.show()
+            )],
+            None => vec![],
         }
     });
-    judge(misses.into_inner().unwrap());
+    judge(misses);
 }
 
 const DHELD: &str = r#"import std.time

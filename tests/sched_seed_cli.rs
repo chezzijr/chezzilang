@@ -10,32 +10,11 @@ mod difftest;
 #[path = "../src/schedfuzz/mod.rs"]
 mod schedfuzz;
 
-use std::path::PathBuf;
+#[path = "support/tmp_dir.rs"]
+mod tmp_dir;
+
 use std::process::Command;
-use std::sync::atomic::{AtomicUsize, Ordering};
-
-static COUNTER: AtomicUsize = AtomicUsize::new(0);
-
-struct TmpDir(PathBuf);
-impl TmpDir {
-    fn new() -> Self {
-        let n = COUNTER.fetch_add(1, Ordering::SeqCst);
-        let dir =
-            std::env::temp_dir().join(format!("chezzi_sched_seed_{}_{}", std::process::id(), n));
-        std::fs::create_dir_all(&dir).unwrap();
-        TmpDir(dir)
-    }
-    fn write(&self, rel: &str, contents: &str) -> PathBuf {
-        let p = self.0.join(rel);
-        std::fs::write(&p, contents).unwrap();
-        p
-    }
-}
-impl Drop for TmpDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
+use tmp_dir::TmpDir;
 
 /// A failing run under `CHEZZI_SCHED_SEED` must report the seed it used, so the failure can be
 /// replayed. Today the env var is read nowhere in the engine, so nothing prints it.

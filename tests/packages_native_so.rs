@@ -3,40 +3,10 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-struct TmpDir(PathBuf);
+#[path = "support/tmp_dir.rs"]
+mod tmp_dir;
 
-impl TmpDir {
-    fn new() -> Self {
-        use std::sync::atomic::{AtomicUsize, Ordering};
-        static N: AtomicUsize = AtomicUsize::new(0);
-        let dir = std::env::temp_dir().join(format!(
-            "chezzi_so_{}_{}",
-            std::process::id(),
-            N.fetch_add(1, Ordering::SeqCst)
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
-        TmpDir(dir)
-    }
-
-    fn write(&self, rel: &str, contents: &str) -> PathBuf {
-        let p = self.0.join(rel);
-        if let Some(parent) = p.parent() {
-            std::fs::create_dir_all(parent).unwrap();
-        }
-        std::fs::write(&p, contents).unwrap();
-        p
-    }
-
-    fn path(&self, rel: &str) -> PathBuf {
-        self.0.join(rel)
-    }
-}
-
-impl Drop for TmpDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
+use tmp_dir::TmpDir;
 
 fn run(dir: &Path, args: &[&str]) -> (String, String, bool) {
     let out = Command::new(env!("CARGO_BIN_EXE_chezzi"))
@@ -73,13 +43,13 @@ fn build_so(dir: &Path, name: &str) -> PathBuf {
 fn init_app(t: &TmpDir) -> PathBuf {
     let (_, err, ok) = run(t.0.as_path(), &["init", "app"]);
     assert!(ok, "init failed:\n{err}");
-    std::fs::canonicalize(t.path("app")).unwrap()
+    std::fs::canonicalize(t.join("app")).unwrap()
 }
 
 #[test]
 fn dependency_library_resolves_relative_to_its_package() {
     let t = TmpDir::new();
-    build_so(&t.path("greeter/native"), "greet");
+    build_so(&t.join("greeter/native"), "greet");
     t.write(
         "greeter/chezzi.toml",
         "[project]\nname = \"greeter\"\n\n[libraries]\ngreet = \"native/libgreet.so\"\n",
@@ -138,7 +108,7 @@ fn library_path_escape_is_rejected_at_parse_time() {
         "[project]\nname = \"app\"\n\n[libraries]\ng = \"../evil.so\"\n",
     );
     t.write("app/main.chz", "fn main():\n    pass\n");
-    let (_, err, ok) = run(&t.path("app"), &["check", "main.chz"]);
+    let (_, err, ok) = run(&t.join("app"), &["check", "main.chz"]);
     assert!(!ok, "an escaping library path must fail");
     assert!(err.contains("'..'"), "stderr:\n{err}");
 }

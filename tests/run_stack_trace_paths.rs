@@ -6,35 +6,11 @@
 //! `RunError`/`format_trace` boundary — the library's `run_program`/`run_capture` test helpers lex
 //! standalone (`file == 0`) and never reach it.
 
-use std::path::PathBuf;
+#[path = "support/tmp_dir.rs"]
+mod tmp_dir;
+
 use std::process::Command;
-use std::sync::atomic::{AtomicUsize, Ordering};
-
-static COUNTER: AtomicUsize = AtomicUsize::new(0);
-
-/// A unique temp directory, removed on drop.
-struct TmpDir(PathBuf);
-impl TmpDir {
-    fn new() -> Self {
-        let n = COUNTER.fetch_add(1, Ordering::SeqCst);
-        let dir = std::env::temp_dir().join(format!("chezzi_rstp_{}_{}", std::process::id(), n));
-        std::fs::create_dir_all(&dir).unwrap();
-        TmpDir(dir)
-    }
-    fn write(&self, rel: &str, contents: &str) -> PathBuf {
-        let p = self.0.join(rel);
-        if let Some(parent) = p.parent() {
-            std::fs::create_dir_all(parent).unwrap();
-        }
-        std::fs::write(&p, contents).unwrap();
-        p
-    }
-}
-impl Drop for TmpDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
+use tmp_dir::TmpDir;
 
 /// Run `chezzi <args>` with cwd `dir` (so a path under it relativizes the same way `render_span`
 /// does), returning `(stdout, stderr, exit_success)`.

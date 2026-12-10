@@ -11,10 +11,14 @@
 //! with f format`; NaN and inf pack to `nan`/`inf`.
 #![cfg(target_os = "linux")]
 
-use std::path::{Path, PathBuf};
+#[path = "support/tmp_dir.rs"]
+mod tmp_dir;
+
+use std::path::Path;
 use std::process::Command;
 
 use chezzi::native::cffi::{CType, width_ctype};
+use tmp_dir::TmpDir;
 
 /// `(std.ffi name, C type, constant prefix)` of each integer width.
 const INT_WIDTHS: &[(&str, &str, &str)] = &[
@@ -237,27 +241,6 @@ fn program(prelude: &str, cells: &[Cell]) -> String {
         ));
     }
     src
-}
-
-/// A unique temp directory, removed on drop.
-struct TmpDir(PathBuf);
-impl TmpDir {
-    fn new() -> Self {
-        let dir = std::env::temp_dir().join(format!("chezzi_t218_grid_{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        TmpDir(dir)
-    }
-    fn write(&self, rel: &str, contents: &str) -> PathBuf {
-        let p = self.0.join(rel);
-        std::fs::write(&p, contents).unwrap();
-        p
-    }
-}
-impl Drop for TmpDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
 }
 
 fn run_chezzi(sub: &str, entry: &Path) -> std::process::Output {

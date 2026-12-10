@@ -3,31 +3,11 @@
 //! of its own message-only rendering. Drives the real `env!("CARGO_BIN_EXE_chezzi")` binary, because
 //! the pre-fix drop happens in `test_runner.rs`'s CLI-facing print sites, not in an in-VM structure.
 
-use std::path::PathBuf;
+#[path = "support/tmp_dir.rs"]
+mod tmp_dir;
+
 use std::process::Command;
-use std::sync::atomic::{AtomicUsize, Ordering};
-
-static COUNTER: AtomicUsize = AtomicUsize::new(0);
-
-struct TmpDir(PathBuf);
-impl TmpDir {
-    fn new() -> Self {
-        let n = COUNTER.fetch_add(1, Ordering::SeqCst);
-        let dir = std::env::temp_dir().join(format!("chezzi_diag_{}_{}", std::process::id(), n));
-        std::fs::create_dir_all(&dir).unwrap();
-        TmpDir(dir)
-    }
-    fn write(&self, rel: &str, contents: &str) -> PathBuf {
-        let p = self.0.join(rel);
-        std::fs::write(&p, contents).unwrap();
-        p
-    }
-}
-impl Drop for TmpDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
+use tmp_dir::TmpDir;
 
 fn run_test(args: &[&str]) -> (String, String) {
     run_cmd("test", args)

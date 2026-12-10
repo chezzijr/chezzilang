@@ -11,9 +11,12 @@
 
 use std::io::Read;
 use std::process::{Command, Stdio};
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
+
+#[path = "support/spread.rs"]
+mod spread;
+
+use spread::spread_cells;
 
 const SPINNERS: [&str; 7] = ["spawn", "par", "job", "job2", "jobnursery", "map", "update"];
 const VICTIMS: [&str; 8] = [
@@ -226,29 +229,15 @@ fn every_victim_acts_while_the_spinner_runs() {
     };
 
     // Three cells at a time: each cell holds a spinner, so more would measure the machine.
-    let next = AtomicUsize::new(0);
-    let red = Mutex::new(Vec::new());
-    std::thread::scope(|scope| {
-        for _ in 0..3 {
-            scope.spawn(|| {
-                loop {
-                    let i = next.fetch_add(1, Ordering::Relaxed);
-                    let Some((s, v, a, want, t, path)) = cells.get(i) else {
-                        break;
-                    };
-                    if !victim_acts(path, a, *want, *t) {
-                        let label = format!("{s}/{v}/{a}/{}", t.unwrap_or("unset"));
-                        red.lock().unwrap().push((i, label));
-                    }
-                }
-            });
+    let red = spread_cells(3, cells.len(), |i| {
+        let (s, v, a, want, t, path) = &cells[i];
+        if victim_acts(path, a, *want, *t) {
+            vec![]
+        } else {
+            vec![format!("{s}/{v}/{a}/{}", t.unwrap_or("unset"))]
         }
     });
     let _ = std::fs::remove_dir_all(&dir);
-
-    let mut red = red.into_inner().unwrap();
-    red.sort();
-    let red: Vec<String> = red.into_iter().map(|(_, label)| label).collect();
     assert!(
         red.is_empty(),
         "runner hand-over grid red: {} of {} cells\n{}",

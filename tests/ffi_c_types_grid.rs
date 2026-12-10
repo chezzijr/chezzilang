@@ -6,9 +6,13 @@
 //! contains the quoted text. Skips loudly (`SKIP ffi_c_types_grid: ...`) when `cc` is missing (DEC-006).
 #![cfg(target_os = "linux")]
 
+#[path = "support/tmp_dir.rs"]
+mod tmp_dir;
+
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
+use tmp_dir::TmpDir;
 
 const FIXTURE_C: &str = r#"#include <stdarg.h>
 #include <stdio.h>
@@ -222,27 +226,6 @@ const REJECTS: &[(&str, &str, &str)] = &[
         "variadic parameters are not supported here",
     ),
 ];
-
-/// A unique temp directory, removed on drop.
-struct TmpDir(PathBuf);
-impl TmpDir {
-    fn new() -> Self {
-        let dir = std::env::temp_dir().join(format!("chezzi_t217_grid_{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        TmpDir(dir)
-    }
-    fn write(&self, rel: &str, contents: &str) -> PathBuf {
-        let p = self.0.join(rel);
-        std::fs::write(&p, contents).unwrap();
-        p
-    }
-}
-impl Drop for TmpDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
 
 /// Parse `<cell> <value>` lines into a map. A line that is not that shape is kept under its own text
 /// with a NaN value, so it shows up in the diff.

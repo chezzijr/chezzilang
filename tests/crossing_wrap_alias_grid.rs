@@ -6,8 +6,11 @@
 //! each cell its own process at `CHEZZI_THREADS` 1, 2 and default.
 
 use std::process::{Command, Stdio};
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicUsize, Ordering};
+
+#[path = "support/spread.rs"]
+mod spread;
+
+use spread::spread_cells;
 
 const THREADS: [Option<&str>; 3] = [Some("1"), Some("2"), None];
 
@@ -198,40 +201,27 @@ fn wrapped_name_yield_writes_like_the_bare_name() {
             }
         }
     }
-    let next = AtomicUsize::new(0);
-    let drift = Mutex::new(Vec::new());
-    std::thread::scope(|s| {
-        for _ in 0..4 {
-            s.spawn(|| {
-                loop {
-                    let i = next.fetch_add(1, Ordering::Relaxed);
-                    let Some(&(root, form, route, crossing, t)) = cells.get(i) else {
-                        break;
-                    };
-                    let src = program(root, form, route, crossing.1);
-                    let (code, out, err) = run(&format!("g{i}"), &src, t);
-                    let cell = format!(
-                        "{} / {} / {route} / {} / threads {t:?}",
-                        root.0, form.0, crossing.0
-                    );
-                    let wrote = out.contains("task wrote");
-                    // `!x` takes an operand that satisfies `Error`; only struct `S` does.
-                    let ok = if form.0 == "errval" && root.0 != "struct" {
-                        code != 0 && !wrote && err.contains("does not satisfy Error")
-                    } else {
-                        code == 0 && wrote
-                    };
-                    if !ok {
-                        drift
-                            .lock()
-                            .unwrap()
-                            .push(format!("{cell}: rc {code} {out:?} {err:?}"));
-                    }
-                }
-            });
+    let drift = spread_cells(4, cells.len(), |i| {
+        let &(root, form, route, crossing, t) = &cells[i];
+        let src = program(root, form, route, crossing.1);
+        let (code, out, err) = run(&format!("g{i}"), &src, t);
+        let cell = format!(
+            "{} / {} / {route} / {} / threads {t:?}",
+            root.0, form.0, crossing.0
+        );
+        let wrote = out.contains("task wrote");
+        // `!x` takes an operand that satisfies `Error`; only struct `S` does.
+        let ok = if form.0 == "errval" && root.0 != "struct" {
+            code != 0 && !wrote && err.contains("does not satisfy Error")
+        } else {
+            code == 0 && wrote
+        };
+        if ok {
+            vec![]
+        } else {
+            vec![format!("{cell}: rc {code} {out:?} {err:?}")]
         }
     });
-    let drift = drift.into_inner().unwrap();
     assert!(
         drift.is_empty(),
         "a cell did not run its write (or `!x` of a non-Error root compiled):\n{}",

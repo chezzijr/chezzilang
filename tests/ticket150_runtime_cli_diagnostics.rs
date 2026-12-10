@@ -1,26 +1,11 @@
 //! W14-35c (TICKET-150): a generator fault names the faulting resume site, a bad manifest
 //! entrypoint is rejected before any user code runs, and a self-referencing container prints.
 
-use std::path::PathBuf;
+#[path = "support/tmp_dir.rs"]
+mod tmp_dir;
+
 use std::process::{Command, Output};
-use std::sync::atomic::{AtomicUsize, Ordering};
-
-static COUNTER: AtomicUsize = AtomicUsize::new(0);
-
-struct TmpDir(PathBuf);
-impl TmpDir {
-    fn new() -> Self {
-        let n = COUNTER.fetch_add(1, Ordering::SeqCst);
-        let dir = std::env::temp_dir().join(format!("chezzi_t150_{}_{}", std::process::id(), n));
-        std::fs::create_dir_all(&dir).unwrap();
-        TmpDir(dir)
-    }
-}
-impl Drop for TmpDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
+use tmp_dir::TmpDir;
 
 fn chezzi(dir: &TmpDir, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_chezzi"))

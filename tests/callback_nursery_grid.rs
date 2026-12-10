@@ -8,9 +8,13 @@
 
 use std::io::Read;
 use std::process::{Command, Stdio};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
+
+#[path = "support/spread.rs"]
+mod spread;
+
+use spread::spread_cells;
 
 const LIMIT: Duration = Duration::from_secs(10);
 const THREADS: [&str; 3] = ["1", "2", "0"];
@@ -194,29 +198,14 @@ fn program(op: &str, kind: &Kind, callers: usize) -> (String, String) {
 /// Runs every `(name, src, want)` cell at every worker count, four cells at a time, and returns
 /// the cells that missed.
 fn misses(cells: &[(String, String, String)]) -> Vec<String> {
-    let next = AtomicUsize::new(0);
-    let red = Mutex::new(Vec::new());
-    std::thread::scope(|s| {
-        for _ in 0..4 {
-            s.spawn(|| {
-                loop {
-                    let i = next.fetch_add(1, Ordering::Relaxed);
-                    let Some((name, src, want)) = cells.get(i / THREADS.len()) else {
-                        return;
-                    };
-                    let t = THREADS[i % THREADS.len()];
-                    if let Some(got) = miss(src, t, want) {
-                        red.lock()
-                            .unwrap()
-                            .push(format!("{name}/T={t}: {got}; expected {want:?}"));
-                    }
-                }
-            });
+    spread_cells(4, cells.len() * THREADS.len(), |i| {
+        let (name, src, want) = &cells[i / THREADS.len()];
+        let t = THREADS[i % THREADS.len()];
+        match miss(src, t, want) {
+            Some(got) => vec![format!("{name}/T={t}: {got}; expected {want:?}")],
+            None => vec![],
         }
-    });
-    let mut red = red.into_inner().unwrap();
-    red.sort();
-    red
+    })
 }
 
 #[test]

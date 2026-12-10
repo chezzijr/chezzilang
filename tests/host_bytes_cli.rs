@@ -11,33 +11,12 @@
 
 use std::ffi::OsString;
 use std::os::unix::ffi::OsStringExt;
-use std::path::PathBuf;
 use std::process::{Command, Output};
-use std::sync::atomic::{AtomicUsize, Ordering};
 
-static COUNTER: AtomicUsize = AtomicUsize::new(0);
+#[path = "support/tmp_dir.rs"]
+mod tmp_dir;
 
-/// A unique temp directory, removed on drop.
-struct TmpDir(PathBuf);
-impl TmpDir {
-    fn new() -> Self {
-        let n = COUNTER.fetch_add(1, Ordering::SeqCst);
-        let dir =
-            std::env::temp_dir().join(format!("chezzi_hostbytes_{}_{}", std::process::id(), n));
-        std::fs::create_dir_all(&dir).unwrap();
-        TmpDir(dir)
-    }
-    fn hello(&self) -> PathBuf {
-        let p = self.0.join("hello.chz");
-        std::fs::write(&p, "print(\"hi\")\n").unwrap();
-        p
-    }
-}
-impl Drop for TmpDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
+use tmp_dir::TmpDir;
 
 /// The three raw bytes `A \xff B` — valid as an OS string, never valid UTF-8.
 fn bad_bytes() -> OsString {
@@ -61,7 +40,7 @@ fn assert_no_host_panic(out: &Output, what: &str) {
 #[test]
 fn non_utf8_program_arg_does_not_host_panic() {
     let t = TmpDir::new();
-    let entry = t.hello();
+    let entry = t.write("hello.chz", "print(\"hi\")\n");
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_chezzi"));
     cmd.arg("run");
     let out = cmd
@@ -137,7 +116,7 @@ fn non_utf8_script_path_never_runs_the_utf8_decoy() {
 fn non_utf8_env_var_does_not_host_panic() {
     // A trivial program that never touches `std.os`: the environment is snapshotted at startup.
     let t = TmpDir::new();
-    let entry = t.hello();
+    let entry = t.write("hello.chz", "print(\"hi\")\n");
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_chezzi"));
     cmd.arg("run");
     let out = cmd

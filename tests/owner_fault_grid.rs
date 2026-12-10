@@ -9,9 +9,13 @@
 
 use std::io::{Read, Write};
 use std::process::{Command, Stdio};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
+
+#[path = "support/spread.rs"]
+mod spread;
+
+use spread::spread_cells;
 
 /// Runs `src` at `threads` workers; `None` = still running after `limit` (killed). With `stdin`,
 /// stdin is a pipe that receives one line, [`FED_LINE`], at `DEADLINE_MS` and is then held open.
@@ -443,22 +447,7 @@ fn check_cell(c: &Cell) -> Vec<String> {
 #[test]
 fn owner_fault_grid_every_op_owner_and_context() {
     let cells = cells();
-    let next = AtomicUsize::new(0);
-    let misses = Mutex::new(Vec::new());
-    std::thread::scope(|sc| {
-        for _ in 0..4 {
-            sc.spawn(|| {
-                loop {
-                    let i = next.fetch_add(1, Ordering::Relaxed);
-                    let Some(c) = cells.get(i) else { break };
-                    let m = check_cell(c);
-                    misses.lock().unwrap().extend(m);
-                }
-            });
-        }
-    });
-    let mut misses = misses.into_inner().unwrap();
-    misses.sort();
+    let misses = spread_cells(4, cells.len(), |i| check_cell(&cells[i]));
     assert!(
         misses.is_empty(),
         "{} misses over {} cells:\n{}",

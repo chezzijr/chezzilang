@@ -1,26 +1,11 @@
 //! CLI-level and doc-contract tests for `chezzi init`'s no-clobber guarantee (W8-24): an existing
 //! `src/main.chz` or `src/main_test.chz` is kept, not overwritten, and the docs must say so.
 
-use std::path::PathBuf;
+#[path = "support/tmp_dir.rs"]
+mod tmp_dir;
+
 use std::process::Command;
-use std::sync::atomic::{AtomicUsize, Ordering};
-
-static COUNTER: AtomicUsize = AtomicUsize::new(0);
-
-struct TmpDir(PathBuf);
-impl TmpDir {
-    fn new() -> Self {
-        let n = COUNTER.fetch_add(1, Ordering::SeqCst);
-        let dir = std::env::temp_dir().join(format!("chezzi_initcli_{}_{}", std::process::id(), n));
-        std::fs::create_dir_all(&dir).unwrap();
-        TmpDir(dir)
-    }
-}
-impl Drop for TmpDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
+use tmp_dir::TmpDir;
 
 #[test]
 fn init_cli_keeps_an_existing_main_chz() {

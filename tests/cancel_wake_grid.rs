@@ -57,6 +57,11 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
+#[path = "support/spread.rs"]
+mod spread;
+
+use spread::spread_cells;
+
 /// One wait kind.
 struct Kind {
     name: &'static str,
@@ -394,21 +399,10 @@ fn every_cell(
                 .flat_map(move |s| THREADS.iter().map(move |t| (k, *s, *t)))
         })
         .collect();
-    let next = AtomicUsize::new(0);
-    let misses = Mutex::new(Vec::new());
-    std::thread::scope(|scope| {
-        for _ in 0..jobs {
-            scope.spawn(|| {
-                while let Some(&(k, s, t)) = cells.get(next.fetch_add(1, Ordering::Relaxed)) {
-                    let m = each(k, s, t);
-                    misses.lock().unwrap().extend(m);
-                }
-            });
-        }
-    });
-    let mut misses = misses.into_inner().unwrap();
-    misses.sort();
-    misses
+    spread_cells(jobs, cells.len(), |i| {
+        let (k, s, t) = cells[i];
+        each(k, s, t)
+    })
 }
 
 #[test]

@@ -10,9 +10,11 @@
 #[path = "support/hang_deadline.rs"]
 mod hang_deadline;
 
-use std::path::PathBuf;
+#[path = "support/tmp_dir.rs"]
+mod tmp_dir;
+
 use std::process::Command;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use tmp_dir::TmpDir;
 
 /// The one deadlock header: every task of the run is blocked (Go's `fatal error: all goroutines
 /// are asleep - deadlock!`). Each blocked task follows at its wait, joins included.
@@ -38,29 +40,6 @@ fn normalize_pool(s: &str) -> String {
         out.push('\n');
     }
     out
-}
-
-static COUNTER: AtomicUsize = AtomicUsize::new(0);
-
-/// A unique temp directory, removed on drop.
-struct TmpDir(PathBuf);
-impl TmpDir {
-    fn new() -> Self {
-        let n = COUNTER.fetch_add(1, Ordering::SeqCst);
-        let dir = std::env::temp_dir().join(format!("chezzi_exit_{}_{}", std::process::id(), n));
-        std::fs::create_dir_all(&dir).unwrap();
-        TmpDir(dir)
-    }
-    fn write(&self, rel: &str, contents: &str) -> PathBuf {
-        let p = self.0.join(rel);
-        std::fs::write(&p, contents).unwrap();
-        p
-    }
-}
-impl Drop for TmpDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
 }
 
 /// Run `chezzi run <file>` on a program that calls `os.exit(code)`; return the process exit status

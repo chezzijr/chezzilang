@@ -17,9 +17,12 @@
 //! must fail here, as it did in the per-example tests this aggregate replaced.
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
+
+#[path = "support/spread.rs"]
+mod spread;
+
+use spread::spread_cells;
 
 const LIMIT: Duration = Duration::from_secs(30);
 
@@ -123,52 +126,42 @@ fn every_example_with_an_expected_file_produces_it() {
         srcs.len()
     );
 
-    let next = AtomicUsize::new(0);
-    let misses = Mutex::new(Vec::new());
-    std::thread::scope(|sc| {
-        for _ in 0..4 {
-            sc.spawn(|| {
-                loop {
-                    let i = next.fetch_add(1, Ordering::Relaxed);
-                    let Some(src) = srcs.get(i) else { break };
-                    let rel = src.strip_prefix(&root).unwrap_or(src).display().to_string();
-                    let text = std::fs::read_to_string(src).expect("read example");
-                    let want = std::fs::read_to_string(src.with_extension("expected"))
-                        .expect("read .expected");
-                    let g = golden(&text);
-                    let miss = match run(&root, src) {
-                        Err(e) => Some(e),
-                        Ok((code, out, err)) => {
-                            let output_ok = match g.mode {
-                                Mode::Exact => out == want,
-                                Mode::Unordered => sorted(&out) == sorted(&want),
-                                Mode::Stderr => err == want,
-                            };
-                            if code == Some(g.exit) && output_ok {
-                                None
-                            } else {
-                                let mut why = Vec::new();
-                                if code != Some(g.exit) {
-                                    why.push(format!("expected exit {}, got {code:?}", g.exit));
-                                }
-                                if !output_ok {
-                                    why.push("output differs from .expected".to_string());
-                                }
-                                Some(format!(
-                                    "{}\n--- got stdout ---\n{out}--- got stderr ---\n{err}",
-                                    why.join("; ")
-                                ))
-                            }
-                        }
-                    };
-                    if let Some(m) = miss {
-                        misses.lock().unwrap().push(format!("{rel}: {m}"));
+    let misses = spread_cells(4, srcs.len(), |i| {
+        let src = &srcs[i];
+        let rel = src.strip_prefix(&root).unwrap_or(src).display().to_string();
+        let text = std::fs::read_to_string(src).expect("read example");
+        let want = std::fs::read_to_string(src.with_extension("expected")).expect("read .expected");
+        let g = golden(&text);
+        let miss = match run(&root, src) {
+            Err(e) => Some(e),
+            Ok((code, out, err)) => {
+                let output_ok = match g.mode {
+                    Mode::Exact => out == want,
+                    Mode::Unordered => sorted(&out) == sorted(&want),
+                    Mode::Stderr => err == want,
+                };
+                if code == Some(g.exit) && output_ok {
+                    None
+                } else {
+                    let mut why = Vec::new();
+                    if code != Some(g.exit) {
+                        why.push(format!("expected exit {}, got {code:?}", g.exit));
                     }
+                    if !output_ok {
+                        why.push("output differs from .expected".to_string());
+                    }
+                    Some(format!(
+                        "{}\n--- got stdout ---\n{out}--- got stderr ---\n{err}",
+                        why.join("; ")
+                    ))
                 }
-            });
+            }
+        };
+        match miss {
+            Some(m) => vec![format!("{rel}: {m}")],
+            None => vec![],
         }
     });
-    let misses = misses.into_inner().unwrap();
     assert!(
         misses.is_empty(),
         "{} of {} examples differ from their .expected:\n{}",
