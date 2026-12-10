@@ -7,14 +7,22 @@
 use std::path::Path;
 
 fn expand(src: &str) -> (String, String, bool) {
+    expand_files(&[("main.chz", src)])
+}
+
+/// Expand `main.chz` in a scratch dir holding every `(name, source)` file (an entry plus the
+/// dependency modules it imports).
+fn expand_files(files: &[(&str, &str)]) -> (String, String, bool) {
     // One directory per call: `cargo test` runs this file's tests on parallel threads, and a shared
     // scratch path let one test overwrite another's entry mid-run.
     static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let dir = std::env::temp_dir().join(format!("chezzi_expand_{}_{n}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("create scratch dir");
+    for (name, src) in files {
+        std::fs::write(dir.join(name), src).expect("write scratch file");
+    }
     let path = dir.join("main.chz");
-    std::fs::write(&path, src).expect("write entry");
     let out = std::process::Command::new(env!("CARGO_BIN_EXE_chezzi"))
         .arg("expand")
         .arg(&path)
@@ -131,6 +139,57 @@ fn reports_arrive_in_source_order_across_macro_spellings() {
     assert!(lines[0].starts_with("8:7 @aa"), "{out}");
     assert!(lines[1].starts_with("9:7 @bb"), "{out}");
     assert!(lines[2].starts_with("10:7 @aa"), "{out}");
+}
+
+#[test]
+fn a_dep_marking_reports_at_the_entry_type_span() {
+    // T4/D42: the marking lives in `codec.chz` (its signature is at 8:8 THERE), but the report is
+    // about the entry file, so the line carries the ENTRY TYPE's name span (`User` at 2:8) —
+    // never a span belonging to the dependency file. Running it twice is byte-identical.
+    let lib = "# padding\n# padding\n# padding\n\
+               import std.meta\n\
+               import Item from std.meta\n\
+               protocol Schema:\n    \
+                   @generated_by(derive_schema)\n    \
+                   fn dump(self) -> str\n\
+               @macro\n\
+               fn derive_schema(sig: std.meta.Member, item: Item) -> std.meta.Expr:\n    \
+                   match item:\n        \
+                       Item.Struct(_):\n            \
+                           return @quote: \"from lib\"\n        \
+                       Item.Enum(_):\n            \
+                           return std.meta.compile_error(\"structs only\", sig.span)\n";
+    let main = "import Schema from codec\nstruct User(Schema):\n    id: int\n";
+    let files = [("main.chz", main), ("codec.chz", lib)];
+    let (out, err, ok) = expand_files(&files);
+    assert!(ok, "stderr: {err}");
+    assert_eq!(
+        out.trim(),
+        "2:8 @generated_by(derive_schema) dump -> \"from lib\"",
+        "report: {out}"
+    );
+    let (again, err, ok) = expand_files(&files);
+    assert!(ok, "stderr: {err}");
+    assert_eq!(out, again, "two expansions are byte-identical");
+}
+
+#[test]
+fn mixed_local_and_imported_markings_report_in_source_order() {
+    // T4: expanding the T2 fixture (`tests/chz/macro/xmod_codec_test.chz` + its lib) reports the
+    // local marking at its signature span (14:8, today's shape) and each imported marking at its
+    // entry type's name span (27:8 dotted, 30:8 aliased), in source order.
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/chz/macro");
+    let main = std::fs::read_to_string(dir.join("xmod_codec_test.chz")).expect("read fixture");
+    let lib = std::fs::read_to_string(dir.join("xmod_codec_lib.chz")).expect("read lib fixture");
+    let (out, err, ok) = expand_files(&[("main.chz", &main), ("xmod_codec_lib.chz", &lib)]);
+    assert!(ok, "stderr: {err}");
+    assert_eq!(
+        out.trim(),
+        "14:8 @generated_by(derive_local) dump -> \"from local\"\n\
+         27:8 @generated_by(derive_schema) dump -> \"from lib\"\n\
+         30:8 @generated_by(derive_schema) dump -> \"from lib\"",
+        "report: {out}"
+    );
 }
 
 #[test]

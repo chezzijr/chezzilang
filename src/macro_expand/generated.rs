@@ -35,6 +35,18 @@ enum Target {
     Enum(usize),
 }
 
+/// The span a generated-member report line carries (D42): a same-module marking reports at its
+/// signature span (today's line, byte for byte); a marking in another module reports at the
+/// ENTRY type's name span, because the report is about the entry file and a dep span's line/col
+/// would sort and read as if it belonged there.
+fn report_span(at: &GenMember, type_span: Span, entry: usize) -> Span {
+    if at.home == entry {
+        at.sig.name_span
+    } else {
+        type_span
+    }
+}
+
 /// Expand every `@generated_by(m)` protocol member.
 ///
 /// For each struct in the entry module that lists the protocol and has no method of the
@@ -194,20 +206,22 @@ pub(super) fn expand_generated_members(
             where_bounds: Vec<TypeParam>,
             /// Protocol parameter name → listing argument, for a whole-member result too.
             map: HashMap<String, Type>,
+            /// The entry type's name span: a dep marking's report line carries it (D42).
+            type_span: Span,
         }
         let mut plans: Vec<Plan> = Vec::new();
         for (target, j, args) in jobs {
             let g = &marked[j];
-            let (item, owner_tps) = match target {
+            let (item, owner_tps, type_span) = match target {
                 Target::Struct(idx) => {
                     let (name, type_params, fields, span) = struct_decl(&graph.modules[entry], idx);
                     let view = struct_view(&name, &type_params, &fields, span, &names)?;
-                    (names.item("Struct", view, span)?, type_params)
+                    (names.item("Struct", view, span)?, type_params, span)
                 }
                 Target::Enum(idx) => {
                     let (name, type_params, variants, span) = enum_decl(&graph.modules[entry], idx);
                     let view = enum_view(&name, &type_params, &variants, span, &names)?;
-                    (names.item("Enum", view, span)?, type_params)
+                    (names.item("Enum", view, span)?, type_params, span)
                 }
             };
             let sig = member_view(&g.sig, &g.type_params, &names)?;
@@ -221,6 +235,7 @@ pub(super) fn expand_generated_members(
                 bound,
                 where_bounds,
                 map,
+                type_span,
             });
         }
         // Group by the macro's DECLARING module and spelling, first-seen order, so results pair
@@ -266,15 +281,12 @@ pub(super) fn expand_generated_members(
                 if !matches!(value.0, Decoded::Members(_)) {
                     let source = value.1.join("\n");
                     if !source.is_empty() {
+                        let span = report_span(at, plans[i].type_span, entry);
                         entries.push((
-                            at.sig.name_span,
+                            span,
                             format!(
                                 "{}:{} @generated_by({}) {} -> {}",
-                                at.sig.name_span.line,
-                                at.sig.name_span.col,
-                                name,
-                                at.sig.name,
-                                source
+                                span.line, span.col, name, at.sig.name, source
                             ),
                         ));
                     }
@@ -328,15 +340,12 @@ pub(super) fn expand_generated_members(
                             && let Some(source) = sources.get(k)
                             && !source.is_empty()
                         {
+                            let span = report_span(at, p.type_span, entry);
                             entries.push((
-                                at.sig.name_span,
+                                span,
                                 format!(
                                     "{}:{} @generated_by({}) {} -> {}",
-                                    at.sig.name_span.line,
-                                    at.sig.name_span.col,
-                                    at.macro_name,
-                                    m.name,
-                                    source
+                                    span.line, span.col, at.macro_name, m.name, source
                                 ),
                             ));
                         }
