@@ -26,6 +26,9 @@ fn decode_at(text: &str) -> Result<Expr, String> {
         Decoded::Member(_) | Decoded::Members(_) => {
             Err("expected an expression result, got a member".to_string())
         }
+        Decoded::Attr(_) | Decoded::Attrs(_) => {
+            Err("expected an expression result, got an attribute".to_string())
+        }
     }
 }
 
@@ -2272,4 +2275,121 @@ fn a_dep_markings_signature_span_is_read_in_the_marking_file() {
         (6, 8),
         "the signature's own span"
     );
+}
+
+// ----- declaration attributes are macro calls (T2) ------------------------------------------
+
+/// Resolve + expand `src` through the production path and hand back the graph.
+fn expand_graph(src: &str) -> crate::resolver::ModuleGraph {
+    let dir = crate::test_support::TmpDir::new();
+    let entry = dir.write("main.chz", src);
+    super::build_graph(&entry, None, None).expect("expands")
+}
+
+/// The attributes of `ty`'s field `field`, wherever the type is declared.
+fn field_attrs(graph: &crate::resolver::ModuleGraph, ty: &str, field: &str) -> Vec<Attr> {
+    for m in &graph.modules {
+        for s in &m.ast.stmts {
+            let StmtKind::Struct { name, fields, .. } = &s.kind else {
+                continue;
+            };
+            if name != ty {
+                continue;
+            }
+            for f in fields {
+                if f.name == field {
+                    return f.attrs.clone();
+                }
+            }
+        }
+    }
+    panic!("no field `{ty}.{field}`");
+}
+
+const TAG_MACRO: &str = "@macro\n\
+                          fn tag(w: std.meta.Expr) -> Attr:\n    \
+                              return Attr(\"tag\", [w.to_source()])\n";
+
+#[test]
+fn a_declaration_attribute_runs_its_macro_and_attaches_the_attr() {
+    let graph = expand_graph(&format!(
+        "import std.meta\nimport Attr from std.meta\n{TAG_MACRO}\
+         struct S:\n    @tag(\"id\")\n    user_name: str\n"
+    ));
+    let attrs = field_attrs(&graph, "S", "user_name");
+    assert_eq!(
+        attrs.len(),
+        1,
+        "one returned attr replaces the call: {attrs:?}"
+    );
+    assert_eq!(attrs[0].name, "tag");
+    assert!(
+        matches!(&attrs[0].args[..], [Expr { kind: ExprKind::Str(s), .. }] if s == "id"),
+        "the macro argument is parsed back into the attached attr: {attrs:?}"
+    );
+}
+
+#[test]
+fn an_attribute_macro_may_return_a_list_of_attrs() {
+    let graph = expand_graph(
+        "import std.meta\nimport Attr from std.meta\n\
+         @macro\n\
+         fn both(w: std.meta.Expr) -> List[Attr]:\n    \
+             return [Attr(\"a\", [w.to_source()]), Attr(\"b\", [])]\n\
+         struct S:\n    @both(1)\n    x: int\n",
+    );
+    let attrs = field_attrs(&graph, "S", "x");
+    let names: Vec<&str> = attrs.iter().map(|a| a.name.as_str()).collect();
+    assert_eq!(names, ["a", "b"], "both attrs attach in order");
+}
+
+#[test]
+fn an_unimported_attribute_name_is_an_unknown_macro() {
+    let e = expand_err("struct S:\n    @nope\n    x: int\n");
+    assert!(e.contains("unknown macro `@nope`"), "{e}");
+}
+
+#[test]
+fn an_expression_result_is_refused_in_attribute_position() {
+    let e = expand_err(
+        "import std.meta\n\
+         @macro\n\
+         fn plain(w: std.meta.Expr) -> std.meta.Expr:\n    \
+             return w\n\
+         struct S:\n    @plain(1)\n    x: int\n",
+    );
+    assert!(e.contains("returns an expression"), "{e}");
+    assert!(e.contains("an attribute macro returns"), "{e}");
+}
+
+#[test]
+fn an_aliased_attribute_import_attaches_the_macro_result() {
+    let dir = crate::test_support::TmpDir::new();
+    dir.write(
+        "lib.chz",
+        &format!("import std.meta\nimport Attr from std.meta\n{TAG_MACRO}"),
+    );
+    let entry = dir.write(
+        "main.chz",
+        "import tag as mark from lib\nstruct S:\n    @mark(\"id\")\n    x: int\n",
+    );
+    let graph = super::build_graph(&entry, None, None).expect("expands");
+    let attrs = field_attrs(&graph, "S", "x");
+    assert_eq!(attrs[0].name, "tag", "the macro chooses the Attr name");
+}
+
+#[test]
+fn a_dep_type_annotation_resolves_in_the_dep() {
+    let dir = crate::test_support::TmpDir::new();
+    dir.write(
+        "dep.chz",
+        &format!(
+            "import std.meta\nimport Attr from std.meta\n{TAG_MACRO}\
+             struct Tagged:\n    @tag(\"id\")\n    x: int\n"
+        ),
+    );
+    let entry = dir.write("main.chz", "import Tagged from dep\n");
+    let graph = super::build_graph(&entry, None, None).expect("expands");
+    let attrs = field_attrs(&graph, "Tagged", "x");
+    assert_eq!(attrs[0].name, "tag", "the dep's own scope resolves `tag`");
 }

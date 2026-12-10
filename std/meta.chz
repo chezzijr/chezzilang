@@ -116,6 +116,11 @@ struct Attr:
             return "@" + self.name
         return "@" + self.name + "(" + ", ".join(self.args) + ")"
 
+    # The attribute's wire form (T2): `(attr |name| <n> |arg|…)`. One field order, decoded by
+    # `src/macro_expand.rs`'s `Wire::attr`; each argument is source text the decoder parses back.
+    fn encode(self) -> str:
+        return "(attr " + wire(self.name) + " " + enc_strs(self.args) + ")"
+
 # One struct field: its name, its declared type and the span of the field's name. `attrs` holds
 # the field's attributes in source order, as data a derive can read (`@Schema.rename("wire")`).
 struct Field:

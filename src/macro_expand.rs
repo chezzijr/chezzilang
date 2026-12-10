@@ -114,6 +114,8 @@ fn expand_impl(
     // (generated members first, then one batch per macro spelling), so emission order is not
     // source order, and the contract is source order.
     let mut entries: Vec<(Span, String)> = Vec::new();
+    // D5: attributes run BEFORE any derive reads them (and before generated members expand).
+    expand_attribute_macros(graph, &mut fresh, &mut entries, with_source)?;
     generated::expand_generated_members(graph, entry, &mut fresh, &mut entries, with_source)?;
     // Each expansion removes one call site and splices a node with no macro call in it (the wire
     // form has no macro tag), so the loop is bounded by the call sites present at the start. One
@@ -187,6 +189,14 @@ fn expand_impl(
                         call.span,
                         "a macro that returns members can only expand a `@generated_by` member; \
                          an expression call site needs one expression"
+                            .to_string(),
+                    ));
+                }
+                Decoded::Attr(_) | Decoded::Attrs(_) => {
+                    return Err(err(
+                        call.span,
+                        "a macro that returns an attribute can only decorate a declaration; an \
+                         expression call site needs one expression"
                             .to_string(),
                     ));
                 }
@@ -638,14 +648,8 @@ fn run_batch(
             .lines()
             .filter(|l| !l.trim().is_empty())
             .collect();
-        let (mut decoded, sources) = decode_lines(
-            &lines,
-            with_source,
-            shape == DriverShape::Members,
-            job.span,
-            call_name,
-        )
-        .map_err(|m| err(job.span, m))?;
+        let (mut decoded, sources) = decode_lines(&lines, with_source, shape, job.span, call_name)
+            .map_err(|m| err(job.span, m))?;
         // Macro-built binders are freshened before splicing, so they cannot capture call-site
         // names (productionization item 5; see `freshen.rs`). A block's statements are walked in
         // order, so a `let` binder is visible to the statements after it. A returned member's body
@@ -661,10 +665,272 @@ fn run_batch(
                 }
             }
             Decoded::Member(_) => unreachable!("decode_lines aggregates a member into Members"),
+            // An attribute's arguments are source TEXT, not AST binders, so nothing to freshen.
+            Decoded::Attr(_) | Decoded::Attrs(_) => {}
         }
         out.push((decoded, sources));
     }
     Ok(out)
+}
+
+// ----- declaration attributes: `@name` is a macro call (T2) ------------------------------
+
+/// One declaration-position attribute to run: the macro name written there, its arguments, and
+/// where the returned `Attr`(s) attach.
+struct AttrSite {
+    module: usize,
+    stmt: usize,
+    slot: AttrSlot,
+    /// Index in the declaration's attribute run.
+    index: usize,
+    name: String,
+    span: Span,
+    name_span: Span,
+    args: Vec<Expr>,
+}
+
+/// Which attribute run of a declaration a site belongs to.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum AttrSlot {
+    Header,
+    Field(usize),
+    Variant(usize),
+    Method(usize),
+    ProtocolMember(usize),
+}
+
+/// The compiler forms are configured before any macro can run (the bootstrap carve-out, D1): they
+/// are never resolved as macros.
+fn is_compiler_attr(name: &str) -> bool {
+    matches!(name, "macro" | "generated_by")
+}
+
+/// Every declaration-position attribute in every module, in source order (T2/D4). A dep's own
+/// annotations are expanded against the dep's scope; the entry's against the entry's.
+fn collect_attr_sites(graph: &ModuleGraph) -> Vec<AttrSite> {
+    fn push(module: usize, stmt: usize, slot: AttrSlot, attrs: &[Attr], out: &mut Vec<AttrSite>) {
+        for (index, a) in attrs.iter().enumerate() {
+            if is_compiler_attr(&a.name) {
+                continue;
+            }
+            out.push(AttrSite {
+                module,
+                stmt,
+                slot,
+                index,
+                name: a.name.clone(),
+                span: a.span,
+                name_span: a.name_span,
+                args: a.args.clone(),
+            });
+        }
+    }
+    let mut out = Vec::new();
+    for (module, m) in graph.modules.iter().enumerate() {
+        for (stmt, s) in m.ast.stmts.iter().enumerate() {
+            match &s.kind {
+                StmtKind::Struct {
+                    attrs,
+                    fields,
+                    methods,
+                    ..
+                } => {
+                    push(module, stmt, AttrSlot::Header, attrs, &mut out);
+                    for (f, field) in fields.iter().enumerate() {
+                        push(module, stmt, AttrSlot::Field(f), &field.attrs, &mut out);
+                    }
+                    for (d, method) in methods.iter().enumerate() {
+                        push(module, stmt, AttrSlot::Method(d), &method.attrs, &mut out);
+                    }
+                }
+                StmtKind::Enum {
+                    attrs,
+                    variants,
+                    methods,
+                    ..
+                } => {
+                    push(module, stmt, AttrSlot::Header, attrs, &mut out);
+                    for (v, variant) in variants.iter().enumerate() {
+                        push(module, stmt, AttrSlot::Variant(v), &variant.attrs, &mut out);
+                    }
+                    for (d, method) in methods.iter().enumerate() {
+                        push(module, stmt, AttrSlot::Method(d), &method.attrs, &mut out);
+                    }
+                }
+                StmtKind::Fn(decl) => push(module, stmt, AttrSlot::Header, &decl.attrs, &mut out),
+                StmtKind::Protocol { methods, .. } => {
+                    for (d, method) in methods.iter().enumerate() {
+                        push(
+                            module,
+                            stmt,
+                            AttrSlot::ProtocolMember(d),
+                            &method.attrs,
+                            &mut out,
+                        );
+                    }
+                }
+                StmtKind::Let { .. }
+                | StmtKind::Assign { .. }
+                | StmtKind::TypeAlias { .. }
+                | StmtKind::If { .. }
+                | StmtKind::For { .. }
+                | StmtKind::While { .. }
+                | StmtKind::Match { .. }
+                | StmtKind::Return(_)
+                | StmtKind::Yield(_)
+                | StmtKind::Defer(_)
+                | StmtKind::Parallel { .. }
+                | StmtKind::Spawn(_)
+                | StmtKind::Wait { .. }
+                | StmtKind::Break
+                | StmtKind::Continue
+                | StmtKind::Pass
+                | StmtKind::Import(_)
+                | StmtKind::Extern { .. }
+                | StmtKind::Native(_)
+                | StmtKind::NativeStruct { .. }
+                | StmtKind::NativeEnum { .. }
+                | StmtKind::NativeType { .. }
+                | StmtKind::Assert { .. }
+                | StmtKind::Expr(_) => {}
+            }
+        }
+    }
+    out
+}
+
+/// The mutable attribute run a site decorates.
+fn attr_run_mut<'a>(
+    stmts: &'a mut [Stmt],
+    site: &AttrSite,
+) -> Result<&'a mut Vec<Attr>, ResolveError> {
+    let stmt = &mut stmts[site.stmt];
+    match (&mut stmt.kind, site.slot) {
+        (StmtKind::Struct { attrs, .. }, AttrSlot::Header) => Ok(attrs),
+        (StmtKind::Struct { fields, .. }, AttrSlot::Field(f)) => Ok(&mut fields[f].attrs),
+        (StmtKind::Struct { methods, .. }, AttrSlot::Method(d)) => Ok(&mut methods[d].attrs),
+        (StmtKind::Enum { attrs, .. }, AttrSlot::Header) => Ok(attrs),
+        (StmtKind::Enum { variants, .. }, AttrSlot::Variant(v)) => Ok(&mut variants[v].attrs),
+        (StmtKind::Enum { methods, .. }, AttrSlot::Method(d)) => Ok(&mut methods[d].attrs),
+        (StmtKind::Fn(decl), AttrSlot::Header) => Ok(&mut decl.attrs),
+        (StmtKind::Protocol { methods, .. }, AttrSlot::ProtocolMember(d)) => {
+            Ok(&mut methods[d].attrs)
+        }
+        _ => Err(err(
+            site.span,
+            "internal error: attribute site changed during expansion".to_string(),
+        )),
+    }
+}
+
+/// Run every declaration-position attribute as a macro and attach what it returns (T2/D2/D5).
+///
+/// One batch per (macro, written spelling): N fields carrying `@rename` cost one compile, not N.
+/// The results are attached in source order, each written attribute replaced by the returned
+/// `Attr`(s); a macro returning an expression or members is refused, because a declaration-position
+/// macro attaches attributes rather than rewriting the declaration.
+fn expand_attribute_macros(
+    graph: &mut ModuleGraph,
+    fresh: &mut u32,
+    entries: &mut Vec<(Span, String)>,
+    with_source: bool,
+) -> Result<(), ResolveError> {
+    let entry = graph.modules.len().saturating_sub(1);
+    let sites = collect_attr_sites(graph);
+    if sites.is_empty() {
+        return Ok(());
+    }
+    let mut groups: Vec<(MacroRef, String, Vec<usize>)> = Vec::new();
+    for (i, site) in sites.iter().enumerate() {
+        let m = resolve_macro(graph, site.module, &site.name, site.name_span)?;
+        match groups.iter_mut().find(|(g, spelling, _)| {
+            g.home == m.home && g.decl_name == m.decl_name && *spelling == site.name
+        }) {
+            Some((_, _, indices)) => indices.push(i),
+            None => groups.push((m, site.name.clone(), vec![i])),
+        }
+    }
+    let mut results: Vec<Option<Vec<QuotedAttr>>> = (0..sites.len()).map(|_| None).collect();
+    for (k, (m, spelling, indices)) in groups.iter().enumerate() {
+        let jobs: Vec<Job> = indices
+            .iter()
+            .map(|&i| Job {
+                span: sites[i].span,
+                args: quote_args(&sites[i].args),
+            })
+            .collect();
+        let driver = format!("$macro_attr_{k}");
+        let first = &sites[indices[0]];
+        let values = run_batch(
+            graph,
+            entry,
+            m,
+            spelling,
+            first.name_span,
+            &jobs,
+            &driver,
+            fresh,
+            with_source,
+            false,
+        )?;
+        for (&i, (value, sources)) in indices.iter().zip(values) {
+            let source = sources.join("\n");
+            if !source.is_empty() {
+                let span = sites[i].span;
+                entries.push((
+                    span,
+                    format!("{}:{} @{spelling} -> {source}", span.line, span.col),
+                ));
+            }
+            let expected = "an attribute macro returns `std.meta.Attr` or `List[std.meta.Attr]`";
+            results[i] = Some(match value {
+                Decoded::Attr(a) => vec![a],
+                Decoded::Attrs(list) => list,
+                Decoded::Expr(_) => {
+                    return Err(err(
+                        sites[i].span,
+                        format!("macro `@{spelling}` returns an expression; {expected}"),
+                    ));
+                }
+                Decoded::Block(_) | Decoded::Member(_) | Decoded::Members(_) => {
+                    return Err(err(
+                        sites[i].span,
+                        format!("macro `@{spelling}` does not return an attribute; {expected}"),
+                    ));
+                }
+            });
+        }
+    }
+    // Attach highest index first, so replacing a run's element never shifts a site still to come.
+    let mut order: Vec<usize> = (0..sites.len()).collect();
+    order.sort_by_key(|&i| {
+        (
+            sites[i].module,
+            sites[i].stmt,
+            sites[i].slot,
+            sites[i].index,
+        )
+    });
+    order.reverse();
+    for i in order {
+        let site = &sites[i];
+        let mut attached = Vec::new();
+        for a in results[i].take().expect("every site produced a result") {
+            let mut args = Vec::with_capacity(a.args.len());
+            for text in a.args {
+                args.push(parse_expr_text(&text, site.span).map_err(|m| err(site.span, m))?);
+            }
+            attached.push(Attr {
+                name: a.name,
+                name_span: site.name_span,
+                args,
+                span: site.span,
+            });
+        }
+        attr_run_mut(&mut graph.modules[site.module].ast.stmts, site)?
+            .splice(site.index..=site.index, attached);
+    }
+    Ok(())
 }
 
 /// Bind `std.meta` under [`META_ALIAS`] in `module`, when it has a `@quote:` to lower (or a macro call
@@ -1671,24 +1937,24 @@ fn driver_stmts(
                 },
                 span,
             }];
-            if shape == DriverShape::Members {
-                // `-> List[Member]`: one (source, wire) pair per member. The driver has no
-                // parameters, so its loop binder cannot collide with anything.
-                let member = || Expr::new(ExprKind::Ident(MEMBER_BINDING.to_string()), span);
+            if matches!(shape, DriverShape::Members | DriverShape::Attrs) {
+                // A returned LIST (`List[Member]`, `List[Attr]`): one (source, wire) pair per
+                // element. The driver has no parameters, so its loop binder cannot collide.
+                let element = || Expr::new(ExprKind::Ident(ELEMENT_BINDING.to_string()), span);
                 let mut loop_body = Vec::new();
                 if with_source {
                     loop_body.push(Stmt {
-                        kind: StmtKind::Expr(print(method(member(), "to_source"))),
+                        kind: StmtKind::Expr(print(method(element(), "to_source"))),
                         span,
                     });
                 }
                 loop_body.push(Stmt {
-                    kind: StmtKind::Expr(print(method(member(), "encode"))),
+                    kind: StmtKind::Expr(print(method(element(), "encode"))),
                     span,
                 });
                 body.push(Stmt {
                     kind: StmtKind::For {
-                        target: Pattern::Ident(MEMBER_BINDING.to_string(), span, NodeId::fresh()),
+                        target: Pattern::Ident(ELEMENT_BINDING.to_string(), span, NodeId::fresh()),
                         iter: result(),
                         body: loop_body,
                     },
@@ -1731,8 +1997,8 @@ fn driver_stmts(
 /// nothing can collide), evaluated ONCE and printed twice (source, then wire form).
 const RESULT_BINDING: &str = "macro_result";
 
-/// The loop binder of a member-list driver: `for macro_member in macro_result`.
-const MEMBER_BINDING: &str = "macro_member";
+/// The loop binder of a returned-list driver: `for macro_element in macro_result`.
+const ELEMENT_BINDING: &str = "macro_element";
 
 /// What one runner entry produced: everything it printed, and the fault message when it failed.
 struct RunnerOut {
@@ -1803,13 +2069,24 @@ fn compile_error_at(message: &str, fallback: Span) -> Option<(Span, String)> {
 
 /// A macro's decoded result. An expression is the only legal result at a call site; a statement
 /// block (an indented `@quote:` body) is legal only as a `@generated_by` member body (plan D35),
-/// and a member list is legal only as a derive result that splices whole members (plan D36/T33).
+/// a member list is legal only as a derive result that splices whole members (plan D36/T33), and
+/// an attribute (or attribute list) is legal only in declaration-attribute position (T2).
 enum Decoded {
     Expr(Expr),
     Block(Vec<Stmt>),
     /// One wire `member` line. Aggregated into `Members` by [`decode_lines`] before splicing.
     Member(QuotedMember),
     Members(Vec<QuotedMember>),
+    /// One wire `attr` line. Aggregated into `Attrs` by [`decode_lines`] before attachment.
+    Attr(QuotedAttr),
+    Attrs(Vec<QuotedAttr>),
+}
+
+/// One `std.meta.Attr` a declaration-position macro returned (T2): the name the derive reads and
+/// each argument's source text, parsed back into an `Expr` when the attribute is attached.
+struct QuotedAttr {
+    name: String,
+    args: Vec<String>,
 }
 
 /// One `std.meta.Member` a macro returned (plan D36): its already-parsed signature, its optional
@@ -1837,25 +2114,31 @@ enum DriverShape {
     Member,
     /// `-> List[std.meta.Member]`: one (source, wire) pair per member.
     Members,
+    /// `-> std.meta.Attr`: one attribute printed (T2).
+    Attr,
+    /// `-> List[std.meta.Attr]`: one (source, wire) pair per attribute.
+    Attrs,
 }
 
-/// The driver form for a macro fn: a syntactic match on the module's own spelling of `Member`
-/// (the same spelling discipline `MetaNames` uses). Anything else keeps today's expression driver.
+/// The driver form for a macro fn: a syntactic match on the module's own spelling of `Member` or
+/// `Attr` (the same spelling discipline `MetaNames` uses). Anything else keeps today's expression
+/// driver.
 fn driver_shape(stmts: &[Stmt], decl: &FnDecl) -> DriverShape {
     let Some(ret) = &decl.ret else {
         return DriverShape::Expr;
     };
-    let spellings = crate::desugar::meta_member_names(stmts, "Member");
-    if spellings.is_empty() {
-        return DriverShape::Expr;
-    }
     let text = type_source(ret);
-    for member in spellings {
-        if text == member {
-            return DriverShape::Member;
-        }
-        if text == format!("List[{member}]") {
-            return DriverShape::Members;
+    for (member, single, list) in [
+        ("Member", DriverShape::Member, DriverShape::Members),
+        ("Attr", DriverShape::Attr, DriverShape::Attrs),
+    ] {
+        for spelling in crate::desugar::meta_member_names(stmts, member) {
+            if text == spelling {
+                return single;
+            }
+            if text == format!("List[{spelling}]") {
+                return list;
+            }
         }
     }
     DriverShape::Expr
@@ -1920,13 +2203,61 @@ fn parse_type_text(text: &str, span: Span) -> Result<Type, String> {
         .ok_or_else(|| format!("a member's type `{text}` is not one type"))
 }
 
+/// Parse one expression's source text with the ONE parser (T2): an attribute macro returns each
+/// argument as source text, and the attached `Attr` carries real `Expr`s like a written attribute.
+fn parse_expr_text(text: &str, span: Span) -> Result<Expr, String> {
+    if text.contains('\n') || text.contains('\r') {
+        return Err(format!("an attribute argument `{text}` must be one line"));
+    }
+    let src = format!("fn attr_probe():\n    return {text}\n");
+    let (module, _) =
+        crate::parser::parse_module_source(&src, span.file, &|_| false).map_err(|e| match e {
+            crate::parser::SourceError::Lex(e) => {
+                format!("an attribute argument `{text}` does not lex: {}", e.message)
+            }
+            crate::parser::SourceError::Parse(e) => {
+                format!(
+                    "an attribute argument `{text}` does not parse: {}",
+                    e.message
+                )
+            }
+        })?;
+    let mut stmts = module.stmts;
+    if stmts.len() != 1 {
+        return Err(format!(
+            "an attribute argument `{text}` is not one expression"
+        ));
+    }
+    let Some(Stmt {
+        kind: StmtKind::Fn(decl),
+        ..
+    }) = stmts.pop()
+    else {
+        return Err(format!(
+            "an attribute argument `{text}` is not one expression"
+        ));
+    };
+    match decl.body.as_slice() {
+        [
+            Stmt {
+                kind: StmtKind::Return(Some(e)),
+                ..
+            },
+        ] => Ok(e.clone()),
+        _ => Err(format!(
+            "an attribute argument `{text}` is not one expression"
+        )),
+    }
+}
+
 /// Decode a driver's non-empty output lines. The driver prints each value as
 /// `<source, if any> <wire>`, so walking back from the end pairs a wire with the line before it.
-/// All members of a result become one `Decoded::Members`; one expression or block stays itself.
+/// All members (or attributes) of a result become one `Decoded::Members` (or `Attrs`); one
+/// expression or block stays itself.
 fn decode_lines(
     lines: &[&str],
     with_source: bool,
-    expect_members: bool,
+    shape: DriverShape,
     span: Span,
     macro_name: &str,
 ) -> Result<(Decoded, Vec<String>), String> {
@@ -1946,14 +2277,18 @@ fn decode_lines(
     }
     pieces.reverse();
     if pieces.is_empty() {
-        // A member list may be empty (the checker then reports the missing member); an expression
-        // result with no output is the driver failing to return anything.
-        if expect_members {
-            return Ok((Decoded::Members(Vec::new()), Vec::new()));
+        // A returned list may be empty (a member list's checker then reports the missing member);
+        // an expression result with no output is the driver failing to return anything.
+        match shape {
+            DriverShape::Members => return Ok((Decoded::Members(Vec::new()), Vec::new())),
+            DriverShape::Attrs => return Ok((Decoded::Attrs(Vec::new()), Vec::new())),
+            DriverShape::Expr | DriverShape::Member | DriverShape::Attr => {
+                return Err(format!("macro `@{macro_name}` returned no value"));
+            }
         }
-        return Err(format!("macro `@{macro_name}` returned no value"));
     }
     let mut members = Vec::new();
+    let mut attrs = Vec::new();
     let mut sources = Vec::new();
     let mut single: Option<(Decoded, String)> = None;
     for (decoded, source) in pieces {
@@ -1962,23 +2297,35 @@ fn decode_lines(
                 members.push(m);
                 sources.push(source);
             }
+            Decoded::Attr(a) => {
+                attrs.push(a);
+                sources.push(source);
+            }
             Decoded::Expr(_) | Decoded::Block(_) => {
-                if single.is_some() || !members.is_empty() {
+                if single.is_some() || !members.is_empty() || !attrs.is_empty() {
                     return Err(
-                        "a macro result cannot mix returned members with an expression".to_string(),
+                        "a macro result cannot mix returned members or attributes with an \
+                         expression"
+                            .to_string(),
                     );
                 }
                 single = Some((decoded, source));
             }
-            Decoded::Members(_) => {
-                unreachable!("decode() returns one member, never an aggregated list")
+            Decoded::Members(_) | Decoded::Attrs(_) => {
+                unreachable!("decode() returns one member or attribute, never an aggregate")
             }
         }
+    }
+    if !members.is_empty() && !attrs.is_empty() {
+        return Err("a macro result cannot mix returned members with attributes".to_string());
     }
     if !members.is_empty() {
         return Ok((Decoded::Members(members), sources));
     }
-    let (decoded, source) = single.expect("a non-empty result is either members or one value");
+    if !attrs.is_empty() {
+        return Ok((Decoded::Attrs(attrs), sources));
+    }
+    let (decoded, source) = single.expect("a non-empty result is members, attributes or one value");
     Ok((decoded, vec![source]))
 }
 
@@ -2095,7 +2442,8 @@ impl<'a> Wire<'a> {
     }
 
     /// A macro result, selected by its wire tag: `block` is a statement list, `member` is one
-    /// returned member (plan D36), anything else is one expression.
+    /// returned member (plan D36), `attr` is one returned attribute (T2), anything else is one
+    /// expression.
     fn result(&mut self) -> Result<Decoded, String> {
         self.ws();
         let save = self.pos;
@@ -2105,8 +2453,31 @@ impl<'a> Wire<'a> {
         match tag.as_str() {
             "block" => self.block().map(Decoded::Block),
             "member" => self.member().map(Decoded::Member),
+            "attr" => self.attr().map(Decoded::Attr),
             _ => self.expr().map(Decoded::Expr),
         }
+    }
+
+    /// `(attr |name| <n> |arg|…)` — one returned attribute (T2). Each argument is source text that
+    /// the attach pass parses back into an `Expr`.
+    fn attr(&mut self) -> Result<QuotedAttr, String> {
+        self.ws();
+        self.expect(b'(')?;
+        let word = self.word()?.to_string();
+        if word != "attr" {
+            return Err(format!(
+                "malformed attribute: expected `attr`, found `{word}`"
+            ));
+        }
+        let name = self.wire()?;
+        let n = self.count("attribute argument count")?;
+        let mut args = Vec::with_capacity(n);
+        for _ in 0..n {
+            args.push(self.wire()?);
+        }
+        self.ws();
+        self.expect(b')')?;
+        Ok(QuotedAttr { name, args })
     }
 
     /// `(member <span> |name| <nparams> <param>… |ret| <ret span> <ntp> |tp|… <nwb> |wb|… <0|1 block>)`

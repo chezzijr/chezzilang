@@ -334,6 +334,16 @@ pub(super) fn expand_generated_members(
                 Decoded::Member(_) => {
                     unreachable!("decode_lines aggregates members before the splice")
                 }
+                Decoded::Attr(_) | Decoded::Attrs(_) => {
+                    return Err(err(
+                        at.sig.name_span,
+                        format!(
+                            "`@{}` returns an attribute; a `@generated_by` macro returns an \
+                             expression or members",
+                            at.macro_name
+                        ),
+                    ));
+                }
                 Decoded::Members(members) => {
                     // A name written twice in ONE result is refused even when the type already
                     // defines it: the macro's own list must be unambiguous (D36, D29's rule).
@@ -867,8 +877,9 @@ fn generated_method(sig: &MethodSig, where_bounds: &[TypeParam], result: Decoded
             vec![Stmt { kind, span }]
         }
         Decoded::Block(stmts) => as_returning_body(stmts, sig.ret.is_some()),
-        // A member list is spliced by `spliced_member`, never through the marked signature.
-        Decoded::Member(_) | Decoded::Members(_) => {
+        // A member list is spliced by `spliced_member`, never through the marked signature; an
+        // attribute decorates a declaration, so it never becomes a generated method body.
+        Decoded::Member(_) | Decoded::Members(_) | Decoded::Attr(_) | Decoded::Attrs(_) => {
             unreachable!("a returned member is spliced with its own signature")
         }
     };

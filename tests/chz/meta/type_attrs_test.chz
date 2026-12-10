@@ -1,11 +1,21 @@
 # T3: a derive sees the type header's attributes (`Struct.attrs` / `Enum.attrs`), in source order.
 
 import std.meta
+import Attr from std.meta
 import Item from std.meta
 
 protocol Attributed:
     @generated_by(derive_attrs)
     fn attrs_text() -> str
+
+# A declaration-position macro returns the `Attr` the derive reads; `Struct.attrs` carries it.
+@macro
+fn rename_all(style: std.meta.Expr) -> Attr:
+    return Attr("rename_all", [style.to_source()])
+
+@macro
+fn tagged(n: std.meta.Expr, s: std.meta.Expr) -> Attr:
+    return Attr("tagged", [n.to_source(), s.to_source()])
 
 @rename_all("camelCase")
 @tagged(1, "x")
