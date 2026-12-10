@@ -246,6 +246,7 @@ impl Checker {
                 fields,
                 methods,
                 doc,
+                attrs: _,
             } => {
                 let self_ty = self.struct_self_ty(name);
                 // The struct's type parameters are in scope across its method bodies.
@@ -372,6 +373,7 @@ impl Checker {
                 variants,
                 methods,
                 doc,
+                attrs: _,
             } => {
                 let self_ty = self.enum_self_ty(name);
                 // The enum's type parameters are in scope across its method bodies.

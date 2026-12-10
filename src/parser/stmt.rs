@@ -188,22 +188,38 @@ impl Parser {
         if self.at_item_attribute() {
             let span = self.cur_span();
             let attrs = self.parse_attrs()?;
-            if !self.check(&Token::Fn) {
-                return Err(self.err(
-                    "this experiment supports attributes only on `fn` declarations".to_string(),
-                ));
-            }
             self.depth += 1;
             if self.depth > MAX_DEPTH {
                 return Err(self.err("statement nested too deeply".to_string()));
             }
-            let mut decl = self.parse_fn(true, false)?;
+            // Only `fn`, `struct` and `enum` take attributes at module level (the other item
+            // keywords stay refused; a bare `@name(…)` line before them is a macro-call statement
+            // or a mistake, never an attribute).
+            let kind = if self.check(&Token::Fn) {
+                let mut decl = self.parse_fn(true, false)?;
+                decl.attrs = attrs;
+                StmtKind::Fn(decl)
+            } else if self.check(&Token::Struct) {
+                let mut kind = self.parse_struct()?;
+                if let StmtKind::Struct { attrs: on_decl, .. } = &mut kind {
+                    *on_decl = attrs;
+                }
+                kind
+            } else if self.check(&Token::Enum) {
+                let mut kind = self.parse_enum()?;
+                if let StmtKind::Enum { attrs: on_decl, .. } = &mut kind {
+                    *on_decl = attrs;
+                }
+                kind
+            } else {
+                self.depth -= 1;
+                return Err(self.err(
+                    "attributes are supported on `fn`, `struct` and `enum` declarations"
+                        .to_string(),
+                ));
+            };
             self.depth -= 1;
-            decl.attrs = attrs;
-            return Ok(Stmt {
-                kind: StmtKind::Fn(decl),
-                span,
-            });
+            return Ok(Stmt { kind, span });
         }
         let Some((_, parse)) = Self::item_keyword(self.peek()) else {
             return self.parse_stmt();

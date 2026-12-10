@@ -152,6 +152,9 @@ pub enum StmtKind {
         methods: Vec<FnDecl>,
         /// Doc-comment (see `Let::doc`). Runtime-inert; surfaced on hover for the struct name.
         doc: Option<String>,
+        /// Attributes on the line(s) above the declaration (`@Schema.rename_all("camelCase")`).
+        /// APPENDED: empty for a decl without any; a derive reads them through `std.meta.Struct`.
+        attrs: Vec<Attr>,
     },
     /// `protocol Name:` (or `protocol Name[T]:`) — a nominal interface: a list of method
     /// signatures, each either required (body-less) or a default (with a body). A type satisfies it
@@ -187,6 +190,8 @@ pub enum StmtKind {
         methods: Vec<FnDecl>,
         /// Doc-comment (see `Let::doc`). Runtime-inert; surfaced on hover for the enum name.
         doc: Option<String>,
+        /// Attributes on the line(s) above the declaration (see `Struct { attrs }`).
+        attrs: Vec<Attr>,
     },
     /// `type Name = <type>` — a transparent type alias (`Name` is interchangeable with the aliased
     /// type everywhere; structural, not a distinct nominal type).

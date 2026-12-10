@@ -860,6 +860,7 @@ impl Parser {
                 fields,
                 methods,
                 doc,
+                attrs: Vec::new(),
             });
         }
         while !self.check(&Token::Dedent) && !self.check(&Token::Eof) {
@@ -919,6 +920,7 @@ impl Parser {
             fields,
             methods,
             doc,
+            attrs: Vec::new(),
         })
     }
 
@@ -1036,6 +1038,7 @@ impl Parser {
             variants,
             methods,
             doc,
+            attrs: Vec::new(),
         })
     }
 }

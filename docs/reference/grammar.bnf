@@ -38,7 +38,7 @@
 # local function), so <fnDecl> stays in <compoundStmt> and <topLevelStmt> reaches it via <stmt>.
 <module>        ::= "EOF" | <topLevelStmts> "EOF"
 <topLevelStmts> ::= <topLevelStmt> | <topLevelStmt> <topLevelStmts>
-<topLevelStmt>  ::= <item> | <stmt> | <attributes> <fnDecl>
+<topLevelStmt>  ::= <item> | <stmt> | <attributes> <fnDecl> | <attributes> <structDecl> | <attributes> <enumDecl>
 <item>          ::= <testFnDecl> | <structDecl> | <enumDecl> | <protocolDecl> | <typeAliasDecl> | <importStmt> | <externDecl> | <nativeDecl> | <nativeStructDecl> | <nativeEnumDecl> | <nativeTypeDecl>
 <stmts>         ::= <stmt> | <stmt> <stmts>
 
@@ -895,13 +895,16 @@
 # An ATTRIBUTE is a line (`@name` or `@name(args)`) that decorates the declaration below it. It is
 # recognised by its own NEWLINE, which is what distinguishes it from a macro CALL in statement
 # position (`@twice(1 + 2)` with no line break parses as an expression statement). The parser accepts
-# attributes only on `fn` at module level and on struct fields, enum variants, methods and protocol
-# members; the grammar lists exactly those positions. The name is an IDENT here, so the grammar cannot
-# tell `@quote:` from any other call (see GRAMMAR_LOOSER in `src/conformance.rs`).
+# attributes on `fn`, `struct` and `enum` at module level and on struct fields, enum variants, methods
+# and protocol members; the grammar lists exactly those positions. A name may carry ONE dot
+# (`@Schema.rename`): the prefix names the protocol that owns the attribute, and the expander checks
+# the type lists it. The name is an IDENT (or two), so the grammar cannot tell `@quote:` from any
+# other call (see GRAMMAR_LOOSER in `src/conformance.rs`).
 <attributes> ::= <attribute> | <attribute> <attributes>
-<attribute>  ::= "AT" "IDENT" "NEWLINE"
-               | "AT" "IDENT" "LPAREN" "RPAREN" "NEWLINE"
-               | "AT" "IDENT" "LPAREN" <attrArgs> "RPAREN" "NEWLINE"
+<attrName>   ::= "IDENT" | "IDENT" "DOT" "IDENT"
+<attribute>  ::= "AT" <attrName> "NEWLINE"
+               | "AT" <attrName> "LPAREN" "RPAREN" "NEWLINE"
+               | "AT" <attrName> "LPAREN" <attrArgs> "RPAREN" "NEWLINE"
 <attrArgs>   ::= <expr> | <expr> "COMMA" <attrArgs>
 # A macro call in expression position: `@name(...)`. No trailing comma (the parser's argument loop
 # expects `)` right after the last argument).

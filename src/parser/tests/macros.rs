@@ -152,3 +152,47 @@ fn nested_quotes_are_rejected() {
     let e = parse_err("@macro\nfn m() -> int:\n    return @quote: @quote: 1\n");
     assert!(e.message.contains("nested"), "{}", e.message);
 }
+
+#[test]
+fn a_dotted_attribute_name_keeps_its_namespace() {
+    // `@Schema.rename("wire")` is one attribute named `Schema.rename`, not an attribute on
+    // `Schema` followed by junk: the dot is part of the name (one dot, checked by the parser).
+    let mut m = parse_ok("struct S:\n    @Schema.rename(\"wire\")\n    a: int\n");
+    let StmtKind::Struct { fields, .. } = m.stmts.remove(0).kind else {
+        panic!("expected a struct");
+    };
+    assert_eq!(fields[0].attrs.len(), 1);
+    assert_eq!(fields[0].attrs[0].name, "Schema.rename");
+    assert_eq!(fields[0].attrs[0].args.len(), 1, "the argument is kept");
+}
+
+#[test]
+fn an_attribute_may_decorate_a_struct_or_enum_declaration() {
+    let mut m = parse_ok(
+        "@Schema.rename_all(\"camelCase\")\nstruct S:\n    a: int\n\
+         @Schema.rename_all(\"camelCase\")\nenum E:\n    A\n",
+    );
+    let StmtKind::Struct { attrs, .. } = m.stmts.remove(0).kind else {
+        panic!("expected a struct");
+    };
+    assert_eq!(attrs.len(), 1);
+    assert_eq!(attrs[0].name, "Schema.rename_all");
+    let StmtKind::Enum { attrs, .. } = m.stmts.remove(0).kind else {
+        panic!("expected an enum");
+    };
+    assert_eq!(attrs[0].name, "Schema.rename_all");
+}
+
+#[test]
+fn a_second_dot_in_an_attribute_name_is_refused() {
+    let e = parse_err("@a.b.c\nfn f():\n    pass\n");
+    assert!(e.message.contains("one `.`"), "{}", e.message);
+}
+
+#[test]
+fn an_attribute_before_an_import_is_still_refused() {
+    // Only `fn`, `struct` and `enum` take attributes at module level; the message names them.
+    let e = parse_err("@skip\nimport x from y\n");
+    assert!(e.message.contains("struct"), "{}", e.message);
+    assert!(e.message.contains("enum"), "{}", e.message);
+}

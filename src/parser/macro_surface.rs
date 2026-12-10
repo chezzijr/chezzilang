@@ -22,6 +22,12 @@ impl Parser {
             return None;
         }
         let mut i = start + 2;
+        // A protocol-owned name is `@Protocol.attr` (one dot; `parse_attrs` refuses a second). The
+        // scan accepts the dot run so the caller's error can name the rule, and so an attribute run
+        // before a `struct`/`enum` is recognised at all.
+        while kind_at(i) == Some(&Token::Dot) && matches!(kind_at(i + 1), Some(Token::Ident(_))) {
+            i += 2;
+        }
         if kind_at(i) == Some(&Token::LParen) {
             let mut depth = 0usize;
             loop {
@@ -78,14 +84,26 @@ impl Parser {
     }
 
     /// Parse the run of attributes at the cursor. Each is `@name` or `@name(args…)` followed by a
-    /// line end. The caller attaches them to the declaration that follows.
+    /// line end. A name may carry ONE dot (`@Schema.rename`): the prefix names the protocol that
+    /// owns the attribute, and the expander checks the type lists it. The caller attaches them to
+    /// the declaration that follows.
     pub(super) fn parse_attrs(&mut self) -> PResult<Vec<Attr>> {
         let mut attrs = Vec::new();
         while self.at_attribute() {
             let span = self.cur_span();
             self.advance(); // the `@`
             let name_span = self.cur_span();
-            let name = self.expect_ident()?;
+            let mut name = self.expect_ident()?;
+            if self.eat(&Token::Dot) {
+                name.push('.');
+                let member = self.expect_ident()?;
+                name.push_str(&member);
+                if self.check(&Token::Dot) {
+                    return Err(self.err(
+                        "an attribute name takes at most one `.` (`@Protocol.attr`)".to_string(),
+                    ));
+                }
+            }
             let mut args = Vec::new();
             if self.eat(&Token::LParen) {
                 if !self.check(&Token::RParen) {

@@ -47,10 +47,13 @@ recognised by its own line end — `@twice(1 + 2)` on one line is a macro **call
 fn shape() -> Shape
 ```
 
-Where attributes are accepted: a module-level `fn` (including a `@macro` function), struct fields,
-struct methods and test methods, enum variants and methods, and protocol members. A module-level
-attribute on anything but `fn` is a parse error. Unknown attribute names are accepted and ignored;
-whether an attribute means anything is decided by the expander.
+Where attributes are accepted: a module-level `fn` (including a `@macro` function), a `struct` or
+`enum` declaration (a type-wide attribute), struct fields, struct methods and test methods, enum
+variants and methods, and protocol members. A module-level attribute on anything else (`import`,
+`type`, `protocol`) is a parse error. An attribute name may carry **one** dot
+(`@Protocol.attr(...)`); the parser keeps the whole name, so an expander can tell which protocol
+owns it. Unknown attribute names are accepted and ignored; whether an attribute means anything is
+decided by the expander.
 
 One `@generated_by` per protocol member: writing two is a compile error. (Two different protocols
 may each mark a member; the first listed protocol to provide a body wins, and a user-written method
