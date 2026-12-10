@@ -731,6 +731,50 @@ fn two_returned_members_with_one_name_are_refused_at_the_marked_member() {
     );
 }
 
+// ----- quoted-fn params the Member wire cannot carry are refused (T38, review) ----------------
+
+/// A member quote whose `helper` fn carries `params` must be refused during lowering, at the
+/// helper fn's line — never spliced with a silently changed signature.
+fn member_quote_param_refusal(params: &str) -> crate::resolver::ResolveError {
+    let src = format!(
+        "import std.meta\n\
+         import Item from std.meta\n\
+         protocol P:\n    \
+             @generated_by(m)\n    \
+             fn dump(self) -> str\n\
+         struct S(P):\n    x: int\n\
+         @macro\n\
+         fn m(sig: std.meta.Member, item: Item) -> List[std.meta.Member]:\n    \
+             return @quote:\n        \
+                 fn dump(self) -> str:\n            \
+                     return \"a\"\n        \
+                 fn helper(self, {params}) -> str:\n            \
+                     return \"b\"\n"
+    );
+    expand_res(&src)
+}
+
+#[test]
+fn a_quoted_member_param_with_a_default_is_refused() {
+    let e = member_quote_param_refusal("n: int = 7");
+    assert!(e.message.contains("default"), "{}", e.message);
+    assert_eq!(e.span.line, 13, "the quoted fn's own line");
+}
+
+#[test]
+fn a_quoted_member_variadic_param_is_refused() {
+    let e = member_quote_param_refusal("...xs: int");
+    assert!(e.message.contains("variadic"), "{}", e.message);
+    assert_eq!(e.span.line, 13, "the quoted fn's own line");
+}
+
+#[test]
+fn a_quoted_member_untyped_param_is_refused() {
+    let e = member_quote_param_refusal("x");
+    assert!(e.message.contains("type"), "{}", e.message);
+    assert_eq!(e.span.line, 13, "the quoted fn's own line");
+}
+
 /// Expand `src` (which must succeed) and return its first CHECKER error. An expander veto is a
 /// test failure here: D36 leaves the signature to the checker.
 fn check_err(src: &str) -> crate::checker::CheckError {

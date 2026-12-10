@@ -241,6 +241,38 @@ fn lower_member(decl: FnDecl, member: &str, access: &MetaAccess) -> Result<Expr,
     let type_name = access.need("TypeExpr", &access.type_expr, span)?;
     let mut params = Vec::with_capacity(decl.params.len());
     for p in &decl.params {
+        // The Member wire form carries a param as (name, type text) only: a default, a variadic
+        // marker or a missing type would splice a silently changed signature. Refuse them here,
+        // at the param, like `lower_stmt` refuses statements it cannot capture — never fake.
+        if p.default.is_some() {
+            return Err(err(
+                p.name_span,
+                format!(
+                    "a quoted member's parameter `{}` cannot carry a default value yet (the \
+                     `Member` form has no cell for it)",
+                    p.name
+                ),
+            ));
+        }
+        if p.is_variadic {
+            return Err(err(
+                p.name_span,
+                format!(
+                    "a quoted member's parameter `{}` cannot be variadic yet (the `Member` form \
+                     has no cell for it)",
+                    p.name
+                ),
+            ));
+        }
+        if p.ty.is_none() && !crate::ast::is_self_name(&p.name) {
+            return Err(err(
+                p.name_span,
+                format!(
+                    "a quoted member's parameter `{}` needs a type (only `self` may be untyped)",
+                    p.name
+                ),
+            ));
+        }
         let text =
             p.ty.as_ref()
                 .map(type_source)
