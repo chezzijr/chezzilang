@@ -171,12 +171,20 @@ generic `decode[T: Schema]` / `encode[T: Schema]` pair over `Value`. `std.json` 
 In the `std.experiment` schema proof, an enum variant travels as its bare name (unit), `{"V": p}`
 (one payload) or `{"V": [p0, p1, …]}` (two or more), and the proof's enum derive reads a variant's
 `@Schema.rename("tag")` the same way. `std.codec`'s `Schema` derive reads two protocol-owned
-attributes on a struct: a field's `@Schema.rename("wire")` replaces its document key, and one
-`@Schema.rename_all("style")` on the type derives every field's key from its Chezzi name (`style` is
-`snake_case`, `camelCase`, `PascalCase` or `kebab-case`; a field's own `@Schema.rename` wins). The
-document key changes while code keeps the source name — presentation only, decided by the macro
-reading `Struct.attrs` / `Field.attrs`. A bare `@rename` is a compile error that names the namespaced
-spelling.
+attributes on a struct:
+
+| Attribute | Written on | Effect |
+|---|---|---|
+| `@Schema.rename("wire")` | a field | the field's document key, overriding the policy |
+| `@Schema.rename_all("style")` | the type header | the default key for every field, derived from its Chezzi name |
+
+`style` is one of `snake_case`, `camelCase`, `PascalCase`, `kebab-case`; words split on `_` and on a
+lower→upper boundary, with an acronym run split before its last capital (`HTTPCode` → `http_code`).
+One policy per type and one rename per field: a second is an error. An unknown style, an unknown
+`Schema.*` member, or a `Schema` attribute in a position its derive never reads is an error naming
+the legal spelling; a bare `@rename` errors with the namespaced spelling. The document key changes
+while code keeps the source name — presentation only, decided by the macro reading `Struct.attrs` /
+`Field.attrs`.
 
 ### Macros from other modules
 
