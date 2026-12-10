@@ -299,3 +299,29 @@ fn a_method_signature_error_points_at_the_method() {
         }
     }
 }
+
+/// D48's sibling in the embed validator: a user protocol whose name matches a std one (`Schema`)
+/// must still be validated by ITS OWN embeds. `validate_protocol_embeds` walked the shape fetched by
+/// bare name, which maps a std name to the seeded std protocol (no embeds), so every embed rule was
+/// silently skipped for the user's protocol.
+#[test]
+fn a_user_protocol_named_like_a_std_one_keeps_its_embed_rules() {
+    let base = "protocol Base:\n    fn foo(self) -> int\n";
+    // (1) two embeds with the same method name and different signatures.
+    rejects(
+        &format!(
+            "{base}protocol Other:\n    fn foo(self) -> bool\n\
+             protocol Schema(Base, Other):\n    fn bar(self) -> int\n\
+             struct S(Schema):\n    fn foo(self) -> bool:\n        return false\n"
+        ),
+        "conflicting signature for method 'foo'",
+    );
+    // (2) a cyclic embed chain through the same-named protocol.
+    rejects(
+        &format!(
+            "protocol Schema(Base):\n    fn bar(self) -> int\n\
+             protocol Base(Schema):\n    fn foo(self) -> int\n"
+        ),
+        "cyclic protocol embedding involving 'Schema'",
+    );
+}

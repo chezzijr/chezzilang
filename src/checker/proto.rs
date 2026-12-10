@@ -580,9 +580,13 @@ impl Checker {
             }
         }
         // Flatten the transitive embed method set, detecting cycles + cross-embed signature conflicts.
-        // The walk reads the RESOLVED (keyed) embeds, so the path starts at this protocol's key.
+        // The walk reads the RESOLVED (keyed) embeds, so the path starts at this protocol's own key.
+        // Fetch by the LOCAL key, never `protocol_shape(name)`: that keys a std name to the builtin
+        // first, so a user protocol named like a std one (`Schema`) would read the seeded std shape
+        // (no embeds) and skip every rule below (D48's sibling).
         let resolved = self
-            .protocol_shape(name)
+            .protocols
+            .get(&self.bare_key(name))
             .map(|p| p.embeds.clone())
             .unwrap_or_default();
         let mut path = vec![self.bare_key(name)];
