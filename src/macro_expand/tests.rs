@@ -792,7 +792,17 @@ fn struct_dump_str(
     module: usize,
     ty: &str,
 ) -> Option<String> {
-    let dump = struct_method(graph, module, ty, "dump")?;
+    struct_method_str(graph, module, ty, "dump")
+}
+
+/// The string literal a struct's `method` returns after expansion, if it has one.
+fn struct_method_str(
+    graph: &crate::resolver::ModuleGraph,
+    module: usize,
+    ty: &str,
+    method: &str,
+) -> Option<String> {
+    let dump = struct_method(graph, module, ty, method)?;
     let [stmt] = dump.body.as_slice() else {
         return None;
     };
@@ -909,6 +919,132 @@ fn an_aliased_listing_matches_the_markings_declared_name_and_its_aliased_macro()
         "the marking's aliased macro resolves to its declared fn"
     );
     crate::checker::check_graph(&graph).expect("User conforms through the generated member");
+}
+
+// ----- the check graph across modules (importable markers, T3) ---------------------------------
+
+/// A dependency owning a parent/child protocol pair, both marked: `Child` embeds `Base` in the
+/// DEP module's scope.
+const PARENT_LIB: &str = "import std.meta\n\
+     import Item from std.meta\n\
+     protocol Base:\n    \
+         @generated_by(derive_base)\n    \
+         fn dump(self) -> str\n\
+     protocol Child(Base):\n    \
+         @generated_by(derive_child)\n    \
+         fn label(self) -> str\n\
+     @macro\n\
+     fn derive_base(sig: std.meta.Member, item: Item) -> std.meta.Expr:\n    \
+         match item:\n        \
+             Item.Struct(_):\n            \
+                 return @quote: \"base\"\n        \
+             Item.Enum(_):\n            \
+                 return std.meta.compile_error(\"structs only\", sig.span)\n\
+     @macro\n\
+     fn derive_child(sig: std.meta.Member, item: Item) -> std.meta.Expr:\n    \
+         match item:\n        \
+             Item.Struct(_):\n            \
+                 return @quote: \"child\"\n        \
+             Item.Enum(_):\n            \
+                 return std.meta.compile_error(\"structs only\", sig.span)\n";
+
+#[test]
+fn an_imported_mid_splice_listing_drops_with_its_child_from_the_check_graph() {
+    // T3(1): while a generated member is mid-splice, the runner's check graph must drop the
+    // listing of the imported NON-std protocol it belongs to — and the child listing with it
+    // (T31's supertrait rule), or the runner check rejects a program that is fine. Generation
+    // itself runs that check, so a successful expansion with both bodies spliced pins it.
+    let dir = crate::test_support::TmpDir::new();
+    dir.write("codec3.chz", PARENT_LIB);
+    let entry = dir.write(
+        "main.chz",
+        "import Base, Child from codec3\nstruct User(Base, Child):\n    id: int\n",
+    );
+    let graph = super::build_graph(&entry, None, None)
+        .expect("mid-splice imported listings drop from the check graph, child with parent");
+    let entry_idx = graph.modules.len() - 1;
+    assert_eq!(
+        struct_method_str(&graph, entry_idx, "User", "dump").as_deref(),
+        Some("base")
+    );
+    assert_eq!(
+        struct_method_str(&graph, entry_idx, "User", "label").as_deref(),
+        Some("child")
+    );
+    crate::checker::check_graph(&graph).expect("User conforms through both generated members");
+}
+
+#[test]
+fn a_dotted_std_protocol_listing_stays_listed_in_the_macro_check_graph() {
+    // T3(2): an imported STD protocol stays listed in the runner's check graph, so a helper in
+    // the macro can use its derivation (here `Comparable`'s derived `<`). Dropping the listing
+    // would make the helper's `<` a checker error inside the runner.
+    let dir = crate::test_support::TmpDir::new();
+    let entry = dir.write(
+        "main.chz",
+        "import std.meta\nimport std.cmp\n\
+         struct P(cmp.Comparable):\n    x: int\n\
+         fn lt(a: P, b: P) -> bool:\n    return a < b\n\
+         @macro\n\
+         fn m() -> std.meta.Expr:\n    \
+             return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Bool(lt(P(1), P(2))))\n\
+         print(@m())\n",
+    );
+    super::build_graph(&entry, None, None)
+        .expect("the std listing stays listed, so the derived compare works in a helper");
+}
+
+#[test]
+fn a_parent_chain_split_across_modules_still_checks() {
+    // T3(3): `Base` (marked) lives in a dependency, `Child(Base)` in the entry, and the entry
+    // type lists both. Each level generates from its own module's marking, the mid-splice check
+    // graph drops both listings together, and the final graph conforms.
+    let dir = crate::test_support::TmpDir::new();
+    dir.write(
+        "base_lib.chz",
+        "import std.meta\n\
+         import Item from std.meta\n\
+         protocol Base:\n    \
+             @generated_by(derive_base)\n    \
+             fn dump(self) -> str\n\
+         @macro\n\
+         fn derive_base(sig: std.meta.Member, item: Item) -> std.meta.Expr:\n    \
+             match item:\n        \
+                 Item.Struct(_):\n            \
+                     return @quote: \"base\"\n        \
+                 Item.Enum(_):\n            \
+                     return std.meta.compile_error(\"structs only\", sig.span)\n",
+    );
+    let entry = dir.write(
+        "main.chz",
+        "import std.meta\n\
+         import Item from std.meta\n\
+         import Base from base_lib\n\
+         protocol Child(Base):\n    \
+             @generated_by(derive_child)\n    \
+             fn label(self) -> str\n\
+         struct User(Base, Child):\n    id: int\n\
+         @macro\n\
+         fn derive_child(sig: std.meta.Member, item: Item) -> std.meta.Expr:\n    \
+             match item:\n        \
+                 Item.Struct(_):\n            \
+                     return @quote: \"child\"\n        \
+                 Item.Enum(_):\n            \
+                     return std.meta.compile_error(\"structs only\", sig.span)\n",
+    );
+    let graph = super::build_graph(&entry, None, None).expect("the split chain expands");
+    let entry_idx = graph.modules.len() - 1;
+    assert_eq!(
+        struct_method_str(&graph, entry_idx, "User", "dump").as_deref(),
+        Some("base"),
+        "the parent member comes from the dependency's marking"
+    );
+    assert_eq!(
+        struct_method_str(&graph, entry_idx, "User", "label").as_deref(),
+        Some("child"),
+        "the child member comes from the entry's marking"
+    );
+    crate::checker::check_graph(&graph).expect("User conforms through the split chain");
 }
 
 // ----- quoted-fn params the Member wire cannot carry are refused (T38, review) ----------------
