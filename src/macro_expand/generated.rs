@@ -403,18 +403,6 @@ pub(super) fn expand_generated_members(
             }
         }
     }
-    // A `@generated_by(m)` marking has done its work, and `m` is a compile-time `@macro` fn: it must
-    // not reach the checker as a runtime value. Remove the consumed compiler form from every
-    // protocol in every module, so "compiler forms configure expansion" stays true after expansion.
-    for module in &mut graph.modules {
-        for stmt in &mut module.ast.stmts {
-            if let StmtKind::Protocol { methods, .. } = &mut stmt.kind {
-                for method in methods {
-                    method.attrs.retain(|a| a.name != "generated_by");
-                }
-            }
-        }
-    }
     Ok(())
 }
 
