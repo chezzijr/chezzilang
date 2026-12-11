@@ -204,8 +204,8 @@ impl Checker {
                 if self.reject_witness_fn_value(name, &wparams, obj.span) {
                     return Ty::Unknown;
                 }
-                // A `@macro` fn has no run-time value, so a cross-module read is refused too (the
-                // direct call `lib.f()` is caught by `infer_item_call`).
+                // A `@macro` fn has no run-time value, so a cross-module read is refused too (the direct
+                // call `lib.f()` is refused in `infer_member_path_call`).
                 if self
                     .module_fn(mname, name)
                     .is_some_and(|(_, sig)| sig.is_macro)

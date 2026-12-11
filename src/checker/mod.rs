@@ -579,9 +579,10 @@ struct FnSig {
     /// native/synthetic sigs). Purely informational — surfaced on LSP hover, never affects checking
     /// (excluded from `fn_sig_eq`). Covers free fns AND methods/static methods (all reuse `FnSig`).
     doc: Option<String>,
-    /// The declaration carries `@macro`: it runs in the compiler BEFORE checking, so runtime code
-    /// may neither call it nor read it as a value ([`Checker::infer_item_call`] and the fn-value
-    /// arms refuse both). Excluded from `fn_sig_eq` (a compile-time fact, not type identity).
+    /// The declaration is a top-level fn carrying `@macro`: it runs in the compiler BEFORE checking,
+    /// so runtime code may neither call it nor read it as a value ([`Checker::infer_item_call`] and
+    /// the fn-value arms refuse both). False for a method (the mark there is inert). Excluded from
+    /// `fn_sig_eq` (a compile-time fact, not type identity).
     is_macro: bool,
     /// M24 — the hidden trailing witness slots this fn takes, one per (type param, static
     /// requirement) ([`WitnessParam`]), in declaration order (empty for everything else, which is

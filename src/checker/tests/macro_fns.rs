@@ -30,6 +30,34 @@ fn a_macro_fn_has_no_run_time_value() {
 }
 
 #[test]
+fn a_macro_mark_on_a_method_does_not_make_it_compile_time() {
+    // Only a top-level fn is a macro (the expander's `find_macro` walks module fns), so a method's
+    // mark is inert: the method stays an ordinary callable and hover must not advertise it as
+    // compile-time. (Refusing the inert mark outright is the compiler-form-slot open item.)
+    let errs = check_src(
+        "struct S:\n    x: int\n    @macro\n    fn seven(self) -> int:\n        return self.x\n\nfn t():\n    print(S(1).seven())\n",
+    );
+    assert!(errs.is_empty(), "{errs:?}");
+}
+
+#[test]
+fn a_module_member_macro_fn_cannot_be_called() {
+    let t = TmpDir::new();
+    t.write("lib.chz", "@macro\nfn seven() -> int:\n    return 7\n");
+    let entry = t.write("main.chz", "import lib\n\nprint(lib.seven())\n");
+    let graph = crate::resolver::build_graph(&entry).expect("resolves");
+    let errs = match check_graph(&graph) {
+        Err(e) => e,
+        Ok(()) => panic!("expected a refusal"),
+    };
+    assert!(
+        errs.iter()
+            .any(|e| e.message.contains("compile-time macro")),
+        "{errs:?}"
+    );
+}
+
+#[test]
 fn a_module_member_macro_fn_has_no_run_time_value() {
     let t = TmpDir::new();
     t.write("lib.chz", "@macro\nfn seven() -> int:\n    return 7\n");

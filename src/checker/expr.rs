@@ -357,6 +357,21 @@ impl Checker {
         span: Span,
         expected: Option<&Ty>,
     ) -> Ty {
+        // A module-member call of a compile-time macro (`lib.f()`): a Field callee takes this route
+        // and never reaches `infer_item_call`'s bare-name arm, so the refusal is repeated here.
+        if let ExprKind::Field { obj, .. } = &callee.kind
+            && let Some(m) = self.head_name(obj)
+            && self
+                .module_fn(&m, name)
+                .is_some_and(|(_, sig)| sig.is_macro)
+        {
+            self.infer_all(args);
+            self.error(
+                span,
+                format!("`{m}.{name}` is a compile-time macro; call it with `@{name}(...)`"),
+            );
+            return Ty::Unknown;
+        }
         // A type parameter under a TYPE-LEVEL turbofish (`Item[int].tag()`, in either carrier) is
         // the parameter, which takes no type arguments (rustc E0109). A reject before any reading.
         if let Some(tname) = self.applied_type_param(obj) {

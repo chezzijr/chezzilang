@@ -302,7 +302,9 @@ impl Checker {
             where_bounds,
             is_static,
             doc: decl.doc.clone(),
-            is_macro: decl.attrs.iter().any(|a| a.name == "macro"),
+            // Only a top-level fn is a macro: the expander's `find_macro` walks module fns, and
+            // a method's mark is inert. Keying the flag on the slot keeps hover honest.
+            is_macro: owner.is_none() && decl.attrs.iter().any(|a| a.name == "macro"),
             // M24 — computed HERE (the one site with the declaration's body in hand) so every
             // consumer reads this one answer instead of re-deriving it.
             witness_params: wparams,
