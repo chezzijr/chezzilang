@@ -8,16 +8,19 @@
 #
 # The protocol's signatures name `Value`/`Shape` from `std.experiment`, and the generated bodies
 # are spliced into the listing module, where those same names must also be bound — so a listing
-# module imports them from `std.experiment` too (see `tests/chz/macro/std_codec_test.chz`).
+# module imports them from `std.experiment` too. An enum's derived `shape` also names
+# `ShapeVariant`, so an enum listing imports that as well (see `tests/chz/macro/std_codec_test.chz`).
 #
 # `std.json` deliberately does NOT import this module: the `json.decode[T: Schema]` adapter waits
 # for one shared Value/Json tree (`std.experiment` already imports `std.json`, so json -> codec ->
 # experiment -> json would be a cycle). `decode`/`encode` below are the codec-side pair over
 # `Value` in the meantime.
 #
-# The derive started as the proof in `tests/chz/macro/schema_test.chz` (which keeps a simpler
-# single-spelling `wire_name`); the shipped copy adds the `@rename_all` policy. Structs only, scalar
-# fields.
+# The derive started as the proofs in `tests/chz/macro/schema_test.chz` (structs) and
+# `enum_schema_test.chz` (enums); the shipped copy adds the `@rename_all` policy. It handles a struct
+# or an enum, with scalar fields and scalar payloads. An enum's document is `"V"` (unit),
+# `{"V": p}` (one payload) or `{"V": [p0, p1, …]}` (two or more); `@rename` on a variant changes
+# only the tag, and `@rename_all` on the type header renames every variant by convention.
 #
 # Wire names are chosen by two ATTRIBUTE MACROS: `@rename("key")` on a field and
 # `@rename_all("style")` on the type header. Every `@name` is a macro call, so a module imports the
@@ -29,7 +32,7 @@ import std.json
 import capitalize from std.string
 import Attr from std.meta
 import Item from std.meta
-import Shape, ShapeField, Value, json_of_value, value_of from std.experiment
+import Shape, ShapeField, ShapeVariant, Value, json_of_value, value_of from std.experiment
 
 # ----- the attribute macros --------------------------------------------------------------------
 
@@ -66,6 +69,9 @@ protocol Schema:
 # literal holes), so a macro that wants a name or literal in its output builds one here.
 fn str_expr(s: str) -> std.meta.Expr:
     return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Str(s))
+
+fn int_expr(n: int) -> std.meta.Expr:
+    return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Int(n))
 
 # ----- the wire name ---------------------------------------------------------------------------
 
@@ -122,32 +128,33 @@ fn styled(words: List[str], style: str) -> str:
             out = out + capitalize(lowered[i])
     return out
 
-# The type's one wire-name policy, or `""` for none. A `Struct` view carries no attribute span, so
-# every policy error points at the type's name span. The policy is read once, from the declaration's
-# own attributes, and only a known style is accepted.
-fn wire_style(s: std.meta.Struct) -> str:
+# The type's one wire-name policy, or `""` for none. Both type views carry their attribute list and
+# name span, so the same reader serves a struct and an enum; every policy error points at the type's
+# name span. The policy is read once, from the declaration's own attributes, and only a known style
+# is accepted.
+fn wire_style(attrs: List[std.meta.Attr], span: std.meta.Span) -> str:
     style := ""
     found := false
-    for a in s.attrs:
+    for a in attrs:
         if a.name == "rename":
             return std.meta.compile_error(
-                "`@rename` belongs on a field, not the type's header", s.span
+                "`@rename` belongs on a field or variant, not the type's header", span
             )
         if a.name != "rename_all":
             # Any other attribute (from another macro) is not this derive's to read.
             continue
         if found:
-            return std.meta.compile_error("`@rename_all` is written once per type", s.span)
+            return std.meta.compile_error("`@rename_all` is written once per type", span)
         if a.args.len() != 1:
-            return std.meta.compile_error("`@rename_all` takes one style string", s.span)
+            return std.meta.compile_error("`@rename_all` takes one style string", span)
         arg := a.args[0]
         if not arg.starts_with("\"") or not arg.ends_with("\""):
-            return std.meta.compile_error("`@rename_all` takes a string literal", s.span)
+            return std.meta.compile_error("`@rename_all` takes a string literal", span)
         style = arg.strip_prefix("\"").strip_suffix("\"")
         if not is_wire_style(style):
             return std.meta.compile_error(
                 "unknown wire-name style '" + style + "': write snake_case, camelCase, PascalCase or kebab-case",
-                s.span
+                span
             )
         found = true
     return style
@@ -162,7 +169,7 @@ fn wire_name(name: str, attrs: List[std.meta.Attr], style: str, span: std.meta.S
     for a in attrs:
         if a.name == "rename_all":
             return std.meta.compile_error(
-                "`@rename_all` belongs on the type's header, not a field", span
+                "`@rename_all` belongs on the type's header, not a field or variant", span
             )
         if a.name != "rename":
             continue
@@ -251,11 +258,164 @@ fn struct_dump(s: std.meta.Struct, style: str) -> std.meta.Expr:
     obj := std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Map(flat))
     return @quote: Value.Obj($(obj))
 
+# ----- enums: a wire tag selects the variant ---------------------------------------------------
+
+# One variant of the derived `Shape`, with its wire name and its positional payload types as text.
+fn variant_shape(v: std.meta.Variant, style: str) -> std.meta.Expr:
+    parts: List[std.meta.Expr] = []
+    for p in v.payload:
+        parts.push(str_expr(p.text))
+    key := wire_name(v.name, v.attrs, style, v.span)
+    return @quote: ShapeVariant($(str_expr(key)), [$(parts...)])
+
+fn enum_shape(e: std.meta.Enum, style: str) -> std.meta.Expr:
+    parts: List[std.meta.Expr] = []
+    for v in e.variants:
+        parts.push(variant_shape(v, style))
+    return @quote: Shape($(str_expr(e.name)), [], [$(parts...)])
+
+# A one-payload variant's field, read like a struct field but from the variant's wire key and the
+# payload's type text (a variant has no `std.meta.Field`).
+fn read_payload_field(v: std.meta.Expr, key: str, ty: str, span: std.meta.Span) -> std.meta.Expr:
+    match ty:
+        "int":
+            return @quote: ($(v).field($(str_expr(key)))?).as_int()?
+        "float":
+            return @quote: ($(v).field($(str_expr(key)))?).as_float()?
+        "str":
+            return @quote: ($(v).field($(str_expr(key)))?).as_str()?
+        "bool":
+            return @quote: ($(v).field($(str_expr(key)))?).as_bool()?
+        _:
+            return std.meta.compile_error(
+                "derive_schema: unsupported payload type '" + ty + "'", span
+            )
+
+# Element `idx` of a multi-payload list: `((v.field("V")?).payload_elem(i, n)?).as_int()?` and kin.
+# `payload_elem` enforces the exact arity, so a wrong-length list errors on every element expression
+# (the first one wins) instead of faulting.
+fn read_payload_elem(
+    v: std.meta.Expr, key: str, idx: int, count: int, ty: str, span: std.meta.Span
+) -> std.meta.Expr:
+    i := int_expr(idx)
+    n := int_expr(count)
+    match ty:
+        "int":
+            return @quote: (($(v).field($(str_expr(key)))?).payload_elem($(i), $(n))?).as_int()?
+        "float":
+            return @quote: (($(v).field($(str_expr(key)))?).payload_elem($(i), $(n))?).as_float()?
+        "str":
+            return @quote: (($(v).field($(str_expr(key)))?).payload_elem($(i), $(n))?).as_str()?
+        "bool":
+            return @quote: (($(v).field($(str_expr(key)))?).payload_elem($(i), $(n))?).as_bool()?
+        _:
+            return std.meta.compile_error(
+                "derive_schema: unsupported payload type '" + ty + "'", span
+            )
+
+# `?Type.Variant` (unit) or `?Type.Variant(arg…)` (payload): the generated value is `Self!`.
+fn variant_value(ty: str, variant: str, args: List[std.meta.Expr]) -> std.meta.Expr:
+    head := std.meta.Expr(
+        std.meta.Span(0, 0), std.meta.ExprKind.Field(std.meta.ident(ty), variant)
+    )
+    inner := head
+    if args.len() > 0:
+        inner = std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Call(head, args))
+    return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Unary("?", inner))
+
+fn unknown_variant() -> std.meta.Expr:
+    return std.meta.Expr(
+        std.meta.Span(0, 0),
+        std.meta.ExprKind.Unary("!", str_expr("unknown variant for this type")),
+    )
+
+fn enum_build(e: std.meta.Enum, sig: std.meta.Member, style: str) -> std.meta.Expr:
+    if sig.params.len() != 1:
+        return std.meta.compile_error("build must take one `Value` parameter", sig.span)
+    v := std.meta.ident(sig.params[0].name)
+    # The WIRE tag is the `Value`'s string or its object key; a unit variant travels as a bare
+    # string, a payload one as `{"tag": payload}`.
+    tag := @quote: $(v).tag()
+    arms: List[std.meta.Arm] = []
+    for variant in e.variants:
+        wire := wire_name(variant.name, variant.attrs, style, variant.span)
+        args: List[std.meta.Expr] = []
+        if variant.payload.len() == 1:
+            p := variant.payload[0]
+            args.push(read_payload_field(v, wire, p.text, variant.span))
+        elif variant.payload.len() > 1:
+            idx := 0
+            for p in variant.payload:
+                args.push(
+                    read_payload_elem(v, wire, idx, variant.payload.len(), p.text, variant.span)
+                )
+                idx = idx + 1
+        body := variant_value(e.name, variant.name, args)
+        arms.push(std.meta.Arm(std.meta.Pat.Str(wire), body))
+    arms.push(std.meta.Arm(std.meta.Pat.Wild, unknown_variant()))
+    return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Match(tag, arms))
+
+fn dump_payload(ty: str, access: std.meta.Expr, span: std.meta.Span) -> std.meta.Expr:
+    match ty:
+        "int":
+            return @quote: Value.Int($(access))
+        "float":
+            return @quote: Value.Float($(access))
+        "str":
+            return @quote: Value.Str($(access))
+        "bool":
+            return @quote: Value.Bool($(access))
+        _:
+            return std.meta.compile_error(
+                "derive_schema: unsupported payload type '" + ty + "'", span
+            )
+
+# `match self: Active: Value.Str("Active")  Suspended(n): Value.Obj({"Suspended": Value.Int(n)})`
+# `Both(a, b): Value.Obj({"Both": Value.Arr([Value.Int(a), Value.Str(b)])})`. Payload binders are
+# `gensym`-minted, so two payloads cannot collide and a user name cannot capture one.
+fn enum_dump(e: std.meta.Enum, style: str) -> std.meta.Expr:
+    arms: List[std.meta.Arm] = []
+    for variant in e.variants:
+        wire := wire_name(variant.name, variant.attrs, style, variant.span)
+        if variant.payload.len() == 0:
+            unit := @quote: Value.Str($(str_expr(wire)))
+            arms.push(std.meta.Arm(std.meta.Pat.Variant(e.name, variant.name, []), unit))
+        elif variant.payload.len() == 1:
+            bind := std.meta.gensym("payload")
+            p := variant.payload[0]
+            inner := dump_payload(p.text, bind, variant.span)
+            flat: List[std.meta.Expr] = [str_expr(wire), inner]
+            obj := std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Map(flat))
+            wrapped := @quote: Value.Obj($(obj))
+            arms.push(
+                std.meta.Arm(
+                    std.meta.Pat.Variant(e.name, variant.name, [bind.to_source()]), wrapped
+                )
+            )
+        else:
+            bindings: List[str] = []
+            elems: List[std.meta.Expr] = []
+            for p in variant.payload:
+                bind := std.meta.gensym("payload")
+                bindings.push(bind.to_source())
+                elems.push(dump_payload(p.text, bind, variant.span))
+            arr := std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.List(elems))
+            inner := @quote: Value.Arr($(arr))
+            flat: List[std.meta.Expr] = [str_expr(wire), inner]
+            obj := std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Map(flat))
+            wrapped := @quote: Value.Obj($(obj))
+            arms.push(
+                std.meta.Arm(
+                    std.meta.Pat.Variant(e.name, variant.name, bindings), wrapped
+                )
+            )
+    return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Match(std.meta.ident("self"), arms))
+
 @macro
 fn derive_schema(sig: std.meta.Member, item: Item) -> std.meta.Expr:
     match item:
         Item.Struct(s):
-            style := wire_style(s)
+            style := wire_style(s.attrs, s.span)
             # One validation pass over the whole type: two fields (renamed or not) may not share a
             # wire name, or a document could not tell them apart. The check runs on the POST-policy
             # name, and the SECOND field owns the error.
@@ -278,10 +438,29 @@ fn derive_schema(sig: std.meta.Member, item: Item) -> std.meta.Expr:
                     return std.meta.compile_error(
                         "no generated member '" + sig.name + "'", sig.span
                     )
-        Item.Enum(_):
-            return std.meta.compile_error(
-                "derive_schema handles structs only", sig.span
-            )
+        Item.Enum(e):
+            style := wire_style(e.attrs, e.span)
+            # The same one-pass check as a struct's fields: two variants may not share a wire name,
+            # on the POST-policy name, and the SECOND variant owns the error.
+            seen: List[str] = []
+            for v in e.variants:
+                w := wire_name(v.name, v.attrs, style, v.span)
+                if seen.contains(w):
+                    return std.meta.compile_error(
+                        "derive_schema: two variants share the wire name '" + w + "'", v.span
+                    )
+                seen.push(w)
+            match sig.name:
+                "shape":
+                    return enum_shape(e, style)
+                "build":
+                    return enum_build(e, sig, style)
+                "dump":
+                    return enum_dump(e, style)
+                _:
+                    return std.meta.compile_error(
+                        "no generated member '" + sig.name + "'", sig.span
+                    )
 
 # ----- the codec-side decode/encode pair --------------------------------------------------------
 

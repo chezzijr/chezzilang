@@ -179,23 +179,27 @@ generic `decode[T: Schema]` / `encode[T: Schema]` pair over `Value`. `std.json` 
 `Schema` adapter yet: that waits for one shared `Value`/`Json` tree (`std.experiment` imports
 `std.json`, so json → codec → experiment → json would be a cycle).
 
-In the `std.experiment` schema proof, an enum variant travels as its bare name (unit), `{"V": p}`
-(one payload) or `{"V": [p0, p1, …]}` (two or more), and the proof's enum derive reads a variant's
-`@rename("tag")` the same way. `std.codec` ships the two attribute macros its `Schema` derive reads:
+`std.codec`'s derive handles a struct or an enum. In a struct, the document is an object of its
+fields. In an enum, a variant travels as its bare wire name (a unit variant), `{"V": p}` (one
+payload) or `{"V": [p0, p1, …]}` (two or more); an unknown tag is a decode error, and a
+`@rename("tag")` on a variant changes only the wire tag. The derive reads two attribute macros:
 
 | Attribute macro | Written on | Effect |
 |---|---|---|
-| `@rename("wire")` | a field | the field's document key, overriding the policy |
-| `@rename_all("style")` | the type header | the default key for every field, derived from its Chezzi name |
+| `@rename("wire")` | a field or variant | its document key, overriding the policy |
+| `@rename_all("style")` | the type header | the default key for every field (struct) or variant (enum), derived from its Chezzi name |
 
 `style` is one of `snake_case`, `camelCase`, `PascalCase`, `kebab-case`; words split on `_` and on a
 lower→upper boundary, with an acronym run split before its last capital (`HTTPCode` → `http_code`).
-The rename ladder is: the field name by default; `@rename_all` for a whole type; `@rename` for one
-exception; a hand-written member for full control. One policy per type and one rename per field: a
-second is an error. An unknown style, or either attribute in a position its derive never reads, is
-an error naming the legal position; the duplicate-wire-name check runs on the name the policy
-produces, at the second field. The document key changes while code keeps the source name —
-presentation only, decided by the macro reading `Struct.attrs` / `Field.attrs`.
+The rename ladder is: the declared name by default; `@rename_all` for a whole type; `@rename` for
+one exception; a hand-written member for full control. One policy per type and one rename per field
+or variant: a second is an error, and a duplicate wire name errors at the second one. An unknown
+style, or either attribute in a position its derive never reads, is an error naming the legal
+position. The document key changes while code keeps the source name — presentation only, decided by
+the macro reading `Struct.attrs` / `Enum.attrs` / `Field.attrs` / `Variant.attrs`.
+
+An enum's listing module imports `ShapeVariant` besides `Shape`/`ShapeField`/`Value`, because the
+spliced `shape` names it.
 
 ### Macros from other modules
 

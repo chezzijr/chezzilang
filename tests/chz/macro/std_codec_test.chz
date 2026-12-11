@@ -6,8 +6,8 @@
 # signatures (and the generated bodies spliced into this module) spell those names here.
 
 import std.json
-import Schema, decode, encode from std.codec
-import Shape, ShapeField, Value, value_of from std.experiment
+import Schema, rename, rename_all, decode, encode from std.codec
+import Shape, ShapeField, ShapeVariant, Value, value_of from std.experiment
 
 struct User(Schema):
     id: int
@@ -71,3 +71,97 @@ test fn a_user_written_member_wins_over_the_std_marking():
                     assert false
         !e:
             assert false
+
+# ----- enums: unit, one payload, many payloads, a renamed variant -----------------------------
+
+enum Event(Schema):
+    Started
+    Stopped(int)
+    Moved(int, int)
+    @rename("halt")
+    Halted(str)
+
+test fn the_std_schema_generates_an_enum_shape():
+    assert Event.shape().to_source() == "enum Event(Started, Stopped(int), Moved(int, int), halt(str))"
+
+test fn an_enum_round_trips_through_encode_and_decode():
+    for v in [Event.Started, Event.Stopped(3), Event.Moved(1, 2), Event.Halted("x")]:
+        match encode[Event](v):
+            ?text:
+                match decode[Event](text):
+                    ?back:
+                        assert back == v
+                    !e:
+                        assert false
+            !e:
+                assert false
+
+test fn an_enum_dump_uses_the_tagged_convention():
+    match Event.Started.dump():
+        Value.Str(tag):
+            assert tag == "Started"
+        _:
+            assert false
+    match Event.Stopped(3).dump():
+        Value.Obj(m):
+            match m.get("Stopped"):
+                ?v:
+                    match v.as_int():
+                        ?n:
+                            assert n == 3
+                        !e:
+                            assert false
+                None:
+                    assert false
+        _:
+            assert false
+
+test fn a_variant_rename_changes_only_the_wire_tag():
+    match Event.Halted("x").dump():
+        Value.Obj(m):
+            match m.get("halt"):
+                ?_:
+                    pass
+                None:
+                    assert false
+        _:
+            assert false
+    match decode[Event](r"""{"halt": "x"}"""):
+        ?e:
+            match e:
+                Event.Halted(s):
+                    assert s == "x"
+                _:
+                    assert false
+        !err:
+            assert false
+
+test fn an_unknown_enum_tag_is_a_decode_error():
+    match decode[Event]('"Nope"'):
+        ?e:
+            assert false
+        !err:
+            assert err.error().contains("unknown variant")
+
+@rename_all("camelCase")
+enum Phase(Schema):
+    AllAtOnce
+    EmptySlot(int)
+
+test fn rename_all_applies_to_variant_names():
+    assert Phase.shape().to_source() == "enum Phase(allAtOnce, emptySlot(int))"
+    match Phase.AllAtOnce.dump():
+        Value.Str(tag):
+            assert tag == "allAtOnce"
+        _:
+            assert false
+    for v in [Phase.AllAtOnce, Phase.EmptySlot(4)]:
+        match encode[Phase](v):
+            ?text:
+                match decode[Phase](text):
+                    ?back:
+                        assert back == v
+                    !e:
+                        assert false
+            !e:
+                assert false

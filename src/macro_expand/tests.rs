@@ -1653,6 +1653,21 @@ fn two_fields_on_one_wire_name_is_a_compile_error_at_the_second() {
 }
 
 #[test]
+fn two_variants_on_one_wire_name_is_a_compile_error_at_the_second() {
+    // The shipped codec, not a proof copy: an enum's variants get the same one-pass check as a
+    // struct's fields, on the POST-policy name.
+    let body = "enum DupVariant(Schema):\n    A\n    @rename(\"A\")\n    B\n";
+    let e = codec_err(body);
+    assert!(
+        e.message.contains("two variants share the wire name"),
+        "{}",
+        e.message
+    );
+    // CODEC_ENTRY is two lines, so body line 4 (`B`) is line 6.
+    assert_eq!(e.span.line, 6, "the SECOND variant owns the error");
+}
+
+#[test]
 fn two_renames_on_one_field_is_a_compile_error() {
     let extra = "struct DoubleRename(Schema):\n    @rename(\"a\")\n    @rename(\"b\")\n    zz_double: str\n";
     let proof = include_str!("../../tests/chz/macro/schema_test.chz");
