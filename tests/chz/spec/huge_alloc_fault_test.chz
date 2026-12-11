@@ -1,0 +1,25 @@
+# tests/chz/spec/huge_alloc_fault_test.chz — an op that sizes a block from a user int and then
+# fills it faults when the block is larger than the memory available to the run. On a host with
+# `vm.overcommit_memory=1` the allocator would grant the mapping and the fill would run until the
+# OOM killer; the allocation budget (`src/vm/alloc_budget.rs`: host MemAvailable or the cgroup
+# limit, whichever is smaller) faults first. All sizes here fit the address space, so the
+# pre-existing isize/null checks would NOT fault them; only the budget does.
+# The two big golden grids (`alloc_fault_grid_test.chz`, `list_test.chz`) cover these among many.
+
+test fn a_huge_list_repeat_faults_without_filling():
+    r := recover: [0, 1, 2].repeat(1099511627776)
+    match r:
+        ?_: assert false, "expected a capacity fault, got a value"
+        !e: assert e.error() == "list repeat capacity overflow"
+
+test fn a_huge_string_repeat_faults_without_filling():
+    r := recover: "ab".repeat(1 << 43)
+    match r:
+        ?_: assert false, "expected a capacity fault, got a value"
+        !e: assert e.error() == "string repeat capacity overflow"
+
+test fn a_huge_string_pad_faults_without_filling():
+    r := recover: "a".pad_left(1 << 43, "x")
+    match r:
+        ?_: assert false, "expected a capacity fault, got a value"
+        !e: assert e.error() == "string pad capacity overflow"

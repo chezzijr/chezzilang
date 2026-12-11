@@ -621,6 +621,12 @@ impl Vm {
                                     // fault, then fall through to the optimized `str::repeat` — which
                                     // also short-circuits to "" for an empty receiver (`total == 0`)
                                     // instead of looping `n` times.
+                                    if !super::alloc_budget::allows(total) {
+                                        return Err(self.err(
+                                            "string repeat capacity overflow".to_string(),
+                                            span,
+                                        ));
+                                    }
                                     let mut probe = String::new();
                                     if probe.try_reserve_exact(total).is_err() {
                                         return Err(self.err(
@@ -678,6 +684,11 @@ impl Vm {
                             .filter(|&t| t <= isize::MAX as usize)
                         {
                             Some(total) => {
+                                if !super::alloc_budget::allows(total) {
+                                    return Err(
+                                        self.err("string pad capacity overflow".to_string(), span)
+                                    );
+                                }
                                 let mut out = String::new();
                                 if out.try_reserve_exact(total).is_err() {
                                     return Err(

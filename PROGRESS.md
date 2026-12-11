@@ -27,6 +27,8 @@ The core language is implemented through M24 and still evolves:
 - modules, including Python full paths (`a.b.X`) and `_` names private to their module;
 - attribute macros: every `@name` is a macro call (the import is the gate), a declaration-position
   macro returns `std.meta.Attr`, and `std.codec`'s `rename`/`rename_all` set Schema wire names;
+- a list or string repeat/pad larger than the memory available to the run (host free memory or a
+  smaller cgroup limit) is a recoverable fault (`src/vm/alloc_budget.rs`);
 - packages from a local path or a git tag/commit: per-package import aliases, a `chezzi.lock` that
   pins a full commit, `chezzi add`/`fetch`/`vendor`, and a package-shipped `.so` through
   `[libraries]` (2026-12-07, plan `2026-12-07-package-manager`);

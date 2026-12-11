@@ -1029,17 +1029,21 @@ impl Vm {
         if items.is_empty() {
             return Ok(Value::obj(self.heap.alloc(Obj::List(RVec::new()))));
         }
-        // Guard the allocation: a total that overflows, or a block that cannot be allocated
-        // (`RVec::try_with_capacity`: past `isize::MAX` bytes, or a null from the allocator), is
-        // a recoverable fault, not an abort.
+        // Guard the allocation: a total that overflows, a block the memory budget cannot hold
+        // (`vm/alloc_budget.rs`: on an overcommitting host the allocator would grant it and this
+        // loop would fill it until OOM), or one `RVec::try_with_capacity` cannot allocate (past
+        // `isize::MAX` bytes, or a null from the allocator), is a recoverable fault, not an abort.
         let src = items.to_vec();
-        let out = match src
-            .len()
-            .checked_mul(n)
-            .map(RVec::<Value>::try_with_capacity)
-        {
-            Some(Ok(out)) => out,
-            Some(Err(AllocFailed)) | None => {
+        let total = match src.len().checked_mul(n) {
+            Some(total) => total,
+            None => return Err(self.err("list repeat capacity overflow".to_string(), span)),
+        };
+        if !super::alloc_budget::allows(total.saturating_mul(std::mem::size_of::<Value>())) {
+            return Err(self.err("list repeat capacity overflow".to_string(), span));
+        }
+        let out = match RVec::<Value>::try_with_capacity(total) {
+            Ok(out) => out,
+            Err(AllocFailed) => {
                 return Err(self.err("list repeat capacity overflow".to_string(), span));
             }
         };

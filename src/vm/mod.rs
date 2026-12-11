@@ -1,6 +1,7 @@
 //! Bytecode stack VM — the only execution engine. Runs the [`Program`] produced by the compiler on
 //! its real-thread M:N scheduler, over handle-addressed values in a mark-sweep collected heap.
 
+mod alloc_budget;
 mod blocking_pool;
 pub mod chzstr;
 pub mod core;

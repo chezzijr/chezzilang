@@ -10,10 +10,12 @@
 //!   header's `cap` and `len` are `u64`s, as a Go slice's length is an `int`: a vec holds as
 //!   many elements as a block of at most `isize::MAX` bytes has room for (`max_cap`).
 //! - Allocation failure: [`RVec::try_with_capacity`] and [`RVec::try_zeroed`] return
-//!   [`AllocFailed`] when the block's byte size passes `isize::MAX` or the allocator returns
-//!   null, so an op that sizes a buffer from a user int (`bytearray(n)`, `xs.repeat(n)`) reports a
-//!   clean fault. Every other allocation (a push, an insert, an extend) goes through the same
-//!   path and panics on that error, or aborts on a null allocation, as a `Vec` does.
+//!   [`AllocFailed`] when the block's byte size passes `isize::MAX` or the allocator returns null,
+//!   so an op that sizes a buffer from a user int (`bytearray(n)`, `xs.repeat(n)`) reports a clean
+//!   fault. An op that FILLS such a block (list repeat, string repeat/pad) checks the memory budget
+//!   first (`vm/alloc_budget.rs`); a lazy block does not. Every other allocation (a push, an insert,
+//!   an extend) goes through the same path and panics on that error, or aborts on a null
+//!   allocation, as a `Vec` does.
 //! - `T` is an [`Elem`]: `Copy`, no padding, in an atomic slot of its own size (`u64`, `i64`
 //!   and `Value` in an `AtomicU64`, `u8` in an `AtomicU8`, so bytes pack one per byte; a map or
 //!   set entry in one `AtomicU64` per field, so a racy reader can see it torn; a map's index

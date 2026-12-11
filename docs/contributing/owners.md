@@ -236,6 +236,7 @@ file at 2,500 lines and a test file at 3,500.
 | VM: heap slot storage | `vm/heap_slab.rs` (the segmented slab: `GcRef` to segment and offset, segments that never move; `SlotBits`, the per-slot bitsets) |
 | VM: shared heap state | `vm/heap_core.rs` (`HeapCore`: the slab, the free list, the mark bits, the run-wide GC counters, shared by every `Heap` handle of one run) |
 | VM: retiring vector | `vm/rvec.rs` (`RVec`, the growable vector of `Elem`s whose grows retire the old block on the `Heap` handle's `RetireList`; the run's list, which the stop-the-world sweep frees) |
+| VM: allocation budget | `vm/alloc_budget.rs` (the one decider of "may this fill-sized block be attempted": host `MemAvailable` and the cgroup's remaining `memory.max`, whichever is smaller, read once; the list/string repeat and string pad consult it) |
 | VM: map and set payloads | `vm/map_data.rs` (`MapData`, `SetData`, and their index: an open-addressing table on atomic slots whose old tables retire) |
 | VM: module payload | `vm/module_data.rs` (`ModuleData`: a module's global slots, and its name and name-to-slot index behind one `RwLock`) |
 | VM: module table | `vm/module_table.rs` (`ModuleTable`: the run's one table of module objects by index, atomic slots) |
