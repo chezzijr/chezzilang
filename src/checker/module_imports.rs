@@ -748,7 +748,7 @@ impl Checker {
                                 *name_span,
                                 &fty,
                                 HoverKind::Func,
-                                fsig.doc.clone(),
+                                fsig.hover_doc(),
                             );
                         }
                     } else if let Some(m) = sig.member(member) {

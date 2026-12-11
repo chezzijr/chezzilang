@@ -422,7 +422,7 @@ impl Checker {
                             // Trailing parameters the CALLEE fills; the receiver slot is dropped
                             // below, so this is compared against `args.len() + 1`.
                             sig.min_params,
-                            sig.doc.clone(),
+                            sig.hover_doc(),
                             // The DECLARED receiver `where` bounds and method params: `enforce_bounds`
                             // substitutes them with `map` once. `inst.where_bounds` is already
                             // substituted, and a second pass rewrites a caller param that shares a

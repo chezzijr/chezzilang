@@ -615,6 +615,7 @@ impl Checker {
                 // Instance-method requirements keep `is_static == false`, so this is inert for them.
                 is_static: msig.is_static,
                 doc: None,
+                is_macro: false,
                 witness_params: Vec::new(),
                 variadic: None,
                 slots: None,

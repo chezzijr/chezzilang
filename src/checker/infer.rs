@@ -744,7 +744,7 @@ impl Checker {
                     };
                     self.hover_record_at(expr.span, ty, HoverKind::Local, doc);
                 } else if let Some(sig) = self.functions.get(name) {
-                    self.hover_record_at(expr.span, ty, HoverKind::Func, sig.doc.clone());
+                    self.hover_record_at(expr.span, ty, HoverKind::Func, sig.hover_doc());
                 } else {
                     let doc = self.name_docs.get(name).cloned();
                     self.hover_record_at(expr.span, ty, HoverKind::Other, doc);

@@ -601,7 +601,7 @@ impl Checker {
         // there is no prior record, so this produces the previously-missing fn-name hover.
         if self.hover_probe.is_some() {
             let fty = crate::checker::fn_value_ty(&sig);
-            self.hover_record_at(decl.name_span, &fty, HoverKind::Func, sig.doc.clone());
+            self.hover_record_at(decl.name_span, &fty, HoverKind::Func, sig.hover_doc());
         }
         let param_ty = |i: usize, _: &Param| sig.params.get(i).cloned().unwrap_or(Ty::Unknown);
         // TICKET-201: every decl-site default is typed before any parameter of this fn is

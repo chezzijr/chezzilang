@@ -892,6 +892,7 @@ impl Checker {
             min_params: expected.len(),
             is_static: false,
             doc: None,
+            is_macro: false,
             witness_params: Vec::new(),
             variadic: None,
             slots: None,

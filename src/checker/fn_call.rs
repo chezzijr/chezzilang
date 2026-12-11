@@ -252,7 +252,7 @@ impl Checker {
     pub(super) fn record_method_hover(&mut self, name_span: Span, sig: &FnSig) {
         if self.hover_probe.is_some() {
             let fty = crate::checker::fn_value_ty(sig);
-            self.hover_record_at(name_span, &fty, HoverKind::Func, sig.doc.clone());
+            self.hover_record_at(name_span, &fty, HoverKind::Func, sig.hover_doc());
         }
     }
 
@@ -267,7 +267,7 @@ impl Checker {
             } else {
                 crate::checker::fn_value_ty(sig)
             };
-            self.hover_record_at(name_span, &fty, HoverKind::Func, sig.doc.clone());
+            self.hover_record_at(name_span, &fty, HoverKind::Func, sig.hover_doc());
         }
     }
 

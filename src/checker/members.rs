@@ -228,7 +228,7 @@ fn push_methods(
             } else {
                 MemberKind::Method
             },
-            doc: sig.doc.clone(),
+            doc: sig.hover_doc(),
         });
     }
 }

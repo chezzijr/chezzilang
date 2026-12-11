@@ -70,7 +70,7 @@ impl Checker {
         // (declared `FnSig` params/ret verbatim). Emits no error, changes no checking result.
         if self.hover_probe.is_some() {
             let fty = crate::checker::fn_value_ty(&sig);
-            self.hover_record_at(name_span, &fty, HoverKind::Func, sig.doc.clone());
+            self.hover_record_at(name_span, &fty, HoverKind::Func, sig.hover_doc());
         }
         // `Rat.from[int](3)` / `A.into[T](x)` on a lone slotted method: the same slot pick checks
         // the `[X]` against its slot (the enclosing type's written args substituted). An enclosing
