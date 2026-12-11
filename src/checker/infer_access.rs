@@ -206,10 +206,7 @@ impl Checker {
                 }
                 // A `@macro` fn has no run-time value, so a cross-module read is refused too (the direct
                 // call `lib.f()` is refused in `infer_member_path_call`).
-                if self
-                    .module_fn(mname, name)
-                    .is_some_and(|(_, sig)| sig.is_macro)
-                {
+                if self.module_fn_is_macro(mname, name) {
                     self.error(
                         name_span,
                         format!(

@@ -219,6 +219,19 @@ impl Checker {
         Some((format!("{m}.{name}"), sig.clone()))
     }
 
+    /// Whether `m.f` is a compile-time macro, WITHOUT cloning its signature. The guard runs on
+    /// every member call, so it must not pay `module_fn`'s clone.
+    pub(super) fn module_fn_is_macro(&self, m: &str, name: &str) -> bool {
+        if !matches!(self.head_binding(m), HeadBinding::Module) {
+            return false;
+        }
+        self.imported_modules
+            .get(m)
+            .and_then(|id| self.module_sigs.get(id))
+            .and_then(|sig| sig.certain_fn(name))
+            .is_some_and(|f| f.is_macro)
+    }
+
     /// [`Self::module_fn`] when `f` is GENERIC.
     pub(super) fn generic_module_fn(&self, m: &str, name: &str) -> Option<(String, FnSig)> {
         self.module_fn(m, name)

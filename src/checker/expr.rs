@@ -668,7 +668,7 @@ impl Checker {
         if let Resolution::Fn { .. } = r {
             self.reject_read_above_import(name, true, callee.span);
             // A `@macro` fn runs in the compiler before this phase; it has no runtime entry point.
-            if self.path_fn(callee).is_some_and(|pf| pf.sig.is_macro) {
+            if self.functions.get(name).is_some_and(|sig| sig.is_macro) {
                 self.infer_all(args);
                 self.error(
                     span,
