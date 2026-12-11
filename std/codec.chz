@@ -174,7 +174,7 @@ fn wire_name(name: str, attrs: List[std.meta.Attr], style: str, span: std.meta.S
         if a.name != "rename":
             continue
         if renamed:
-            return std.meta.compile_error("`@rename` is written once per field", span)
+            return std.meta.compile_error("`@rename` is written once per field or variant", span)
         if a.args.len() != 1:
             return std.meta.compile_error(
                 "`@rename` takes one string: `@rename(\"wire\")`", span
@@ -203,10 +203,9 @@ fn struct_shape(s: std.meta.Struct, style: str) -> std.meta.Expr:
 # `(v.field("id")?).as_int()?` — the inner `?` propagates a missing field, the outer one a wrong
 # kind, so `build` reports a bad document instead of faulting. The parentheses are load-bearing:
 # `v.field(…)?` followed by `.` would parse as an optional chain (`?.`), which a quote cannot
-# capture yet.
-fn read_field(v: std.meta.Expr, f: std.meta.Field, style: str) -> std.meta.Expr:
-    key := wire_name(f.name, f.attrs, style, f.span)
-    match f.ty.text:
+# capture yet. The ONE scalar table: a struct field and an enum payload both read through it.
+fn read_scalar(v: std.meta.Expr, key: str, ty: str, span: std.meta.Span) -> std.meta.Expr:
+    match ty:
         "int":
             return @quote: ($(v).field($(str_expr(key)))?).as_int()?
         "float":
@@ -217,8 +216,12 @@ fn read_field(v: std.meta.Expr, f: std.meta.Field, style: str) -> std.meta.Expr:
             return @quote: ($(v).field($(str_expr(key)))?).as_bool()?
         _:
             return std.meta.compile_error(
-                "derive_schema: unsupported field type '" + f.ty.text + "'", f.span
+                "derive_schema: unsupported type '" + ty + "'", span
             )
+
+fn read_field(v: std.meta.Expr, f: std.meta.Field, style: str) -> std.meta.Expr:
+    key := wire_name(f.name, f.attrs, style, f.span)
+    return read_scalar(v, key, f.ty.text, f.span)
 
 fn struct_build(s: std.meta.Struct, sig: std.meta.Member, style: str) -> std.meta.Expr:
     if sig.params.len() != 1:
@@ -235,8 +238,10 @@ fn self_field(f: std.meta.Field) -> std.meta.Expr:
     )
 
 fn dump_field(f: std.meta.Field) -> std.meta.Expr:
-    access := self_field(f)
-    match f.ty.text:
+    return dump_scalar(f.ty.text, self_field(f), f.span)
+
+fn dump_scalar(ty: str, access: std.meta.Expr, span: std.meta.Span) -> std.meta.Expr:
+    match ty:
         "int":
             return @quote: Value.Int($(access))
         "float":
@@ -247,7 +252,7 @@ fn dump_field(f: std.meta.Field) -> std.meta.Expr:
             return @quote: Value.Bool($(access))
         _:
             return std.meta.compile_error(
-                "derive_schema: unsupported field type '" + f.ty.text + "'", f.span
+                "derive_schema: unsupported type '" + ty + "'", span
             )
 
 fn struct_dump(s: std.meta.Struct, style: str) -> std.meta.Expr:
@@ -273,23 +278,6 @@ fn enum_shape(e: std.meta.Enum, style: str) -> std.meta.Expr:
     for v in e.variants:
         parts.push(variant_shape(v, style))
     return @quote: Shape($(str_expr(e.name)), [], [$(parts...)])
-
-# A one-payload variant's field, read like a struct field but from the variant's wire key and the
-# payload's type text (a variant has no `std.meta.Field`).
-fn read_payload_field(v: std.meta.Expr, key: str, ty: str, span: std.meta.Span) -> std.meta.Expr:
-    match ty:
-        "int":
-            return @quote: ($(v).field($(str_expr(key)))?).as_int()?
-        "float":
-            return @quote: ($(v).field($(str_expr(key)))?).as_float()?
-        "str":
-            return @quote: ($(v).field($(str_expr(key)))?).as_str()?
-        "bool":
-            return @quote: ($(v).field($(str_expr(key)))?).as_bool()?
-        _:
-            return std.meta.compile_error(
-                "derive_schema: unsupported payload type '" + ty + "'", span
-            )
 
 # Element `idx` of a multi-payload list: `((v.field("V")?).payload_elem(i, n)?).as_int()?` and kin.
 # `payload_elem` enforces the exact arity, so a wrong-length list errors on every element expression
@@ -342,7 +330,7 @@ fn enum_build(e: std.meta.Enum, sig: std.meta.Member, style: str) -> std.meta.Ex
         args: List[std.meta.Expr] = []
         if variant.payload.len() == 1:
             p := variant.payload[0]
-            args.push(read_payload_field(v, wire, p.text, variant.span))
+            args.push(read_scalar(v, wire, p.text, variant.span))
         elif variant.payload.len() > 1:
             idx := 0
             for p in variant.payload:
@@ -354,21 +342,6 @@ fn enum_build(e: std.meta.Enum, sig: std.meta.Member, style: str) -> std.meta.Ex
         arms.push(std.meta.Arm(std.meta.Pat.Str(wire), body))
     arms.push(std.meta.Arm(std.meta.Pat.Wild, unknown_variant()))
     return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Match(tag, arms))
-
-fn dump_payload(ty: str, access: std.meta.Expr, span: std.meta.Span) -> std.meta.Expr:
-    match ty:
-        "int":
-            return @quote: Value.Int($(access))
-        "float":
-            return @quote: Value.Float($(access))
-        "str":
-            return @quote: Value.Str($(access))
-        "bool":
-            return @quote: Value.Bool($(access))
-        _:
-            return std.meta.compile_error(
-                "derive_schema: unsupported payload type '" + ty + "'", span
-            )
 
 # `match self: Active: Value.Str("Active")  Suspended(n): Value.Obj({"Suspended": Value.Int(n)})`
 # `Both(a, b): Value.Obj({"Both": Value.Arr([Value.Int(a), Value.Str(b)])})`. Payload binders are
@@ -383,7 +356,7 @@ fn enum_dump(e: std.meta.Enum, style: str) -> std.meta.Expr:
         elif variant.payload.len() == 1:
             bind := std.meta.gensym("payload")
             p := variant.payload[0]
-            inner := dump_payload(p.text, bind, variant.span)
+            inner := dump_scalar(p.text, bind, variant.span)
             flat: List[std.meta.Expr] = [str_expr(wire), inner]
             obj := std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Map(flat))
             wrapped := @quote: Value.Obj($(obj))
@@ -398,7 +371,7 @@ fn enum_dump(e: std.meta.Enum, style: str) -> std.meta.Expr:
             for p in variant.payload:
                 bind := std.meta.gensym("payload")
                 bindings.push(bind.to_source())
-                elems.push(dump_payload(p.text, bind, variant.span))
+                elems.push(dump_scalar(p.text, bind, variant.span))
             arr := std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.List(elems))
             inner := @quote: Value.Arr($(arr))
             flat: List[std.meta.Expr] = [str_expr(wire), inner]
