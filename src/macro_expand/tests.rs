@@ -418,10 +418,12 @@ fn expanding_one_file_twice_in_one_process_reports_the_same_lines() {
         include_str!("../../tests/fixtures/expand_gensym.chz"),
     );
     let mut first: Vec<String> = Vec::new();
-    super::build_graph_report(&entry, None, None, &mut |line| first.push(line.to_string()))
-        .expect("expands");
+    super::build_graph_report(&entry, None, None, None, &mut |line| {
+        first.push(line.to_string())
+    })
+    .expect("expands");
     let mut second: Vec<String> = Vec::new();
-    super::build_graph_report(&entry, None, None, &mut |line| {
+    super::build_graph_report(&entry, None, None, None, &mut |line| {
         second.push(line.to_string())
     })
     .expect("expands again");
@@ -434,7 +436,7 @@ fn expanding_one_file_twice_in_one_process_reports_the_same_lines() {
     // freshening names are read off the SPLICED tree, where a process-wide counter would show.
     let mut spliced = Vec::new();
     for _ in 0..2 {
-        let mut graph = super::build_graph(&entry, None, None).expect("expands");
+        let mut graph = super::build_graph(&entry, None, None, None).expect("expands");
         let last = graph.modules.len() - 1;
         let mut names = Vec::new();
         visit_exprs_in_block(&mut graph.modules[last].ast.stmts, &mut |x| {
@@ -521,7 +523,8 @@ fn a_project_module_named_like_a_sandboxed_one_is_not_refused() {
         "import std.meta\nimport os\n@macro\nfn m() -> std.meta.Expr:\n    \
          return @quote: 3\nprint(@m())\n",
     );
-    super::build_graph(&entry, None, None).expect("a project module named `os` is not std.os");
+    super::build_graph(&entry, None, None, None)
+        .expect("a project module named `os` is not std.os");
 }
 
 #[test]
@@ -534,7 +537,8 @@ fn a_project_module_named_like_a_sandboxed_one_may_provide_members() {
         "import std.meta\nimport here from os\n@macro\nfn m() -> std.meta.Expr:\n    \
          return @quote: 3\nprint(@m())\n",
     );
-    super::build_graph(&entry, None, None).expect("a from-import of a project module is not std");
+    super::build_graph(&entry, None, None, None)
+        .expect("a from-import of a project module is not std");
 }
 
 #[test]
@@ -625,7 +629,7 @@ fn a_generic_protocol_binds_the_listing_arguments() {
                fn m(sig: std.meta.Member, item: Item) -> std.meta.Expr:\n    return @quote: 1\n";
     let dir = crate::test_support::TmpDir::new();
     let entry = dir.write("main.chz", src);
-    let graph = super::build_graph(&entry, None, None).expect("a generic protocol binds now");
+    let graph = super::build_graph(&entry, None, None, None).expect("a generic protocol binds now");
     let last = graph.modules.len() - 1;
     let mut ret = None;
     for stmt in &graph.modules[last].ast.stmts {
@@ -769,7 +773,8 @@ fn a_marking_in_another_module_generates_for_an_entry_type() {
         "main.chz",
         "import Schema from codec\nstruct User(Schema):\n    id: int\n",
     );
-    let graph = super::build_graph(&entry, None, None).expect("the imported marking generates");
+    let graph =
+        super::build_graph(&entry, None, None, None).expect("the imported marking generates");
     let dump = struct_method(&graph, graph.modules.len() - 1, "User", "dump")
         .expect("the dep protocol's marked member is spliced into the entry type");
     assert!(
@@ -785,7 +790,7 @@ fn a_marking_no_entry_type_lists_is_inert() {
     let dir = crate::test_support::TmpDir::new();
     dir.write("codec.chz", CODEC_LIB);
     let entry = dir.write("main.chz", "import codec\nstruct Plain:\n    id: int\n");
-    let graph = super::build_graph(&entry, None, None).expect("an unused marking is inert");
+    let graph = super::build_graph(&entry, None, None, None).expect("an unused marking is inert");
     assert!(struct_method(&graph, graph.modules.len() - 1, "Plain", "dump").is_none());
 }
 
@@ -843,7 +848,7 @@ fn a_local_and_an_imported_protocol_with_one_name_do_not_cross_trigger() {
                  Item.Enum(_):\n            \
                      return std.meta.compile_error(\"structs only\", sig.span)\n",
     );
-    let graph = super::build_graph(&entry, None, None).expect("both listings expand");
+    let graph = super::build_graph(&entry, None, None, None).expect("both listings expand");
     let entry_idx = graph.modules.len() - 1;
     assert_eq!(
         struct_dump_str(&graph, entry_idx, "Local").as_deref(),
@@ -873,7 +878,7 @@ fn all_three_listing_spellings_trigger_an_imported_marking() {
          struct ViaAlias(LibSchema):\n    id: int\n\
          struct ViaDotted(codec.Schema):\n    id: int\n",
     );
-    let graph = super::build_graph(&entry, None, None).expect("every spelling expands");
+    let graph = super::build_graph(&entry, None, None, None).expect("every spelling expands");
     let entry_idx = graph.modules.len() - 1;
     for ty in ["ViaBare", "ViaAlias", "ViaDotted"] {
         assert_eq!(
@@ -914,7 +919,7 @@ fn an_aliased_listing_matches_the_markings_declared_name_and_its_aliased_macro()
         "main.chz",
         "import Schema as S from codec2\nstruct User(S):\n    id: int\n",
     );
-    let graph = super::build_graph(&entry, None, None).expect("the aliased listing expands");
+    let graph = super::build_graph(&entry, None, None, None).expect("the aliased listing expands");
     let entry_idx = graph.modules.len() - 1;
     assert_eq!(
         struct_dump_str(&graph, entry_idx, "User").as_deref(),
@@ -963,7 +968,7 @@ fn an_imported_mid_splice_listing_drops_with_its_child_from_the_check_graph() {
         "main.chz",
         "import Base, Child from codec3\nstruct User(Base, Child):\n    id: int\n",
     );
-    let graph = super::build_graph(&entry, None, None)
+    let graph = super::build_graph(&entry, None, None, None)
         .expect("mid-splice imported listings drop from the check graph, child with parent");
     let entry_idx = graph.modules.len() - 1;
     assert_eq!(
@@ -993,7 +998,7 @@ fn a_dotted_std_protocol_listing_stays_listed_in_the_macro_check_graph() {
              return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Bool(lt(P(1), P(2))))\n\
          print(@m())\n",
     );
-    super::build_graph(&entry, None, None)
+    super::build_graph(&entry, None, None, None)
         .expect("the std listing stays listed, so the derived compare works in a helper");
 }
 
@@ -1035,7 +1040,7 @@ fn a_parent_chain_split_across_modules_still_checks() {
                  Item.Enum(_):\n            \
                      return std.meta.compile_error(\"structs only\", sig.span)\n",
     );
-    let graph = super::build_graph(&entry, None, None).expect("the split chain expands");
+    let graph = super::build_graph(&entry, None, None, None).expect("the split chain expands");
     let entry_idx = graph.modules.len() - 1;
     assert_eq!(
         struct_method_str(&graph, entry_idx, "User", "dump").as_deref(),
@@ -1099,7 +1104,7 @@ fn a_quoted_member_untyped_param_is_refused() {
 fn check_err(src: &str) -> crate::checker::CheckError {
     let dir = crate::test_support::TmpDir::new();
     let entry = dir.write("main.chz", src);
-    let graph = super::build_graph(&entry, None, None).expect("the expansion must succeed");
+    let graph = super::build_graph(&entry, None, None, None).expect("the expansion must succeed");
     let errs = crate::checker::check_graph(&graph).expect_err("expected a checker error");
     errs.into_iter()
         .find(|e| e.severity == crate::checker::Severity::Error)
@@ -1159,7 +1164,7 @@ fn a_declaration_only_member_is_left_to_the_checker() {
                    return std.meta.Member(sig.name, sig.params, std.meta.TypeExpr(\"str\", s), [], [], None, s)\n";
     let dir = crate::test_support::TmpDir::new();
     let entry = dir.write("main.chz", src);
-    let graph = super::build_graph(&entry, None, None)
+    let graph = super::build_graph(&entry, None, None, None)
         .expect("a declaration-only member is not an expander error");
     let errs = crate::checker::check_graph(&graph).expect_err("the checker owns the body");
     assert!(
@@ -1187,7 +1192,7 @@ fn a_member_body_is_freshened_before_splicing() {
                    return std.meta.Member(sig.name, sig.params, std.meta.TypeExpr(\"int\", s), [], [], ?body, s)\n";
     let dir = crate::test_support::TmpDir::new();
     let entry = dir.write("main.chz", src);
-    let graph = super::build_graph(&entry, None, None).expect("expands");
+    let graph = super::build_graph(&entry, None, None, None).expect("expands");
     let last = graph.modules.len() - 1;
     let mut binder = None;
     for stmt in &graph.modules[last].ast.stmts {
@@ -1332,7 +1337,8 @@ fn a_helper_may_compare_a_struct_with_a_derived_protocol() {
          fn m() -> std.meta.Expr:\n    return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Bool(lt(P(1), P(2))))\n\
          print(@m())\n",
     );
-    super::build_graph(&entry, None, None, None).expect("a derived comparable must work in a helper");
+    super::build_graph(&entry, None, None, None)
+        .expect("a derived comparable must work in a helper");
 }
 
 #[test]
@@ -1673,7 +1679,7 @@ const CODEC_ENTRY: &str = "import Schema, rename, rename_all from std.codec\n\
 fn codec_err(body: &str) -> crate::resolver::ResolveError {
     let dir = crate::test_support::TmpDir::new();
     let entry = dir.write("main.chz", &format!("{CODEC_ENTRY}{body}"));
-    match super::build_graph(&entry, None, None) {
+    match super::build_graph(&entry, None, None, None) {
         Ok(_) => panic!("expected a derive error"),
         Err(e) => e,
     }
@@ -1748,7 +1754,7 @@ fn a_rename_without_its_import_is_an_unknown_macro() {
          import Shape, ShapeField, Value from std.experiment\n\
          struct U(Schema):\n    @rename(\"id\")\n    name: str\n",
     );
-    let e = super::build_graph(&entry, None, None)
+    let e = super::build_graph(&entry, None, None, None)
         .map(|_| ())
         .expect_err("an unimported attribute macro is unknown");
     assert!(
@@ -2196,7 +2202,8 @@ fn a_dep_marking_may_not_name_a_module_private_macro() {
                 struct S(P):\n    x: int\n";
     let dir = crate::test_support::TmpDir::new();
     let entry = dir.write("main.chz", same);
-    super::build_graph(&entry, None, None).expect("a same-module marking may name a private macro");
+    super::build_graph(&entry, None, None, None)
+        .expect("a same-module marking may name a private macro");
 }
 
 #[test]
@@ -2219,7 +2226,7 @@ fn a_dep_markings_field_span_is_read_in_the_entry_file() {
         "main.chz",
         "import P from lib\n\nstruct S(P):\n    bad: int\n",
     );
-    let e = super::build_graph(&entry, None, None)
+    let e = super::build_graph(&entry, None, None, None)
         .map(|_| ())
         .expect_err("the derive refuses the field");
     assert!(e.message.contains("bad field"), "{}", e.message);
@@ -2247,7 +2254,7 @@ fn a_dep_markings_signature_span_is_read_in_the_marking_file() {
         "main.chz",
         "import P from lib\n\nstruct S(P):\n    x: int\n",
     );
-    let e = super::build_graph(&entry, None, None)
+    let e = super::build_graph(&entry, None, None, None)
         .map(|_| ())
         .expect_err("the derive refuses the signature");
     assert!(e.message.contains("bad sig"), "{}", e.message);
@@ -2270,7 +2277,7 @@ fn a_dep_markings_signature_span_is_read_in_the_marking_file() {
 fn expand_graph(src: &str) -> crate::resolver::ModuleGraph {
     let dir = crate::test_support::TmpDir::new();
     let entry = dir.write("main.chz", src);
-    super::build_graph(&entry, None, None).expect("expands")
+    super::build_graph(&entry, None, None, None).expect("expands")
 }
 
 /// The attributes of `ty`'s field `field`, wherever the type is declared.
@@ -2378,7 +2385,7 @@ fn an_aliased_attribute_import_attaches_the_macro_result() {
         "main.chz",
         "import tag as mark from lib\nstruct S:\n    @mark(\"id\")\n    x: int\n",
     );
-    let graph = super::build_graph(&entry, None, None).expect("expands");
+    let graph = super::build_graph(&entry, None, None, None).expect("expands");
     let attrs = field_attrs(&graph, "S", "x");
     assert_eq!(attrs[0].name, "tag", "the macro chooses the Attr name");
 }
@@ -2394,7 +2401,7 @@ fn a_dep_type_annotation_resolves_in_the_dep() {
         ),
     );
     let entry = dir.write("main.chz", "import Tagged from dep\n");
-    let graph = super::build_graph(&entry, None, None).expect("expands");
+    let graph = super::build_graph(&entry, None, None, None).expect("expands");
     let attrs = field_attrs(&graph, "Tagged", "x");
     assert_eq!(attrs[0].name, "tag", "the dep's own scope resolves `tag`");
 }

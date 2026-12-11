@@ -234,10 +234,11 @@ pub fn compile_entry(
     root: Option<std::path::PathBuf>,
     packages: Option<crate::resolver::PackageSet>,
 ) -> Result<crate::base::op::Program, crate::base::op::CompileError> {
-    let graph = build_graph(entry, None, root, packages).map_err(|e| crate::base::op::CompileError {
-        message: e.message,
-        span: e.span,
-    })?;
+    let graph =
+        build_graph(entry, None, root, packages).map_err(|e| crate::base::op::CompileError {
+            message: e.message,
+            span: e.span,
+        })?;
     crate::compiler::compile_graph(&graph)
 }
 
