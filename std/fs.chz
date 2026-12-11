@@ -34,6 +34,8 @@ native struct FileInfo:
 # returned path into `path.Path`. Going through bytes is what makes a non-UTF-8 filename survive: it
 # used to be decoded lossily and come back U+FFFD-substituted, naming nothing (W7-8).
 # A `_` name is internal to std: the checker hides it from user modules (TICKET-243).
+
+# the entries of a directory as full path bytes (`!e` on an unreadable directory)
 native fn _list_dir(path: bytes) -> List[bytes]!
 # true when the path bytes name an existing entry (raw-byte seam of `exists`)
 native fn _exists(path: bytes) -> bool

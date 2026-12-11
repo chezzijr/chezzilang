@@ -70,6 +70,7 @@ native fn is_finite(x: float) -> bool
 # faults recoverably (`integer overflow in gcd` / `integer overflow in lcm` / `integer overflow in abs`)
 # — CPython's `math.gcd`/`math.lcm`/`abs` never overflow (arbitrary precision), so this is the same
 # upward divergence as the language-wide integer-overflow fault, not a new rule.
+# greatest common divisor (faults on i64 overflow)
 native fn gcd(a: int, b: int) -> int
 # least common multiple (faults on i64 overflow)
 native fn lcm(a: int, b: int) -> int

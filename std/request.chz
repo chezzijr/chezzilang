@@ -27,7 +27,7 @@ native struct Response:
     body: bytes
     headers: Map[str, str]
 
-# a GET of `url` (`!e` on a transport error or non-2xx status)
+# a GET of `url` (`!e` on a transport error; a non-2xx status is a normal `Response`)
 native fn get(url: str, timeout_ms: int = 0) -> Response!
 # a GET of `url` returning the raw body bytes (`!e` on a transport error or non-2xx status)
 native fn get_bytes(url: str, timeout_ms: int = 0) -> bytes!

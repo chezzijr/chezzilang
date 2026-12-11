@@ -116,6 +116,9 @@ mod tests {
     /// `FnSig::doc`, which is what hover and completion read. So a `native fn` / `native ctor`
     /// without an adjacent `#` comment above it is silently doc-less in the editor — this walks
     /// every embedded std AST (the same artifact the checker harvests) and fails on the first one.
+    /// A `# ---` section header is not a decl doc either: `doc_above` takes the whole contiguous
+    /// run, so a header glued to the decl below it becomes meaningless hover text ("the NULL
+    /// sentinel + its test") — a blank line plus a per-decl line is the fix.
     #[test]
     fn every_native_decl_in_std_carries_a_doc() {
         use crate::ast::StmtKind;
@@ -123,9 +126,14 @@ mod tests {
         for (index, (rel, _)) in STD_FILES.iter().enumerate() {
             let (module, _) = decode_ast(index).unwrap_or_else(|| panic!("std/{rel}: no artifact"));
             let mut check = |decl: &crate::ast::NativeDecl, owner: &str| {
-                let has_doc = decl.doc.as_deref().is_some_and(|d| !d.trim().is_empty());
-                if !has_doc {
+                let doc = decl.doc.as_deref().unwrap_or("").trim();
+                if doc.is_empty() {
                     missing.push(format!("std/{rel}: {owner}{}", decl.name));
+                } else if doc.starts_with("---") {
+                    missing.push(format!(
+                        "std/{rel}: {owner}{} — a `# ---` section header is not its one-line doc",
+                        decl.name
+                    ));
                 }
             };
             for stmt in &module.stmts {
@@ -143,8 +151,8 @@ mod tests {
         }
         assert!(
             missing.is_empty(),
-            "{} native decls have no `#` doc line above them in std/ — the editor hovers them \
-             with a signature and no text:\n  {}",
+            "{} native decls in std/ have no usable one-line `#` doc — the editor hovers them \
+             with a signature and no (or meaningless) text:\n  {}",
             missing.len(),
             missing.join("\n  ")
         );

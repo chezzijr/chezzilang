@@ -37,6 +37,8 @@ native type uint64 = int        # C uint64_t; Chezzi sees int
 native type float32 = float     # C float; Chezzi sees float
 
 # --- the NULL sentinel + its test ---
+
+# the NULL pointer
 native fn null() -> ptr
 # true when `p` is the NULL pointer
 native fn is_null(p: ptr) -> bool
@@ -48,6 +50,8 @@ native fn is_null(p: ptr) -> bool
 #     so it is a SIGSEGV (or silent memory corruption) like the equivalent `ctypes`/`cgo` call — there
 #     is nothing for `recover:` to catch, unlike every other fault in this file/docs/reference/stdlib/'s fault
 #     table. `store_*`/`alloc`/`free` below carry the identical hazard.
+
+# read a C int at `p` (a NULL `p` is an error)
 native fn load_int(p: ptr) -> int
 # read the C int at byte offset `off` from `p` (a NULL `p` is an error)
 native fn load_int_at(p: ptr, off: int) -> int
@@ -107,6 +111,8 @@ native fn load_str_at(p: ptr, off: int) -> str
 # --- stores: write C-owned memory behind a `ptr`. Each has a base form `(ptr, v) -> None` and an
 #     `_at(ptr, off: int, v) -> None` byte-offset form (the offset comes BEFORE the value). The value
 #     is of the matching kind; there is NO `str` store. `str` has no store counterpart.
+
+# write the C int `v` at `p` (a NULL `p` is an error)
 native fn store_int(p: ptr, v: int) -> None
 # write the C int `v` at byte offset `off` from `p` (a NULL `p` is an error)
 native fn store_int_at(p: ptr, off: int, v: int) -> None
@@ -163,6 +169,8 @@ native fn store_ptr_at(p: ptr, off: int, v: ptr) -> None
 #     (qsort/bsearch/fread-into-buffer). `alloc`/`alloc_zeroed` take a byte count and return a raw
 #     `ptr`; `free` releases it. The buffer is MANUALLY freed (never auto-freed) — `defer ffi.free(p)`.
 #     A negative size or OOM is a recoverable runtime error; `free(ffi.null())` is a no-op.
+
+# allocate `nbytes` uninitialized bytes (`free` it yourself; a negative size or OOM is an error)
 native fn alloc(nbytes: int) -> ptr
 # allocate `nbytes` zeroed bytes (`free` it yourself; a negative size or OOM is an error)
 native fn alloc_zeroed(nbytes: int) -> ptr
@@ -173,6 +181,8 @@ native fn free(p: ptr) -> None
 #     constant outside it is a compile error, a runtime value faults at the C boundary); `cast_<w>`
 #     wraps it first, like a C cast. `cast_int64`/`cast_uint64` return `v` unchanged (an int holds
 #     their bits); `cast_float32` rounds to the nearest C float (`inf` when out of range).
+
+# wrap `v` to a C int8, like a C cast to that width
 native fn cast_int8(v: int) -> int
 # wrap `v` to a C int16, like a C cast to that width
 native fn cast_int16(v: int) -> int

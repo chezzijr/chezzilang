@@ -785,6 +785,30 @@ fn completion_self_members_inside_a_method() {
     assert_eq!(names, ["name"]);
 }
 
+#[test]
+fn completion_none_inside_a_string_or_a_comment() {
+    // The dot must be a lexer `Dot` token: prose in a string literal or a comment is not a member
+    // access, so no popup (and no insertion into the literal). `xs` exists so the probe WOULD find
+    // List members if the context test passed.
+    assert!(comp("xs := [1]\ns := \"xs.\"\n", 1, 9).is_empty());
+    assert!(
+        comp("xs := [1]\ns := \"xs.\n", 1, 9).is_empty(),
+        "an unterminated literal has no Dot token either"
+    );
+    assert!(comp("xs := [1]\n# see xs.\n", 1, 9).is_empty());
+}
+
+#[test]
+fn completion_after_an_int_literal_is_a_member_context() {
+    // `1.` lexes as Int then Dot (`measure_number` only eats a dot followed by a digit), and
+    // `1.to_float()` is valid, so the int method table is the right answer.
+    let names = comp("x := 1.\n", 0, 7);
+    assert!(
+        names.contains(&"to_float".to_string()),
+        "int literal methods, got: {names:?}"
+    );
+}
+
 // ===== builtin / stdlib doc-on-hover (Tier C) =====
 
 #[test]
@@ -809,6 +833,16 @@ fn hover_builtin_type_token_str_shows_doc() {
         .expect("str token should carry a Tier-C doc");
     assert!(doc.contains("methods:"), "missing methods line: {doc:?}");
     assert!(doc.contains("upper"), "missing upper method: {doc:?}");
+}
+
+#[test]
+fn hover_native_ctor_shows_its_std_comment() {
+    // A `native ctor` is not a first-class fn, so it is not in `functions`; hover must read its
+    // harvested sig (the `#` line above the decl in `std/prelude.chz`), not the type's blurb.
+    let h = hov("x := float()\n", 0, 5).expect("hover on the float ctor");
+    assert_eq!(h.doc.as_deref(), Some("zero float: `0.0`"));
+    let h = hov("b := bool()\n", 0, 5).expect("hover on the bool ctor");
+    assert_eq!(h.doc.as_deref(), Some("zero bool: `false`"));
 }
 
 #[test]

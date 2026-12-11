@@ -9,8 +9,9 @@
 //! then types the receiver exactly as a normal check would.
 //!
 //! Scope: only a `.`/member context completes, and only when the receiver is a chain of names and
-//! dots (`xs`, `self.cfg`, `m`). A receiver ending in `)` or `]` (`f().`, `xs[0].`) is not a token
-//! the probe can anchor on, so it returns nothing — a documented limit, not a silent failure.
+//! dots (`xs`, `self.cfg`, `m`), and the `.` is the lexer's own `Dot` token (not prose inside a
+//! string or comment). A receiver ending in `)` or `]` (`f().`, `xs[0].`) is not a token the probe
+//! can anchor on, so it returns nothing — a documented limit, not a silent failure.
 
 use std::path::Path;
 
@@ -26,9 +27,18 @@ pub fn completion(path: &Path, source: &str, line: u32, character: u32) -> Vec<M
     };
     let char_col = super::utf16_to_char_col(line_str, character);
     let chars: Vec<char> = line_str.chars().collect();
-    let Some((receiver, prefix)) = member_context(&chars, char_col) else {
+    let Some((receiver, prefix, dot_col)) = member_context(&chars, char_col) else {
         return Vec::new();
     };
+    // The dot must be the lexer's own `Dot` token at exactly that position: a `.` inside a string
+    // literal or a comment is not a member access. `token_at` snaps a cursor to its covering token,
+    // so a dot covered by a `Str`/`Bytes` token returns that token's start (not the dot), and a
+    // comment has no token at all. An unterminated literal fails the lex and answers `None`.
+    // (`1.` is a real Int-then-Dot — `measure_number` only eats a dot followed by a digit — and
+    // `1.to_float()` is valid, so that context still completes.)
+    if super::token_at(source, line as usize, dot_col) != Some((line + 1, dot_col as u32 + 1)) {
+        return Vec::new();
+    }
 
     // } The probe: the same line, as `print(<receiver>)`, at the same indent.
     let indent: String = chars.iter().take_while(|c| c.is_whitespace()).collect();
@@ -80,8 +90,8 @@ pub fn completion(path: &Path, source: &str, line: u32, character: u32) -> Vec<M
 /// `char_col` is a 0-based char index into `chars` (the cursor sits between `char_col - 1` and
 /// `char_col`). Only names and dots form a receiver; a call, index or any other character ends it
 /// (and an empty receiver is not a context).
-fn member_context(chars: &[char], char_col: usize) -> Option<(String, String)> {
-    let is_ident = |c: char| c.is_alphanumeric() || c == '_';
+fn member_context(chars: &[char], char_col: usize) -> Option<(String, String, usize)> {
+    let is_ident = crate::lexer::is_word;
     // The prefix: the identifier characters immediately before the cursor.
     let mut start = char_col.min(chars.len());
     while start > 0 && is_ident(chars[start - 1]) {
@@ -107,7 +117,7 @@ fn member_context(chars: &[char], char_col: usize) -> Option<(String, String)> {
     if receiver.is_empty() || receiver.ends_with('.') || receiver.starts_with('.') {
         return None;
     }
-    Some((receiver, prefix))
+    Some((receiver, prefix, start - 1))
 }
 
 #[cfg(test)]
@@ -119,7 +129,13 @@ mod tests {
         // The `|` marks the cursor.
         let col = line.chars().position(|c| c == '|').unwrap();
         let no_cursor: Vec<char> = chars.iter().copied().filter(|&c| c != '|').collect();
-        member_context(&no_cursor, col)
+        member_context(&no_cursor, col).map(|(receiver, prefix, _)| (receiver, prefix))
+    }
+
+    #[test]
+    fn reports_the_dot_that_opens_the_member_context() {
+        let chars: Vec<char> = "    self.cfg.".chars().collect();
+        assert_eq!(member_context(&chars, 13).map(|(_, _, dot)| dot), Some(12));
     }
 
     #[test]

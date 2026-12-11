@@ -668,6 +668,11 @@ impl Checker {
                 self.name_docs
                     .get(name)
                     .cloned()
+                    // A `native ctor` (`float()`, `bool()`) is not a first-class fn, so it is not
+                    // in `functions`; its harvested sig is the only path to the `#` line above its
+                    // `std/prelude.chz` decl. Prefer that over the builtin blurb, which documents
+                    // the TYPE (`float` as an annotation), not the ctor call.
+                    .or_else(|| self.builtin_sig(name).and_then(|sig| sig.doc))
                     .or_else(|| builtin_type_doc(name))
             };
             self.hover_record_at(callee.span, &fty, HoverKind::Func, doc);
