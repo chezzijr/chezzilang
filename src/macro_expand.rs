@@ -916,6 +916,16 @@ fn expand_attribute_macros(
         let site = &sites[i];
         let mut attached = Vec::new();
         for a in results[i].take().expect("every site produced a result") {
+            if is_compiler_attr(&a.name) {
+                return Err(err(
+                    site.span,
+                    format!(
+                        "macro `@{}` returns the compiler form `@{}`; only source may write \
+                         `@macro` or `@generated_by`",
+                        site.name, a.name
+                    ),
+                ));
+            }
             let mut args = Vec::with_capacity(a.args.len());
             for text in a.args {
                 args.push(parse_expr_text(&text, site.span).map_err(|m| err(site.span, m))?);

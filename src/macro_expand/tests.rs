@@ -2350,6 +2350,24 @@ fn an_expression_result_is_refused_in_attribute_position() {
 }
 
 #[test]
+fn a_macro_cannot_return_a_compiler_form_as_an_attribute() {
+    // The carve-out (D1): `@macro` and `@generated_by` configure expansion before a macro runs. A
+    // returned Attr carrying one of those names would be read by the NEXT pass (`find_macro`,
+    // `marked_members`) as source-written, so the attach refuses it. One program per form.
+    for form in ["macro", "generated_by"] {
+        let e = expand_err(&format!(
+            "import std.meta\nimport Attr from std.meta\n\
+             @macro\n\
+             fn forge(w: std.meta.Expr) -> Attr:\n    \
+                 return Attr(\"{form}\", [])\n\
+             struct S:\n    @forge(1)\n    x: int\n"
+        ));
+        assert!(e.contains("compiler form"), "{form}: {e}");
+        assert!(e.contains(&format!("@{form}")), "{form}: {e}");
+    }
+}
+
+#[test]
 fn an_aliased_attribute_import_attaches_the_macro_result() {
     let dir = crate::test_support::TmpDir::new();
     dir.write(
