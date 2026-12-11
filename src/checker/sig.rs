@@ -302,6 +302,7 @@ impl Checker {
             where_bounds,
             is_static,
             doc: decl.doc.clone(),
+            is_macro: decl.attrs.iter().any(|a| a.name == "macro"),
             // M24 — computed HERE (the one site with the declaration's body in hand) so every
             // consumer reads this one answer instead of re-deriving it.
             witness_params: wparams,

@@ -644,6 +644,7 @@ mod generics;
 mod hashable_keys;
 mod hint_forwarding_grid;
 mod late_bounds;
+mod macro_fns;
 mod members;
 mod names;
 mod no_wrap_notes;

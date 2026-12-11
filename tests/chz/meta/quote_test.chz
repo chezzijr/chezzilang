@@ -2,7 +2,8 @@
 
 import std.meta
 
-@macro
+# An ordinary fn, not `@macro`: a macro fn is compile-time only, and this test reads the lowered
+# value at run time.
 fn quoted() -> std.meta.Expr:
     return @quote: 1 + 2
 

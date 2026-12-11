@@ -541,6 +541,16 @@ fn run_batch(
     // A quote in the DEFINING module lowers through that module's own `std.meta` spelling; bind the
     // unshadowable alias there too, so an import alias or a local cannot break it (D22).
     bind_meta_alias(&mut runner, home);
+    // The runner is the compiler's own program: its driver calls the macro as an ordinary fn. The
+    // runtime-call rule guards USER code, so the throwaway clone drops the mark; the user's graph
+    // keeps it. (The same rule would otherwise reject the driver's own call to the macro.)
+    for module in &mut runner.modules {
+        for stmt in &mut module.ast.stmts {
+            if let StmtKind::Fn(decl) = &mut stmt.kind {
+                decl.attrs.retain(|a| a.name != "macro");
+            }
+        }
+    }
     let table = protocols(&runner);
     let stmts = std::mem::take(&mut runner.modules[home].ast.stmts);
     let kept = reachable(&stmts, &m.decl_name);

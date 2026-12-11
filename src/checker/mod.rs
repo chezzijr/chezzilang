@@ -531,6 +531,22 @@ fn subst_ty_params(tps: &[TyParam], map: &HashMap<String, Ty>) -> Vec<TyParam> {
         .collect()
 }
 
+/// LSP hover prefix for a `@macro` fn: a signature alone cannot say that it runs in the compiler.
+const MACRO_HOVER_NOTE: &str = "compile-time macro: runs in the compiler before checking; call it with `@name(...)`. It has no run-time value.";
+
+impl FnSig {
+    /// The hover doc: the declaration's doc comment, prefixed by [`MACRO_HOVER_NOTE`] for a
+    /// `@macro` fn. The ONE hover-doc builder, so every fn hover spelling agrees.
+    pub(super) fn hover_doc(&self) -> Option<String> {
+        match (&self.doc, self.is_macro) {
+            (None, false) => None,
+            (Some(d), false) => Some(d.clone()),
+            (None, true) => Some(MACRO_HOVER_NOTE.to_string()),
+            (Some(d), true) => Some(format!("{MACRO_HOVER_NOTE}\n\n{d}")),
+        }
+    }
+}
+
 /// A function (or method) signature: parameter types and return type. `type_params` is non-empty
 /// only for generic functions (`fn max[T: Comparable]`), where `params`/`ret` contain `Ty::Param`s.
 #[derive(Clone)]
@@ -563,6 +579,10 @@ struct FnSig {
     /// native/synthetic sigs). Purely informational — surfaced on LSP hover, never affects checking
     /// (excluded from `fn_sig_eq`). Covers free fns AND methods/static methods (all reuse `FnSig`).
     doc: Option<String>,
+    /// The declaration carries `@macro`: it runs in the compiler BEFORE checking, so runtime code
+    /// may neither call it nor read it as a value ([`Checker::infer_item_call`] and the fn-value
+    /// arms refuse both). Excluded from `fn_sig_eq` (a compile-time fact, not type identity).
+    is_macro: bool,
     /// M24 — the hidden trailing witness slots this fn takes, one per (type param, static
     /// requirement) ([`WitnessParam`]), in declaration order (empty for everything else, which is
     /// nearly every signature). Computed by [`Checker::witness_params_of`] +
@@ -631,6 +651,7 @@ impl FnSig {
             min_params,
             is_static: false,
             doc: None,
+            is_macro: false,
             witness_params: Vec::new(),
             variadic: None,
             slots: None,

@@ -69,6 +69,17 @@ impl Checker {
             && let Some(sig) = self.functions.get(name)
         {
             let sig = sig.clone();
+            // A `@macro` fn is compile-time only: the expander already ran it, and there is no
+            // runtime value to read. Same rule as the direct-call arm, at the bare read.
+            if sig.is_macro {
+                self.error(
+                    span,
+                    format!(
+                        "`{name}` is a compile-time macro; it has no run-time value — call it with `@{name}(...)`"
+                    ),
+                );
+                return Ty::Unknown;
+            }
             let type_params = sig.type_params.clone();
             // M24 — the fn-as-value wall, at the BARE read (`g := reset`): both for the Scope-A pin
             // below and for the rigid fallback after it.

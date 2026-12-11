@@ -204,6 +204,20 @@ impl Checker {
                 if self.reject_witness_fn_value(name, &wparams, obj.span) {
                     return Ty::Unknown;
                 }
+                // A `@macro` fn has no run-time value, so a cross-module read is refused too (the
+                // direct call `lib.f()` is caught by `infer_item_call`).
+                if self
+                    .module_fn(mname, name)
+                    .is_some_and(|(_, sig)| sig.is_macro)
+                {
+                    self.error(
+                        name_span,
+                        format!(
+                            "`{mname}.{name}` is a compile-time macro; it has no run-time value — call it with `@{name}(...)`"
+                        ),
+                    );
+                    return Ty::Unknown;
+                }
                 // TICKET-187: a generic member read as a value pins or is rejected, exactly like a
                 // bare read — its rigid `T` must never reach the caller's scope.
                 if let Some(m) = self.head_name(obj)

@@ -652,6 +652,15 @@ impl Checker {
         // concept would disagree. A same-module fn — never in `import_binds` — is untouched.
         if let Resolution::Fn { .. } = r {
             self.reject_read_above_import(name, true, callee.span);
+            // A `@macro` fn runs in the compiler before this phase; it has no runtime entry point.
+            if self.path_fn(callee).is_some_and(|pf| pf.sig.is_macro) {
+                self.infer_all(args);
+                self.error(
+                    span,
+                    format!("`{name}` is a compile-time macro; call it with `@{name}(...)`"),
+                );
+                return Some(Ty::Unknown);
+            }
         }
         // Editor hover (probe-gated no-op): record a DISPLAY function type at the callee token so
         // hovering a CALL's callee yields its signature — the callee never reaches
@@ -663,7 +672,7 @@ impl Checker {
             // doc: a user-defined free fn owns its `FnSig::doc` and NOTHING else — an
             // undocumented user fn must NOT fall through to a builtin blurb.
             let doc = if let Some(sig) = self.functions.get(name) {
-                sig.doc.clone()
+                sig.hover_doc()
             } else {
                 self.name_docs
                     .get(name)

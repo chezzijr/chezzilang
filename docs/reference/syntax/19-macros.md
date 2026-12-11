@@ -15,10 +15,12 @@ fn twice(e: std.meta.Expr) -> std.meta.Expr:
 print(@twice(21))          # the program contains `21 + 21`; prints 42
 ```
 
-A macro is an ordinary Chezzi function; only the `@macro` line and the `@quote:` body are special.
-It runs on the VM at compile time in a sandbox, with a 10M-step budget per call site. Every call
-site of one macro, and every member it derives, shares one compiled runner; each still runs in its
-own VM, so state and fuel are per call. A macro may not call another macro.
+A macro's body is an ordinary Chezzi function; only the `@macro` line and the `@quote:` body are
+special. `@macro` also makes the fn compile-time only: runtime code cannot call it or hold it as a
+value (the expander runs it before checking), and hover on its declaration says so. It runs on the
+VM at compile time in a sandbox, with a 10M-step budget per call site. Every call site of one macro,
+and every member it derives, shares one compiled runner; each still runs in its own VM, so state and
+fuel are per call. A macro may not call another macro.
 
 ### What the sandbox is
 
@@ -272,5 +274,8 @@ argument as its rendered source text; whether an attribute means anything is the
 - A generated `build` cannot construct a value of a type-parameter type: generics are erased, so a
   `Holder[T]` value carries no witness for `T` whatever the bound. Write such a member yourself —
   a user-written member overrides derivation for that member only.
-- `@macro` and `@quote:` are not yet enforced outside the expander: a `@macro` function is also
-  callable at run time, and `@quote:` is accepted in any function.
+- A `@macro` fn is compile-time only: calling it as a normal fn, or reading it as a value, is a
+  compile error that points at the call and names the `@name(...)` form. The compiler runs the macro
+  before checking, and LSP hover on its declaration says so.
+- `@quote:` is accepted in any function (a limit, not a rule): only a `@macro` body needs it in
+  practice, and a quotation outside one still lowers to `std.meta` values.
