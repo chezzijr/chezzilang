@@ -361,9 +361,7 @@ impl Checker {
         // and never reaches `infer_item_call`'s bare-name arm, so the refusal is repeated here.
         if let ExprKind::Field { obj, .. } = &callee.kind
             && let Some(m) = self.head_name(obj)
-            && self
-                .module_fn(&m, name)
-                .is_some_and(|(_, sig)| sig.is_macro)
+            && self.module_fn_is_macro(&m, name)
         {
             self.infer_all(args);
             self.error(
