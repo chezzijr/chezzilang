@@ -161,7 +161,7 @@ fn _parse_head(text: str) -> Request!:
         None: pass
     return ?Request(method, path, query, version, headers, b"")
 
-# `timeout_ms` as the socket ops take it: `Some(ms)` when armed, `None` (wait) when 0 or negative.
+# `timeout_ms` as the socket ops take it: `?ms` when armed (positive), `None` (wait) when 0 or negative.
 fn _opt_timeout(ms: int) -> int?:
     if ms <= 0:
         return None
