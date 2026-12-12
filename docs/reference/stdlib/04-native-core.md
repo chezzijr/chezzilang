@@ -5,8 +5,9 @@ Each is `import std.<name>` then `name.func(...)`. They are implemented in Rust 
 ### Blocking calls cannot be interrupted
 
 The `std.io` file seams, every `std.fs` syscall, every `std.process` one-shot runner (`cmd`/`_run`/
-`_run_args`/`run_bytes`/`run_args_bytes`) and every `std.request` call are **offloaded** to a
-dirty-pool thread so they never pin an OS-thread worker. The price: a thread inside one has **no
+`_run_args`/`run_bytes`/`run_args_bytes`), `std.os.which`/`username` (a PATH lookup or an NSS query)
+and every `std.request` call are **offloaded** to a dirty-pool thread so they never pin an
+OS-thread worker. The price: a thread inside one has **no
 cancellation checkpoint until the call returns**. A sibling's fault (scope cancel), a `cancel.Token`,
 `os.exit` and `chezzi test --timeout` therefore do **not** abort a call already in flight; the halt takes
 effect when the call returns. Size the operation itself (`timeout_ms` on `run`/`run_args`, a request
@@ -144,7 +145,7 @@ syscall each: wrap the writer in `io.buffered` for throughput.
 - **Cross-task write order to one shared `Writer` is unspecified** (Go's `bufio`-not-goroutine-safe
   rule). Each single `write`/`write_bytes` is one atomic critical section, but the *order* of separate
   writes from different tasks is not guaranteed. Join and write from one task if you need order.
-- Not supported: seek / random access.
+- Not supported on a `Writer`: seek / random access (only a `Reader` has `seek`/`tell`).
 
 **`Reader`: read-only file handle.** The read twin of `Writer` (same kind of native handle, opened by
 `open(path)`): stream a large file line by line or chunk by chunk (the 64 MB `read_file`/`read_bytes`
@@ -154,8 +155,8 @@ cap does not apply).
 |--------|-----------|-------|
 | `read_line` | `() -> str?` | **Three** outcomes: one line (ONE trailing `\n`, then ONE `\r`, **stripped**, as Go `bufio.Scanner` and the module-level `read_line()`), `None` at EOF, or a clean **fault** on a mid-read I/O error / non-UTF-8 line, pointing at `read_bytes` (a `T?` cannot carry the error, like `read_file`). The non-UTF-8 fault is **non-destructive**: see the carry rule below. |
 | `read_bytes` | `(n: int) -> bytes!` | At most `n` bytes (exactly `n` until a short final chunk); **empty bytes = EOF**; `!e` on closed / I/O. The binary and error-reporting form. `n <= 0` → `?(b"")`. Drains a pending **carry** first, without touching the fd. |
-| `seek` | `(offset: int, whence: int = 0) -> int!` | Move the read position and return the new absolute byte position: `whence` 0 = start, 1 = current, 2 = end. A negative offset from the start is `!e`. Discards any undecoded carry, because the fd position changes. |
-| `tell` | `() -> int!` | The current absolute byte position. |
+| `seek` | `(offset: int, whence: int = 0) -> int!` | Move the read position and return the new absolute byte position: `whence` 0 = start, 1 = current, 2 = end. A negative offset from the start is `!e`. A **successful** seek discards any undecoded carry, because the fd position changes; a rejected or failed seek leaves the stream (and the carry) untouched. |
+| `tell` | `() -> int!` | The position of the next byte this `Reader` will serve. A pending undecoded carry was already pulled off the fd, so it is subtracted from the fd position. |
 | `close` | `() -> None!` | Release the fd, and discard any carry. Idempotent; a read after `close` is a clean `!e` (`read_bytes`) / fault (`read_line`), never a panic. |
 | `lines` | `() -> Iterator[str]` | **Lazy** line stream: `for ln in r.lines():` (Python `for l in f` / Go `bufio.Scanner` / Rust `BufRead::lines`). A generator over `read_line()`: each line is fetched on demand (the file is **not** snapshotted; an early `break` stops reading), one trailing `\n`, then one `\r`, stripped, ends at EOF. A mid-read non-UTF-8 fault surfaces as in `read_line`, carry included. |
 

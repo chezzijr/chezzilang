@@ -1237,8 +1237,9 @@ impl Checker {
                 args,
                 span,
             ),
-            // R2b — `Reader` (std.io): a small fixed read-only method set (`read_line`/`read_bytes`/
-            // `close`, plus the bodied `lines`). Method table harvested from `std/io.chz`.
+            // R2b — `Reader` (std.io): a small fixed read-only method set, enumerated by the bodyless
+            // decls in `std/io.chz` (`read_line`/`read_bytes`/`seek`/`tell`/`close`), plus the bodied
+            // `lines`. Method table harvested from that decl file.
             Ty::Reader => self.infer_fixed_native_handle_method(
                 BuiltinType::Reader.name(),
                 method,
@@ -1248,8 +1249,9 @@ impl Checker {
                 args,
                 span,
             ),
-            // S2 — `Child` (std.process): the live child's fixed method set (`pid`/`write_stdin`/
-            // `read_stdout`/`read_stderr`/`wait_child`/`kill`). Sigs harvested from `std/process.chz`.
+            // S2 — `Child` (std.process): the live child's fixed method set, enumerated by the
+            // bodyless decls in `std/process.chz` (`pid`/`write_stdin`/`close_stdin`/`read_stdout`/
+            // `read_stderr`/`wait_child`/`kill`). Sigs harvested from that decl file.
             Ty::Child => self.infer_fixed_native_handle_method(
                 BuiltinType::Child.name(),
                 method,

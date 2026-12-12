@@ -85,7 +85,10 @@ panic):
 - `link(src, dst) -> None!`: create a hard link at `dst` for `src`.
 - `tempfile(prefix = "chz-", suffix = "") -> Path!` / `tempdir(prefix = "chz-") -> Path!`: create a
   uniquely named empty file or directory in the system temp dir and return its path. The reservation
-  is atomic (`create_new`/`create_dir`), so concurrent tasks cannot collide.
+  is atomic (`create_new`/`create_dir`), so concurrent tasks cannot collide. On unix the entry is
+  created **`0600`/`0700`** (the `mkstemp`/`CreateTemp`/`MkdirTemp` rule: the path is for the
+  caller's private data). `prefix`/`suffix` must be a bare filename piece: a path separator or `..`
+  is `!e`, so the result is always under the temp dir.
 - `truncate(path, len: int) -> None!`: set the file length (`len < 0` is `!e`).
 - `utime(path, mtime: int) -> None!`: set the modification time to the Unix-epoch second `mtime`.
 - `rename(from, to) -> None!`: move/rename a path.
@@ -141,8 +144,9 @@ A child is bounded by its own `timeout_ms` (one-shot `run`/`run_args` or `Child.
 `stdin = b""` (no input; the pipe is closed, so the child reads EOF), `env = {}` (keep the inherited
 environment; a **non-empty** map REPLACES the whole child environment — it is not a patch),
 `cwd = ""` (keep the parent's working directory; an empty path is never a valid cwd), and
-`timeout_ms = 0` (no deadline). A positive `timeout_ms` kills the child and returns `!e "timeout"`,
-promptly. The language spells an optional `T?` value `?x`, so `timeout_ms=50` would need `?50`; the
+`timeout_ms = 0` (no deadline). A positive `timeout_ms` kills the child and returns `!e "timeout"`
+without waiting for a surviving **grandchild** to close the inherited output pipes (that output is
+discarded). The language spells an optional `T?` value `?x`, so `timeout_ms=50` would need `?50`; the
 sentinel form matches `std.request`'s `timeout_ms: int = 0`.
 
 `Child` (`import std.process`): `pid() -> int`, `write_stdin(data: bytes) -> int!`,
@@ -152,6 +156,10 @@ bytes (`b""` at EOF), decoded nothing: `bytes` is the carrier. `wait_child` reap
 returns its exit code with **empty** `stdout`/`stderr` (it does not drain the pipes, so read them
 first or use one-shot `run`). A `Child` pipe read/write rides the same host-fd wait as a `Reader` on
 a FIFO (it demotes the worker rather than pinning it); `spawn_child` itself is a blocking syscall.
+**Each pipe has its own lock**, so a task blocked in `read_stdout` does not stop another task's
+`write_stdin`, `close_stdin` or `kill`: the interactive pattern (drain stdout in one task, feed stdin
+from another) works. `wait_child` and `kill` share the process lock, so a `kill` issued while another
+task is inside a `wait_child` takes effect when that wait returns.
 
 **Text vs binary: `ProcResult` is byte-exact; text is an explicit decode.** Both streams are `bytes`
 (the binary-carrier standard, [`stdlib-gaps.md`](../../design/stdlib-gaps.md#1-the-binary-carrier-standard-normative)).

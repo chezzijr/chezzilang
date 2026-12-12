@@ -1,10 +1,10 @@
 # Standard library — open gaps and the binary-carrier standard
 
-Status: open design document, revised **2026-12-12**. Nothing here is scheduled work;
-[`PROGRESS.md`](../../PROGRESS.md) is the source of truth for what is scheduled and done. The P1
-order is in §5. Current behaviour is owned by the stdlib reference
-([`docs/reference/stdlib/`](../reference/stdlib/01-builtins.md)); this file lists only what is missing
-or inconsistent, so it does not restate a chapter.
+Status: open design document, revised **2026-12-12**. [`PROGRESS.md`](../../PROGRESS.md) is the
+source of truth for what is scheduled and done. The P1 unit (S1 fs, S2 process, S3 os) shipped on
+2026-12-12 and is recorded in §5; what remains here is unscheduled. Current behaviour is owned by the
+stdlib reference ([`docs/reference/stdlib/`](../reference/stdlib/01-builtins.md)); this file lists
+only what is missing or inconsistent, so it does not restate a chapter.
 
 Priority: **P1** = do first, small and blocking real programs; **P2** = next; **P3** = later;
 **P4** = nice to have.
@@ -208,8 +208,9 @@ platform surface and the modules that wrap an external format or crate.
 
 Chezzi cannot be a server or a serious CLI tool without these. They are typed wrappers, not a raw
 `syscall(number, ...)` module: a syscall number is platform-specific and unsafe, and `std.ffi`
-already covers the exotic case. §5 schedules the first three slices (fs, process, os);
-the remaining rows are P1 once those ship.
+already covers the exotic case. The P1 unit shipped on 2026-12-12 (§5): `std.fs` mutations and
+symlinks, `Reader.seek`/`tell`, the full `FileInfo`, `std.process` controls + the `Child` handle, and
+the `std.os` queries. The remaining rows are the next P1 work.
 
 | area | missing | ancestor | cost |
 |---|---|---|---|
@@ -254,10 +255,10 @@ Correctness notes after S1-S3:
 
 ---
 
-## 5. P1 plan (2026-12-12)
+## 5. P1 unit (2026-12-12, shipped)
 
-P1 is one unit with three workstreams (owner decision 2026-12-12: no ticket splitting). It merges
-when all three are green, with the reference chapters and tests in the same commit.
+P1 was one unit with three workstreams (owner decision 2026-12-12: no ticket splitting). It merged
+on 2026-12-12 with the reference chapters and tests in the same commit.
 
 | workstream | contents | size | why first |
 |---|---|---|---|
