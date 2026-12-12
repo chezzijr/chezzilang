@@ -13,6 +13,16 @@
 #
 # Stopping the loop: a sibling task closes the listener; `accept` then reports "accept on a closed
 # listener" and `serve` returns `?`. Every other accept error is `!e`.
+#
+# `read_timeout_ms` (default 30000) bounds EVERY socket read and write of a connection, so a peer
+# that connects and goes silent cannot hold a task and fd forever; a timed-out request answers 408.
+# `0` (or a negative value) disables the bound.
+#
+# Limits, all RFC-mandated or Go-net/http rules: a head over 64 KiB or a body over 64 MiB is a 400
+# (the head is still drained to its terminator, up to 1 MiB, so the reply is not lost to a reset);
+# `Content-Length` must be `1*DIGIT` and may not appear with two different values; a header name is
+# an RFC 9110 token with no whitespace before its ':'; any `Transfer-Encoding` but `identity` is a
+# 400; a CR or LF in a handler header value becomes a space (no response splitting).
 import std.net
 import std.binary as bin
 import Json, stringify from std.json
@@ -22,6 +32,9 @@ import Json, stringify from std.json
 # still writing (closing mid-write resets the connection and the reply is lost).
 MAX_HEAD: const int = 65536
 HARD_HEAD: const int = 1048576
+# The largest request BODY buffered, bytes. A `Content-Length` past it is a 400 before any body is
+# read (the whole body is buffered, so an unbounded length would let one peer drain the process).
+MAX_BODY: const int = 67108864
 
 struct Request:
     method: str
@@ -49,15 +62,52 @@ fn _reason(status: int) -> str:
     return match status:
         200: "OK"
         201: "Created"
+        202: "Accepted"
         204: "No Content"
+        301: "Moved Permanently"
+        302: "Found"
+        303: "See Other"
+        304: "Not Modified"
+        307: "Temporary Redirect"
+        308: "Permanent Redirect"
         400: "Bad Request"
+        408: "Request Timeout"
+        401: "Unauthorized"
+        403: "Forbidden"
         404: "Not Found"
         405: "Method Not Allowed"
+        409: "Conflict"
+        413: "Content Too Large"
+        415: "Unsupported Media Type"
+        422: "Unprocessable Content"
+        429: "Too Many Requests"
         500: "Internal Server Error"
+        501: "Not Implemented"
+        502: "Bad Gateway"
+        503: "Service Unavailable"
         _: "Unknown"
 
 fn _known_method(m: str) -> bool:
     return m in ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
+
+fn _all_digits(s: str) -> bool:
+    for c in s.chars():
+        if c < "0" or c > "9":
+            return false
+    return true
+
+# RFC 9110 `token`: the only characters a header name may hold.
+TOKEN_PUNCT: const str = "!#$%&'*+-.^_`|~"
+
+fn _header_name(s: str) -> bool:
+    if s == "":
+        return false
+    for c in s.chars():
+        alpha := c >= "a" and c <= "z"
+        digit := c >= "0" and c <= "9"
+        if not alpha and not digit and not (c in TOKEN_PUNCT):
+            return false
+    return true
 
 fn _parse_head(text: str) -> Request!:
     lines := text.split("\r\n")
@@ -80,21 +130,44 @@ fn _parse_head(text: str) -> Request!:
         path = target[0..q]
         query = target[q + 1..target.len()]
     headers: Map[str, str] = {}
+    # RFC 9112 §6.3: two DIFFERING `Content-Length` fields must be rejected (a proxy may read one
+    # and this server the other). Equal duplicates are one value.
+    cl: str? = None
     for i in 1..lines.len():
         line := lines[i]
         c := line.index_of(":")
         if c <= 0:
             return !"malformed header line"
-        name := line[0..c].trim().lower()
-        if name == "":
-            return !"malformed header line"
-        headers[name] = line[c + 1..line.len()].trim()
-    te := headers.get("transfer-encoding") ?? ""
-    if te != "" and te.lower() != "identity":
-        return !("unsupported transfer-encoding '" + te + "'")
+        raw := line[0..c]
+        # RFC 9112 §5.1: no whitespace between the field name and its colon.
+        if raw != raw.trim():
+            return !"whitespace before ':' in a header name"
+        name := raw.lower()
+        if not _header_name(name):
+            return !"malformed header name"
+        value := line[c + 1..line.len()].trim()
+        if name == "content-length":
+            match cl:
+                ?seen:
+                    if seen != value:
+                        return !"conflicting content-length"
+                None: cl = ?value
+        headers[name] = value
+    # Present-but-empty is not `identity` either: any Transfer-Encoding but identity is rejected.
+    match headers.get("transfer-encoding"):
+        ?te:
+            if te.lower() != "identity":
+                return !("unsupported transfer-encoding '" + te + "'")
+        None: pass
     return ?Request(method, path, query, version, headers, b"")
 
-fn _read_head(sock: net.Socket) -> (bytes, bytes)!:
+# `timeout_ms` as the socket ops take it: `Some(ms)` when armed, `None` (wait) when 0 or negative.
+fn _opt_timeout(ms: int) -> int?:
+    if ms <= 0:
+        return None
+    return ?ms
+
+fn _read_head(sock: net.Socket, timeout_ms: int) -> (bytes, bytes)!:
     buf := b""
     while true:
         match bin.find(buf, b"\r\n\r\n"):
@@ -102,73 +175,108 @@ fn _read_head(sock: net.Socket) -> (bytes, bytes)!:
             None:
                 if buf.len() > HARD_HEAD:
                     return !"request head too large"
-                chunk := sock.read_bytes(4096)?
+                chunk := sock.read_bytes(4096, _opt_timeout(timeout_ms))?
                 if chunk.len() == 0:
                     return !"connection closed before the request head"
                 buf = buf + chunk
     return !"unreachable"
 
-fn _read_request(sock: net.Socket) -> Request!:
-    head, rest := _read_head(sock)?
+fn _read_request(sock: net.Socket, timeout_ms: int) -> Request!:
+    head, rest := _read_head(sock, timeout_ms)?
     if head.len() > MAX_HEAD:
         return !"request head too large"
     req := _parse_head(head.decode()?)?
     n := 0
     cl := req.headers.get("content-length") ?? ""
     if cl != "":
+        # RFC 9110: `Content-Length = 1*DIGIT`; `to_int` alone also takes `_` and a leading `+`.
+        if not _all_digits(cl):
+            return !("invalid content-length '" + cl + "'")
         n = cl.to_int()?
-        if n < 0:
-            return !"negative content-length"
+        if n > MAX_BODY:
+            return !"request body too large"
     body := rest
     if body.len() > n:
         body = body[0..n]
     while body.len() < n:
-        chunk := sock.read_bytes(n - body.len())?
+        chunk := sock.read_bytes(n - body.len(), _opt_timeout(timeout_ms))?
         if chunk.len() == 0:
             return !"connection closed before the request body"
         body = body + chunk
     req.body = body
     return ?req
 
-fn _send(sock: net.Socket, resp: Response, head_only: bool) -> None:
+fn _send(sock: net.Socket, resp: Response, head_only: bool, timeout_ms: int) -> None:
     out := "HTTP/1.1 {resp.status} {_reason(resp.status)}\r\n"
     for k, v in resp.headers:
         name := k.lower()
         if name == "content-length" or name == "connection":
             continue
-        out = out + k + ": " + v + "\r\n"
+        if not _header_name(name):
+            continue
+        # A handler may echo untrusted text into a header; a CR/LF in it would SPLIT the response
+        # (a second header, or a second response). Newlines become spaces, as net/http does.
+        safe := v.replace("\r", " ").replace("\n", " ")
+        out = out + k + ": " + safe + "\r\n"
     out = out + "Content-Length: {resp.body.len()}\r\nConnection: close\r\n\r\n"
     data := out.encode()
     if not head_only:
         data = data + resp.body
     # The client may be gone; a failed write ends this connection, not the serve loop.
     r := recover:
-        _ := sock.write_bytes(data)
+        _ := sock.write_bytes(data, _opt_timeout(timeout_ms))
     match r:
         ?_: pass
         !e: pass
 
-fn _respond(sock: net.Socket, handler: fn(Request) -> Response, req: Request) -> None:
+fn _respond(
+    sock: net.Socket,
+    handler: fn(Request) -> Response,
+    req: Request,
+    timeout_ms: int,
+) -> None:
     resp := Response(500, {}, b"")
     rec := recover:
         resp = handler(req)
     match rec:
         ?_: pass
         !e: resp = text(500, "handler failed: " + e.error())
-    _send(sock, resp, req.method == "HEAD")
+    _send(sock, resp, req.method == "HEAD", timeout_ms)
 
-fn _handle(sock: net.Socket, handler: fn(Request) -> Response) -> None:
+# One connection, end to end. Its own `None!` so `_handle` can put ONE `recover:` boundary around
+# the whole request: a fault in reading/parsing answers 400, and a spawned connection task can never
+# take the run down with it (a fault that escapes a daemon ends the program).
+fn _serve_connection(
+    sock: net.Socket,
+    handler: fn(Request) -> Response,
+    timeout_ms: int,
+) -> None!:
+    req := _read_request(sock, timeout_ms)?
+    _respond(sock, handler, req, timeout_ms)
+    return
+
+fn _handle(sock: net.Socket, handler: fn(Request) -> Response, timeout_ms: int) -> None:
     defer sock.close()
-    match _read_request(sock):
-        ?req: _respond(sock, handler, req)
-        !e: _send(sock, text(400, e.error()), false)
+    rec := recover:
+        _serve_connection(sock, handler, timeout_ms)?
+    match rec:
+        ?_: pass
+        !e:
+            if e.error() == "timeout":
+                _send(sock, text(408, "timeout"), false, timeout_ms)
+            else:
+                _send(sock, text(400, e.error()), false, timeout_ms)
 
-fn serve(l: net.Listener, handler: fn(Request) -> Response) -> None!:
+fn serve(
+    l: net.Listener,
+    handler: fn(Request) -> Response,
+    read_timeout_ms: int = 30000,
+) -> None!:
     while true:
         match l.accept():
             ?c:
                 spawn:
-                    _handle(c, handler)
+                    _handle(c, handler, read_timeout_ms)
             !e:
                 if e.error() == "accept on a closed listener":
                     return

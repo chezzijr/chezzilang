@@ -18,8 +18,8 @@ fn _addr(l: net.Listener) -> str:
         ?a: return a
         !e: panic("addr: " + e.error())
 
-fn _serve_checked(l: net.Listener, h: fn(http.Request) -> http.Response):
-    match http.serve(l, h):
+fn _serve_checked(l: net.Listener, h: fn(http.Request) -> http.Response, timeout_ms: int = 30000):
+    match http.serve(l, h, timeout_ms):
         ?_: pass
         !e: panic("serve failed: " + e.error())
 
@@ -41,6 +41,17 @@ fn _roundtrip(addr: str, parts: List[bytes]) -> bytes:
     match _send_request(addr, parts):
         ?b: return b
         !e: panic("roundtrip: " + e.error())
+
+fn _read_all(s: net.Socket) -> bytes:
+    out := b""
+    while true:
+        match s.read_bytes(65536):
+            ?chunk:
+                if chunk.len() == 0:
+                    return out
+                out = out + chunk
+            !e: panic("read: " + e.error())
+    return out
 
 fn _split_response(resp: bytes) -> (bytes, bytes):
     match bin.find(resp, b"\r\n\r\n"):
@@ -129,6 +140,26 @@ test fn a_malformed_request_is_400_before_the_handler():
             big := _roundtrip(addr, [b"GET / HTTP/1.1\r\n" + huge])
             assert bin.starts_with(big, b"HTTP/1.1 400 "), big.decode_lossy()
             assert _has(big, b"head too large"), big.decode_lossy()
+
+            empty_te := _roundtrip(addr, [b"POST / HTTP/1.1\r\nTransfer-Encoding:\r\n\r\n"])
+            assert bin.starts_with(empty_te, b"HTTP/1.1 400 "), empty_te.decode_lossy()
+
+            underscore := _roundtrip(addr, [b"POST / HTTP/1.1\r\nContent-Length: 1_0\r\n\r\n0123456789"])
+            assert bin.starts_with(underscore, b"HTTP/1.1 400 "), underscore.decode_lossy()
+
+            plus := _roundtrip(addr, [b"POST / HTTP/1.1\r\nContent-Length: +5\r\n\r\nhello"])
+            assert bin.starts_with(plus, b"HTTP/1.1 400 "), plus.decode_lossy()
+
+            conflict := _roundtrip(addr, [b"POST / HTTP/1.1\r\nContent-Length: 5\r\nContent-Length: 6\r\n\r\nhello"])
+            assert bin.starts_with(conflict, b"HTTP/1.1 400 "), conflict.decode_lossy()
+            assert _has(conflict, b"conflicting content-length"), conflict.decode_lossy()
+
+            space := _roundtrip(addr, [b"GET / HTTP/1.1\r\nHost : x\r\n\r\n"])
+            assert bin.starts_with(space, b"HTTP/1.1 400 "), space.decode_lossy()
+
+            huge_body := _roundtrip(addr, [b"POST / HTTP/1.1\r\nContent-Length: 1000000000\r\n\r\n"])
+            assert bin.starts_with(huge_body, b"HTTP/1.1 400 "), huge_body.decode_lossy()
+            assert _has(huge_body, b"body too large"), huge_body.decode_lossy()
             l.close()
     _ := done.recv()
 
@@ -155,6 +186,8 @@ test fn a_handler_fault_is_a_500_with_the_message():
 fn _typed(q: http.Request) -> http.Response:
     if q.path == "/json":
         return http.json(201, json.parse("{{\"ok\":true}}") ?? panic("bad json"))
+    if q.path == "/redirect":
+        return http.bytes(302, b"")
     return http.bytes(200, b"\x00\xff\x10")
 
 test fn json_and_bytes_set_a_body_and_a_content_type():
@@ -176,6 +209,58 @@ test fn json_and_bytes_set_a_body_and_a_content_type():
             bhead, bbody := _split_response(b)
             assert bbody == b"\x00\xff\x10", bbody.decode_lossy()
             assert _content_length(bhead) == 3, "{_content_length(bhead)}"
+
+            redirect := _roundtrip(addr, [b"GET /redirect HTTP/1.1\r\nHost: x\r\n\r\n"])
+            assert redirect.decode_lossy().starts_with("HTTP/1.1 302 Found\r\n"), redirect.decode_lossy()
+            l.close()
+    _ := done.recv()
+
+fn _ok(q: http.Request) -> http.Response:
+    return http.text(200, "ok")
+
+# A peer that connects and sends a partial head is cut by `read_timeout_ms` with a 408, and the serve
+# loop keeps accepting: the next, complete request still gets its 200.
+test fn a_silent_connection_times_out_and_the_loop_survives():
+    l := _listen()
+    addr := _addr(l)
+    done := Channel[bool](1)
+    parallel:
+        spawn:
+            _serve_checked(l, _ok, 50)
+            done.send(true)
+        spawn:
+            s := net.connect(addr) ?? panic("connect")
+            _ := s.write_bytes(b"GET /x HTTP/1.1\r\n") ?? panic("write")
+            partial := _read_all(s)
+            assert bin.starts_with(partial, b"HTTP/1.1 408 "), partial.decode_lossy()
+            s.close()
+
+            ok := _roundtrip(addr, [b"GET / HTTP/1.1\r\nHost: x\r\n\r\n"])
+            assert bin.starts_with(ok, b"HTTP/1.1 200 "), ok.decode_lossy()
+            l.close()
+    _ := done.recv()
+
+fn _inject(q: http.Request) -> http.Response:
+    r := http.text(200, "ok")
+    r.headers["x-test"] = "v\r\nset-cookie: pwn=1"
+    return r
+
+# A handler may echo untrusted text into a header. A CR/LF in the value must never start a new
+# header line (response splitting); it becomes spaces.
+test fn a_crlf_in_a_handler_header_cannot_split_the_response():
+    l := _listen()
+    addr := _addr(l)
+    done := Channel[bool](1)
+    parallel:
+        spawn:
+            _serve_checked(l, _inject)
+            done.send(true)
+        spawn:
+            resp := _roundtrip(addr, [b"GET /inject HTTP/1.1\r\nHost: x\r\n\r\n"])
+            text := resp.decode_lossy()
+            assert text.contains("x-test: v  set-cookie: pwn=1"), text
+            for line in text.split("\r\n"):
+                assert not line.lower().starts_with("set-cookie:"), "a header value split the response: {line}"
             l.close()
     _ := done.recv()
 
