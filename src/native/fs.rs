@@ -138,8 +138,10 @@ fn stat(h: &mut dyn Host) -> Result<NativeRet, HostError> {
     let (atime, ctime, mode, uid, gid, ino, dev, nlink) = {
         use std::os::unix::fs::MetadataExt;
         (
-            m.atime(),
-            m.ctime(),
+            // The decl says "0 if pre-epoch": clamp the raw (possibly negative) seconds, the same
+            // rule `mtime` above follows.
+            m.atime().max(0),
+            m.ctime().max(0),
             m.mode() as i64,
             m.uid() as i64,
             m.gid() as i64,
@@ -584,10 +586,26 @@ fn link(h: &mut dyn Host) -> Result<NativeRet, HostError> {
     }
 }
 
+/// A prefix/suffix must be a bare filename piece: no path separator and no `..`. The temp name is
+/// `{prefix}{pid}_{seq}_{nanos}{suffix}` joined to the temp dir, so a separator would let the caller
+/// create the entry in another directory (`Path::join` does not normalise) — the result would not be
+/// "in the temp dir" as the API promises. CPython `mkstemp` takes the same bare-name contract.
+fn bare_name_piece(s: &str) -> bool {
+    !s.chars().any(|c| c == '/' || c == '\\' || c == '\0') && s != "." && s != ".."
+}
+
 /// A unique path in the system temp dir. `create_new`/`create_dir` makes the reservation atomic, so
 /// two tasks racing the same counter still get different names; a collision retries with the next
-/// sequence number instead of failing.
+/// sequence number instead of failing. On unix the entry is created `0600`/`0700` (what every
+/// `mkstemp`/`CreateTemp`/`MkdirTemp` does): the returned path is for the caller's private data.
 fn unique_temp(prefix: &str, suffix: &str, is_dir: bool) -> Result<std::path::PathBuf, String> {
+    if !bare_name_piece(prefix) || !bare_name_piece(suffix) {
+        return Err(
+            "a tempfile/tempdir prefix or suffix must be a bare filename piece \
+                    (no path separator or \"..\")"
+                .into(),
+        );
+    }
     let root = std::env::temp_dir();
     for _ in 0..128 {
         let seq = ATOMIC_SEQ.fetch_add(1, Ordering::Relaxed);
@@ -597,6 +615,20 @@ fn unique_temp(prefix: &str, suffix: &str, is_dir: bool) -> Result<std::path::Pa
             .unwrap_or(0);
         let name = format!("{prefix}{}_{seq}_{nanos}{suffix}", std::process::id());
         let path = root.join(name);
+        #[cfg(unix)]
+        let made = if is_dir {
+            use std::os::unix::fs::DirBuilderExt as _;
+            std::fs::DirBuilder::new().mode(0o700).create(&path)
+        } else {
+            use std::os::unix::fs::OpenOptionsExt as _;
+            std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(&path)
+                .map(|_| ())
+        };
+        #[cfg(not(unix))]
         let made = if is_dir {
             std::fs::create_dir(&path)
         } else {

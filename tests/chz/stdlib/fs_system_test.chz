@@ -64,6 +64,14 @@ test fn remove_dir_all_removes_a_nested_tree():
         !e: pass
 
 test fn tempfile_and_tempdir_are_unique():
+    # A separator or `..` in the prefix would create the entry outside the temp dir; the name piece
+    # must be bare (the API promises a path under the temp dir).
+    match fs.tempfile("../chz-escape-", ""):
+        ?p: assert false, "a separator in the prefix must be !e, got {p}"
+        !e: pass
+    match fs.tempdir(".."):
+        ?p: assert false, "a `..` prefix must be !e, got {p}"
+        !e: pass
     match fs.tempfile("chz-fs-", ".tmp"):
         ?f:
             defer fs.remove_file(f)
@@ -77,12 +85,20 @@ test fn tempfile_and_tempdir_are_unique():
                         ?n: assert n == 0, "a fresh tempfile is empty"
                         !e: assert false, "size: " + e.error()
                 !e: assert false, "second tempfile: " + e.error()
+            # 0600: the path is for the caller's private data (mkstemp's rule).
+            match fs.stat(f):
+                ?info: assert info.mode & 0o777 == 0o600, "tempfile mode: {info.mode & 0o777}"
+                !e: assert false, "stat: " + e.error()
         !e: assert false, "tempfile: " + e.error()
     match fs.tempdir("chz-fs-"):
         ?d:
             defer fs.remove_dir_all(d)
             assert fs.is_dir(d)
             assert fs.exists(d)
+            # 0700: only the caller may enter.
+            match fs.stat(d):
+                ?info: assert info.mode & 0o777 == 0o700, "tempdir mode: {info.mode & 0o777}"
+                !e: assert false, "stat: " + e.error()
         !e: assert false, "tempdir: " + e.error()
 
 test fn truncate_and_utime():
