@@ -1151,9 +1151,10 @@ mod tests {
     }
 
     /// Fast / pure / host-I/O natives must NOT be offloaded: pure CPU transforms (math, crypto,
-    /// encoding, regex, ffi, the RNG draws) are cheap, and the `std.os` members touch process state the
-    /// off-heap host cannot serve. Mislabeling one as blocking would bounce it through the pool for
-    /// nothing — or, for a host-state member, reach an `unreachable!` on the off-heap host.
+    /// encoding, regex, ffi, the RNG draws) are cheap, and most `std.os` members touch process state
+    /// the off-heap host cannot serve. Mislabeling one as blocking would bounce it through the pool
+    /// for nothing — or, for a host-state member, reach an `unreachable!` on the off-heap host. The
+    /// two unbounded-syscall `std.os` members (`_which`, `username`) are the named exception below.
     #[test]
     fn every_pure_and_host_state_module_member_is_inline() {
         for module in [
@@ -1167,6 +1168,14 @@ mod tests {
             "std.ffi",
         ] {
             for (name, kind) in kinds(module) {
+                // S3 — two `std.os` members make an UNBOUNDED syscall: `_which` runs one `metadata`
+                // per PATH entry, and `username` goes through NSS. They are `Kind::Blocking` like
+                // every `std.fs` syscall; neither reads host state (the PATH is now an argument), so
+                // the off-heap host serves them.
+                if module == "std.os" && (name == "_which" || name == "username") {
+                    assert_eq!(kind, Kind::Blocking, "std.os.{name} must be blocking");
+                    continue;
+                }
                 assert_eq!(kind, Kind::Inline, "{module}.{name} must run inline");
             }
         }

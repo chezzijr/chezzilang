@@ -95,7 +95,9 @@ fn cpu_count(h: &mut dyn Host) -> Result<NativeRet, HostError> {
     Ok(NativeRet::Int(n))
 }
 
-/// Is `p` a regular file this process may execute? On unix the any-execute bit decides; elsewhere
+/// Is `p` a regular file this process may execute? On unix `access(2)` asks the kernel for THIS
+/// process's permission — the `execvp`/Python `shutil.which`/Go `exec.LookPath` rule. A mode-bit mask
+/// would accept a root-owned `0700` binary or a `0001` file the caller cannot run. Elsewhere
 /// `is_file` is the best portable answer.
 fn executable(p: &std::path::Path) -> bool {
     let Ok(m) = std::fs::metadata(p) else {
@@ -106,8 +108,12 @@ fn executable(p: &std::path::Path) -> bool {
     }
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        m.permissions().mode() & 0o111 != 0
+        use std::os::unix::ffi::OsStrExt as _;
+        let Ok(c) = std::ffi::CString::new(p.as_os_str().as_bytes()) else {
+            return false;
+        };
+        // SAFETY: `c` is a valid NUL-terminated path that outlives the call.
+        unsafe { libc::access(c.as_ptr(), libc::X_OK) == 0 }
     }
     #[cfg(not(unix))]
     {
@@ -115,18 +121,20 @@ fn executable(p: &std::path::Path) -> bool {
     }
 }
 
-/// `_which(name)` — search PATH (from the SAME injected env map `env` reads) for an executable
-/// regular file. A name containing a separator is checked directly. Returns the raw path bytes, so a
-/// non-UTF-8 PATH entry survives; the public `os.which` wraps it as `path.Path?`.
+/// `_which(name, path)` — search the `path` value (the public `which` passes `env("PATH")`, the SAME
+/// injected map `env` reads) for an executable regular file. A name containing a separator is checked
+/// directly. Returns the raw path bytes, so a non-UTF-8 PATH entry survives; the public `os.which`
+/// wraps it as `path.Path?`. `Kind::Blocking`: one `access(2)` per PATH entry can stall on a network
+/// mount, so it never pins a core worker.
 fn which(h: &mut dyn Host) -> Result<NativeRet, HostError> {
-    expect_args(h, "_which", 1)?;
+    expect_args(h, "_which", 2)?;
     let name = h.arg_str(0)?;
+    let path_var = h.arg_str(1)?;
     let sep = if cfg!(unix) { '/' } else { '\\' };
     let found = if name.contains(sep) {
         let p = std::path::Path::new(&name);
         executable(p).then(|| p.to_path_buf())
     } else {
-        let path_var = h.os_env("PATH").unwrap_or_default();
         let split = if cfg!(unix) { ':' } else { ';' };
         path_var
             .split(split)
@@ -181,24 +189,39 @@ fn gid(h: &mut dyn Host) -> Result<NativeRet, HostError> {
     Ok(NativeRet::Int(id))
 }
 
-/// `username()` — the login name of the real user id, via `getpwuid_r`. `None` when the lookup
-/// fails (no passwd entry, a non-unix target) rather than an empty string that names nobody.
+/// `username()` — the login name of the real user id, via `getpwuid_r` with a buffer that grows on
+/// `ERANGE` (an NSS/LDAP entry with a long GECOS field is legitimately bigger than a 1 KiB buffer).
+/// `None` when the lookup fails (no passwd entry, a non-unix target) rather than an empty string that
+/// names nobody. `Kind::Blocking`: NSS can be a network lookup, so it never pins a core worker.
 fn username(h: &mut dyn Host) -> Result<NativeRet, HostError> {
     expect_args(h, "username", 0)?;
     #[cfg(unix)]
     {
         let uid = unsafe { libc::getuid() };
-        let mut pwd: libc::passwd = unsafe { std::mem::zeroed() };
-        let mut buf = vec![0 as libc::c_char; 1024];
-        let mut out: *mut libc::passwd = std::ptr::null_mut();
-        let rc = unsafe { libc::getpwuid_r(uid, &mut pwd, buf.as_mut_ptr(), buf.len(), &mut out) };
-        if rc != 0 || out.is_null() || pwd.pw_name.is_null() {
-            return Ok(NativeRet::None);
+        // `sysconf` is the suggested starting size; 1 KiB is its usual answer and a safe floor.
+        let hint = unsafe { libc::sysconf(libc::_SC_GETPW_R_SIZE_MAX) };
+        let mut cap = if hint > 0 { hint as usize } else { 1024 };
+        loop {
+            let mut pwd: libc::passwd = unsafe { std::mem::zeroed() };
+            let mut buf = vec![0 as libc::c_char; cap];
+            let mut out: *mut libc::passwd = std::ptr::null_mut();
+            let rc =
+                unsafe { libc::getpwuid_r(uid, &mut pwd, buf.as_mut_ptr(), buf.len(), &mut out) };
+            if rc == libc::EINTR {
+                continue;
+            }
+            if rc == libc::ERANGE && cap < (1 << 20) {
+                cap *= 2;
+                continue;
+            }
+            if rc != 0 || out.is_null() || pwd.pw_name.is_null() {
+                return Ok(NativeRet::None);
+            }
+            let name = unsafe { std::ffi::CStr::from_ptr(pwd.pw_name) };
+            return Ok(NativeRet::Some(Box::new(NativeRet::Str(
+                name.to_string_lossy().into_owned(),
+            ))));
         }
-        let name = unsafe { std::ffi::CStr::from_ptr(pwd.pw_name) };
-        Ok(NativeRet::Some(Box::new(NativeRet::Str(
-            name.to_string_lossy().into_owned(),
-        ))))
     }
     #[cfg(not(unix))]
     {
@@ -283,12 +306,12 @@ pub const MEMBERS: &[(&str, NativeFn, Kind)] = &[
     ("hostname", hostname, Kind::Inline),
     ("home_dir", home_dir, Kind::Inline),
     ("cpu_count", cpu_count, Kind::Inline),
-    ("_which", which, Kind::Inline),
+    ("_which", which, Kind::Blocking),
     ("getppid", getppid, Kind::Inline),
     ("unsetenv", unsetenv, Kind::Inline),
     ("uid", uid, Kind::Inline),
     ("gid", gid, Kind::Inline),
-    ("username", username, Kind::Inline),
+    ("username", username, Kind::Blocking),
     ("_temp_dir", temp_dir, Kind::Inline),
     ("environ", environ, Kind::Inline),
     ("setenv", setenv, Kind::Inline),

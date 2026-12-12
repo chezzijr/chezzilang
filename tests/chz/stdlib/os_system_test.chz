@@ -4,6 +4,8 @@
 # Run: `cargo run -- test tests/chz/stdlib/os_system_test.chz`.
 
 import std.os
+import std.fs
+import std.io
 
 test fn cpu_count_is_positive():
     assert os.cpu_count() >= 1, "{os.cpu_count()}"
@@ -25,6 +27,28 @@ test fn username_is_an_option():
     match os.username():
         ?_: pass
         None: pass
+
+test fn which_requires_a_real_execute_permission():
+    match fs.tempdir("chz-which-"):
+        ?d:
+            defer fs.remove_dir_all(d)
+            p := d.str() + "/tool"
+            match io.write_file(p, "#!/bin/sh\nexit 0\n"):
+                ?_: pass
+                !e: assert false, "write: " + e.error()
+            match fs.chmod(p, 0o644):
+                ?_: pass
+                !e: assert false, "chmod: " + e.error()
+            match os.which(p):
+                ?q: assert false, "a non-executable file must not be found, got {q}"
+                None: pass
+            match fs.chmod(p, 0o755):
+                ?_: pass
+                !e: assert false, "chmod: " + e.error()
+            match os.which(p):
+                ?q: assert q.str() == p, "which found {q}, want {p}"
+                None: assert false, "an executable file must be found"
+        !e: assert false, "tempdir: " + e.error()
 
 test fn setenv_and_unsetenv_use_the_same_map():
     os.setenv("CHZ_P1_ENV", "yes")

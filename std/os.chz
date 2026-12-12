@@ -19,8 +19,8 @@ native fn args() -> List[str]
 native fn env(key: str) -> str?
 # the number of logical CPUs available to this process (at least 1)
 native fn cpu_count() -> int
-# the absolute path of `name` searched on PATH, or `None` when not found (raw bytes seam)
-native fn _which(name: str) -> bytes?
+# the absolute path of `name` searched on `path` (the public `which` passes `env("PATH")`; raw bytes seam)
+native fn _which(name: str, path: str) -> bytes?
 # the parent process id
 native fn getppid() -> int
 # remove an environment variable from the in-process map (`env`/`environ`)
@@ -43,7 +43,7 @@ native fn _chdir(path: bytes) -> None!
 # non-UTF-8. A name containing `/` is checked directly; otherwise each PATH component is tried in
 # order and the first executable regular file wins.
 fn which(name: str) -> path.Path?:
-    match _which(name):
+    match _which(name, env("PATH") ?? ""):
         ?b: return ?path.Path(b)
         None: return None
 
