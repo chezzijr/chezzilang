@@ -156,17 +156,39 @@ const CALIBRATION_BURN: &str = "fn burn(n: int) -> int:\n    \
 #[allow(dead_code)]
 pub fn burn_scale() -> u64 {
     static SCALE: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
-    *SCALE.get_or_init(|| {
-        let dir = std::env::temp_dir().join(format!("chz-burn-scale-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).expect("temp dir");
-        let path = dir.join("burn.chz");
-        std::fs::write(&path, CALIBRATION_BURN).expect("write calibration program");
-        let (_, user, sys, status, stdout) = run_timed(&["run", path.to_str().unwrap()], "1");
-        let _ = std::fs::remove_dir_all(&dir);
-        assert!(status.success(), "the calibration burn failed: {stdout}");
-        let cpu = (user + sys).as_secs_f64();
-        ((REFERENCE_BURN_CPU.as_secs_f64() / cpu).ceil() as u64).max(1)
-    })
+    *SCALE.get_or_init(|| calibration_scale(&[]))
+}
+
+/// [`burn_scale`] for a SCHEDULER test: calibrated AND measured with the JIT off. The JIT makes a
+/// burn's cost NON-LINEAR in `n` (a long loop crosses the hot threshold, a short one may not), so the
+/// default-mode calibration under-scales an 8-task fixture and its anti-vacuity floor misses; with the
+/// JIT off the cost is linear and the band means "how many runners", which is what these tests check.
+/// Pair it with [`NO_JIT`] in the measured run.
+#[cfg(unix)]
+#[allow(dead_code)]
+pub fn burn_scale_interpreted() -> u64 {
+    static SCALE: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *SCALE.get_or_init(|| calibration_scale(NO_JIT))
+}
+
+/// The environment the scheduler-measuring threads tests run their fixture under (and their
+/// calibration): the interpreter, where burn cost is linear.
+#[cfg(unix)]
+#[allow(dead_code)]
+pub const NO_JIT: &[(&str, &str)] = &[("CHEZZI_JIT", "0")];
+
+/// The shared calibration: one [`CALIBRATION_BURN`] under `envs`, scaled to [`REFERENCE_BURN_CPU`].
+#[cfg(unix)]
+fn calibration_scale(envs: &[(&str, &str)]) -> u64 {
+    let dir = std::env::temp_dir().join(format!("chz-burn-scale-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let path = dir.join("burn.chz");
+    std::fs::write(&path, CALIBRATION_BURN).expect("write calibration program");
+    let (_, user, sys, status, stdout) = run_timed_env(&["run", path.to_str().unwrap()], "1", envs);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(status.success(), "the calibration burn failed: {stdout}");
+    let cpu = (user + sys).as_secs_f64();
+    ((REFERENCE_BURN_CPU.as_secs_f64() / cpu).ceil() as u64).max(1)
 }
 
 /// `program` with the size of every `burn(<int literal>)` call multiplied by [`burn_scale`], so a
@@ -174,7 +196,14 @@ pub fn burn_scale() -> u64 {
 #[cfg(unix)]
 #[allow(dead_code)]
 pub fn scale_burns(program: &str) -> String {
-    let scale = burn_scale();
+    scale_burns_by(program, burn_scale())
+}
+
+/// [`scale_burns`] with an explicit factor — the scheduler tests pass
+/// [`burn_scale_interpreted`] so their burn and their calibration share one engine.
+#[cfg(unix)]
+#[allow(dead_code)]
+pub fn scale_burns_by(program: &str, scale: u64) -> String {
     let mut out = String::with_capacity(program.len());
     let mut rest = program;
     while let Some(at) = rest.find("burn(") {

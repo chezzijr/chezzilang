@@ -906,10 +906,15 @@ fn vm_bytearray_oob_and_value_range_recoverable() {
 fn vm_bytearray_huge_size_is_recoverable_not_abort() {
     // `bytearray.zeroed(N)` for an absurd N must fault recoverably (try_reserve), NOT abort the process
     // (SIGABRT) uncatchably — the language's recoverable-fault invariant (cf. range()'s cap).
+    //
+    // N is `i64::MAX`, not 10 TB: on a host with `vm.overcommit_memory=1` the kernel GRANTS a lazy
+    // 10 TB mapping, so the allocation succeeds and this test asserted "ok" (measured 2026-12-12).
+    // A request beyond `isize::MAX` is rejected by the allocator's own layout check on every host,
+    // which is the recoverable path this test owns; the overcommit-host question is a different test.
     let src = concat!(
         "fn main():\n",
         "    r := recover:\n",
-        "        bytearray.zeroed(9999999999999)\n",
+        "        bytearray.zeroed(9223372036854775807)\n",
         "    match r:\n",
         "        ?v: print(\"ok\")\n",
         "        !e: print(\"caught huge\")\n",

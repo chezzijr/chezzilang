@@ -209,9 +209,12 @@ fn chezzi_test_cli_honors_chezzi_threads_via_the_worker_count() {
 /// second CPU runner (the pre-fix defect) pushes `cpu` well past `wall`. Measured under load average
 /// 28.9 on a 12-core box, four runs each: fixed 0.776-0.946 cores, pre-fix-reverted 1.267-1.771 cores.
 /// The burn size (75k iterations) is what every measured band and the negative control below were
-/// taken at, on the debug binary with chezzi-vm at opt-level 0. `child_rusage::scale_burns` scales
-/// the burns of each test here with a "finished too fast" floor to that cost on the binary under
-/// test.
+/// taken at, on the debug binary with chezzi-vm at opt-level 0. [`child_rusage::scale_burns_by`]
+/// scales the burns with a "finished too fast" floor to that cost on the binary under test, and this
+/// test calibrates AND runs with the JIT off ([`child_rusage::NO_JIT`]): the JIT makes a burn's cost
+/// non-linear in `n`, so a default-mode calibration under-scales this 8-task shape and the floor
+/// misses (measured 448-490 ms vs a 500 ms floor on 2026-12-12). The ratio assertion is what the
+/// test owns; the engine only decides how long a burn takes.
 #[cfg(unix)]
 #[test]
 fn threads_one_serializes_cpu_bound_parallel_tasks() {
@@ -230,15 +233,19 @@ fn threads_one_serializes_cpu_bound_parallel_tasks() {
     let spawns = "        spawn: burn(75000)\n".repeat(8);
     std::fs::write(
         &path_b,
-        child_rusage::scale_burns(&format!(
-            "{burn}fn main():\n    parallel:\n{spawns}main()\n"
-        )),
+        child_rusage::scale_burns_by(
+            &format!("{burn}fn main():\n    parallel:\n{spawns}main()\n"),
+            child_rusage::burn_scale_interpreted(),
+        ),
     )
     .expect("write program B");
 
     for run in 0..SERIALIZATION_RUNS {
-        let (wall, user, sys, status, stdout) =
-            child_rusage::run_timed(&["run", path_b.to_str().unwrap()], "1");
+        let (wall, user, sys, status, stdout) = child_rusage::run_timed_env(
+            &["run", path_b.to_str().unwrap()],
+            "1",
+            child_rusage::NO_JIT,
+        );
         assert!(
             status.success(),
             "chezzi run {path_b:?} failed (run {run}): {stdout}"

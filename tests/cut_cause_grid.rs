@@ -498,8 +498,12 @@ test fn cell():
         .into(),
     );
     src.push_str(&join(&indent(&body, 1)));
-    for i in 0..6 {
-        src.push_str(&format!("test fn later_{i}():\n    time.sleep_ms(250)\n"));
+    // Keep the process alive past the job's 1 s `sleep` so an unjoined job's `touch` lands during the
+    // run (the `Control` cell) and a stopped one never does. Each later test must stay FAR under the
+    // 300 ms per-test timeout: at 250 ms, a loaded host timed one out and the summary read
+    // "2 timed out" instead of the expected "1 timed out" (measured in the 2026-12-12 full gate).
+    for i in 0..30 {
+        src.push_str(&format!("test fn later_{i}():\n    time.sleep_ms(50)\n"));
     }
     src
 }
