@@ -419,7 +419,7 @@ fn regex_chz_match_harvests_its_layout() {
 }
 
 // ===== Phase 4f: std.process / std.request are FILE-BACKED (`std/process.chz`, `std/request.chz`)
-// whose fields-only `native struct` (ProcResult / Response) + `native fn`s are declared in-module and
+// whose fields-only `native struct` (ProcResult / ClientResponse) + `native fn`s are declared in-module and
 // harvested via `harvest_native_module`, retiring BOTH their `native_module_sig` fn arms AND their
 // `export_struct` type arms. The one subtlety over regex: get/post/request carry an OPTIONAL trailing
 // `timeout_ms: int = 0`, which harvest lowers to `min_params` from the trailing default. =====
@@ -549,11 +549,11 @@ fn process_fn_sigs_exact() {
 }
 
 /// PROVENANCE + exact sigs — std.request's 7 fns (incl. get/post/request's OPTIONAL trailing
-/// `timeout_ms`) + the `Response` StructInfo come from the file-backed `std/request.chz`.
+/// `timeout_ms`) + the `ClientResponse` StructInfo come from the file-backed `std/request.chz`.
 #[test]
 fn request_fn_sigs_exact() {
     let sig = native_module_sig_via_graph("request");
-    let resp = || Ty::Struct("Response".to_string(), vec![]);
+    let resp = || Ty::Struct("ClientResponse".to_string(), vec![]);
     // (name, params, ret, min_params). get/post/request have a defaulted `timeout_ms: int = 0`
     // (min = len-1).
     let expected: Vec<(&str, Vec<Ty>, Ty, usize)> = vec![
@@ -598,8 +598,8 @@ fn request_fn_sigs_exact() {
     }
     let ri = sig
         .struct_defs
-        .get("Response")
-        .expect("std.request must export Response");
+        .get("ClientResponse")
+        .expect("std.request must export ClientResponse");
     assert_eq!(
         ri.fields,
         vec![
@@ -612,7 +612,7 @@ fn request_fn_sigs_exact() {
         ]
     );
     assert!(matches!(ri.origin, StructOrigin::Builtin));
-    assert!(sig.types.contains("Response"));
+    assert!(sig.types.contains("ClientResponse"));
 }
 
 /// Phase 4f — request.get/post/request accept the OPTIONAL trailing `timeout_ms` BOTH ways (the
@@ -685,7 +685,7 @@ fn a_harvested_native_struct_reads_without_its_import() {
     );
 }
 
-/// The file-harvested `Response` StructInfo is the one checker layout.
+/// The file-harvested `ClientResponse` StructInfo is the one checker layout.
 #[test]
 fn response_chz_harvests_its_layout() {
     let expected: Vec<(String, Ty)> = vec![
@@ -702,16 +702,19 @@ fn response_chz_harvests_its_layout() {
     c.harvest_native_module(&ast, &mut sig);
     let harvested = sig
         .struct_defs
-        .get("Response")
-        .expect("std/request.chz must harvest a `Response` struct");
-    assert_eq!(harvested.fields, expected, "harvested Response drifted");
+        .get("ClientResponse")
+        .expect("std/request.chz must harvest a `ClientResponse` struct");
+    assert_eq!(
+        harvested.fields, expected,
+        "harvested ClientResponse drifted"
+    );
     assert!(harvested.type_params.is_empty());
     assert!(harvested.methods.is_empty());
     assert!(matches!(harvested.origin, StructOrigin::Builtin));
     assert_eq!(sig.fns().count(), 8, "std/request.chz must harvest 8 fns");
     assert!(
-        !c.struct_names.contains("Response"),
-        "harvest must not leave Response bare-visible"
+        !c.struct_names.contains("ClientResponse"),
+        "harvest must not leave ClientResponse bare-visible"
     );
 }
 
@@ -1024,7 +1027,7 @@ fn net_sig_from_file_not_native_module_sig() {
     assert_eq!(addr.ret, Ty::result(Ty::Str));
 }
 
-// ===== M9: std.request (Response struct) =====
+// ===== M9: std.request (ClientResponse struct) =====
 
 #[test]
 fn native_request_get_returns_response_with_typed_fields() {
@@ -1056,7 +1059,7 @@ fn native_request_response_unknown_field_rejected() {
     );
 }
 
-// ===== Task 3/5: Match/Response/ProcResult are module-owned, not global-reserved =====
+// ===== Task 3/5: Match/ClientResponse/ProcResult are module-owned, not global-reserved =====
 
 // (2) The bare TYPE NAME (annotation/construction) requires importing the owning module.
 #[test]
@@ -1068,10 +1071,10 @@ fn bare_match_unknown_without_import() {
 }
 
 #[test]
-fn bare_response_unknown_without_import() {
+fn bare_client_response_unknown_without_import() {
     entry_rejects(
-        "fn main():\n    r: Response = Response(200, \"\", {})\n    print(\"{r.status}\")\n",
-        "unknown type 'Response'",
+        "fn main():\n    r: ClientResponse = ClientResponse(200, \"\", {})\n    print(\"{r.status}\")\n",
+        "unknown type 'ClientResponse'",
     );
 }
 
@@ -1111,9 +1114,9 @@ fn import_licenses_bare_match() {
 }
 
 #[test]
-fn import_licenses_bare_response() {
+fn import_licenses_bare_client_response() {
     entry_ok(
-        "import std.request\nfn main():\n    r: request.Response = request.Response(200, b\"ok\", {})\n    print(r.body)\n",
+        "import std.request\nfn main():\n    r: request.ClientResponse = request.ClientResponse(200, b\"ok\", {})\n    print(r.body)\n",
     );
 }
 
@@ -1133,9 +1136,9 @@ fn from_import_licenses_bare_match() {
 }
 
 #[test]
-fn from_import_licenses_bare_response() {
+fn from_import_licenses_bare_client_response() {
     entry_ok(
-        "import Response from std.request\nfn main():\n    r: Response = Response(200, b\"ok\", {})\n    print(r.body)\n",
+        "import ClientResponse from std.request\nfn main():\n    r: ClientResponse = ClientResponse(200, b\"ok\", {})\n    print(r.body)\n",
     );
 }
 
@@ -1155,7 +1158,7 @@ fn user_struct_match_without_import_ok() {
 }
 
 // COLLISION: `import X from M` + a same-named user `struct X` (for the four native struct-modeled
-// types Ref/Match/Response/ProcResult, and every other import-gated std struct) must be a CLEAN
+// types Ref/Match/ClientResponse/ProcResult, and every other import-gated std struct) must be a CLEAN
 // check-time `already defined` error — NEVER accept-then-trap at runtime. The import licenses the
 // bare name as a Builtin-origin layout; a user `struct X` would overwrite the seed and carry the
 // user layout while the runtime returns/constructs the native shape → field trap. These types are
@@ -1170,8 +1173,8 @@ fn import_plus_same_name_struct_decl_rejected() {
             "Match",
         ),
         (
-            "import Response from std.request\nstruct Response:\n    v: int\nfn main():\n    print(1)\nmain()\n",
-            "Response",
+            "import ClientResponse from std.request\nstruct ClientResponse:\n    v: int\nfn main():\n    print(1)\nmain()\n",
+            "ClientResponse",
         ),
         (
             "import ProcResult from std.process\nstruct ProcResult:\n    v: int\nfn main():\n    print(1)\nmain()\n",
@@ -1201,7 +1204,7 @@ fn import_does_not_over_reject_distinct_struct_name() {
 }
 
 // BOUNDARY: module-owned intent preserved — the bare name is FREE for a user struct when the owning
-// module is NOT imported (ProcResult lacked a bare-ok test; Ref/Match/Response covered elsewhere).
+// module is NOT imported (ProcResult lacked a bare-ok test; Ref/Match/ClientResponse covered elsewhere).
 #[test]
 fn bare_struct_procresult_without_import_ok() {
     entry_ok(

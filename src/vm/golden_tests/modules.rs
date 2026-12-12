@@ -327,7 +327,7 @@ fn from_import_struct_ctor_parity() {
     assert_eq!(out, "S(n=7)\n");
 }
 
-/// Task 3/5: the module-owned synthetic structs (`Match`/`Response`/`ProcResult`) are now
+/// Task 3/5: the module-owned synthetic structs (`Match`/`ClientResponse`/`ProcResult`) are now
 /// USER-CONSTRUCTIBLE once their module is imported — the VM must build + field-read them
 /// correctly (the layout seeded in `Compiler::new`). Qualified ctor + bare ctor on whole-module
 /// import.
@@ -400,11 +400,11 @@ fn regex_match_file_backed_runs() {
     assert_eq!(out, "lit@9-12:g\n12@1-3:\n");
 }
 
-/// from-import `Response` (the `import Name from module` selective form).
+/// from-import `ClientResponse` (the `import Name from module` selective form).
 #[test]
 fn synthetic_struct_from_import_ctor_parity() {
     let out = golden_entry(
-        "import Response from std.request\nr := Response(200, b\"ok\", {\"k\": \"v\"})\nprint(\"{r.status}\" + r.body.decode_lossy() + r.headers[\"k\"])\n",
+        "import ClientResponse from std.request\nr := ClientResponse(200, b\"ok\", {\"k\": \"v\"})\nprint(\"{r.status}\" + r.body.decode_lossy() + r.headers[\"k\"])\n",
     );
     assert_eq!(out, "200okv\n");
 }
@@ -418,10 +418,10 @@ fn synthetic_procresult_qualified_ctor_parity() {
 }
 
 /// Phase 4f — std.process + std.request are now FILE-BACKED (`std/process.chz`, `std/request.chz`),
-/// their whole signature (fields-only `native struct` ProcResult/Response + the `native fn`s, incl.
+/// their whole signature (fields-only `native struct` ProcResult/ClientResponse + the `native fn`s, incl.
 /// request's OPTIONAL trailing `timeout_ms`) harvested via `harvest_native_module`, retiring both the
 /// `native_module_sig` fn arms AND the `export_struct` arms. This must be a ZERO observable behavior
-/// change: constructing ProcResult/Response, reading every field, `from std.X import Type`,
+/// change: constructing ProcResult/ClientResponse, reading every field, `from std.X import Type`,
 /// qualified `X.Type(...)`, and request.get with AND without the optional `timeout_ms` stay
 /// byte-identical. (Only ctors +
 /// field reads are exercised at runtime — request.get would need a live server — but the optional
@@ -431,13 +431,13 @@ fn process_request_file_backed_runs() {
     let src = "import std.process\n\
                    import std.request\n\
                    import ProcResult from std.process\n\
-                   import Response from std.request\n\
+                   import ClientResponse from std.request\n\
                    fn describe_proc(p: ProcResult) -> str:\n\
                    \x20   return p.stdout.decode_lossy() + \"|\" + p.stderr.decode_lossy() + \"|\" + \"{p.code}\"\n\
-                   fn describe_resp(r: Response) -> str:\n\
+                   fn describe_resp(r: ClientResponse) -> str:\n\
                    \x20   return \"{r.status}\" + \"|\" + r.body.decode_lossy() + \"|\" + r.headers[\"k\"]\n\
                    pr: ProcResult = process.ProcResult(b\"out\", b\"err\", 7)\n\
-                   rp: Response = request.Response(200, b\"body\", {\"k\": \"v\"})\n\
+                   rp: ClientResponse = request.ClientResponse(200, b\"body\", {\"k\": \"v\"})\n\
                    print(describe_proc(pr))\n\
                    print(describe_resp(rp))\n";
     let t = TmpDir::new();
@@ -453,11 +453,11 @@ fn process_request_file_backed_runs() {
 fn pure_type_import_no_fault() {
     let out = golden_entry("import ProcResult from std.process\nprint(1)\n");
     assert_eq!(out, "1\n");
-    let out2 = golden_entry("import Response from std.request\nprint(2)\n");
+    let out2 = golden_entry("import ClientResponse from std.request\nprint(2)\n");
     assert_eq!(out2, "2\n");
 }
 
-/// A user `struct Response` WITHOUT `import std.request` is the user's OWN type —
+/// A user `struct Response` WITHOUT `import std.request`/`std.http` is the user's OWN type —
 /// the synthetic name is freed (the `Builtin`-origin seed is shadowed by the user declaration).
 #[test]
 fn user_struct_shadows_synthetic_name_parity() {

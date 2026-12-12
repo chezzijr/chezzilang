@@ -103,7 +103,7 @@ by default (no `pub`).
 - This gate applies only to *naming/constructing* the type. **Reading a field or calling a method on a
   VALUE of that type always works, import-free**: member resolution uses the value's own module-scoped
   identity. So after `import make from geo`, `w := make()` still resolves `w.x` / `w.bump()`, although
-  bare `Point` is an unknown type (the module-owned `Match`/`Response`/`ProcResult` rule is the same).
+  bare `Point` is an unknown type (the module-owned `Match`/`ClientResponse`/`ProcResult` rule is the same).
 
 **Identity is separate from display.** Every user `struct` / `enum` / variant / `type` alias has ONE
 canonical **identity key**, always module-qualified: `<module-key>::Name` (the module key is the

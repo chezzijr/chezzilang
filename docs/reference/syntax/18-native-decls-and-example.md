@@ -123,10 +123,11 @@ The library reference (every builtin, type method, runtime type and `std.*` modu
   `n.to_float()`/`f.to_int()`/`s.to_int()`, `ord(s)→int` (a 1-character `s`;
   longer or empty faults), `chr(n)→str`, `Set()`/`Set.from_iter(list)`, `panic(msg)`, and the core-type methods.
 - Modules: `import std.X`, then `X.func(...)`.
-- `Match` (`std.regex`), `Response` (`std.request`) and `ProcResult` (`std.process`) belong to their
-  modules. Reading fields of a returned value needs no import; naming or constructing the type does. A
-  user `struct Response` is fine without `import std.request`; importing the type and declaring a
-  same-named struct is `type 'Response' is already defined` (for every import-gated std struct).
+- `Match` (`std.regex`), `ClientResponse` (`std.request`), `Response` (`std.http`) and `ProcResult`
+  (`std.process`) belong to their modules. Reading fields of a returned value needs no import; naming
+  or constructing the type does. A user `struct Response` is fine without `import std.request` or
+  `std.http`; importing the type and declaring a same-named struct is `type 'Response' is already
+  defined` (for every import-gated std struct).
 
 ---
 

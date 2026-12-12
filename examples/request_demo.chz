@@ -4,8 +4,8 @@
 # output is non-deterministic). Run it manually:
 #     cargo run -- run examples/request_demo.chz
 #
-# A non-2xx status is a normal Response (status carries the code); only transport/DNS/TLS failures
-# come back as an error. Response is { status: int, body: bytes, headers: Map[str, str] } — header
+# A non-2xx status is a normal ClientResponse (status carries the code); only transport/DNS/TLS failures
+# come back as an error. ClientResponse is { status: int, body: bytes, headers: Map[str, str] } — header
 # names are lowercased by ureq. `body` is raw bytes; `.decode_lossy()` is a display view.
 import std.request
 

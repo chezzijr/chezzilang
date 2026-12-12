@@ -32,7 +32,7 @@ fn collect_chz(dir: &Path, rel: &str, out: &mut Vec<String>) {
 }
 
 /// The `RecvKind::name()` of a native struct's reserved runtime kind. Field-backed native structs
-/// (`Match`, `Response`, …) use the ordinary `Struct` hand rows, and `Handle` keeps its hand rows
+/// (`Match`, `ClientResponse`, …) use the ordinary `Struct` hand rows, and `Handle` keeps its hand rows
 /// because it also covers `ptr`, which has no native-struct declaration.
 fn native_recv_kind(name: &str) -> Option<&'static str> {
     let kind = match name {

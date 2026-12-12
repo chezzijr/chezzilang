@@ -188,7 +188,7 @@ fn accept_case(form: str) -> str!:
     ln.close()
     return ?out.recv()?
 
-fn get_with(url: str, form: str) -> request.Response!:
+fn get_with(url: str, form: str) -> request.ClientResponse!:
     if form == "omitted":
         return request.get(url)
     if form == "zero":

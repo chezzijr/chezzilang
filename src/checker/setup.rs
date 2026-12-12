@@ -643,7 +643,7 @@ impl Checker {
     // def whose `type_key(mid, name)` equals the value's key. The deps-first graph pass inserts every
     // dependency's sig into `module_sigs` before an importer's bodies are checked, so any legitimately
     // produced value's owning type is present (including transitive deps). Purely additive: fires only
-    // on a MISS, so it never shadows the globally-seeded `Match`/`Response`/`ProcResult` (always in
+    // on a MISS, so it never shadows the globally-seeded `Match`/`ClientResponse`/`ProcResult` (always in
     // `self.structs`) and costs nothing on the local-hit path; it reads `module_sigs` only — it does
     // NOT touch `struct_names`/`bare_types`, so NAMING/CONSTRUCTING an un-imported type still errors
     // (`resolve_type` stays gated) and a same-named LOCAL type is unaffected (distinct keys; the local

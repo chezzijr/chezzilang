@@ -294,7 +294,7 @@ pub enum NativeRet {
     List(Vec<NativeRet>),
     /// A struct instance: type name + named fields in declaration order. The checker must know a
     /// struct of this `name` with matching field types (seeded for stdlib structs like
-    /// `Response`/`Match`). Each engine lowers this to its own struct value.
+    /// `ClientResponse`/`Match`). Each engine lowers this to its own struct value.
     Struct {
         name: String,
         fields: Vec<(String, NativeRet)>,

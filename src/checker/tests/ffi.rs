@@ -1343,7 +1343,7 @@ fn extern_named_after_struct_is_bound_twice() {
 
 #[test]
 fn extern_named_after_unimported_native_struct_ok() {
-    // Deliberate delta of the W6-6 fix: `seed_stdlib_structs` seeds the `Match`/`Response`/
+    // Deliberate delta of the W6-6 fix: `seed_stdlib_structs` seeds the `Match`/`ClientResponse`/
     // `ProcResult`/`FileInfo` LAYOUTS into `self.structs` bare-keyed and UN-licensed, so keying the
     // sweep off `self.structs` would over-reject. With no `import std.regex`, bare `Match(...)` is
     // `unknown type 'Match'; import it from std.regex` — nothing shadows the extern, so it is

@@ -565,7 +565,7 @@ fn a_marker_must_be_listed() {
     assert!(bad.is_empty(), "{}", bad.join("\n\n"));
 }
 
-/// A field-backed `native struct` (`Match`, `Response`, `FileInfo`, `ProcResult`) is a built-in but
+/// A field-backed `native struct` (`Match`, `ClientResponse`, `FileInfo`, `ProcResult`) is a built-in but
 /// has no `iter`/`next`: it must not fall to the coarse `RecvKind::Struct` hand rows that grant
 /// `Iterable`/`Iterator`. Each value is produced by its native constructor; `check` only (nothing
 /// runs), and the bound must reject.

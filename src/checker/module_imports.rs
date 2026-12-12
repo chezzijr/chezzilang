@@ -253,7 +253,7 @@ impl Checker {
         }
         // Types are MODULE-SCOPED: a type declared in module A is NOT visible bare in module B (it
         // must be imported). Clear the per-module type tables so a prior module's types don't leak.
-        // The synthetic stdlib structs (`Match`/`Response`) and pre-seeded protocols are global, so
+        // The synthetic stdlib structs (`Match`/`ClientResponse`) and pre-seeded protocols are global, so
         // they're re-seeded after the clear.
         self.structs.clear();
         self.enums.clear();

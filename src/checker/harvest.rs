@@ -13,7 +13,7 @@ impl Checker {
     /// resolves with no import, keyed by the name the native return's `Ty::Struct("Match", ...)`
     /// carries); the BARE TYPE NAME (`m: Match` / `Match(...)`) is licensed ONLY by importing the
     /// owning module, whose `struct_defs` flow into `struct_names`/`bare_types` on import. So a user
-    /// `struct Response` (without `import std.request`) is their OWN type: the `Builtin`-origin seed
+    /// `struct Response` (with no `import std.request`) is their OWN type: the `Builtin`-origin seed
     /// is overwritten (see the already-defined gate in the hoist pass).
     pub(super) fn seed_stdlib_structs(&mut self) {
         for (name, info) in &self.native_struct_seeds {

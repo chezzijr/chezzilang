@@ -718,7 +718,7 @@ fn return_void_call_single_diagnostic() {
 }
 
 // BUG 5 — source #3 must scan only USER structs; the always-seeded `Builtin`-origin native structs
-// (Match/Response/ProcResult) must never pin a param. `end` is a field of Match (Builtin) and of no
+// (Match/ClientResponse/ProcResult) must never pin a param. `end` is a field of Match (Builtin) and of no
 // user struct, so the param is un-inferable → annotate, NOT pinned to the unimported `Match`.
 #[test]
 fn free_closure_member_does_not_pin_builtin_struct() {

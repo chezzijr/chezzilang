@@ -378,7 +378,7 @@ struct Compiler {
     /// The key is ALWAYS `<module-key>::<Name>` (no winner/loser, no bare keys) so every user
     /// struct/enum/variant/alias is unique by construction. Built once by
     /// [`Compiler::assign_type_keys`] before any module compiles. A name NOT in this map is a
-    /// reserved/native type (`Result`/`Option`/`Match`/`Response`/`Iterator`/FFI widths),
+    /// reserved/native type (`Result`/`Option`/`Match`/`ClientResponse`/`Iterator`/FFI widths),
     /// which keeps its bare name (those never module-key).
     type_keys: HashMap<(usize, String), String>,
     /// The CURRENT module's bound module name → that module's index, rebuilt per `compile_module`
@@ -616,7 +616,7 @@ impl Compiler {
             crate::base::op::VID_NONE_VARIANT
         );
         // M19 memory-layout lever #1 — register the native std structs a native fn builds (`Match`,
-        // `Response`, `ProcResult`, `FileInfo`): their decl-order field names, from their `native
+        // `ClientResponse`, `ProcResult`, `FileInfo`): their decl-order field names, from their `native
         // struct` decls, resolve field reads + Display.
         for (name, fields) in crate::native::std_embed::NATIVE_STRUCT_LAYOUTS {
             let tid = program.structs.len() as u32;

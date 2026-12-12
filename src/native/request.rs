@@ -1,7 +1,7 @@
 //! `std.request` — a blocking HTTP/HTTPS client (M9), backed by `ureq` 3 (rustls TLS, no async
-//! runtime — fits the single-threaded engine). `get`/`post` return a `Result[Response]`; a non-2xx
-//! status is **not** an error (it comes back as a normal `Response` carrying the status), only
-//! transport/DNS/TLS failures lower to `Err`. `Response` is the synthetic struct
+//! runtime — fits the single-threaded engine). `get`/`post` return a `Result[ClientResponse]`; a non-2xx
+//! status is **not** an error (it comes back as a normal `ClientResponse` carrying the status), only
+//! transport/DNS/TLS failures lower to `Err`. `ClientResponse` is the synthetic struct
 //! `{ status: int, body: bytes, headers: map[str, str] }` (header names are lowercased by the `http`
 //! crate; each value is read as raw bytes and decoded latin-1, byte -> code point, which never
 //! fails — a UTF-8 `café` reads back `cafÃ©`, as CPython's `urllib` does, W14-30b). `body` is RAW
@@ -44,7 +44,7 @@ use ureq::unversioned::resolver::DefaultResolver;
 use ureq::unversioned::transport::{Connector, DefaultConnector};
 use ureq::{Agent, AsSendBody, Body};
 
-/// Cap on one response body (`get`'s `Response.body` and `get_bytes`). Mirrors
+/// Cap on one response body (`get`'s `ClientResponse.body` and `get_bytes`). Mirrors
 /// `io::read_bytes`' `MAX_READ_FILE_BYTES`; a hostile/huge download must not OOM the engine.
 // ponytail: 64MB cap mirrors io.read_bytes; make configurable only if a real download needs more.
 const MAX_DOWNLOAD_BYTES: u64 = 64 * 1024 * 1024;
@@ -55,7 +55,7 @@ thread_local! {
     /// engine forever; these caps guarantee `get`/`post` eventually return (an `Err` on timeout).
     /// Four settings are NOT ureq 3's defaults and are load-bearing:
     /// - `http_status_as_error(false)`: ureq 3 otherwise turns a `>= 400` into `Error::StatusCode`
-    ///   and drops the response, but a `>= 400` is a normal `Response` here.
+    ///   and drops the response, but a `>= 400` is a normal `ClientResponse` here.
     /// - `allow_non_standard_methods(true)`: `request("FOO", ...)` is refused otherwise.
     /// - `proxy(None)`: the agent default stays `None`; `send` sets the proxy PER REQUEST from the
     ///   env (`proxy_for`) so a loopback target goes direct, as in Go (W14-30d). An agent-level
@@ -328,14 +328,14 @@ fn transport_msg(url: &str, e: &ureq::Error) -> String {
     format!("{url}: {e}")
 }
 
-/// Build the `Response` struct value from its parts, its fields named as `std/request.chz` declares.
+/// Build the `ClientResponse` struct value from its parts, its fields named as `std/request.chz` declares.
 pub(super) fn response_ret(
     status: i64,
     body: Vec<u8>,
     headers: Vec<(String, String)>,
 ) -> NativeRet {
     NativeRet::Struct {
-        name: "Response".into(),
+        name: "ClientResponse".into(),
         fields: vec![
             ("status".into(), NativeRet::Int(status)),
             ("body".into(), NativeRet::Bytes(body)),
@@ -355,7 +355,7 @@ pub(super) fn response_ret(
 /// Read status, headers (sorted + deduped for determinism and to honor the map unique-key
 /// invariant; a header sent more than once is joined with `, `, as Python `requests` does, W14-30;
 /// each value is decoded latin-1, W14-30b), and the body as RAW BYTES out of a `Response<Body>`, then
-/// build a `Result[Response]`. Headers must be read before `into_body` consumes the response. A
+/// build a `Result[ClientResponse]`. Headers must be read before `into_body` consumes the response. A
 /// body-read failure (truncated/aborted stream) becomes `Err` rather than a misleading empty-body
 /// success.
 fn lower_response(resp: Response<Body>) -> NativeRet {
@@ -395,7 +395,7 @@ fn lower_response(resp: Response<Body>) -> NativeRet {
     }
 }
 
-/// Map a ureq call result to a chezzi `Result[Response]`. A `>= 400` status is a normal `Response`
+/// Map a ureq call result to a chezzi `Result[ClientResponse]`. A `>= 400` status is a normal `Response`
 /// (the agent sets `http_status_as_error(false)`); only transport-level failures
 /// (DNS/TLS/timeout/connection/parse) become `Err`.
 fn lower_result(url: &str, r: Result<Response<Body>, ureq::Error>) -> NativeRet {
@@ -431,7 +431,7 @@ fn lower_response_bytes(resp: Response<Body>) -> NativeRet {
 
 /// Byte twin of [`lower_result`], but NOT status-transparent: `get_bytes` returns a bare
 /// `Result[bytes]` with no status channel, so unlike the text `get` (which surfaces a `>= 400` as a
-/// normal `Response` for the caller to inspect), a `>= 400` status here MUST become `Err` — otherwise a
+/// normal `ClientResponse` for the caller to inspect), a `>= 400` status here MUST become `Err` — otherwise a
 /// 404/500 HTML error page comes back as `Ok(bytes)` and a caller writes it to disk as if the download
 /// succeeded. This matches `io.read_bytes` semantics (a failed read is `Err`, not empty `Ok`). The
 /// threshold is `>= 400`, not `!is_success()`, so a body-less 304 still answers `Ok`.
@@ -472,7 +472,7 @@ fn takes_body(method: &str) -> bool {
 /// an empty `body` on POST/PUT/PATCH sends `""` (framed `content-length: 0`, never chunked) and on any
 /// other verb sends no body at all (no framing — correct for `DELETE`/`HEAD`/header-only calls). A
 /// `Some(timeout)` applies a per-request total deadline overriding the agent's default caps for this
-/// one call (a hit lowers to `Err` like any transport failure). Lowers to `Result[Response]` exactly
+/// one call (a hit lowers to `Err` like any transport failure). Lowers to `Result[ClientResponse]` exactly
 /// like `get`/`post`.
 fn do_request(
     method: &str,
@@ -571,15 +571,15 @@ mod tests {
     use std::net::TcpListener;
     use std::thread;
 
-    /// Pull a named field out of a lowered `Response` struct `NativeRet` (test helper).
+    /// Pull a named field out of a lowered `ClientResponse` struct `NativeRet` (test helper).
     fn field<'a>(ret: &'a NativeRet, key: &str) -> &'a NativeRet {
         let NativeRet::Ok(inner) = ret else {
-            panic!("expected ?Response, got {ret:?}");
+            panic!("expected ?ClientResponse, got {ret:?}");
         };
         let NativeRet::Struct { name, fields } = inner.as_ref() else {
             panic!("expected Struct, got {inner:?}");
         };
-        assert_eq!(name, "Response");
+        assert_eq!(name, "ClientResponse");
         &fields
             .iter()
             .find(|(k, _)| k == key)
@@ -884,7 +884,7 @@ mod tests {
         (format!("http://{addr}/"), handle)
     }
 
-    /// The `(name, value)` pairs of a lowered `Response`'s `headers` map, in map order.
+    /// The `(name, value)` pairs of a lowered `ClientResponse`'s `headers` map, in map order.
     fn header_pairs(ret: &NativeRet) -> Vec<(String, String)> {
         let NativeRet::Map(entries) = field(ret, "headers") else {
             panic!("expected Map headers");

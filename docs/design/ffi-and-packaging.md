@@ -103,7 +103,7 @@ through Level-2, once the seam can carry a handle.
    collection drops the `Arc`, and Rust `Drop` frees the foreign memory.
 2. **Seam layer** (`src/native/mod.rs`): `NativeRet::Handle(Arc<dyn Any + Send + Sync>)` and
    `Host::arg_handle(i) -> Result<Arc<dyn Any+Send+Sync>, HostError>`; the native fn downcasts.
-3. **Type layer:** reuse `seed_stdlib_structs` (`src/checker/mod.rs`). `Match`/`Response` are
+3. **Type layer:** reuse `seed_stdlib_structs` (`src/checker/mod.rs`). `Match`/`ClientResponse` are
    already synthetic structs with no AST. A `Tensor` handle seeds the same way: nominal, no fields,
    methods only. No new type-system machinery.
 4. **Binding crate:** `src/native/tensor.rs`, the PyO3/numpy adapter pattern:

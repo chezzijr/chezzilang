@@ -1,10 +1,10 @@
 # std.request — HTTP client, declared in Chezzi (phase 4f).
 #
-# FILE-BACKED, IMPORT-GATED native module (like std/regex.chz). Its native TYPE (`Response`) +
-# functions are in scope ONLY after `import std.request` (bare `Response`) or an `import … from std.request`.
+# FILE-BACKED, IMPORT-GATED native module (like std/regex.chz). Its native TYPE (`ClientResponse`) +
+# functions are in scope ONLY after `import std.request` (bare `ClientResponse`) or an `import … from std.request`.
 # The resolver loads this real file (keeping the `native` marker), and the checker harvests
 # the `native struct` + `native fn` declarations below as the module's SIGNATURE source — retiring both
-# the hand-built `native_module_sig` request arm AND its `export_struct` Response arm.
+# the hand-built `native_module_sig` request arm AND its `export_struct` ClientResponse arm.
 #
 # Every declaration is BODY-LESS: the runtime layout + implementations stay native (name-keyed in
 # `src/native/request.rs`, dispatched via `native_members("std.request")`). The backends compile
@@ -15,31 +15,31 @@
 # no `?` at the call site). Like every native default, the call site (or, through a fn value, the
 # callee) fills `0` from this decl. The verb wrappers (put/patch/delete/head) are plain.
 #
-# This decl is `Response`'s one layout: the build reads its field names in order
+# This decl is `ClientResponse`'s one layout: the build reads its field names in order
 # (`NATIVE_STRUCT_LAYOUTS`) for the runtime; `native/request.rs` response_ret names each field
 # (`native_layout_is_the_std_decl` checks the set), and the checker harvests their types.
 
 # The body is RAW BYTES (the binary-carrier standard, docs/design/stdlib-gaps.md §1). A text body is
 # `body.decode()` (strict, `str!`) or `body.decode_lossy()` (display only). `get_bytes` stays as the
 # "download or fail on non-2xx" convenience; it is not a second body carrier.
-native struct Response:
+native struct ClientResponse:
     status: int
     body: bytes
     headers: Map[str, str]
 
-# a GET of `url` (`!e` on a transport error; a non-2xx status is a normal `Response`)
-native fn get(url: str, timeout_ms: int = 0) -> Response!
+# a GET of `url` (`!e` on a transport error; a non-2xx status is a normal `ClientResponse`)
+native fn get(url: str, timeout_ms: int = 0) -> ClientResponse!
 # a GET of `url` returning the raw body bytes (`!e` on a transport error or non-2xx status)
 native fn get_bytes(url: str, timeout_ms: int = 0) -> bytes!
 # a POST of `body` to `url` (`!e` on a transport error)
-native fn post(url: str, body: str, timeout_ms: int = 0) -> Response!
+native fn post(url: str, body: str, timeout_ms: int = 0) -> ClientResponse!
 # an arbitrary `method` request with `body` and extra `headers` (`!e` on a transport error)
-native fn request(method: str, url: str, body: str, headers: Map[str, str], timeout_ms: int = 0) -> Response!
+native fn request(method: str, url: str, body: str, headers: Map[str, str], timeout_ms: int = 0) -> ClientResponse!
 # a PUT of `body` to `url` (`!e` on a transport error)
-native fn put(url: str, body: str) -> Response!
+native fn put(url: str, body: str) -> ClientResponse!
 # a PATCH of `body` to `url` (`!e` on a transport error)
-native fn patch(url: str, body: str) -> Response!
+native fn patch(url: str, body: str) -> ClientResponse!
 # a DELETE of `url` (`!e` on a transport error)
-native fn delete(url: str) -> Response!
+native fn delete(url: str) -> ClientResponse!
 # a HEAD of `url` (`!e` on a transport error)
-native fn head(url: str) -> Response!
+native fn head(url: str) -> ClientResponse!

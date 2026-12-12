@@ -89,7 +89,7 @@ pub struct LoadedModule {
 
 impl LoadedModule {
     /// ROOT REDESIGN — whether this is a stdlib module (`std.*`, file-backed OR native). Its exported
-    /// types (`Ref`, `Iterator`, the FFI widths, `Match`/`Response`) are RESERVED/NATIVE: they are NOT
+    /// types (`Ref`, `Iterator`, the FFI widths, `Match`/`ClientResponse`) are RESERVED/NATIVE: they are NOT
     /// module-keyed (they keep their bare name, resolvable bare wherever the std module is imported), so
     /// the qualification pre-pass skips std modules exactly like the synthetic native ones.
     pub fn is_std(&self) -> bool {
