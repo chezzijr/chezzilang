@@ -1159,6 +1159,8 @@ const DOC_TOPICS: &[(&str, &str)] = &[
             include_str!("../docs/reference/stdlib/08-pure-concurrency-utils.md"),
             "\n",
             include_str!("../docs/reference/stdlib/09-pure-cli-json.md"),
+            "\n",
+            include_str!("../docs/reference/stdlib/10-http.md"),
         ),
     ),
     (

@@ -1,0 +1,188 @@
+# tests/chz/stdlib/http_server_test.chz — P2 Unit 2: the `std.http` server.
+#
+# The client is written on `std.net`: connect, write the raw request (sometimes in pieces, to prove
+# the head buffer carries), read until EOF (the response always says `Connection: close`).
+
+import std.net
+import std.http as http
+import std.binary as bin
+import std.json as json
+
+fn _listen() -> net.Listener:
+    match net.listen("127.0.0.1:0"):
+        ?l: return l
+        !e: panic("listen: " + e.error())
+
+fn _addr(l: net.Listener) -> str:
+    match l.addr():
+        ?a: return a
+        !e: panic("addr: " + e.error())
+
+fn _serve_checked(l: net.Listener, h: fn(http.Request) -> http.Response):
+    match http.serve(l, h):
+        ?_: pass
+        !e: panic("serve failed: " + e.error())
+
+# Send `parts` as separate writes, then read the response until the server closes.
+fn _send_request(addr: str, parts: List[bytes]) -> bytes!:
+    s := net.connect(addr)?
+    defer s.close()
+    for p in parts:
+        _ := s.write_bytes(p)?
+    out := b""
+    while true:
+        chunk := s.read_bytes(65536)?
+        if chunk.len() == 0:
+            return ?out
+        out = out + chunk
+    return ?out
+
+fn _roundtrip(addr: str, parts: List[bytes]) -> bytes:
+    match _send_request(addr, parts):
+        ?b: return b
+        !e: panic("roundtrip: " + e.error())
+
+fn _split_response(resp: bytes) -> (bytes, bytes):
+    match bin.find(resp, b"\r\n\r\n"):
+        ?i: return (resp[0..i], resp[i + 4..resp.len()])
+        None: panic("no response head: " + resp.decode_lossy())
+
+fn _has(b: bytes, needle: bytes) -> bool:
+    return bin.find(b, needle) != None
+
+fn _content_length(head: bytes) -> int:
+    for line in head.decode_lossy().split("\r\n"):
+        low := line.lower()
+        if low.starts_with("content-length:"):
+            return line[15..line.len()].trim().to_int() ?? -1
+    return -1
+
+fn _hello(q: http.Request) -> http.Response:
+    custom := q.headers.get("x-custom") ?? ""
+    r := http.text(200, q.method + " " + q.path + "|" + q.query + "|" + q.version + "|" + custom)
+    r.headers["x-test"] = "yes"
+    return r
+
+test fn get_splits_the_query_and_sends_the_handler_header():
+    l := _listen()
+    addr := _addr(l)
+    done := Channel[bool](1)
+    parallel:
+        spawn:
+            _serve_checked(l, _hello)
+            done.send(true)
+        spawn:
+            resp := _roundtrip(addr, [b"GET /hello?a=1&b=2 HTTP/1.1\r\nHost: x\r\nX-Custom: v\r\n\r\n"])
+            head, body := _split_response(resp)
+            text := head.decode_lossy()
+            assert text.starts_with("HTTP/1.1 200 OK\r\n"), text
+            assert text.contains("x-test: yes"), text
+            assert text.contains("Connection: close"), text
+            assert body == b"GET /hello|a=1&b=2|HTTP/1.1|v", body.decode_lossy()
+            assert _content_length(head) == body.len(), "{_content_length(head)} vs {body.len()}"
+            l.close()
+    _ := done.recv()
+
+fn _echo(q: http.Request) -> http.Response:
+    return http.bytes(200, q.body)
+
+test fn post_echoes_the_body_split_across_writes():
+    l := _listen()
+    addr := _addr(l)
+    done := Channel[bool](1)
+    parallel:
+        spawn:
+            _serve_checked(l, _echo)
+            done.send(true)
+        spawn:
+            resp := _roundtrip(addr, [
+                b"POST /echo HTTP/1.1\r\nHost: x\r\nContent-Length: 5\r\n\r\nhe",
+                b"ll",
+                b"o",
+            ])
+            head, body := _split_response(resp)
+            assert head.decode_lossy().starts_with("HTTP/1.1 200 OK"), head.decode_lossy()
+            assert body == b"hello", body.decode_lossy()
+            l.close()
+    _ := done.recv()
+
+fn _never(q: http.Request) -> http.Response:
+    return http.text(200, "the handler must not run")
+
+test fn a_malformed_request_is_400_before_the_handler():
+    l := _listen()
+    addr := _addr(l)
+    done := Channel[bool](1)
+    parallel:
+        spawn:
+            _serve_checked(l, _never)
+            done.send(true)
+        spawn:
+            brew := _roundtrip(addr, [b"BREW /pot HTTP/1.1\r\nHost: x\r\n\r\n"])
+            assert bin.starts_with(brew, b"HTTP/1.1 400 "), brew.decode_lossy()
+
+            te := _roundtrip(addr, [b"POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n"])
+            assert bin.starts_with(te, b"HTTP/1.1 400 "), te.decode_lossy()
+            assert _has(te, b"transfer-encoding"), te.decode_lossy()
+
+            huge := b"X-Big: " + "a".repeat(70000).encode() + b"\r\n\r\n"
+            big := _roundtrip(addr, [b"GET / HTTP/1.1\r\n" + huge])
+            assert bin.starts_with(big, b"HTTP/1.1 400 "), big.decode_lossy()
+            assert _has(big, b"head too large"), big.decode_lossy()
+            l.close()
+    _ := done.recv()
+
+fn _explode(q: http.Request) -> http.Response:
+    xs: List[int] = []
+    return http.text(200, "unreachable {xs[3]}")
+
+test fn a_handler_fault_is_a_500_with_the_message():
+    l := _listen()
+    addr := _addr(l)
+    done := Channel[bool](1)
+    parallel:
+        spawn:
+            _serve_checked(l, _explode)
+            done.send(true)
+        spawn:
+            resp := _roundtrip(addr, [b"GET /boom HTTP/1.1\r\nHost: x\r\n\r\n"])
+            head, body := _split_response(resp)
+            assert head.decode_lossy().starts_with("HTTP/1.1 500 "), head.decode_lossy()
+            assert body.decode_lossy().contains("out of bounds"), body.decode_lossy()
+            l.close()
+    _ := done.recv()
+
+fn _typed(q: http.Request) -> http.Response:
+    if q.path == "/json":
+        return http.json(201, json.parse("{{\"ok\":true}}") ?? panic("bad json"))
+    return http.bytes(200, b"\x00\xff\x10")
+
+test fn json_and_bytes_set_a_body_and_a_content_type():
+    l := _listen()
+    addr := _addr(l)
+    done := Channel[bool](1)
+    parallel:
+        spawn:
+            _serve_checked(l, _typed)
+            done.send(true)
+        spawn:
+            j := _roundtrip(addr, [b"GET /json HTTP/1.1\r\nHost: x\r\n\r\n"])
+            jhead, jbody := _split_response(j)
+            assert jhead.decode_lossy().starts_with("HTTP/1.1 201 "), jhead.decode_lossy()
+            assert jhead.decode_lossy().lower().contains("content-type: application/json"), jhead.decode_lossy()
+            assert jbody == b"{\"ok\":true}", jbody.decode_lossy()
+
+            b := _roundtrip(addr, [b"GET /bytes HTTP/1.1\r\nHost: x\r\n\r\n"])
+            bhead, bbody := _split_response(b)
+            assert bbody == b"\x00\xff\x10", bbody.decode_lossy()
+            assert _content_length(bhead) == 3, "{_content_length(bhead)}"
+            l.close()
+    _ := done.recv()
+
+test fn listen_on_a_bound_port_is_an_err():
+    l := _listen()
+    defer l.close()
+    addr := _addr(l)
+    match net.listen(addr):
+        ?_: panic("a second listen on the same port must fail")
+        !e: assert e.error() != "", "the bind error must name the cause"

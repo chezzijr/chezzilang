@@ -59,7 +59,7 @@ The `str`-first result shape is the divergence, not the bytes shape.
 | encoding bytes twins | `base64_encode_bytes`/`base64_decode_bytes` are std-alphabet only | add URL-safe bytes twins; keep text twins | `std/encoding.chz` | P3 |
 | crypto bytes twins | `md5` has no `_bytes` twin; `sha*_bytes` exist and `hmac_sha256` already takes `bytes` | add `md5_bytes` | `std/crypto.chz` | P3 |
 
-**Landed 2026-12-05:** `Response.body` and `ProcResult.stdout`/`.stderr` are `bytes`; `cmd` decodes
+**Landed 2026-12-05:** `ClientResponse.body` and `ProcResult.stdout`/`.stderr` are `bytes`; `cmd` decodes
 strictly; text is an explicit `.decode()`/`.decode_lossy()`. The surface is young and has no semver
 promise, so the change took no compatibility field. Do **not** add a compatibility field (`body_str`)
 beside a bytes field later: that is a second carrier and violates rule 2.
@@ -216,8 +216,8 @@ the `std.os` queries. The remaining rows are the next P1 work.
 |---|---|---|---|
 | `std.fs` | `lock`/`try_lock`, `mmap` | Python `os`/`shutil`, Go `os` | medium: both need handles |
 | `std.os` | `users`/`groups`, `umask`, `getrlimit` | Python `os`, Go `os` | small/medium |
-| `std.net` | UDP, Unix-domain sockets, DNS (`resolve`/`reverse`), socket options (`nodelay`/`keepalive`/`reuseaddr`/`shutdown`/`local_addr`/`peer_addr`) | Go `net`, Python `socket` | medium: new handles |
-| `std.http` | a server: `serve(addr, handler)`, `Request`, `Response`; TLS server | Go `net/http`, Python `http.server` | large: new handles |
+| `std.net` | **shipped 2026-12-12 (P2 Unit 1):** UDP, Unix-domain sockets, `resolve`, `nodelay`/`keepalive`/`reuseaddr`/`local_addr`/`peer_addr`. Remaining: reverse DNS, `shutdown` | Go `net`, Python `socket` | medium: new handles |
+| `std.http` | **shipped 2026-12-12 (P2 Unit 2):** `serve(listener, handler)`, `Request`/`Response`, `text`/`bytes`/`json` — pure Chezzi over `std.net`. Remaining: TLS, keep-alive, chunked bodies, an HTTP client (that is `std.request`) | Go `net/http`, Python `http.server` | large: no new handles (it rides `Listener`/`Socket`) |
 | compression | gzip, zlib/deflate, zip, tar | Python `gzip`/`zipfile`/`tarfile`, Go `compress/*` | medium; one-shot is cheap, streaming needs handles |
 | `std.crypto` | password hashing (argon2/bcrypt), KDF (pbkdf2/scrypt/hkdf), AEAD (AES-GCM/ChaCha20), constant-time compare | Python `hashlib`/`ssl`, Go `crypto/*` | medium; AEAD needs a handle |
 | `std.datetime` | timezone/tzdb, DST, `strftime`/`strptime` | Python `datetime`/`zoneinfo`, Go `time` | medium; data-heavy, no VM change |

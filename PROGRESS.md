@@ -38,6 +38,10 @@ The core language is implemented through M24 and still evolves:
   `Socket`/`Listener` (TCP or Unix via one stream core), `listen(reuseaddr)`, and
   `Socket.set_nodelay`/`set_keepalive`/`local_addr`/`peer_addr`; a hostname `send_to` resolves off
   the worker and picks the bound socket's family, and `listen` tries every resolved address;
+- the P2 `std.http` server (2026-12-12, plan `2026-12-12-stdlib-p2`): `serve(listener, handler)` with
+  `Request`/`Response` and `text`/`bytes`/`json`, pure Chezzi over `std.net` — one request per
+  connection, `Content-Length` + `Connection: close`, a 400 before the handler and a 500 for a
+  handler fault; the `std.request` client type is now `ClientResponse` (the server owns `Response`);
 - packages from a local path or a git tag/commit: per-package import aliases, a `chezzi.lock` that
   pins a full commit, `chezzi add`/`fetch`/`vendor`, and a package-shipped `.so` through
   `[libraries]` (2026-12-07, plan `2026-12-07-package-manager`);

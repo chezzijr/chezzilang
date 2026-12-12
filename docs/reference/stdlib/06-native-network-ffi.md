@@ -1,13 +1,14 @@
 ### `std.request`
-`get(url, timeout_ms: int = 0) -> Response!` · `get_bytes(url, timeout_ms: int = 0) -> bytes!` ·
-`post(url, body, timeout_ms: int = 0) -> Response!` · `put(url, body)` · `patch(url, body)` ·
+`get(url, timeout_ms: int = 0) -> ClientResponse!` · `get_bytes(url, timeout_ms: int = 0) -> bytes!` ·
+`post(url, body, timeout_ms: int = 0) -> ClientResponse!` · `put(url, body)` · `patch(url, body)` ·
 `delete(url)` · `head(url)` ·
-`request(method, url, body, headers: Map[str, str], timeout_ms: int = 0) -> Response!` (method in UPPERCASE).
+`request(method, url, body, headers: Map[str, str], timeout_ms: int = 0) -> ClientResponse!` (method in
+UPPERCASE).
 
-Results use `struct Response { status: int, body: bytes, headers: Map[str, str] }` (header names
+Results use `struct ClientResponse { status: int, body: bytes, headers: Map[str, str] }` (header names
 lowercased). `body` is **raw bytes** (the binary-carrier standard, [`stdlib-gaps.md`](../../design/stdlib-gaps.md#1-the-binary-carrier-standard-normative)):
 a text body is `r.body.decode()` (strict, `str!`) or `r.body.decode_lossy()` (display only). A ≥400
-status is **not** an error: the code is in `Response.status`; only transport/DNS/TLS failures become
+status is **not** an error: the code is in `ClientResponse.status`; only transport/DNS/TLS failures become
 `!e`. Blocking (offloaded) and
 [uninterruptible while in flight](04-native-core.md#blocking-calls-cannot-be-interrupted).
 
@@ -59,12 +60,13 @@ status is **not** an error: the code is in `Response.status`; only transport/DNS
   and headers are dropped. It is **not** a second body carrier: `get(...).body` is the same bytes
   plus the status and headers. A download is capped at 64 MB (a larger body is an `!e`).
 
-**Module-owned struct types.** `Match`, `Response` and `ProcResult` belong to `std.regex`,
-`std.request` and `std.process`; they are **not** reserved program-global names. Field access on a
+**Module-owned struct types.** `Match`, `ClientResponse`, `Response` (the `std.http` server reply)
+and `ProcResult` belong to `std.regex`, `std.request`, `std.http` and `std.process`; they are **not**
+reserved program-global names. Field access on a
 returned value (`.text`/`.status`/`.code`, …) works with **no import**. Naming or constructing the type
 (`m: Match` / `Match(...)`) requires importing the owning module (whole-module `import std.regex`
 exposes `Match` bare and as `regex.Match(...)`; or `import Match from std.regex`). A user
-`struct Response` without `import std.request` is the user's own type. Importing the type **and**
+`struct Response` without `import std.http` is the user's own type. Importing the type **and**
 declaring a same-named `struct` in the same module is rejected at check (`type 'Response' is already
 defined`).
 

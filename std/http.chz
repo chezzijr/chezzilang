@@ -1,0 +1,175 @@
+# std.http — a minimal HTTP/1.1 server over std.net (P2 Unit 2).
+#
+# One request per connection (Python `http.server`'s default): a response always sends a
+# `Content-Length` and `Connection: close`, and the serve loop accepts until the listener closes.
+# The request body is raw `bytes` (the binary-carrier standard); text is an explicit `.decode()`.
+#
+#   l := net.listen("127.0.0.1:8080")?
+#   http.serve(l, fn (q: http.Request) -> http.Response: http.text(200, "hi"))
+#
+# The handler returns a `Response`, NOT `Response!`: the serve loop runs the call under `recover:`
+# and answers a fault with a `500` whose body carries the fault text. A malformed request is a
+# `400` BEFORE the handler runs.
+#
+# Stopping the loop: a sibling task closes the listener; `accept` then reports "accept on a closed
+# listener" and `serve` returns `?`. Every other accept error is `!e`.
+import std.net
+import std.binary as bin
+import Json, stringify from std.json
+
+# The largest request head (request line + headers) this server ACCEPTS; past it the answer is 400.
+# A head is still DRAINED to its `\r\n\r\n` up to HARD_HEAD so the 400 reaches a client that is
+# still writing (closing mid-write resets the connection and the reply is lost).
+MAX_HEAD: const int = 65536
+HARD_HEAD: const int = 1048576
+
+struct Request:
+    method: str
+    path: str
+    query: str
+    version: str
+    headers: Map[str, str]
+    body: bytes
+
+struct Response:
+    status: int
+    headers: Map[str, str]
+    body: bytes
+
+fn text(status: int, body: str) -> Response:
+    return Response(status, {"content-type": "text/plain; charset=utf-8"}, body.encode())
+
+fn bytes(status: int, body: bytes) -> Response:
+    return Response(status, {}, body)
+
+fn json(status: int, value: Json) -> Response:
+    return Response(status, {"content-type": "application/json"}, stringify(value).encode())
+
+fn _reason(status: int) -> str:
+    return match status:
+        200: "OK"
+        201: "Created"
+        204: "No Content"
+        400: "Bad Request"
+        404: "Not Found"
+        405: "Method Not Allowed"
+        500: "Internal Server Error"
+        _: "Unknown"
+
+fn _known_method(m: str) -> bool:
+    return m in ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
+
+fn _parse_head(text: str) -> Request!:
+    lines := text.split("\r\n")
+    parts := lines[0].split(" ")
+    if parts.len() != 3:
+        return !"malformed request line"
+    method := parts[0]
+    target := parts[1]
+    version := parts[2]
+    if not _known_method(method):
+        return !("unknown method '" + method + "'")
+    if version != "HTTP/1.1" and version != "HTTP/1.0":
+        return !("unsupported version '" + version + "'")
+    if not target.starts_with("/"):
+        return !"the request target must start with '/'"
+    path := target
+    query := ""
+    q := target.index_of("?")
+    if q >= 0:
+        path = target[0..q]
+        query = target[q + 1..target.len()]
+    headers: Map[str, str] = {}
+    for i in 1..lines.len():
+        line := lines[i]
+        c := line.index_of(":")
+        if c <= 0:
+            return !"malformed header line"
+        name := line[0..c].trim().lower()
+        if name == "":
+            return !"malformed header line"
+        headers[name] = line[c + 1..line.len()].trim()
+    te := headers.get("transfer-encoding") ?? ""
+    if te != "" and te.lower() != "identity":
+        return !("unsupported transfer-encoding '" + te + "'")
+    return ?Request(method, path, query, version, headers, b"")
+
+fn _read_head(sock: net.Socket) -> (bytes, bytes)!:
+    buf := b""
+    while true:
+        match bin.find(buf, b"\r\n\r\n"):
+            ?at: return ?(buf[0..at], buf[at + 4..buf.len()])
+            None:
+                if buf.len() > HARD_HEAD:
+                    return !"request head too large"
+                chunk := sock.read_bytes(4096)?
+                if chunk.len() == 0:
+                    return !"connection closed before the request head"
+                buf = buf + chunk
+    return !"unreachable"
+
+fn _read_request(sock: net.Socket) -> Request!:
+    head, rest := _read_head(sock)?
+    if head.len() > MAX_HEAD:
+        return !"request head too large"
+    req := _parse_head(head.decode()?)?
+    n := 0
+    cl := req.headers.get("content-length") ?? ""
+    if cl != "":
+        n = cl.to_int()?
+        if n < 0:
+            return !"negative content-length"
+    body := rest
+    if body.len() > n:
+        body = body[0..n]
+    while body.len() < n:
+        chunk := sock.read_bytes(n - body.len())?
+        if chunk.len() == 0:
+            return !"connection closed before the request body"
+        body = body + chunk
+    req.body = body
+    return ?req
+
+fn _send(sock: net.Socket, resp: Response, head_only: bool) -> None:
+    out := "HTTP/1.1 {resp.status} {_reason(resp.status)}\r\n"
+    for k, v in resp.headers:
+        name := k.lower()
+        if name == "content-length" or name == "connection":
+            continue
+        out = out + k + ": " + v + "\r\n"
+    out = out + "Content-Length: {resp.body.len()}\r\nConnection: close\r\n\r\n"
+    data := out.encode()
+    if not head_only:
+        data = data + resp.body
+    # The client may be gone; a failed write ends this connection, not the serve loop.
+    r := recover:
+        _ := sock.write_bytes(data)
+    match r:
+        ?_: pass
+        !e: pass
+
+fn _respond(sock: net.Socket, handler: fn(Request) -> Response, req: Request) -> None:
+    resp := Response(500, {}, b"")
+    rec := recover:
+        resp = handler(req)
+    match rec:
+        ?_: pass
+        !e: resp = text(500, "handler failed: " + e.error())
+    _send(sock, resp, req.method == "HEAD")
+
+fn _handle(sock: net.Socket, handler: fn(Request) -> Response) -> None:
+    defer sock.close()
+    match _read_request(sock):
+        ?req: _respond(sock, handler, req)
+        !e: _send(sock, text(400, e.error()), false)
+
+fn serve(l: net.Listener, handler: fn(Request) -> Response) -> None!:
+    while true:
+        match l.accept():
+            ?c:
+                spawn:
+                    _handle(c, handler)
+            !e:
+                if e.error() == "accept on a closed listener":
+                    return
+                return !e
