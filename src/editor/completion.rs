@@ -4,18 +4,27 @@
 //! member table (`Checker::members_of_ty` is the one enumerator).
 //!
 //! The buffer is incomplete by definition (`xs.` does not parse), so the cursor's line is rewritten
-//! as `print(<receiver>)` at the same indent: a valid statement in the same block, keeping locals in
-//! scope, with `print` a prelude builtin that is always bound. The checker's own `print` argument
-//! then types the receiver exactly as a normal check would.
+//! at the same indent: a valid statement in the same block, keeping locals in scope.
 //!
-//! Scope: only a `.`/member context completes, and only when the receiver is a chain of names and
-//! dots (`xs`, `self.cfg`, `m`), and the `.` is the lexer's own `Dot` token (not prose inside a
-//! string or comment). A receiver ending in `)` or `]` (`f().`, `xs[0].`) is not a token the probe
-//! can anchor on, so it returns nothing — a documented limit, not a silent failure.
+//! Two probes, because the checker anchors a hover on a NAME token:
+//! - A receiver that is a name chain (`xs`, `self.cfg`, `m`) is probed as `print(<receiver>)` and the
+//!   hover lands on the chain's LAST SEGMENT token. This is the only probe that works for a module
+//!   alias (`math.`), which is not a value.
+//! - Any other receiver (a call `f()`, an index `xs[0]`, a literal) is probed as
+//!   `chezzi_completion := (<receiver>)` and the hover lands on the BINDER, whose recorded type is
+//!   the expression's result type. A method-name token carries the method's signature, not the call
+//!   result, so the binder is the only token that answers `xs.map(f).`.
+//!
+//! Scope: only a `.`/member context completes, and the `.` must be the lexer's own `Dot` token (not
+//! prose inside a string or comment). The receiver must start on the cursor's line.
 
 use std::path::Path;
 
 use crate::checker::Member;
+
+/// The binder the call/index probe hovers. Any valid local name works; it is inserted only into the
+/// repaired copy of the buffer and never reaches the user's text.
+const PROBE_BINDER: &str = "chezzi_completion";
 
 /// The members of the expression before the `.` under the cursor, filtered by the identifier prefix
 /// already typed and sorted by name (the checker's list is already sorted). Empty when the cursor is
@@ -27,7 +36,7 @@ pub fn completion(path: &Path, source: &str, line: u32, character: u32) -> Vec<M
     };
     let char_col = super::utf16_to_char_col(line_str, character);
     let chars: Vec<char> = line_str.chars().collect();
-    let Some((receiver, prefix, dot_col)) = member_context(&chars, char_col) else {
+    let Some((prefix, dot_col)) = cursor_prefix(&chars, char_col) else {
         return Vec::new();
     };
     // The dot must be the lexer's own `Dot` token at exactly that position: a `.` inside a string
@@ -40,19 +49,36 @@ pub fn completion(path: &Path, source: &str, line: u32, character: u32) -> Vec<M
         return Vec::new();
     }
 
-    // } The probe: the same line, as `print(<receiver>)`, at the same indent.
+    // A name chain is the `print` probe (it keeps `math.` working). Anything else — a call, an
+    // index, a literal — goes through the binder probe.
+    let (receiver, binder_probe) = match member_context(&chars, char_col) {
+        Some((receiver, _, _)) => (receiver, false),
+        None => match tokens_before_dot(source, line as usize, dot_col) {
+            Some(receiver) => (receiver, true),
+            None => return Vec::new(),
+        },
+    };
+
     let indent: String = chars.iter().take_while(|c| c.is_whitespace()).collect();
-    let repaired_line = format!("{indent}print({receiver})");
-    // The probe anchors on the TOKEN START the checker records — the receiver's LAST SEGMENT
-    // (`cfg` in `self.cfg`), not the chain start. `hover_inner` wants a 1-based column, so the
-    // 0-based UTF-16 offset of that segment's first char becomes `+ 1`.
-    let seg_start = receiver
-        .rfind('.')
-        .map_or(0, |b| receiver[..b].chars().count() + 1);
-    let seg_char_col = indent.chars().count() + "print(".chars().count() + seg_start;
+    let (repaired_line, probe_char_col) = if binder_probe {
+        (
+            format!("{indent}{PROBE_BINDER} := ({receiver})"),
+            indent.chars().count(),
+        )
+    } else {
+        let repaired = format!("{indent}print({receiver})");
+        // `hover_inner` wants a 1-based column, so the 0-based UTF-16 offset of the receiver's last
+        // segment's first char becomes `+ 1`. The probe anchors on the token start the checker
+        // records — the LAST SEGMENT (`cfg` in `self.cfg`), never the chain start.
+        let seg_start = receiver
+            .rfind('.')
+            .map_or(0, |b| receiver[..b].chars().count() + 1);
+        let seg_char_col = indent.chars().count() + "print(".chars().count() + seg_start;
+        (repaired, seg_char_col)
+    };
     let probe_utf16: u32 = repaired_line
         .chars()
-        .take(seg_char_col)
+        .take(probe_char_col)
         .map(char::len_utf16)
         .sum::<usize>() as u32;
 
@@ -84,13 +110,10 @@ pub fn completion(path: &Path, source: &str, line: u32, character: u32) -> Vec<M
         .collect()
 }
 
-/// Detect a member context: the identifier prefix typed before the cursor, the `.` before it, and
-/// the receiver chain before that dot. `None` outside a member context.
-///
-/// `char_col` is a 0-based char index into `chars` (the cursor sits between `char_col - 1` and
-/// `char_col`). Only names and dots form a receiver; a call, index or any other character ends it
-/// (and an empty receiver is not a context).
-fn member_context(chars: &[char], char_col: usize) -> Option<(String, String, usize)> {
+/// The identifier prefix typed before the cursor, and the `.` that opens the member context.
+/// `char_col` is a 0-based char index into `chars`. `None` outside a member context (including a
+/// range `..`).
+fn cursor_prefix(chars: &[char], char_col: usize) -> Option<(String, usize)> {
     let is_ident = crate::lexer::is_word;
     // The prefix: the identifier characters immediately before the cursor.
     let mut start = char_col.min(chars.len());
@@ -102,8 +125,17 @@ fn member_context(chars: &[char], char_col: usize) -> Option<(String, String, us
     if start == 0 || chars[start - 1] != '.' || (start >= 2 && chars[start - 2] == '.') {
         return None;
     }
+    Some((prefix, start - 1))
+}
+
+/// Detect a member context whose receiver is a chain of names and dots: the receiver chain before
+/// the dot, the prefix, and the dot column. `None` when the receiver is not a plain name chain
+/// (a call, an index, a literal) — see [`tokens_before_dot`] for that case.
+fn member_context(chars: &[char], char_col: usize) -> Option<(String, String, usize)> {
+    let (prefix, dot_col) = cursor_prefix(chars, char_col)?;
+    let is_ident = crate::lexer::is_word;
     // The receiver: a chain of names and dots ending just before that dot.
-    let mut recv_start = start - 1;
+    let mut recv_start = dot_col;
     while recv_start > 0 {
         let c = chars[recv_start - 1];
         if is_ident(c) || c == '.' {
@@ -112,12 +144,80 @@ fn member_context(chars: &[char], char_col: usize) -> Option<(String, String, us
             break;
         }
     }
-    let receiver: String = chars[recv_start..start - 1].iter().collect();
+    let receiver: String = chars[recv_start..dot_col].iter().collect();
     // An empty chain, or one whose last segment is empty (`a..b` parts), cannot be probed.
     if receiver.is_empty() || receiver.ends_with('.') || receiver.starts_with('.') {
         return None;
     }
-    Some((receiver, prefix, start - 1))
+    Some((receiver, prefix, dot_col))
+}
+
+/// The receiver text when it ends in a call or an index (`f()`, `xs[0]`, `xs.map(f)`), read from
+/// the lexer's token stream so a `)` inside a string literal is never mistaken for a closer. Walks
+/// left from the dot over postfix links and returns the source text of the whole expression.
+/// `None` when the expression starts on another line (a documented one-line limit).
+fn tokens_before_dot(source: &str, line0: usize, dot_col: usize) -> Option<String> {
+    use crate::lexer::{self, Token};
+    let toks = lexer::tokenize(source).ok()?;
+    let target_line = line0 as u32 + 1;
+    let dot_idx = toks.iter().position(|t| {
+        t.span.line == target_line && t.span.col as usize == dot_col + 1 && t.kind == Token::Dot
+    })?;
+    let mut i = dot_idx;
+    let mut depth = 0usize;
+    while i > 0 {
+        let t = &toks[i - 1];
+        if depth > 0 {
+            if matches!(&t.kind, Token::RParen | Token::RBracket) {
+                depth += 1;
+            } else if matches!(&t.kind, Token::LParen | Token::LBracket) {
+                depth -= 1;
+            }
+            i -= 1;
+            continue;
+        }
+        if matches!(&t.kind, Token::RParen | Token::RBracket) {
+            depth += 1;
+            i -= 1;
+            continue;
+        }
+        if matches!(&t.kind, Token::LParen | Token::LBracket) {
+            i -= 1;
+            continue;
+        }
+        if matches!(
+            &t.kind,
+            Token::Ident(_)
+                | Token::SelfKw
+                | Token::True
+                | Token::False
+                | Token::NoneKw
+                | Token::Int(_)
+                | Token::IntMinMagnitude
+                | Token::Float(_)
+                | Token::Str(_)
+                | Token::RawStr(_)
+                | Token::Bytes(_)
+                | Token::Dot
+                | Token::Question
+        ) {
+            i -= 1;
+            continue;
+        }
+        break;
+    }
+    let first = &toks[i];
+    if first.span.line != target_line || first.span.col as usize > dot_col + 1 {
+        return None;
+    }
+    let start = first.span.col as usize - 1;
+    let source_line = source.lines().nth(line0)?;
+    let chars: Vec<char> = source_line.chars().collect();
+    let receiver: String = chars.get(start..dot_col)?.iter().collect();
+    if receiver.is_empty() {
+        return None;
+    }
+    Some(receiver)
 }
 
 #[cfg(test)]
@@ -157,7 +257,7 @@ mod tests {
         // A range is not a member access.
         assert_eq!(ctx("0..|"), None);
         assert_eq!(ctx("a ..b|"), None);
-        // A call or index receiver cannot be probed.
+        // A call or index receiver is not a NAME chain; the token probe handles it.
         assert_eq!(ctx("f().|"), None);
         assert_eq!(ctx("xs[0].|"), None);
         assert_eq!(ctx("f(a, b.|"), Some(("b".into(), "".into())));

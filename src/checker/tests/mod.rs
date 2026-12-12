@@ -646,6 +646,7 @@ mod hint_forwarding_grid;
 mod late_bounds;
 mod macro_fns;
 mod members;
+mod method_miss_turbofish;
 mod names;
 mod no_wrap_notes;
 mod none_carriers;
