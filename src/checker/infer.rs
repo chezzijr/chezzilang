@@ -349,6 +349,7 @@ impl Checker {
             | t @ Ty::AtomicInt
             | t @ Ty::RwShared(_)
             | t @ Ty::Socket
+            | t @ Ty::Udp
             | t @ Ty::Listener
             | t @ Ty::Writer
             | t @ Ty::Reader
@@ -830,6 +831,7 @@ impl Checker {
             | other @ Ty::AtomicInt
             | other @ Ty::RwShared(_)
             | other @ Ty::Socket
+            | other @ Ty::Udp
             | other @ Ty::Listener
             | other @ Ty::Writer
             | other @ Ty::Reader
@@ -956,6 +958,7 @@ fn scalar_kind_of(ty: &Ty) -> Option<crate::fmtspec::ScalarKind> {
         | Ty::AtomicInt
         | Ty::RwShared(_)
         | Ty::Socket
+        | Ty::Udp
         | Ty::Listener
         | Ty::Writer
         | Ty::Reader
@@ -993,6 +996,7 @@ fn renders_as_text(ty: &Ty) -> bool {
         | Ty::AtomicInt
         | Ty::RwShared(_)
         | Ty::Socket
+        | Ty::Udp
         | Ty::Listener
         | Ty::Writer
         | Ty::Reader

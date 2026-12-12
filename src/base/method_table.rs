@@ -7,7 +7,8 @@
 use crate::base::builtin_method::{
     AtomicIntMethod, AtomicMethod, BytearrayMethod, BytesMethod, ChannelMethod, ChildMethod,
     DECLARED_METHODS, FloatMethod, IntMethod, ListMethod, ListenerMethod, MapMethod, ReaderMethod,
-    RwSharedMethod, RwSharedPrim, SetMethod, SharedMethod, SocketMethod, StrMethod, WriterMethod,
+    RwSharedMethod, RwSharedPrim, SetMethod, SharedMethod, SocketMethod, StrMethod,
+    UdpSocketMethod, WriterMethod,
 };
 use crate::base::hooks::{HOOKS, Hook, Unhooked, protocol_method};
 use crate::base::intrinsic::{INTRINSIC_PROTO_METHODS, RecvKind};
@@ -108,13 +109,14 @@ pub enum MethodRow {
     AtomicInt,
     Socket,
     Listener,
+    Udp,
     Writer,
     Reader,
     Child,
 }
 
 impl MethodRow {
-    pub const ALL: [MethodRow; 27] = [
+    pub const ALL: [MethodRow; 28] = [
         MethodRow::Int,
         MethodRow::Float,
         MethodRow::Bool,
@@ -139,6 +141,7 @@ impl MethodRow {
         MethodRow::AtomicInt,
         MethodRow::Socket,
         MethodRow::Listener,
+        MethodRow::Udp,
         MethodRow::Writer,
         MethodRow::Reader,
         MethodRow::Child,
@@ -164,6 +167,7 @@ impl MethodRow {
             MethodRow::AtomicInt => Some("AtomicInt"),
             MethodRow::Socket => Some("Socket"),
             MethodRow::Listener => Some("Listener"),
+            MethodRow::Udp => Some("UdpSocket"),
             MethodRow::Writer => Some("Writer"),
             MethodRow::Reader => Some("Reader"),
             MethodRow::Child => Some("Child"),
@@ -208,6 +212,7 @@ impl MethodRow {
             MethodRow::AtomicInt => all(AtomicIntMethod::ALL, NativeArm::AtomicInt),
             MethodRow::Socket => all(SocketMethod::ALL, NativeArm::Socket),
             MethodRow::Listener => all(ListenerMethod::ALL, NativeArm::Listener),
+            MethodRow::Udp => all(UdpSocketMethod::ALL, NativeArm::Udp),
             MethodRow::Writer => all(WriterMethod::ALL, NativeArm::Writer),
             MethodRow::Reader => all(ReaderMethod::ALL, NativeArm::Reader),
             MethodRow::Child => all(ChildMethod::ALL, NativeArm::Child),
@@ -258,6 +263,7 @@ impl MethodRow {
             | MethodRow::AtomicInt
             | MethodRow::Socket
             | MethodRow::Listener
+            | MethodRow::Udp
             | MethodRow::Writer
             | MethodRow::Reader
             | MethodRow::Child => &[],
@@ -298,6 +304,7 @@ impl RecvKind {
             RecvKind::Handle => KindRows::Fixed(&[
                 MethodRow::Socket,
                 MethodRow::Listener,
+                MethodRow::Udp,
                 MethodRow::Writer,
                 MethodRow::Reader,
                 MethodRow::Child,
@@ -329,6 +336,7 @@ pub enum NativeArm {
     AtomicInt(AtomicIntMethod),
     Socket(SocketMethod),
     Listener(ListenerMethod),
+    Udp(UdpSocketMethod),
     Writer(WriterMethod),
     Reader(ReaderMethod),
     Child(ChildMethod),
@@ -353,6 +361,7 @@ impl NativeArm {
             NativeArm::AtomicInt(m) => m.name(),
             NativeArm::Socket(m) => m.name(),
             NativeArm::Listener(m) => m.name(),
+            NativeArm::Udp(m) => m.name(),
             NativeArm::Writer(m) => m.name(),
             NativeArm::Reader(m) => m.name(),
             NativeArm::Child(m) => m.name(),

@@ -115,6 +115,7 @@ impl Vm {
             | Obj::Atomic(_)
             | Obj::AtomicInt(_)
             | Obj::Socket(_)
+            | Obj::Udp(_)
             | Obj::Listener(_)
             | Obj::Writer(_)
             | Obj::Reader(_)
@@ -176,6 +177,7 @@ impl Vm {
             | Obj::Atomic(_)
             | Obj::AtomicInt(_)
             | Obj::Socket(_)
+            | Obj::Udp(_)
             | Obj::Listener(_)
             | Obj::Writer(_)
             | Obj::Reader(_)
@@ -331,6 +333,7 @@ impl Vm {
             | Obj::Atomic(_)
             | Obj::AtomicInt(_)
             | Obj::Socket(_)
+            | Obj::Udp(_)
             | Obj::Listener(_)
             | Obj::Writer(_)
             | Obj::Reader(_)
@@ -411,6 +414,7 @@ impl Vm {
             | NativeArm::AtomicInt(_)
             | NativeArm::Socket(_)
             | NativeArm::Listener(_)
+            | NativeArm::Udp(_)
             | NativeArm::Writer(_)
             | NativeArm::Reader(_)
             | NativeArm::Child(_) => false,
@@ -597,6 +601,7 @@ impl Vm {
                 Obj::AtomicInt(_) => ShapeKey::Row(MethodRow::AtomicInt),
                 Obj::Socket(_) => ShapeKey::Row(MethodRow::Socket),
                 Obj::Listener(_) => ShapeKey::Row(MethodRow::Listener),
+                Obj::Udp(_) => ShapeKey::Row(MethodRow::Udp),
                 Obj::Writer(_) => ShapeKey::Row(MethodRow::Writer),
                 Obj::Reader(_) => ShapeKey::Row(MethodRow::Reader),
                 Obj::Child(_) => ShapeKey::Row(MethodRow::Child),
@@ -748,6 +753,15 @@ impl Vm {
             NativeArm::Listener(m) => {
                 self.sched_seed_point();
                 let r = self.listener_method(recv.as_gcref(), m, &args, span)?;
+                if self.poll_park.is_some() {
+                    return Ok(());
+                }
+                r
+            }
+            // P2: a `UdpSocket.recv_from` may park the fiber on the netpoller, like `Socket.read`.
+            NativeArm::Udp(m) => {
+                self.sched_seed_point();
+                let r = self.udp_method(recv.as_gcref(), m, &args, span)?;
                 if self.poll_park.is_some() {
                     return Ok(());
                 }
@@ -945,6 +959,7 @@ impl Vm {
             | Obj::Atomic(_)
             | Obj::AtomicInt(_)
             | Obj::Socket(_)
+            | Obj::Udp(_)
             | Obj::Listener(_)
             | Obj::Writer(_)
             | Obj::Reader(_) => format!("type {} has no method '{m}'", self.type_name(recv)),

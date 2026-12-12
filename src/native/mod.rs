@@ -636,8 +636,14 @@ pub enum IoOp {
 pub enum NetOp {
     /// `connect(addr)`: a connected `Socket`.
     Connect,
-    /// `listen(addr)`: a bound `Listener`.
+    /// `listen(addr, reuseaddr)`: a bound `Listener`.
     Listen,
+    /// `udp_bind(addr)`: a bound `UdpSocket`.
+    UdpBind,
+    /// `_connect_unix(path)`: a connected Unix-domain `Socket`.
+    ConnectUnix,
+    /// `_listen_unix(path)`: a bound Unix-domain `Listener`.
+    ListenUnix,
 }
 
 /// The `std.process` call a [`Kind::InterceptProcess`] member is: the engine's `Vm::process_spawn`
@@ -1250,6 +1256,10 @@ mod tests {
             vec![
                 ("connect", Kind::InterceptNet(NetOp::Connect)),
                 ("listen", Kind::InterceptNet(NetOp::Listen)),
+                ("udp_bind", Kind::InterceptNet(NetOp::UdpBind)),
+                ("_connect_unix", Kind::InterceptNet(NetOp::ConnectUnix)),
+                ("_listen_unix", Kind::InterceptNet(NetOp::ListenUnix)),
+                ("resolve", Kind::Blocking),
             ]
         );
         // The intercept kinds are exclusive to their modules: `invoke_native` hands an InterceptIo

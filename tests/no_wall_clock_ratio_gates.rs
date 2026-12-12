@@ -329,7 +329,7 @@ fn sleep_synchronised_tests() -> BTreeSet<String> {
 /// rejected it (the walk returns 68). Obtain it by compiling once with an empty array and copying
 /// the "sleeps but is not listed" list `no_new_rust_test_sleeps_to_order_two_events` reports,
 /// verbatim, the same way `stack_trace_reports_call_chain`'s golden was obtained.
-const SLEEP_SYNCHRONISED_TESTS: [&str; 105] = [
+const SLEEP_SYNCHRONISED_TESTS: [&str; 107] = [
     // `tests/timer_wait_count.rs`. Its `time.sleep_ms(50)` is inside the fixture .chz program's
     // SOURCE STRING: the sender waits so the `wait:` parks with its timer arm armed before the recv
     // arm wins (the shape under test is a timer left armed with no waiter). The Rust test orders
@@ -552,6 +552,14 @@ const SLEEP_SYNCHRONISED_TESTS: [&str; 105] = [
     // `defer` waits (600 ms). No user-visible signal marks "the trip took its stamp", so no channel
     // can replace them; margins are 210 ms and 350 ms. It orders nothing in the Rust test itself.
     "c40_over_memory_then_test_daemon_during_defer",
+    // Plan P2 Unit 1, `src/vm/tests/sched_wake.rs`. Both 50 ms `time.sleep_ms` calls are inside the
+    // fixture .chz programs' SOURCE STRINGS and ARE the order under test: the receiver must be
+    // PARKED in `recv_from` before the sender's datagram (or before the sibling's fault) arrives.
+    // A channel handshake cannot prove the park — the sender could deposit the datagram before the
+    // receiver reaches the syscall, in which case the wake path is never exercised. The Rust tests
+    // assert the wake/cut, and hold for either arrival order once parked.
+    "p2_udp_recv_from_parks_and_wakes_on_data",
+    "p2_udp_recv_from_cancelled_waiter_is_cut",
 ];
 
 #[test]

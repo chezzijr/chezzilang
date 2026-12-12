@@ -904,6 +904,7 @@ impl Checker {
             | Ty::Param(_)
             | Ty::AtomicInt
             | Ty::Socket
+            | Ty::Udp
             | Ty::Listener
             | Ty::Writer
             | Ty::Reader

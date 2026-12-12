@@ -159,6 +159,7 @@ impl Checker {
             | BuiltinType::Channel
             | BuiltinType::Range
             | BuiltinType::Socket
+            | BuiltinType::Udp
             | BuiltinType::Listener
             | BuiltinType::Writer
             | BuiltinType::Reader
@@ -220,6 +221,7 @@ impl Checker {
                     | Ty::AtomicInt
                     | Ty::RwShared(_)
                     | Ty::Socket
+                    | Ty::Udp
                     | Ty::Listener
                     | Ty::Writer
                     | Ty::Reader
@@ -259,6 +261,7 @@ impl Checker {
                     | Ty::AtomicInt
                     | Ty::RwShared(_)
                     | Ty::Socket
+                    | Ty::Udp
                     | Ty::Listener
                     | Ty::Writer
                     | Ty::Reader
@@ -312,6 +315,7 @@ impl Checker {
                 | Ty::AtomicInt
                 | Ty::RwShared(_)
                 | Ty::Socket
+                | Ty::Udp
                 | Ty::Listener
                 | Ty::Writer
                 | Ty::Reader
@@ -518,6 +522,7 @@ impl Checker {
             | Ty::AtomicInt
             | Ty::RwShared(_)
             | Ty::Socket
+            | Ty::Udp
             | Ty::Listener
             | Ty::Writer
             | Ty::Reader
@@ -650,6 +655,7 @@ impl Checker {
             | Ty::Result(..)
             | Ty::Option(_)
             | Ty::Socket
+            | Ty::Udp
             | Ty::Listener
             | Ty::Writer
             | Ty::Reader
@@ -872,6 +878,7 @@ fn is_holey(t: &Ty) -> bool {
         | Ty::Param(_)
         | Ty::AtomicInt
         | Ty::Socket
+        | Ty::Udp
         | Ty::Listener
         | Ty::Writer
         | Ty::Reader
@@ -913,6 +920,7 @@ fn arg_matches(listed: &Ty, required: &Ty, join: impl Fn(&Ty, &Ty) -> bool) -> b
         | Ty::AtomicInt
         | Ty::RwShared(_)
         | Ty::Socket
+        | Ty::Udp
         | Ty::Listener
         | Ty::Writer
         | Ty::Reader
@@ -961,6 +969,7 @@ fn element_tys(ty: &Ty) -> Option<Vec<Ty>> {
         | Ty::AtomicInt
         | Ty::RwShared(_)
         | Ty::Socket
+        | Ty::Udp
         | Ty::Listener
         | Ty::Writer
         | Ty::Reader
@@ -1000,6 +1009,7 @@ fn own_type_args(ty: &Ty) -> Vec<Ty> {
         | Ty::Param(_)
         | Ty::AtomicInt
         | Ty::Socket
+        | Ty::Udp
         | Ty::Listener
         | Ty::Writer
         | Ty::Reader

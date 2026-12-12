@@ -67,7 +67,7 @@ pub(super) fn deadline_gap_wake(
 /// `*sent` per `write(2)`. `Ok(())` once `*sent == data.len()`; a `WouldBlock` (or any other error)
 /// returns with `*sent` holding the bytes already sent, so the caller can park and resume there.
 pub(super) fn write_from(
-    stream: &mut std::net::TcpStream,
+    stream: &mut impl std::io::Write,
     data: &[u8],
     sent: &mut usize,
 ) -> std::io::Result<()> {
@@ -125,6 +125,7 @@ impl Vm {
             | Obj::Atomic(_)
             | Obj::AtomicInt(_)
             | Obj::Socket(_)
+            | Obj::Udp(_)
             | Obj::Listener(_)
             | Obj::Writer(_)
             | Obj::Reader(_)

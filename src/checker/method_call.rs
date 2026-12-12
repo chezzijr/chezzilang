@@ -766,7 +766,7 @@ impl Checker {
                         match self.infer_value(a) {
                             Ty::Bytes | Ty::ByteArray | Ty::Unknown => {}
                             Ty::List(elem) if matches!(elem.scalar(), Ty::Int | Ty::Unknown) => {}
-                            other @ Ty::Int | other @ Ty::Float | other @ Ty::Bool | other @ Ty::Str | other @ Ty::Nil | other @ Ty::List(_) | other @ Ty::Map(..) | other @ Ty::Set(_) | other @ Ty::Func { .. } | other @ Ty::Tuple(_) | other @ Ty::Struct(..) | other @ Ty::Enum(..) | other @ Ty::Param(_) | other @ Ty::Result(..) | other @ Ty::Option(_) | other @ Ty::Channel(_) | other @ Ty::Shared(_) | other @ Ty::Atomic(_) | other @ Ty::AtomicInt | other @ Ty::RwShared(_) | other @ Ty::Socket | other @ Ty::Listener | other @ Ty::Writer | other @ Ty::Reader | other @ Ty::Child | other @ Ty::Ptr | other @ Ty::Width(_) | other @ Ty::Protocol(..) | other @ Ty::Module(_) | other @ Ty::Var(_) => self.error(
+                            other @ Ty::Int | other @ Ty::Float | other @ Ty::Bool | other @ Ty::Str | other @ Ty::Nil | other @ Ty::List(_) | other @ Ty::Map(..) | other @ Ty::Set(_) | other @ Ty::Func { .. } | other @ Ty::Tuple(_) | other @ Ty::Struct(..) | other @ Ty::Enum(..) | other @ Ty::Param(_) | other @ Ty::Result(..) | other @ Ty::Option(_) | other @ Ty::Channel(_) | other @ Ty::Shared(_) | other @ Ty::Atomic(_) | other @ Ty::AtomicInt | other @ Ty::RwShared(_) | other @ Ty::Socket | other @ Ty::Udp | other @ Ty::Listener | other @ Ty::Writer | other @ Ty::Reader | other @ Ty::Child | other @ Ty::Ptr | other @ Ty::Width(_) | other @ Ty::Protocol(..) | other @ Ty::Module(_) | other @ Ty::Var(_) => self.error(
                                 a.span,
                                 format!("extend() expects a bytes, a bytearray, or a List[int], got {other}"),
                             ),
@@ -1076,6 +1076,7 @@ impl Checker {
                     | Ty::AtomicInt
                     | Ty::RwShared(_)
                     | Ty::Socket
+                    | Ty::Udp
                     | Ty::Listener
                     | Ty::Writer
                     | Ty::Reader
@@ -1210,6 +1211,15 @@ impl Checker {
             // their `Result`.
             Ty::Socket => self.infer_fixed_native_handle_method(
                 BuiltinType::Socket.name(),
+                method,
+                name_span,
+                &obj_ty,
+                type_args,
+                args,
+                span,
+            ),
+            Ty::Udp => self.infer_fixed_native_handle_method(
+                BuiltinType::Udp.name(),
                 method,
                 name_span,
                 &obj_ty,

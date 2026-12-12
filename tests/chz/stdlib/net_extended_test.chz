@@ -1,0 +1,119 @@
+import std.net
+import std.fs
+import std.os
+
+# P2 Unit 1 — `std.net` breadth: UDP, Unix stream sockets, DNS resolve, socket options and
+# `reuseaddr`. Every case binds an ephemeral port ("127.0.0.1:0") so the tests can run in parallel,
+# and every helper returns `None!` so a failure names its own fault instead of a bare `false`.
+
+fn expect_ok(r: None!):
+    match r:
+        ?_: pass
+        !e: assert false, e.error()
+
+fn err_text[T](r: T!) -> str:
+    match r:
+        ?_: return "returned Ok"
+        !e: return e.error()
+
+# UDP: `local_addr` names the bound ephemeral port, `send_to`/`recv_from` round-trip one datagram
+# with the sender's address, and a poll-once `recv_from` on an empty socket says `timeout`.
+fn udp_round_trip() -> None!:
+    a := net.udp_bind("127.0.0.1:0")?
+    b := net.udp_bind("127.0.0.1:0")?
+    a_addr := a.local_addr()?.str()
+    b_addr := b.local_addr()?.str()
+    assert a_addr != "127.0.0.1:0", "udp_bind did not pick a port: {a_addr}"
+    assert b_addr != "127.0.0.1:0", "udp_bind did not pick a port: {b_addr}"
+    sent := a.send_to(b"ping", b_addr)?
+    assert sent == 4, "send_to returned {sent}, want 4"
+    pair := b.recv_from(64, ?1000)?
+    data, peer := pair
+    text := data.decode()?
+    assert text == "ping", text
+    assert peer == a_addr, "recv_from peer = {peer}, want {a_addr}"
+    msg := err_text(b.recv_from(64, ?0))
+    assert msg == "timeout", "an empty poll-once recv_from says {msg}"
+    a.close()
+    b.close()
+
+# Unix stream: listen + connect on a path, both directions, and the addresses are the path. A
+# second `listen_unix` on a live path is `!e` (EADDRINUSE). The caller owns the path, so the test
+# removes it and asserts `connect_unix` to a missing path is `!e`.
+fn unix_stream_round_trip() -> None!:
+    p := os.temp_dir().str() + "/chz_net_ext_{os.getpid()}.sock"
+    ln := net.listen_unix(p)?
+    c := net.connect_unix(p)?
+    s := ln.accept()?
+    assert c.peer_addr()?.str() == p, "client peer_addr = {c.peer_addr()?.str()}, want {p}"
+    assert s.local_addr()?.str() == p, "server local_addr = {s.local_addr()?.str()}, want {p}"
+    assert c.write("hi")? == 2
+    assert s.read(2)? == "hi"
+    assert s.write("yo")? == 2
+    assert c.read(2)? == "yo"
+    msg := err_text(net.listen_unix(p))
+    assert msg != "returned Ok", "a second listen_unix on a live path succeeded"
+    c.close()
+    s.close()
+    ln.close()
+    fs.remove_file(p)?
+    msg = err_text(net.connect_unix(p))
+    assert msg != "returned Ok", "connect_unix to a removed path returned Ok"
+
+# `resolve` hands back at least one numeric address; localhost must include its loopback entry.
+fn resolve_localhost() -> None!:
+    xs := net.resolve("localhost")?
+    assert xs.len() > 0, "resolve(localhost) is empty"
+    has_loopback := false
+    for a in xs:
+        if a == "127.0.0.1" or a == "::1":
+            has_loopback = true
+    assert has_loopback, "resolve(localhost) = {xs}"
+
+# The live-fd options succeed on a connected socket and are `!e` after `close`.
+fn socket_options() -> None!:
+    ln := net.listen("127.0.0.1:0")?
+    c := net.connect(ln.addr()?)?
+    s := ln.accept()?
+    c.set_nodelay(true)?
+    c.set_nodelay(false)?
+    c.set_keepalive(true)?
+    s.set_nodelay(true)?
+    s.set_keepalive(true)?
+    c.close()
+    assert err_text(c.set_nodelay(true)) != "returned Ok", "set_nodelay on a closed socket"
+    assert err_text(c.set_keepalive(true)) != "returned Ok", "set_keepalive on a closed socket"
+    s.close()
+    ln.close()
+
+# `reuseaddr` is applied before bind. A server-side active close leaves the port in TIME_WAIT, so a
+# rebind without the flag is `!e` and with it succeeds (the OS that enforces TIME_WAIT is Linux).
+fn reuseaddr_before_bind() -> None!:
+    ln := net.listen("127.0.0.1:0", true)?
+    addr := ln.addr()?
+    c := net.connect(addr)?
+    s := ln.accept()?
+    s.close()
+    c.close()
+    ln.close()
+    match net.listen(addr, true):
+        ?l: l.close()
+        !e: assert false, "reuseaddr rebind failed: {e.error()}"
+    match net.listen(addr):
+        ?_: assert false, "rebind without reuseaddr succeeded (want !e on Linux)"
+        !e: pass
+
+test fn udp_send_and_recv_round_trip_with_a_timeout():
+    expect_ok(udp_round_trip())
+
+test fn unix_listen_and_connect_round_trip():
+    expect_ok(unix_stream_round_trip())
+
+test fn resolve_returns_numeric_loopback_addresses():
+    expect_ok(resolve_localhost())
+
+test fn socket_options_apply_live_and_err_after_close():
+    expect_ok(socket_options())
+
+test fn reuseaddr_must_be_set_before_bind():
+    expect_ok(reuseaddr_before_bind())

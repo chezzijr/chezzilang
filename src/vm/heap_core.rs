@@ -44,6 +44,7 @@ fn is_arc_core(o: &Obj) -> bool {
         | Obj::Atomic(_)
         | Obj::AtomicInt(_)
         | Obj::Socket(_)
+        | Obj::Udp(_)
         | Obj::Listener(_)
         | Obj::Writer(_)
         | Obj::Reader(_)

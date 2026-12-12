@@ -451,6 +451,7 @@ impl Checker {
                             | BuiltinType::ByteArray
                             | BuiltinType::Range
                             | BuiltinType::Socket
+                            | BuiltinType::Udp
                             | BuiltinType::Listener
                             | BuiltinType::Writer
                             | BuiltinType::Reader

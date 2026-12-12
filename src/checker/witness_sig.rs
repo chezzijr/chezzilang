@@ -124,6 +124,7 @@ impl Checker {
             | BuiltinType::Iterator => b.applied_ty(vec![one()]),
             BuiltinType::AtomicInt
             | BuiltinType::Socket
+            | BuiltinType::Udp
             | BuiltinType::Listener
             | BuiltinType::Writer
             | BuiltinType::Reader
@@ -554,6 +555,7 @@ impl Checker {
             | Ty::Param(_)
             | Ty::AtomicInt
             | Ty::Socket
+            | Ty::Udp
             | Ty::Listener
             | Ty::Writer
             | Ty::Reader

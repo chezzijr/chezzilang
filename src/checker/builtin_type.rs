@@ -18,6 +18,7 @@ pub(crate) enum BuiltinType {
     Channel,
     Range,
     Socket,
+    Udp,
     Listener,
     Writer,
     Reader,
@@ -31,7 +32,7 @@ pub(crate) enum BuiltinType {
 }
 
 impl BuiltinType {
-    pub(crate) const ALL: [BuiltinType; 23] = [
+    pub(crate) const ALL: [BuiltinType; 24] = [
         BuiltinType::Int,
         BuiltinType::Float,
         BuiltinType::Bool,
@@ -45,6 +46,7 @@ impl BuiltinType {
         BuiltinType::Channel,
         BuiltinType::Range,
         BuiltinType::Socket,
+        BuiltinType::Udp,
         BuiltinType::Listener,
         BuiltinType::Writer,
         BuiltinType::Reader,
@@ -72,6 +74,7 @@ impl BuiltinType {
             BuiltinType::Channel => "Channel",
             BuiltinType::Range => "Range",
             BuiltinType::Socket => "Socket",
+            BuiltinType::Udp => "UdpSocket",
             BuiltinType::Listener => "Listener",
             BuiltinType::Writer => "Writer",
             BuiltinType::Reader => "Reader",
@@ -109,6 +112,7 @@ impl BuiltinType {
             Ty::Atomic(_) => BuiltinType::Atomic,
             Ty::AtomicInt => BuiltinType::AtomicInt,
             Ty::Socket => BuiltinType::Socket,
+            Ty::Udp => BuiltinType::Udp,
             Ty::Listener => BuiltinType::Listener,
             Ty::Writer => BuiltinType::Writer,
             Ty::Reader => BuiltinType::Reader,
@@ -153,6 +157,7 @@ impl BuiltinType {
             | BuiltinType::Channel
             | BuiltinType::Range
             | BuiltinType::Socket
+            | BuiltinType::Udp
             | BuiltinType::Listener
             | BuiltinType::Writer
             | BuiltinType::Reader
@@ -170,6 +175,7 @@ impl BuiltinType {
     pub(crate) fn plain_ty(self) -> Option<Ty> {
         match self {
             BuiltinType::Socket => Some(Ty::Socket),
+            BuiltinType::Udp => Some(Ty::Udp),
             BuiltinType::Listener => Some(Ty::Listener),
             BuiltinType::Writer => Some(Ty::Writer),
             BuiltinType::Reader => Some(Ty::Reader),
@@ -219,6 +225,7 @@ impl BuiltinType {
             | BuiltinType::ByteArray
             | BuiltinType::Range
             | BuiltinType::Socket
+            | BuiltinType::Udp
             | BuiltinType::Listener
             | BuiltinType::Writer
             | BuiltinType::Reader
@@ -256,7 +263,7 @@ impl BuiltinType {
             | BuiltinType::Channel
             | BuiltinType::Range => None,
             BuiltinType::Iterator => super::graph_pass::std_protocol_owner(self.name()),
-            BuiltinType::Socket | BuiltinType::Listener => Some("std.net"),
+            BuiltinType::Socket | BuiltinType::Udp | BuiltinType::Listener => Some("std.net"),
             BuiltinType::Writer | BuiltinType::Reader => Some("std.io"),
             BuiltinType::Child => Some("std.process"),
             BuiltinType::Ptr | BuiltinType::OwnedStr => Some("std.ffi"),

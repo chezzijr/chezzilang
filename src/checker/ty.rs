@@ -380,6 +380,9 @@ pub enum Ty {
     /// `Socket` — a connected non-blocking TCP stream (D6), produced by `std.net.connect` /
     /// `Listener.accept`. Non-generic; a `spawn`ed fiber can service it.
     Socket,
+    /// `UdpSocket` — a bound non-blocking datagram socket (P2), produced by `std.net.udp_bind`.
+    /// Non-generic; a `spawn`ed fiber can service it.
+    Udp,
     /// `Listener` — a non-blocking accepting TCP socket (D6), produced by `std.net.listen`. Non-generic,
     /// like `Socket`.
     Listener,
@@ -495,6 +498,7 @@ impl Ty {
             | Ty::AtomicInt
             | Ty::RwShared(_)
             | Ty::Socket
+            | Ty::Udp
             | Ty::Listener
             | Ty::Writer
             | Ty::Reader
@@ -551,6 +555,7 @@ impl Ty {
             | Ty::AtomicInt
             | Ty::RwShared(_)
             | Ty::Socket
+            | Ty::Udp
             | Ty::Listener
             | Ty::Writer
             | Ty::Reader
@@ -602,6 +607,7 @@ impl Ty {
             | Ty::AtomicInt
             | Ty::RwShared(_)
             | Ty::Socket
+            | Ty::Udp
             | Ty::Listener
             | Ty::Writer
             | Ty::Reader
@@ -645,6 +651,7 @@ impl Ty {
             | other @ Ty::AtomicInt
             | other @ Ty::RwShared(_)
             | other @ Ty::Socket
+            | other @ Ty::Udp
             | other @ Ty::Listener
             | other @ Ty::Writer
             | other @ Ty::Reader
@@ -698,6 +705,7 @@ impl Ty {
                 | Ty::Param(_)
                 | Ty::AtomicInt
                 | Ty::Socket
+                | Ty::Udp
                 | Ty::Listener
                 | Ty::Writer
                 | Ty::Reader
@@ -743,6 +751,7 @@ impl Ty {
             | Ty::AtomicInt
             | Ty::RwShared(_)
             | Ty::Socket
+            | Ty::Udp
             | Ty::Listener
             | Ty::Writer
             | Ty::Reader
@@ -839,6 +848,7 @@ pub fn compatible(expected: &Ty, actual: &Ty) -> bool {
         }
         (AtomicInt, AtomicInt)
         | (Socket, Socket)
+        | (Udp, Udp)
         | (Listener, Listener)
         | (Writer, Writer)
         | (Reader, Reader)
@@ -946,6 +956,7 @@ impl fmt::Display for Operand<'_> {
             | Ty::AtomicInt
             | Ty::RwShared(_)
             | Ty::Socket
+            | Ty::Udp
             | Ty::Listener
             | Ty::Writer
             | Ty::Reader
@@ -1092,6 +1103,7 @@ impl Ty {
             | Ty::Param(_)
             | Ty::AtomicInt
             | Ty::Socket
+            | Ty::Udp
             | Ty::Listener
             | Ty::Writer
             | Ty::Reader
@@ -1175,6 +1187,7 @@ impl Ty {
             Ty::Atomic(t) => write!(f, "Atomic[{}]", Named(t, names, show_labels)),
             Ty::AtomicInt => write!(f, "AtomicInt"),
             Ty::Socket => write!(f, "Socket"),
+            Ty::Udp => write!(f, "UdpSocket"),
             Ty::Listener => write!(f, "Listener"),
             Ty::Writer => write!(f, "Writer"),
             Ty::Reader => write!(f, "Reader"),

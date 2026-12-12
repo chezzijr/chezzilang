@@ -91,6 +91,7 @@ fn dom_of_ty(chk: &Checker, ty: &Ty) -> Dom {
         | Ty::AtomicInt
         | Ty::RwShared(_)
         | Ty::Socket
+        | Ty::Udp
         | Ty::Listener
         | Ty::Writer
         | Ty::Reader

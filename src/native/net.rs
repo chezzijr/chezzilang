@@ -20,9 +20,12 @@
 //! there, so it can't time out), though a `timeout_ms == 0` would-block still surfaces `Err("timeout")`
 //! since the poll-once check precedes the engine gate. Either way the top-level result is an `Err`.
 
-use super::{Host, HostError, Kind, NativeFn, NativeRet, NetOp};
+use super::{Host, HostError, Kind, NativeFn, NativeRet, NetOp, expect_args};
 use socket2::{Domain, Protocol, SockAddr, Socket, Type};
 use std::net::{TcpListener, TcpStream, ToSocketAddrs};
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::Path;
 
 /// Start a **non-blocking** TCP connect to `addr` (a `"host:port"` string). Returns the connecting
 /// stream plus whether the handshake is still in flight: `(_, false)` ⇒ connected synchronously (the
@@ -71,9 +74,78 @@ fn resolve(addr: &str) -> std::io::Result<std::net::SocketAddr> {
 /// Bind a non-blocking accepting socket to `addr` (a `"host:port"` string). Non-blocking, so an
 /// `accept` with no pending connection parks the fiber rather than blocking the worker.
 pub fn listen_nonblocking(addr: &str) -> std::io::Result<TcpListener> {
-    let listener = TcpListener::bind(addr)?;
+    listen_nonblocking_opts(addr, false)
+}
+
+/// P2 — `listen(addr, reuseaddr)`: with `reuseaddr`, SO_REUSEADDR is set **before** bind (the only
+/// place it can be), so a rebind over a TIME_WAIT port succeeds.
+pub fn listen_nonblocking_opts(addr: &str, reuseaddr: bool) -> std::io::Result<TcpListener> {
+    // Bind through `socket2` for BOTH settings: `std::net::TcpListener::bind` sets SO_REUSEADDR on
+    // Unix by default, which would make `reuseaddr: false` indistinguishable from `true`. Setting
+    // it EXPLICITLY (including clearing it) is what makes the flag mean what it says.
+    let target = resolve(addr)?;
+    let domain = if target.is_ipv4() {
+        Domain::IPV4
+    } else {
+        Domain::IPV6
+    };
+    let socket = Socket::new(domain, Type::STREAM, Some(Protocol::TCP))?;
+    socket.set_reuse_address(reuseaddr)?;
+    socket.bind(&SockAddr::from(target))?;
+    socket.listen(128)?;
+    let listener: TcpListener = socket.into();
     listener.set_nonblocking(true)?;
     Ok(listener)
+}
+
+/// P2 — connect a non-blocking Unix-domain stream to `path` (raw bytes). The caller owns the path:
+/// nothing is removed on close.
+pub fn connect_unix_nonblocking(path: &[u8]) -> std::io::Result<UnixStream> {
+    let p = Path::new(std::ffi::OsStr::from_bytes(path));
+    let stream = UnixStream::connect(p)?;
+    stream.set_nonblocking(true)?;
+    Ok(stream)
+}
+
+/// P2 — bind + listen on a non-blocking Unix-domain stream at `path` (raw bytes). The caller owns
+/// the path: an existing socket file is NOT removed, so a second bind is the OS's EADDRINUSE.
+pub fn listen_unix_nonblocking(path: &[u8]) -> std::io::Result<UnixListener> {
+    let p = Path::new(std::ffi::OsStr::from_bytes(path));
+    let listener = UnixListener::bind(p)?;
+    listener.set_nonblocking(true)?;
+    Ok(listener)
+}
+
+/// P2 — bind a non-blocking UDP socket to `addr` (a `"host:port"` string).
+pub fn udp_bind_nonblocking(addr: &str) -> std::io::Result<std::net::UdpSocket> {
+    let socket = std::net::UdpSocket::bind(addr)?;
+    socket.set_nonblocking(true)?;
+    Ok(socket)
+}
+
+/// P2 — `resolve(host)`: getaddrinfo, deduped numeric addresses in resolution order.
+pub fn resolve_host(host: &str) -> std::io::Result<Vec<String>> {
+    let mut out: Vec<String> = Vec::new();
+    for addr in (host, 0u16).to_socket_addrs()? {
+        let ip = addr.ip().to_string();
+        if !out.contains(&ip) {
+            out.push(ip);
+        }
+    }
+    Ok(out)
+}
+
+/// `resolve(host)` — getaddrinfo, deduped numeric addresses. An empty result is a recoverable `!e`.
+fn resolve_member(h: &mut dyn Host) -> Result<NativeRet, HostError> {
+    expect_args(h, "resolve", 1)?;
+    let host = h.arg_str(0)?;
+    match resolve_host(&host) {
+        Ok(xs) if !xs.is_empty() => Ok(NativeRet::Ok(Box::new(NativeRet::List(
+            xs.into_iter().map(NativeRet::Str).collect(),
+        )))),
+        Ok(_) => Ok(NativeRet::Err(format!("no address resolved for {host}"))),
+        Err(e) => Ok(NativeRet::Err(format!("{host}: {e}"))),
+    }
 }
 
 /// Placeholder for an engine-intercepted member: `Vm::invoke_native` handles `std.net.connect` /
@@ -85,12 +157,24 @@ fn intercepted(_h: &mut dyn Host) -> Result<NativeRet, HostError> {
     })
 }
 
-/// Callable members. `(name, fn, kind)`. Both are intercepted in the VM (see module docs); the entries
-/// exist so the member resolves to an `Obj::Native` carrying the [`Kind::InterceptNet`] the
-/// interception keys on.
+/// Callable members. `(name, fn, kind)`. The handle allocators are intercepted in the VM (see module
+/// docs); the entries exist so the member resolves to an `Obj::Native` carrying the
+/// [`Kind::InterceptNet`] the interception keys on. `resolve` is a plain off-heap blocking native.
 pub const MEMBERS: &[(&str, NativeFn, Kind)] = &[
     ("connect", intercepted, Kind::InterceptNet(NetOp::Connect)),
     ("listen", intercepted, Kind::InterceptNet(NetOp::Listen)),
+    ("udp_bind", intercepted, Kind::InterceptNet(NetOp::UdpBind)),
+    (
+        "_connect_unix",
+        intercepted,
+        Kind::InterceptNet(NetOp::ConnectUnix),
+    ),
+    (
+        "_listen_unix",
+        intercepted,
+        Kind::InterceptNet(NetOp::ListenUnix),
+    ),
+    ("resolve", resolve_member, Kind::Blocking),
 ];
 
 #[cfg(test)]
@@ -171,6 +255,60 @@ mod tests {
     fn bad_address_errors() {
         assert!(listen_nonblocking("not-an-address").is_err());
         assert!(connect_nonblocking("not-an-address").is_err());
+    }
+
+    /// P2 — `udp_bind_nonblocking("127.0.0.1:0")` picks a real ephemeral port and leaves the socket
+    /// non-blocking (an empty `recv_from` would-block).
+    #[test]
+    fn udp_bind_picks_an_ephemeral_port() {
+        let socket = udp_bind_nonblocking("127.0.0.1:0").unwrap();
+        assert_ne!(socket.local_addr().unwrap().port(), 0);
+        let mut buf = [0u8; 8];
+        match socket.recv_from(&mut buf) {
+            Err(e) if e.kind() == ErrorKind::WouldBlock => {}
+            other => panic!("expected WouldBlock reading an empty udp socket, got {other:?}"),
+        }
+    }
+
+    /// P2 — `resolve_host("localhost")` yields numeric loopback addresses, deduped.
+    #[test]
+    fn resolve_localhost_includes_loopback() {
+        let xs = resolve_host("localhost").unwrap();
+        assert!(!xs.is_empty(), "resolve(localhost) is empty");
+        assert!(
+            xs.iter().any(|a| a == "127.0.0.1" || a == "::1"),
+            "resolve(localhost) = {xs:?}"
+        );
+        let mut deduped = xs.clone();
+        deduped.dedup();
+        assert_eq!(deduped, xs, "resolve_host returned a duplicate address");
+    }
+
+    /// P2 — a Unix listener + connect on a temp path, both non-blocking, and the second bind on the
+    /// live path is the OS's EADDRINUSE (the caller owns the path).
+    #[test]
+    fn unix_listen_and_connect_are_nonblocking() {
+        let path =
+            std::env::temp_dir().join(format!("chezzi_net_unix_{}.sock", std::process::id()));
+        let raw = path.as_os_str().as_bytes();
+        let listener = listen_unix_nonblocking(raw).expect("bind a fresh path");
+        match listener.accept() {
+            Err(e) if e.kind() == ErrorKind::WouldBlock => {}
+            other => panic!("expected WouldBlock on an idle unix accept, got {other:?}"),
+        }
+        let _stream = connect_unix_nonblocking(raw).expect("connect the live path");
+        let (accepted, _) = listener.accept().expect("the pending connection");
+        accepted.set_nonblocking(true).unwrap();
+        let mut buf = [0u8; 1];
+        match std::io::Read::read(&mut (&accepted), &mut buf) {
+            Err(e) if e.kind() == ErrorKind::WouldBlock => {}
+            other => panic!("expected WouldBlock reading a silent unix peer, got {other:?}"),
+        }
+        assert!(
+            listen_unix_nonblocking(raw).is_err(),
+            "second bind on a live path"
+        );
+        let _ = std::fs::remove_file(&path);
     }
 
     /// Spin until a non-blocking connect completes (its peer address becomes available). Loopback

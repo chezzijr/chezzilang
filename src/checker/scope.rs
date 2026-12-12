@@ -551,6 +551,7 @@ impl Checker {
             | Ty::AtomicInt
             | Ty::RwShared(..)
             | Ty::Socket
+            | Ty::Udp
             | Ty::Listener
             | Ty::Writer
             | Ty::Reader
@@ -718,6 +719,7 @@ impl Checker {
             | want @ Ty::AtomicInt
             | want @ Ty::RwShared(_)
             | want @ Ty::Socket
+            | want @ Ty::Udp
             | want @ Ty::Listener
             | want @ Ty::Writer
             | want @ Ty::Reader

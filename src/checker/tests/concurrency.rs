@@ -1036,7 +1036,7 @@ fn net_handle_bare_construction_rejected_after_import() {
     // `import std.net` must NOT make bare `Socket(...)`/`Listener(...)` a from-nothing constructor
     // (a value comes only from `connect`/`listen`/`accept`). Guarded because the import struct-defs
     // loop otherwise seeds them into `struct_names`.
-    for name in ["Socket", "Listener"] {
+    for name in ["Socket", "Listener", "UdpSocket"] {
         let errs = check_entry(&format!(
             "import std.net\nfn main():\n    x := {name}()\n    print(1)\nmain()\n"
         ));

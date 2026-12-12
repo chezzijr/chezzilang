@@ -38,6 +38,14 @@
 # `read`/`write`/`read_bytes`/`write_bytes`/`accept` take an optional `timeout_ms: int? = None`
 # (Python's `settimeout(None)`, Rust's `set_read_timeout(None)`): `None` waits, `0` polls once, `n > 0`
 # waits at most n ms and then gives `!"timeout"`; a negative value polls once, as `0`.
+#
+# P2 (net breadth) — a `Socket` may be a TCP stream or a Unix-domain stream; the fd is an fd, so
+# `read`/`write`/`close` are the same. `local_addr`/`peer_addr` hand back the raw address as
+# `path.Path` (`host:port` for TCP, the socket path for Unix). The socket OPTIONS apply to the live
+# fd (`!e` after `close`); `reuseaddr` is the one option that must be set BEFORE `bind`, hence the
+# `listen` parameter.
+
+import std.path
 
 native struct Socket(Eq, Stringable):
     # up to `n` bytes decoded as UTF-8 (`!e` on binary data, EOF, or a timeout)
@@ -52,16 +60,67 @@ native struct Socket(Eq, Stringable):
     # also `-> None`; Go's `Close() error` reports it, a divergence). Contrast `io.Writer.close(self) ->
     # None!`, which gets this right.
     native fn close(self) -> None
+    # TCP_NODELAY on the live fd (`!e` after `close`, or on a socket that cannot set it)
+    native fn set_nodelay(self, on: bool) -> None!
+    # SO_KEEPALIVE on the live fd (`!e` after `close`, or on a socket that cannot set it)
+    native fn set_keepalive(self, on: bool) -> None!
+    # the raw local address bytes (`host:port` for TCP, the path for Unix)
+    native fn _local_addr_bytes(self) -> bytes!
+    # the raw peer address bytes (`host:port` for TCP, the path for Unix)
+    native fn _peer_addr_bytes(self) -> bytes!
+    # the local address as a `path.Path` (raw bytes: non-UTF-8 safe)
+    fn local_addr(self) -> path.Path!:
+        return ?path.Path(self._local_addr_bytes()?)
+    # the peer address as a `path.Path` (raw bytes: non-UTF-8 safe)
+    fn peer_addr(self) -> path.Path!:
+        return ?path.Path(self._peer_addr_bytes()?)
 
 native struct Listener(Eq, Stringable):
     # the next connection (`!e` on a socket error or timeout)
     native fn accept(self, timeout_ms: int? = None) -> Socket!
-    # the local address as `host:port`
+    # the local address as `host:port` (the TCP-friendly form; stays `str!` for compatibility)
     native fn addr(self) -> str!
+    # Same swallow as `Socket.close` above.
+    native fn close(self) -> None
+    # the raw local address bytes (`host:port` for TCP, the path for Unix)
+    native fn _local_addr_bytes(self) -> bytes!
+    # the local address as a `path.Path`
+    fn local_addr(self) -> path.Path!:
+        return ?path.Path(self._local_addr_bytes()?)
+
+# `UdpSocket` — a bound, non-blocking datagram socket (P2). `send_to`/`recv_from` are one datagram;
+# `recv_from` truncates the payload to `n` and reports the peer's `host:port`. `timeout_ms` mirrors
+# the stream ops (`0` polls once, `n > 0` waits, `None` waits). `close` is a plain `None`, like
+# `Socket.close`.
+native struct UdpSocket(Eq, Stringable):
+    # send one datagram to `addr`, returning the byte count (`!e` on a socket error)
+    native fn send_to(self, data: bytes, addr: str) -> int!
+    # receive one datagram (up to `n` bytes) as `(data, peer)` (`!e` on a socket error or timeout)
+    native fn recv_from(self, n: int, timeout_ms: int? = None) -> (bytes, str)!
+    # the raw local address bytes (`host:port`)
+    native fn _local_addr_bytes(self) -> bytes!
+    # the local address as a `path.Path`
+    fn local_addr(self) -> path.Path!:
+        return ?path.Path(self._local_addr_bytes()?)
     # Same swallow as `Socket.close` above.
     native fn close(self) -> None
 
 # open a TCP connection to `addr` (`!e` when the dial fails)
 native fn connect(addr: str) -> Socket!
-# bind and listen on `addr`, e.g. `"127.0.0.1:8080"` (`!e` when the bind fails)
-native fn listen(addr: str) -> Listener!
+# bind and listen on `addr`, e.g. `"127.0.0.1:8080"` (`!e` when the bind fails). `reuseaddr` sets
+# SO_REUSEADDR BEFORE bind, so a rebind over a TIME_WAIT port succeeds.
+native fn listen(addr: str, reuseaddr: bool = false) -> Listener!
+# bind a UDP socket on `addr`, e.g. `"127.0.0.1:0"` (`!e` when the bind fails)
+native fn udp_bind(addr: str) -> UdpSocket!
+# connect a Unix-domain stream socket to `path` (the caller owns the path; close removes nothing)
+fn connect_unix(path: PathLike) -> Socket!:
+    return _connect_unix(path.as_path())
+# bind + listen on a Unix-domain `path` (the caller owns the path; close removes nothing)
+fn listen_unix(path: PathLike) -> Listener!:
+    return _listen_unix(path.as_path())
+# resolve `host` to its numeric addresses (getaddrinfo, deduped; `!e` when nothing resolves)
+native fn resolve(host: str) -> List[str]!
+# the byte-level Unix-connect seam (`connect_unix` wraps it with `PathLike`)
+native fn _connect_unix(path: bytes) -> Socket!
+# the byte-level Unix-listen seam (`listen_unix` wraps it with `PathLike`)
+native fn _listen_unix(path: bytes) -> Listener!

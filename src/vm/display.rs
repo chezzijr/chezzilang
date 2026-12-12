@@ -124,6 +124,7 @@ impl Vm {
                 | Obj::Atomic(_)
                 | Obj::AtomicInt(_)
                 | Obj::Socket(_)
+                | Obj::Udp(_)
                 | Obj::Listener(_)
                 | Obj::Writer(_)
                 | Obj::Reader(_)
@@ -329,6 +330,14 @@ impl Vm {
                 Obj::Listener(core) => Ok(format!(
                     "Listener({})",
                     if core.listener.lock().unwrap().is_some() {
+                        "open"
+                    } else {
+                        "closed"
+                    }
+                )),
+                Obj::Udp(core) => Ok(format!(
+                    "UdpSocket({})",
+                    if core.socket.lock().unwrap().is_some() {
                         "open"
                     } else {
                         "closed"
@@ -945,6 +954,7 @@ impl Vm {
             | Obj::Atomic(_)
             | Obj::AtomicInt(_)
             | Obj::Socket(_)
+            | Obj::Udp(_)
             | Obj::Listener(_)
             | Obj::Writer(_)
             | Obj::Reader(_)
@@ -1125,6 +1135,7 @@ impl Vm {
             Obj::Channel(_)
             | Obj::AtomicInt(_)
             | Obj::Socket(_)
+            | Obj::Udp(_)
             | Obj::Listener(_)
             | Obj::Ptr(_) => out.push_str(&self.display_guarded(v, d)?),
             // A read or write can hold the handle's lock while it waits detached (a FIFO read):

@@ -963,8 +963,12 @@ fn net_sig_from_file_not_native_module_sig() {
     assert_eq!(connect.params, vec![Ty::Str]);
     assert_eq!(connect.ret, Ty::result(Ty::Socket));
     let listen = sig.certain_fn("listen").expect("net.listen");
-    assert_eq!(listen.params, vec![Ty::Str]);
+    assert_eq!(listen.params, vec![Ty::Str, Ty::Bool]);
     assert_eq!(listen.ret, Ty::result(Ty::Listener));
+    assert_eq!(listen.min_params, 1);
+    let resolve = sig.certain_fn("resolve").expect("net.resolve");
+    assert_eq!(resolve.params, vec![Ty::Str]);
+    assert_eq!(resolve.ret, Ty::result(Ty::list(Ty::Str)));
     let socket = sig
         .struct_defs
         .get("Socket")
@@ -973,7 +977,17 @@ fn net_sig_from_file_not_native_module_sig() {
     smeths.sort();
     assert_eq!(
         smeths,
-        ["close", "read", "read_bytes", "write", "write_bytes"]
+        [
+            "close",
+            "local_addr",
+            "peer_addr",
+            "read",
+            "read_bytes",
+            "set_keepalive",
+            "set_nodelay",
+            "write",
+            "write_bytes",
+        ]
     );
     // R1 — the binary twins: `read_bytes -> Result[bytes]`, `write_bytes(bytes) -> Result[int]`.
     let read_bytes = socket.methods.get("read_bytes").unwrap();
@@ -1000,7 +1014,7 @@ fn net_sig_from_file_not_native_module_sig() {
         .expect("net.Listener struct_def");
     let mut lmeths: Vec<&str> = listener.methods.keys().map(String::as_str).collect();
     lmeths.sort();
-    assert_eq!(lmeths, ["accept", "addr", "close"]);
+    assert_eq!(lmeths, ["accept", "addr", "close", "local_addr"]);
     let accept = listener.methods.get("accept").unwrap();
     assert_eq!(accept.params, vec![Ty::option(Ty::Int)]);
     assert_eq!(accept.ret, Ty::result(Ty::Socket));

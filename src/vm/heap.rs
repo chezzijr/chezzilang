@@ -11,7 +11,7 @@
 use super::chzstr::ChzStr;
 use super::core::{
     AtomicCore, AtomicIntCore, ChannelCore, ListenerCore, ReaderCore, RwSharedCore, SharedCore,
-    SocketCore, WriterCore,
+    SocketCore, UdpCore, WriterCore,
 };
 use super::heap_core::HeapCore;
 pub use super::map_data::{MapData, MapEntry, SetData, SetEntry};
@@ -288,6 +288,9 @@ pub enum Obj {
     /// `Listener` (D6) — a *handle* to a non-blocking accepting socket [`ListenerCore`]. See
     /// [`Socket`](Obj::Socket).
     Listener(Arc<ListenerCore>),
+    /// `UdpSocket` (P2) — a *handle* to a bound non-blocking datagram socket [`UdpCore`]. Same
+    /// handle/core split as [`Socket`](Obj::Socket).
+    Udp(Arc<UdpCore>),
     /// `Writer` (R2) — a *handle* to a write-only file/stream [`WriterCore`]. Same handle/core split as
     /// [`Socket`](Obj::Socket); the core holds an fd/buffer (no `GcRef`s), so it traces no GC
     /// children.
@@ -338,6 +341,8 @@ pub enum HandleKind {
     AtomicInt,
     Socket,
     Listener,
+    /// `UdpSocket` (P2) — a bound non-blocking datagram socket handle.
+    Udp,
     Writer,
     Reader,
     Child,
@@ -354,6 +359,7 @@ impl HandleKind {
             HandleKind::AtomicInt => "AtomicInt",
             HandleKind::Socket => "Socket",
             HandleKind::Listener => "Listener",
+            HandleKind::Udp => "UdpSocket",
             HandleKind::Writer => "Writer",
             HandleKind::Reader => "Reader",
             HandleKind::Child => "Child",
@@ -371,6 +377,7 @@ impl Obj {
             Obj::AtomicInt(_) => HandleKind::AtomicInt,
             Obj::Socket(_) => HandleKind::Socket,
             Obj::Listener(_) => HandleKind::Listener,
+            Obj::Udp(_) => HandleKind::Udp,
             Obj::Writer(_) => HandleKind::Writer,
             Obj::Reader(_) => HandleKind::Reader,
             Obj::Child(_) => HandleKind::Child,
@@ -429,6 +436,7 @@ impl Obj {
             | Obj::Atomic(_)
             | Obj::AtomicInt(_)
             | Obj::Socket(_)
+            | Obj::Udp(_)
             | Obj::Listener(_)
             | Obj::Writer(_)
             | Obj::Reader(_)
@@ -467,6 +475,7 @@ impl Obj {
             | Obj::Atomic(_)
             | Obj::AtomicInt(_)
             | Obj::Socket(_)
+            | Obj::Udp(_)
             | Obj::Listener(_)
             | Obj::Writer(_)
             | Obj::Reader(_)
@@ -509,6 +518,7 @@ impl Obj {
             | Obj::Atomic(_)
             | Obj::AtomicInt(_)
             | Obj::Socket(_)
+            | Obj::Udp(_)
             | Obj::Listener(_)
             | Obj::Writer(_)
             | Obj::Reader(_)
@@ -547,6 +557,7 @@ impl Obj {
             | Obj::Atomic(_)
             | Obj::AtomicInt(_)
             | Obj::Socket(_)
+            | Obj::Udp(_)
             | Obj::Listener(_)
             | Obj::Writer(_)
             | Obj::Reader(_)
@@ -578,6 +589,7 @@ impl Obj {
             Obj::AtomicInt(c) => core(Arc::as_ptr(c) as usize),
             Obj::Socket(c) => core(Arc::as_ptr(c) as usize),
             Obj::Listener(c) => core(Arc::as_ptr(c) as usize),
+            Obj::Udp(c) => core(Arc::as_ptr(c) as usize),
             Obj::Writer(c) => core(Arc::as_ptr(c) as usize),
             Obj::Reader(c) => core(Arc::as_ptr(c) as usize),
             Obj::Child(c) => core(Arc::as_ptr(c) as usize),
@@ -638,6 +650,7 @@ fn obj_bytes_shallow(obj: &Obj) -> usize {
         | Obj::Atomic(_)
         | Obj::AtomicInt(_)
         | Obj::Socket(_)
+        | Obj::Udp(_)
         | Obj::Listener(_)
         | Obj::Writer(_)
         | Obj::Reader(_)
@@ -1101,8 +1114,12 @@ impl Heap {
             Obj::AtomicInt(_) => {}
             // D6/R2/R2b/S2: a socket/listener/writer/reader/child core holds only an fd/buffer +
             // a key — no heap refs.
-            Obj::Socket(_) | Obj::Listener(_) | Obj::Writer(_) | Obj::Reader(_) | Obj::Child(_) => {
-            }
+            Obj::Socket(_)
+            | Obj::Listener(_)
+            | Obj::Udp(_)
+            | Obj::Writer(_)
+            | Obj::Reader(_)
+            | Obj::Child(_) => {}
             // Experimental generators — root the suspended frames/stack/args (see `gc_roots`).
             Obj::Generator(g) => out.extend(g.gc_roots()),
         }
@@ -1246,6 +1263,7 @@ impl Heap {
                 | other @ Obj::AtomicInt(_)
                 | other @ Obj::Socket(_)
                 | other @ Obj::Listener(_)
+                | other @ Obj::Udp(_)
                 | other @ Obj::Writer(_)
                 | other @ Obj::Reader(_)
                 | other @ Obj::Child(_)

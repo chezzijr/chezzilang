@@ -2373,3 +2373,180 @@ fn waiter():
     }
     assert!(red.is_empty(), "{}", red.join("\n"));
 }
+
+/// P2 (net breadth) — `std.net.resolve` is a plain off-heap [`Kind::Blocking`] member (getaddrinfo
+/// runs on the dirty pool), and the four handle allocators are `InterceptNet` (the engine builds the
+/// handle). Pinned here beside the blocking-table tests because a mis-kinded blocking native silently
+/// pins an M:N worker for the syscall (the D5 starvation class).
+#[test]
+fn p2_net_resolve_is_blocking_and_handles_are_intercepted() {
+    use crate::native::{Kind, NetOp, native_members};
+    let site = |name: &str| {
+        native_members("std.net")
+            .iter()
+            .find(|(n, _, _)| *n == name)
+            .map(|(_, _, k)| *k)
+            .unwrap_or_else(|| panic!("std.net has no member {name}"))
+    };
+    assert_eq!(site("resolve"), Kind::Blocking);
+    assert_eq!(site("connect"), Kind::InterceptNet(NetOp::Connect));
+    assert_eq!(site("listen"), Kind::InterceptNet(NetOp::Listen));
+    assert_eq!(site("udp_bind"), Kind::InterceptNet(NetOp::UdpBind));
+    assert_eq!(
+        site("_connect_unix"),
+        Kind::InterceptNet(NetOp::ConnectUnix)
+    );
+    assert_eq!(site("_listen_unix"), Kind::InterceptNet(NetOp::ListenUnix));
+}
+
+/// P2 — a `UdpSocket.recv_from` on an empty datagram socket PARKS the fiber on the netpoller
+/// (`WaitSpec::Socket`) and WAKES when a sibling sends one datagram 50 ms later. If the park/wake
+/// were missing the run would error (a failed park) or hang (the watchdog).
+#[test]
+fn p2_udp_recv_from_parks_and_wakes_on_data() {
+    let src = "\
+import std.net
+import std.time
+
+fn receiver(s: net.UdpSocket):
+    match s.recv_from(64):
+        ?pair:
+            data, _peer := pair
+            print(data.decode_lossy())
+        !e: print(\"ERR:\" + e.error())
+
+fn sender(s: net.UdpSocket):
+    time.sleep_ms(50)
+    a := s.local_addr()
+    match a:
+        ?addr:
+            match s.send_to(b\"pong\", addr.str()):
+                ?_: pass
+                !e: print(\"SEND-ERR:\" + e.error())
+        !e: print(\"ADDR-ERR:\" + e.error())
+
+fn run() -> None!:
+    s := net.udp_bind(\"127.0.0.1:0\")?
+    parallel:
+        spawn receiver(s)
+        spawn sender(s)
+    s.close()
+    return ?None
+
+fn main():
+    match run():
+        ?_: pass
+        !e: print(\"RUN-ERR:\" + e.error())
+
+main()
+";
+    let entry = write_temp_chz("p2_udp_park", src);
+    let run_entry = entry.clone();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(run_file_with(
+            &run_entry,
+            crate::native::HostConfig::default(),
+        ));
+    });
+    let result = rx.recv_timeout(std::time::Duration::from_secs(30));
+    let _ = std::fs::remove_file(&entry);
+    match result {
+        Ok((out, _err, res, _code)) => {
+            assert!(res.is_ok(), "udp recv_from park/wake faulted: {res:?}");
+            assert_eq!(
+                out, "pong\n",
+                "udp recv_from did not wake with the datagram"
+            );
+        }
+        Err(_) => panic!("hung — udp recv_from did not wake on data"),
+    }
+}
+
+/// P2 — a poll-once `recv_from(n, ?0)` on an empty datagram socket never parks and reports
+/// `!\"timeout\"` (the same contract as `Socket.read(n, 0)`).
+#[test]
+fn p2_udp_recv_from_poll_once_times_out() {
+    let src = "\
+import std.net
+
+fn main():
+    match net.udp_bind(\"127.0.0.1:0\"):
+        ?s:
+            match s.recv_from(64, ?0):
+                ?_: print(\"GOT\")
+                !e: print(e.error())
+            s.close()
+        !e: print(\"BIND-ERR:\" + e.error())
+
+main()
+";
+    let entry = write_temp_chz("p2_udp_poll_once", src);
+    let run_entry = entry.clone();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(run_file_with(
+            &run_entry,
+            crate::native::HostConfig::default(),
+        ));
+    });
+    let result = rx.recv_timeout(std::time::Duration::from_secs(30));
+    let _ = std::fs::remove_file(&entry);
+    match result {
+        Ok((out, _err, res, _code)) => {
+            assert!(res.is_ok(), "poll-once recv_from faulted: {res:?}");
+            assert_eq!(out, "timeout\n");
+        }
+        Err(_) => panic!("hung — a poll-once udp recv_from must never park"),
+    }
+}
+
+/// P2 — a sibling's fault cancels the nursery, and a UDP waiter parked in `recv_from` is CUT (the
+/// `wait_halt` checkpoint inside `park_on_fd`), so the run ends instead of hanging on the fd.
+#[test]
+fn p2_udp_recv_from_cancelled_waiter_is_cut() {
+    let src = "\
+import std.net
+import std.time
+
+fn waiter(s: net.UdpSocket) -> None!:
+    _pair := s.recv_from(64)?
+    return ?None
+
+fn failer():
+    time.sleep_ms(50)
+    assert false, \"boom\"
+
+fn run() -> None!:
+    s := net.udp_bind(\"127.0.0.1:0\")?
+    parallel:
+        spawn waiter(s)
+        spawn failer()
+    s.close()
+    return ?None
+
+fn main():
+    match run():
+        ?_: pass
+        !e: print(\"RUN-ERR:\" + e.error())
+
+main()
+";
+    let entry = write_temp_chz("p2_udp_cancel", src);
+    let run_entry = entry.clone();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(run_file_with(
+            &run_entry,
+            crate::native::HostConfig::default(),
+        ));
+    });
+    let result = rx.recv_timeout(std::time::Duration::from_secs(30));
+    let _ = std::fs::remove_file(&entry);
+    match result {
+        Ok((_out, _err, res, _code)) => {
+            assert!(res.is_err(), "the sibling fault must fail the run: {res:?}");
+        }
+        Err(_) => panic!("hung — a cancelled udp recv_from waiter was not cut"),
+    }
+}

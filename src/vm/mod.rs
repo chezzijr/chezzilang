@@ -34,8 +34,8 @@ mod width;
 use crate::base::op;
 use core::{
     AtomicCore, AtomicIntCore, Backing, ChannelCore, DaemonCore, DaemonGroup, GUARD_DEMOTE_BUDGET,
-    GuardKey, GuardMode, ListenerCore, ReaderCore, RwSharedCore, SharedCore, SocketCore,
-    WriterCore,
+    GuardKey, GuardMode, ListenFd, ListenerCore, ReaderCore, RwSharedCore, SharedCore, SocketCore,
+    StreamFd, UdpCore, WriterCore,
 };
 use heap::{
     Fields, HandleKind, Heap, Identity, MapData, MapEntry, ModuleData, Obj, SetData, SetEntry,

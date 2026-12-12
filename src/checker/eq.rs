@@ -358,6 +358,7 @@ impl Checker {
             | Ty::AtomicInt
             | Ty::RwShared(_)
             | Ty::Socket
+            | Ty::Udp
             | Ty::Listener
             | Ty::Writer
             | Ty::Reader
@@ -530,6 +531,7 @@ impl Checker {
             | Ty::Nil
             | Ty::AtomicInt
             | Ty::Socket
+            | Ty::Udp
             | Ty::Listener
             | Ty::Writer
             | Ty::Reader
@@ -737,7 +739,7 @@ impl Checker {
             // protocol arm now closes the hole one step earlier, at the erasure itself, via
             // [`Self::eq_where_bounds_unsatisfied`], so an unsatisfied witness is refused there and
             // never reaches this arm's runtime defer at all.
-            Ty::Int | Ty::Float | Ty::Bool | Ty::Str | Ty::Bytes | Ty::ByteArray | Ty::Nil | Ty::Func { .. } | Ty::Param(_) | Ty::Channel(_) | Ty::Shared(_) | Ty::Atomic(_) | Ty::AtomicInt | Ty::RwShared(_) | Ty::Socket | Ty::Listener | Ty::Writer | Ty::Reader | Ty::Child | Ty::Ptr | Ty::Width(_) | Ty::Protocol(..) | Ty::Module(_) | Ty::Unknown | Ty::Var(_) => None,
+            Ty::Int | Ty::Float | Ty::Bool | Ty::Str | Ty::Bytes | Ty::ByteArray | Ty::Nil | Ty::Func { .. } | Ty::Param(_) | Ty::Channel(_) | Ty::Shared(_) | Ty::Atomic(_) | Ty::AtomicInt | Ty::RwShared(_) | Ty::Socket | Ty::Udp | Ty::Listener | Ty::Writer | Ty::Reader | Ty::Child | Ty::Ptr | Ty::Width(_) | Ty::Protocol(..) | Ty::Module(_) | Ty::Unknown | Ty::Var(_) => None,
         }
     }
 

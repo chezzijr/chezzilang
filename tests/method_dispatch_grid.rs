@@ -46,6 +46,7 @@ fn kind_of(o: &Obj) -> &'static str {
         Obj::Atomic(_) => "Atomic",
         Obj::AtomicInt(_) => "AtomicInt",
         Obj::Socket(_) => "Socket",
+        Obj::Udp(_) => "UdpSocket",
         Obj::Listener(_) => "Listener",
         Obj::Writer(_) => "Writer",
         Obj::Reader(_) => "Reader",

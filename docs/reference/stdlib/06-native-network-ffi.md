@@ -69,11 +69,30 @@ declaring a same-named `struct` in the same module is rejected at check (`type '
 defined`).
 
 ### `std.net`
-Non-blocking TCP (scheduler-aware). `connect(addr: "host:port") -> Socket!` ·
-`listen(addr: "host:port") -> Listener!`. **Both return `T!E`** (bind/DNS/refused failures are the
-`!e`); match or `?` them. Socket/Listener methods are in §3. See `concurrency.md`.
-The `Socket`/`Listener` TYPE names require `import std.net` to use bare in an annotation (whole-module,
-or `import Socket from std.net`); they are not global builtins.
+Non-blocking sockets (scheduler-aware). `connect(addr: "host:port") -> Socket!` ·
+`listen(addr: "host:port", reuseaddr: bool = false) -> Listener!` ·
+`udp_bind(addr: "host:port") -> UdpSocket!` ·
+`connect_unix(path: PathLike) -> Socket!` · `listen_unix(path: PathLike) -> Listener!` ·
+`resolve(host: str) -> List[str]!` (getaddrinfo, deduped numeric addresses; empty is `!e`).
+**The TCP/Unix/UDP constructors return `T!E`** (bind/DNS/refused failures are the `!e`); match or `?`
+them. Socket/Listener methods are in §3. See `concurrency.md`.
+The `Socket`/`Listener`/`UdpSocket` TYPE names require `import std.net` to use bare in an annotation
+(whole-module, or `import Socket from std.net`); they are not global builtins.
+
+**One handle, two families.** A `Socket` is a TCP stream or a Unix-domain stream (an fd is an fd):
+`read`/`read_bytes`/`write`/`write_bytes`/`close` are identical, `local_addr`/`peer_addr` return a
+`path.Path` (`host:port` for TCP, the socket path for Unix), and a second `listen_unix` on a live path
+is the OS's `!e`. The caller owns a Unix path: close removes nothing.
+
+**Socket options.** `set_nodelay(bool)`/`set_keepalive(bool)` apply to the live fd (`!e` after
+`close`). `reuseaddr` is the one option that must be set BEFORE bind, hence the `listen` parameter:
+`listen(addr, true)` rebinds a TIME_WAIT port, `listen(addr)` does not (Linux).
+
+**UDP.** `udp_bind` binds a datagram socket; `send_to(data, addr) -> int!` sends one datagram;
+`recv_from(n, timeout_ms) -> (bytes, str)!` returns one datagram (truncated to `n`) and its peer's
+`host:port`. `timeout_ms` mirrors the stream ops (`0` polls once and an empty socket is
+`!"timeout"`, `n > 0` waits, `None` waits), and a would-block `recv_from` parks on the netpoller
+exactly like `Socket.read`.
 
 **Text and binary:** `Socket.read -> str!` decodes UTF-8 and never lossily (see §3): a split codepoint
 is carried across reads and reassembled exactly, while a **binary** payload is a clear `!e`. For
@@ -81,8 +100,8 @@ binary, use `Socket.read_bytes` / `write_bytes` (§3).
 
 **A would-block socket op parks its fiber on the netpoller** (`main`, a `spawn`/`parallel:` task and
 a pool job alike), as Go parks a goroutine. Under a host frame (an FFI callback, a map/set
-probe hook) `accept`/`read`/`read_bytes`/`write` demote the worker and block in place, and a
-`connect` handshake blocks in place, as CPython `socket.connect` and Go `net.Dial` block. The wait
+probe hook) `accept`/`read`/`read_bytes`/`write`/`recv_from` demote the worker and block in place, and
+a `connect` handshake blocks in place, as CPython `socket.connect` and Go `net.Dial` block. The wait
 honours `--timeout`, cancellation and `os.exit`
 ([06-blocking.md](../concurrency/06-blocking.md#stdnet--where-a-would-block-socket-op-blocks)).
 

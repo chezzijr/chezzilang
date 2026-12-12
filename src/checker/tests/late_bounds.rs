@@ -162,6 +162,10 @@ fn std_internal_names_are_hidden_from_user_modules() {
         ("std.concurrency.executor", "Executor", "_worker"),
         ("std.concurrency.broadcast", "Receiver", "_accept"),
         ("std.concurrency.broadcast", "Receiver", "_step"),
+        ("std.net", "Socket", "_local_addr_bytes"),
+        ("std.net", "Socket", "_peer_addr_bytes"),
+        ("std.net", "Listener", "_local_addr_bytes"),
+        ("std.net", "UdpSocket", "_local_addr_bytes"),
     ]
     .iter()
     .map(|(m, o, n)| (m.to_string(), o.to_string(), n.to_string()))

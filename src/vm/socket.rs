@@ -4,7 +4,7 @@
 use super::netio::Decoded;
 use super::netio::write_from;
 use super::*;
-use crate::base::builtin_method::{ListenerMethod, SocketMethod};
+use crate::base::builtin_method::{ListenerMethod, SocketMethod, UdpSocketMethod};
 
 impl Vm {
     /// D6 — clone out the shared `Arc<SocketCore>`/`Arc<ListenerCore>` behind a handle (refcount bump),
@@ -39,6 +39,7 @@ impl Vm {
             | Obj::Atomic(_)
             | Obj::AtomicInt(_)
             | Obj::Listener(_)
+            | Obj::Udp(_)
             | Obj::Writer(_)
             | Obj::Reader(_)
             | Obj::Child(_)
@@ -54,6 +55,21 @@ impl Vm {
     pub(super) fn sock_err(&mut self, msg: impl Into<String>) -> Value {
         let ev = self.alloc_str(msg.into());
         self.alloc_enum("Result", "Err", &[ev])
+    }
+
+    /// P2 — materialize a `Result[bytes]` from a raw-bytes outcome (the address byte seams, which the
+    /// std decls wrap into a `path.Path`). One builder so every caller gets the same shape.
+    pub(super) fn bytes_result(
+        &mut self,
+        r: Result<Vec<u8>, String>,
+    ) -> Result<Value, RuntimeError> {
+        match r {
+            Ok(b) => {
+                let bv = Value::obj(self.heap.alloc(Obj::Bytes(b.into_boxed_slice())));
+                Ok(self.sock_ok(bv))
+            }
+            Err(e) => Ok(self.sock_err(e)),
+        }
     }
 
     /// N3(a) — the ONE builder for the "read took a partial codepoint then could not finish it" error,
@@ -198,18 +214,36 @@ impl Vm {
         let name = match op {
             NetOp::Connect => "connect",
             NetOp::Listen => "listen",
+            NetOp::UdpBind => "udp_bind",
+            NetOp::ConnectUnix => "connect_unix",
+            NetOp::ListenUnix => "listen_unix",
         };
-        let addr = if let Some(v) = args.first()
-            && let Some(sh) = v.as_obj()
-            && let Obj::Str(s) = self.heap.get(sh)
-        {
-            s.to_string()
-        } else {
-            return Err(self.err(format!("std.net.{name} expects an address string"), span));
+        let str_arg = |vm: &Self| -> Option<String> {
+            if let Some(v) = args.first()
+                && let Some(sh) = v.as_obj()
+                && let Obj::Str(s) = vm.heap.get(sh)
+            {
+                Some(s.to_string())
+            } else {
+                None
+            }
+        };
+        let bytes_arg = |vm: &Self| -> Option<Vec<u8>> {
+            if let Some(v) = args.first()
+                && let Some(sh) = v.as_obj()
+                && let Obj::Bytes(s) = vm.heap.get(sh)
+            {
+                Some(s.to_vec())
+            } else {
+                None
+            }
         };
         match op {
             // Name resolution (`getaddrinfo`) is an off-heap blocking call.
             NetOp::Connect => {
+                let Some(addr) = str_arg(self) else {
+                    return Err(self.err(format!("std.net.{name} expects an address string"), span));
+                };
                 match self.wait_once(Some(WaitSpec::Offload), "a name lookup", span, &[], |_| {
                     crate::native::net::connect_nonblocking(&addr)
                 })? {
@@ -220,7 +254,7 @@ impl Vm {
                     // The arm below is the normal path, not the fallback, which is why W7-59's gate
                     // choice there decides `net.connect`'s whole behaviour rather than a corner of it.
                     Ok((stream, false)) => Ok(self.alloc_socket_ok(
-                        stream,
+                        StreamFd::Tcp(stream),
                         core::next_poll_key(),
                         core::new_in_flight(),
                     )),
@@ -270,7 +304,7 @@ impl Vm {
                                         Ok(()) if s.peer_addr().is_ok() => {
                                             let s = pending.take().expect("checked above");
                                             SockPoll::Ready(Ok(vm.alloc_socket_ok(
-                                                s,
+                                                StreamFd::Tcp(s),
                                                 core::next_poll_key(),
                                                 core::new_in_flight(),
                                             )))
@@ -297,17 +331,72 @@ impl Vm {
                 }
             }
             NetOp::Listen => {
+                let Some(addr) = str_arg(self) else {
+                    return Err(self.err(format!("std.net.{name} expects an address string"), span));
+                };
+                let reuseaddr = match args.get(1).and_then(|v| v.as_bool()) {
+                    Some(b) => b,
+                    // The decl owns the default: the checker fills `reuseaddr` at the call site.
+                    None => {
+                        return Err(
+                            self.err(format!("std.net.{name} expects a bool reuseaddr"), span)
+                        );
+                    }
+                };
                 match self.wait_once(Some(WaitSpec::Offload), "a name lookup", span, &[], |_| {
-                    crate::native::net::listen_nonblocking(&addr)
+                    crate::native::net::listen_nonblocking_opts(&addr, reuseaddr)
                 })? {
-                    Ok(listener) => {
-                        let core = Arc::new(ListenerCore {
-                            listener: Mutex::new(Some(listener)),
+                    Ok(listener) => Ok(self.alloc_listener_ok(ListenFd::Tcp(listener))),
+                    Err(e) => Ok(self.sock_err(format!("{addr}: {e}"))),
+                }
+            }
+            NetOp::ConnectUnix => {
+                let Some(path) = bytes_arg(self) else {
+                    return Err(self.err(format!("std.net.{name} expects a bytes path"), span));
+                };
+                let shown = String::from_utf8_lossy(&path).into_owned();
+                match self.wait_once(
+                    Some(WaitSpec::Offload),
+                    "a unix connect",
+                    span,
+                    &[],
+                    |_| crate::native::net::connect_unix_nonblocking(&path),
+                )? {
+                    Ok(stream) => Ok(self.alloc_socket_ok(
+                        StreamFd::Unix(stream),
+                        core::next_poll_key(),
+                        core::new_in_flight(),
+                    )),
+                    Err(e) => Ok(self.sock_err(format!("{shown}: {e}"))),
+                }
+            }
+            NetOp::ListenUnix => {
+                let Some(path) = bytes_arg(self) else {
+                    return Err(self.err(format!("std.net.{name} expects a bytes path"), span));
+                };
+                let shown = String::from_utf8_lossy(&path).into_owned();
+                match self.wait_once(Some(WaitSpec::Offload), "a unix bind", span, &[], |_| {
+                    crate::native::net::listen_unix_nonblocking(&path)
+                })? {
+                    Ok(listener) => Ok(self.alloc_listener_ok(ListenFd::Unix(listener))),
+                    Err(e) => Ok(self.sock_err(format!("{shown}: {e}"))),
+                }
+            }
+            NetOp::UdpBind => {
+                let Some(addr) = str_arg(self) else {
+                    return Err(self.err(format!("std.net.{name} expects an address string"), span));
+                };
+                match self.wait_once(Some(WaitSpec::Offload), "a udp bind", span, &[], |_| {
+                    crate::native::net::udp_bind_nonblocking(&addr)
+                })? {
+                    Ok(socket) => {
+                        let core = Arc::new(UdpCore {
+                            socket: Mutex::new(Some(socket)),
                             key: core::next_poll_key(),
                             in_flight: core::new_in_flight(),
                             closed: core::new_closed(),
                         });
-                        let v = Value::obj(self.heap.alloc(Obj::Listener(core)));
+                        let v = Value::obj(self.heap.alloc(Obj::Udp(core)));
                         Ok(self.sock_ok(v))
                     }
                     Err(e) => Ok(self.sock_err(format!("{addr}: {e}"))),
@@ -316,13 +405,26 @@ impl Vm {
         }
     }
 
-    /// D6b — wrap a connected `TcpStream` in a `Socket` handle and return `Ok(Socket)`. `key`/`in_flight`
+    /// P2 — wrap a bound listener in a `Listener` handle and return `Ok(Listener)`. One builder for
+    /// the TCP and Unix arms so the core layout cannot drift.
+    pub(super) fn alloc_listener_ok(&mut self, listener: ListenFd) -> Value {
+        let core = Arc::new(ListenerCore {
+            listener: Mutex::new(Some(listener)),
+            key: core::next_poll_key(),
+            in_flight: core::new_in_flight(),
+            closed: core::new_closed(),
+        });
+        let v = Value::obj(self.heap.alloc(Obj::Listener(core)));
+        self.sock_ok(v)
+    }
+
+    /// D6b — wrap a connected stream in a `Socket` handle and return `Ok(Socket)`. `key`/`in_flight`
     /// become the socket's poll identity for later `read`/`write` parks (a fresh pair for a synchronous
     /// connect; the connect's own pair, reused, for one that parked — its `in_flight` was cleared on
     /// inject).
     pub(super) fn alloc_socket_ok(
         &mut self,
-        stream: std::net::TcpStream,
+        stream: StreamFd,
         key: usize,
         in_flight: Arc<AtomicBool>,
     ) -> Value {
@@ -341,7 +443,7 @@ impl Vm {
     /// `Err(msg)`. Reuses the connect's poll key + guard so the resulting socket keeps a stable identity.
     pub(super) fn finish_pending_connect(&mut self, cip: ConnectInProgress) -> Value {
         match crate::native::net::finish_connect(&cip.stream) {
-            Ok(()) => self.alloc_socket_ok(cip.stream, cip.key, cip.in_flight),
+            Ok(()) => self.alloc_socket_ok(StreamFd::Tcp(cip.stream), cip.key, cip.in_flight),
             Err(e) => self.sock_err(format!("connect failed: {e}")),
         }
     }
@@ -892,6 +994,255 @@ impl Vm {
                 drop(stream);
                 Ok(Value::nil())
             }
+            SocketMethod::SetNodelay | SocketMethod::SetKeepalive => {
+                let label = if which == SocketMethod::SetNodelay {
+                    "set_nodelay"
+                } else {
+                    "set_keepalive"
+                };
+                self.arity_err(label, args, 1, span)?;
+                let on = match args.first().and_then(|v| v.as_bool()) {
+                    Some(b) => b,
+                    None => {
+                        return Err(self.err(format!("{label} expects a bool"), span));
+                    }
+                };
+                let core = self.socket_core(h);
+                // Apply to the LIVE fd; a closed socket (the stream taken) is a clean `!e`.
+                let r = {
+                    let guard = core.stream.lock().unwrap_or_else(|e| e.into_inner());
+                    match guard.as_ref() {
+                        Some(s) if which == SocketMethod::SetNodelay => {
+                            s.set_nodelay(on).map_err(|e| e.to_string())
+                        }
+                        Some(s) => s.set_keepalive(on).map_err(|e| e.to_string()),
+                        None => Err(format!("{label} on a closed socket")),
+                    }
+                };
+                match r {
+                    Ok(()) => Ok(self.sock_ok(Value::nil())),
+                    Err(e) => Ok(self.sock_err(e)),
+                }
+            }
+            SocketMethod::StdLocalAddrBytes | SocketMethod::StdPeerAddrBytes => {
+                let label = if which == SocketMethod::StdLocalAddrBytes {
+                    "local_addr"
+                } else {
+                    "peer_addr"
+                };
+                self.arity_err(label, args, 0, span)?;
+                let core = self.socket_core(h);
+                let addr = {
+                    let guard = core.stream.lock().unwrap_or_else(|e| e.into_inner());
+                    match guard.as_ref() {
+                        Some(s) if which == SocketMethod::StdLocalAddrBytes => {
+                            s.local_addr_bytes().map_err(|e| e.to_string())
+                        }
+                        Some(s) => s.peer_addr_bytes().map_err(|e| e.to_string()),
+                        None => Err(format!("{label} on a closed socket")),
+                    }
+                };
+                self.bytes_result(addr)
+            }
+        }
+    }
+
+    /// P2 — clone out the shared `Arc<UdpCore>` behind a `UdpSocket` handle.
+    pub(super) fn udp_core(&self, h: GcRef) -> Arc<UdpCore> {
+        match self.heap.get(h) {
+            Obj::Udp(core) => Arc::clone(core),
+            Obj::Str(_)
+            | Obj::Bytes(_)
+            | Obj::ByteArray(_)
+            | Obj::BigInt(_)
+            | Obj::FloatBox(_)
+            | Obj::Iter { .. }
+            | Obj::List(_)
+            | Obj::Tuple(_)
+            | Obj::Map(_)
+            | Obj::Set(_)
+            | Obj::Struct { .. }
+            | Obj::Enum { .. }
+            | Obj::Cell(_)
+            | Obj::Func { .. }
+            | Obj::Closure { .. }
+            | Obj::Module(_)
+            | Obj::Native { .. }
+            | Obj::Builtin(_)
+            | Obj::Cffi(_)
+            | Obj::Ptr(_)
+            | Obj::Channel(_)
+            | Obj::Shared(_)
+            | Obj::RwShared(_)
+            | Obj::Atomic(_)
+            | Obj::AtomicInt(_)
+            | Obj::Socket(_)
+            | Obj::Listener(_)
+            | Obj::Writer(_)
+            | Obj::Reader(_)
+            | Obj::Child(_)
+            | Obj::Generator(_) => unreachable!("udp_core on non-udp"),
+        }
+    }
+
+    /// P2 — the `(data, peer)` tuple a `recv_from` hands back, as `Result[(bytes, str)]`.
+    fn udp_pair_value(&mut self, data: &[u8], peer: String) -> Value {
+        let bv = Value::obj(
+            self.heap
+                .alloc(Obj::Bytes(data.to_vec().into_boxed_slice())),
+        );
+        let sv = self.alloc_str(peer);
+        let t = Value::obj(self.heap.alloc(Obj::Tuple(vec![bv, sv])));
+        self.sock_ok(t)
+    }
+
+    /// P2 — `UdpSocket.recv_from(n, timeout_ms)`. Parks on the netpoller exactly like `Socket.read`
+    /// (one datagram, `n` bytes max, the peer's `host:port`); a poll-once `timeout_ms` never parks.
+    fn udp_recv_from(
+        &mut self,
+        h: GcRef,
+        args: &[Value],
+        span: Span,
+    ) -> Result<Value, RuntimeError> {
+        if self.poll_timeout_check(span)? {
+            return Ok(self.sock_err("timeout"));
+        }
+        let timeout = self.parse_timeout_ms(args, 1, span)?;
+        let n = match args.first() {
+            Some(v) if self.is_integral(*v) => {
+                (self.int_of(*v).max(0) as usize).min(MAX_SOCKET_READ)
+            }
+            _ => return Err(self.err("recv_from expects an int byte count".into(), span)),
+        };
+        let deadline = timeout
+            .filter(|t| !t.poll_once)
+            .map(|t| *self.poll_deadline.get_or_insert(t.deadline));
+        let core = self.udp_core(h);
+        let mut buf = vec![0u8; n];
+        let attempt = {
+            let guard = core.socket.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(socket) = guard.as_ref() else {
+                return Ok(self.sock_err("recv_from on a closed socket"));
+            };
+            match socket.recv_from(&mut buf) {
+                Ok((got, peer)) => Ok((got, peer.to_string(), socket.as_raw_fd())),
+                Err(e) => Err((e, socket.as_raw_fd())),
+            }
+        };
+        match attempt {
+            Ok((got, peer, _)) => Ok(self.udp_pair_value(&buf[..got], peer)),
+            Err((e, fd)) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                if timeout.is_some_and(|t| t.poll_once) {
+                    return Ok(self.sock_err("timeout"));
+                }
+                let target = PollPark {
+                    key: core.key,
+                    fd,
+                    interest: poller::Interest::Read,
+                    in_flight: Arc::clone(&core.in_flight),
+                    closed: Arc::clone(&core.closed),
+                    deadline,
+                };
+                if let Some(v) = self.park_on_fd(h, args, target, span)? {
+                    return Ok(v); // parked (sentinel; `poll_park` gates the result-push)
+                }
+                // No fiber to park (a host frame): demote + backoff-poll in place, like `Socket.read`.
+                self.demote_block_socket(
+                    WaitSpec::Socket,
+                    fd,
+                    poller::Interest::Read,
+                    deadline,
+                    span,
+                    move |vm| {
+                        let mut b = vec![0u8; n];
+                        let r = {
+                            let guard = core.socket.lock().unwrap_or_else(|e| e.into_inner());
+                            let Some(socket) = guard.as_ref() else {
+                                return SockPoll::Ready(Ok(
+                                    vm.sock_err("recv_from on a closed socket")
+                                ));
+                            };
+                            socket.recv_from(&mut b)
+                        };
+                        match r {
+                            Ok((got, peer)) => {
+                                SockPoll::Ready(Ok(vm.udp_pair_value(&b[..got], peer.to_string())))
+                            }
+                            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                                SockPoll::WouldBlock
+                            }
+                            Err(e) => SockPoll::Ready(Ok(vm.sock_err(format!("{e}")))),
+                        }
+                    },
+                )
+            }
+            Err((e, _)) => Ok(self.sock_err(format!("{e}"))),
+        }
+    }
+
+    /// P2 — `UdpSocket` methods: `send_to`, `recv_from`, the raw address seam and `close`.
+    pub(super) fn udp_method(
+        &mut self,
+        h: GcRef,
+        which: UdpSocketMethod,
+        args: &[Value],
+        span: Span,
+    ) -> Result<Value, RuntimeError> {
+        match which {
+            UdpSocketMethod::RecvFrom => {
+                let r = self.udp_recv_from(h, args, span);
+                // Same latch discipline as `Socket.read`: a parked op resumes itself, so only a
+                // completed call drops the per-op timeout budget.
+                self.drop_poll_latch();
+                r
+            }
+            UdpSocketMethod::SendTo => {
+                self.arity_err("send_to", args, 2, span)?;
+                let data = match args.first() {
+                    Some(v) => self.collect_bytes_arg("send_to", *v, span)?,
+                    None => return Err(self.err("send_to expects bytes".into(), span)),
+                };
+                let target = match args.get(1).map(|v| v.as_obj().map(|sh| self.heap.get(sh))) {
+                    Some(Some(Obj::Str(s))) => s.to_string(),
+                    _ => return Err(self.err("send_to expects a str address".into(), span)),
+                };
+                let core = self.udp_core(h);
+                let r = {
+                    let guard = core.socket.lock().unwrap_or_else(|e| e.into_inner());
+                    match guard.as_ref() {
+                        Some(socket) => socket.send_to(&data, target.as_str()),
+                        None => return Ok(self.sock_err("send_to on a closed socket")),
+                    }
+                };
+                match r {
+                    Ok(n) => Ok(self.sock_ok(Value::int(n as i64))),
+                    Err(e) => Ok(self.sock_err(format!("{e}"))),
+                }
+            }
+            UdpSocketMethod::StdLocalAddrBytes => {
+                self.arity_err("local_addr", args, 0, span)?;
+                let core = self.udp_core(h);
+                let addr = {
+                    let guard = core.socket.lock().unwrap_or_else(|e| e.into_inner());
+                    match guard.as_ref() {
+                        Some(socket) => socket
+                            .local_addr()
+                            .map(|a| a.to_string().into_bytes())
+                            .map_err(|e| e.to_string()),
+                        None => Err("local_addr on a closed socket".to_string()),
+                    }
+                };
+                self.bytes_result(addr)
+            }
+            UdpSocketMethod::Close => {
+                self.arity_err("close", args, 0, span)?;
+                let core = self.udp_core(h);
+                let socket = core.socket.lock().unwrap().take();
+                core.closed.store(true, Ordering::Release);
+                poller::deregister(core.key);
+                drop(socket);
+                Ok(Value::nil())
+            }
         }
     }
 
@@ -925,7 +1276,7 @@ impl Vm {
                 return Ok(self.sock_err("accept on a closed listener"));
             };
             match listener.accept() {
-                Ok((stream, _peer)) => Ok(stream),
+                Ok(stream) => Ok(stream),
                 Err(e) => Err((e, listener.as_raw_fd())),
             }
         };
@@ -965,9 +1316,7 @@ impl Vm {
                             listener.accept()
                         };
                         match r {
-                            Ok((stream, _peer)) => {
-                                SockPoll::Ready(Ok(vm.accept_socket_value(stream)))
-                            }
+                            Ok(stream) => SockPoll::Ready(Ok(vm.accept_socket_value(stream))),
                             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                                 SockPoll::WouldBlock
                             }
@@ -1004,8 +1353,8 @@ impl Vm {
                     let guard = core.listener.lock().unwrap();
                     match guard.as_ref() {
                         Some(l) => l
-                            .local_addr()
-                            .map(|a| a.to_string())
+                            .local_addr_bytes()
+                            .map(|a| String::from_utf8_lossy(&a).into_owned())
                             .map_err(|e| e.to_string()),
                         None => Err("addr on a closed listener".to_string()),
                     }
@@ -1017,6 +1366,18 @@ impl Vm {
                     }
                     Err(e) => Ok(self.sock_err(e)),
                 }
+            }
+            ListenerMethod::StdLocalAddrBytes => {
+                self.arity_err("local_addr", args, 0, span)?;
+                let core = self.listener_core(h);
+                let addr = {
+                    let guard = core.listener.lock().unwrap();
+                    match guard.as_ref() {
+                        Some(l) => l.local_addr_bytes().map_err(|e| e.to_string()),
+                        None => Err("local_addr on a closed listener".to_string()),
+                    }
+                };
+                self.bytes_result(addr)
             }
             ListenerMethod::Close => {
                 self.arity_err("close", args, 0, span)?;
@@ -1031,9 +1392,9 @@ impl Vm {
         }
     }
 
-    /// D6 — wrap an accepted `TcpStream` (set non-blocking) into a fresh `Socket` handle, as a
+    /// D6 — wrap an accepted stream (set non-blocking) into a fresh `Socket` handle, as a
     /// `Result::Ok`.
-    pub(super) fn accept_socket_value(&mut self, stream: std::net::TcpStream) -> Value {
+    pub(super) fn accept_socket_value(&mut self, stream: StreamFd) -> Value {
         stream.set_nonblocking(true).ok();
         let core = Arc::new(SocketCore {
             stream: Mutex::new(Some(stream)),

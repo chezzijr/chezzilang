@@ -285,6 +285,7 @@ fn builtin_type_of_round_trip_grid() {
             | BuiltinType::Map
             | BuiltinType::Channel
             | BuiltinType::Socket
+            | BuiltinType::Udp
             | BuiltinType::Listener
             | BuiltinType::Writer
             | BuiltinType::Reader
@@ -517,6 +518,7 @@ enum F:
             | BuiltinType::ByteArray
             | BuiltinType::Range
             | BuiltinType::Socket
+            | BuiltinType::Udp
             | BuiltinType::Listener
             | BuiltinType::Writer
             | BuiltinType::Reader
