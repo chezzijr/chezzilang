@@ -270,6 +270,8 @@ fn prog(r: Res, c: Cause) -> String {
     let (ctor, imp, hold, wait, ht) = r.list_box();
     let ret = if ht == "int" { "return 0" } else { "return xs" };
     let usev = if ht == "int" { "_ := " } else { "" };
+    // `started` is the "the job is RUNNING" signal the three Executor cells cancel on; every other
+    // cell ignores it (`slowc` sends into its one-slot buffer).
     let mut head = String::from(
         "import @IMP@ from std.concurrency
 import Executor from std.concurrency.executor
@@ -278,6 +280,7 @@ import exit from std.os
 s := @CTOR@
 never := Channel[int](0)
 got := Channel[List[int]](1)
+started := Channel[int](1)
 fn stuck(xs: List[int]) -> @HT@:
     xs.push(1)
     _ := never.recv()
@@ -285,6 +288,7 @@ fn stuck(xs: List[int]) -> @HT@:
     @RET@
 fn slowc(xs: List[int]) -> @HT@:
     xs.push(1)
+    started.send(1)
     sleep_ms(1000)
     xs.push(2)
     @RET@
@@ -339,11 +343,13 @@ fn waiter():
             "print(\"after\", s.get())\n",
         ),
         Cause::ExecCancelDefer => executor_cell(&format!(
-            "fn job():\n    defer {hold}(stuck)\n    sleep_ms(1000)\n"
+            "fn job():\n    started.send(1)\n    defer {hold}(stuck)\n    sleep_ms(1000)\n"
         )),
+        // The job's guard owns `slowc` before the cancel: `slowc` signals `started` from inside, so
+        // the cancelling task never cancels a job still queued (which would never run at all).
         Cause::ExecCancelBody => executor_cell(&format!("fn job():\n    {usev}{hold}(slowc)\n")),
         Cause::ExecCancelDeferMain => format!(
-            "fn job():\n    defer {hold}(stuck)\n    sleep_ms(1000)\nex := Executor.new(1)\nt := ex.submit(fn(_): job())\nsleep_ms(20)\nex.cancel()\nex.shutdown()\nprint(\"job\", t.get())\nwaiter()\nprint(\"end\")\n"
+            "fn job():\n    started.send(1)\n    defer {hold}(stuck)\n    sleep_ms(1000)\nex := Executor.new(1)\nt := ex.submit(fn(_): job())\n_ := started.recv()\nex.cancel()\nex.shutdown()\nprint(\"job\", t.get())\nwaiter()\nprint(\"end\")\n"
         ),
         Cause::OsExit => format!(
             "parallel:\n    spawn:\n        {usev}{hold}(stuck)\n    spawn:\n        sleep_ms(50)\n        exit(3)\n    spawn waiter()\nprint(\"end\")\n"
@@ -392,10 +398,15 @@ fn waiter():
         + &body
 }
 
-/// The `Executor` cells: `job` is cancelled 20 ms in, while the waiter waits for the box.
-fn executor_cell(job: &str) -> String {
+/// The `Executor` cells: `job_body` is a pool job that signals `started` (while it owns the guard,
+/// where that matters); the cancelling task waits for that signal instead of a fixed sleep, so a
+/// loaded host cannot cancel the job while it is still QUEUED — the job would never run and the cell
+/// would check a cancelled queued job instead of the RUNNING job every cell here is about ("a
+/// running job is never cut"). Measured 12/32 parallel runs flipped on the queued-job race before
+/// this (2026-12-12).
+fn executor_cell(job_body: &str) -> String {
     format!(
-        "{job}ex := Executor.new(1)\nt := ex.submit(fn(_): job())\nparallel:\n    spawn:\n        sleep_ms(20)\n        ex.cancel()\n        ex.shutdown()\n        print(\"job\", t.get())\n    spawn waiter()\nprint(\"end\")\n"
+        "{job_body}ex := Executor.new(1)\nt := ex.submit(fn(_): job())\nparallel:\n    spawn:\n        _ := started.recv()\n        ex.cancel()\n        ex.shutdown()\n        print(\"job\", t.get())\n    spawn waiter()\nprint(\"end\")\n"
     )
 }
 
