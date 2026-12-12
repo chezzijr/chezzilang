@@ -14,9 +14,9 @@
 # Stopping the loop: a sibling task closes the listener; `accept` then reports "accept on a closed
 # listener" and `serve` returns `?`. Every other accept error is `!e`.
 #
-# `read_timeout_ms` (default 30000) bounds EVERY socket read and write of a connection, so a peer
-# that connects and goes silent cannot hold a task and fd forever; a timed-out request answers 408.
-# `0` (or a negative value) disables the bound.
+# `read_timeout_ms` (default 30000) is the budget for RECEIVING one request (head + body), so a peer
+# that goes silent OR dribbles a byte under the budget is cut with a 408, not extended per byte.
+# Each response write gets the same bound. `0` (or a negative value) disables it.
 #
 # Limits, all RFC-mandated or Go-net/http rules: a head over 64 KiB or a body over 64 MiB is a 400
 # (the head is still drained to its terminator, up to 1 MiB, so the reply is not lost to a reset);
@@ -25,6 +25,7 @@
 # 400; a CR or LF in a handler header value becomes a space (no response splitting).
 import std.net
 import std.binary as bin
+import std.time as time
 import Json, stringify from std.json
 
 # The largest request head (request line + headers) this server ACCEPTS; past it the answer is 400.
@@ -91,6 +92,8 @@ fn _known_method(m: str) -> bool:
     return m in ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
 
 fn _all_digits(s: str) -> bool:
+    if s == "":
+        return false
     for c in s.chars():
         if c < "0" or c > "9":
             return false
@@ -133,6 +136,7 @@ fn _parse_head(text: str) -> Request!:
     # RFC 9112 §6.3: two DIFFERING `Content-Length` fields must be rejected (a proxy may read one
     # and this server the other). Equal duplicates are one value.
     cl: str? = None
+    te: str? = None
     for i in 1..lines.len():
         line := lines[i]
         c := line.index_of(":")
@@ -152,6 +156,14 @@ fn _parse_head(text: str) -> Request!:
                     if seen != value:
                         return !"conflicting content-length"
                 None: cl = ?value
+        if name == "transfer-encoding":
+            # Duplicates are last-wins elsewhere, but a proxy may read the FIRST value: two
+            # differing codings are the same framing disagreement as two `Content-Length`s.
+            match te:
+                ?seen:
+                    if seen.lower() != value.lower():
+                        return !"conflicting transfer-encoding"
+                None: te = ?value
         headers[name] = value
     # Present-but-empty is not `identity` either: any Transfer-Encoding but identity is rejected.
     match headers.get("transfer-encoding"):
@@ -167,7 +179,23 @@ fn _opt_timeout(ms: int) -> int?:
         return None
     return ?ms
 
-fn _read_head(sock: net.Socket, timeout_ms: int) -> (bytes, bytes)!:
+# The ONE receive budget of a connection: `read_timeout_ms` must bound the WHOLE request, not each
+# socket call (a per-call budget is reset by every byte, so a peer that dribbles never times out).
+# 0 is "unbounded" (mirrors `_opt_timeout`).
+fn _deadline(timeout_ms: int) -> int:
+    if timeout_ms <= 0:
+        return 0
+    return time.now_ms() + timeout_ms
+
+fn _receive_budget(deadline: int, timeout_ms: int) -> int!:
+    if timeout_ms <= 0:
+        return ?0
+    left := deadline - time.now_ms()
+    if left <= 0:
+        return !"timeout"
+    return ?left
+
+fn _read_head(sock: net.Socket, timeout_ms: int, deadline: int) -> (bytes, bytes)!:
     buf := b""
     while true:
         match bin.find(buf, b"\r\n\r\n"):
@@ -175,20 +203,22 @@ fn _read_head(sock: net.Socket, timeout_ms: int) -> (bytes, bytes)!:
             None:
                 if buf.len() > HARD_HEAD:
                     return !"request head too large"
-                chunk := sock.read_bytes(4096, _opt_timeout(timeout_ms))?
+                budget := _receive_budget(deadline, timeout_ms)?
+                chunk := sock.read_bytes(4096, _opt_timeout(budget))?
                 if chunk.len() == 0:
                     return !"connection closed before the request head"
                 buf = buf + chunk
     return !"unreachable"
 
-fn _read_request(sock: net.Socket, timeout_ms: int) -> Request!:
-    head, rest := _read_head(sock, timeout_ms)?
+fn _read_request(sock: net.Socket, timeout_ms: int, deadline: int) -> Request!:
+    head, rest := _read_head(sock, timeout_ms, deadline)?
     if head.len() > MAX_HEAD:
         return !"request head too large"
     req := _parse_head(head.decode()?)?
     n := 0
-    cl := req.headers.get("content-length") ?? ""
-    if cl != "":
+    # Presence, not non-empty text: a bare `Content-Length:` is not `1*DIGIT` and is a 400.
+    if req.headers.contains("content-length"):
+        cl := req.headers["content-length"]
         # RFC 9110: `Content-Length = 1*DIGIT`; `to_int` alone also takes `_` and a leading `+`.
         if not _all_digits(cl):
             return !("invalid content-length '" + cl + "'")
@@ -199,7 +229,8 @@ fn _read_request(sock: net.Socket, timeout_ms: int) -> Request!:
     if body.len() > n:
         body = body[0..n]
     while body.len() < n:
-        chunk := sock.read_bytes(n - body.len(), _opt_timeout(timeout_ms))?
+        budget := _receive_budget(deadline, timeout_ms)?
+        chunk := sock.read_bytes(n - body.len(), _opt_timeout(budget))?
         if chunk.len() == 0:
             return !"connection closed before the request body"
         body = body + chunk
@@ -250,15 +281,17 @@ fn _serve_connection(
     sock: net.Socket,
     handler: fn(Request) -> Response,
     timeout_ms: int,
+    deadline: int,
 ) -> None!:
-    req := _read_request(sock, timeout_ms)?
+    req := _read_request(sock, timeout_ms, deadline)?
     _respond(sock, handler, req, timeout_ms)
     return
 
 fn _handle(sock: net.Socket, handler: fn(Request) -> Response, timeout_ms: int) -> None:
     defer sock.close()
+    deadline := _deadline(timeout_ms)
     rec := recover:
-        _serve_connection(sock, handler, timeout_ms)?
+        _serve_connection(sock, handler, timeout_ms, deadline)?
     match rec:
         ?_: pass
         !e:

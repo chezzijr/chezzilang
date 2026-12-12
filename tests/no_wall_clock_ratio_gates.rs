@@ -585,7 +585,7 @@ fn no_new_rust_test_sleeps_to_order_two_events() {
 /// nothing else can express the wait: a parked rendezvous sender or a job that must be INSIDE the
 /// sleep when cancelled has no Chezzi-visible predicate, and one entry asserts a window a value must
 /// NOT change across, which is a legitimate clock use, not a happens-before guess (TICKET-059/060).
-const CHZ_SLEEP_SITES: [(&str, &str); 23] = [
+const CHZ_SLEEP_SITES: [(&str, &str); 24] = [
     // The socket and `request.get` timeout grid: for a waiting form (`None` or no argument) the
     // peer acts after the sleep, so the call is seen to wait. It orders no result: a waiting call
     // succeeds whether the peer acts before or after it, and a polling form has no peer action.
@@ -681,6 +681,12 @@ const CHZ_SLEEP_SITES: [(&str, &str); 23] = [
     // the arm ready with the same value); line 172 asserts a window nothing may change across (no
     // job runs while the arm is off).
     ("tests/chz/spec/wait_guard_test.chz", "time.sleep_ms(20)"),
+    // P2 Unit 2: the 60 ms spaces two writes INSIDE a 100 ms receive budget, so the server's second
+    // read is fed after the first and the total budget still has to cut it with a 408. A handshake
+    // cannot signal from inside the server's socket read, and the assertion holds however the two
+    // writes are batched (both together still time out at the budget); it only fails when the
+    // budget is per-read, which is the defect the test pins.
+    ("tests/chz/stdlib/http_server_test.chz", "time.sleep_ms(60)"),
 ];
 
 /// Every `path:line: text` under `tests/chz` that calls `time.sleep_ms(` and is not one of

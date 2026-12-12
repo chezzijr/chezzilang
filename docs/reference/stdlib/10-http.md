@@ -22,10 +22,11 @@ accepts until the listener is closed: a sibling task calls `l.close()`, `accept`
 "accept on a closed listener" and `serve` returns `?`. Every connection is handled by its own spawned
 task, which closes its socket in a `defer`. Any OTHER accept error is `!e`.
 
-`read_timeout_ms` bounds **every** socket read and write of a connection (the default 30 s), so a
-peer that connects and goes silent cannot hold a task and an fd forever; a request that times out
-answers `408 Request Timeout` and the loop keeps running. Pass `0` (or a negative value) to wait
-forever, as Python's `http.server` does by default.
+`read_timeout_ms` is the budget for **receiving one request** — the head and the body together, from
+the first read to the last byte — and each response write gets the same bound (the default is 30 s).
+A peer that goes silent, or dribbles a byte at a time, is therefore cut when the budget expires
+rather than extending it per read; the request answers `408 Request Timeout` and the loop keeps
+running. Pass `0` (or a negative value) to wait forever, as Python's `http.server` does by default.
 
 | Type | Fields |
 |---|---|
@@ -45,10 +46,11 @@ the head are carried, so a body split across packets decodes). A `400` is sent *
 runs for: a head over 64 KiB; an unknown method; a malformed line; a version other than 1.0/1.1;
 whitespace between a header name and its `:` (RFC 9112 §5.1); a header name that is not an RFC 9110
 token; two differing `Content-Length` values (RFC 9112 §6.3 would let a proxy read one and this
-server the other); a `Content-Length` that is not `1*DIGIT` (`+5` and `1_0` are rejected, although
+server the other); two differing `Transfer-Encoding` values (either order); a `Content-Length` that
+is not `1*DIGIT`, including a present-but-empty one (`+5` and `1_0` are rejected, although
 `str.to_int` itself takes them); a body over 64 MiB (`request body too large` — the body is
-buffered, so the length is checked before reading it); or any `Transfer-Encoding`, including a
-present-but-empty one, other than `identity`. The head is still drained to its `\r\n\r\n` up to
+buffered, so the length is checked before reading it); or any `Transfer-Encoding` value, including a
+present-but-empty one, other than exactly `identity`. The head is still drained to its `\r\n\r\n` up to
 1 MiB before that `400`, so a client that is still writing receives it instead of a connection reset.
 Chunked requests, keep-alive and pipelining are not supported in this unit.
 
