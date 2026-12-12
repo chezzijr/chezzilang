@@ -150,6 +150,11 @@ native struct Reader(Eq, Stringable):
     native fn read_line(self) -> str?
     # up to `n` bytes (empty at EOF; `!e` on a closed reader or an I/O error)
     native fn read_bytes(self, n: int) -> bytes!
+    # seek to `offset` from `whence` (0 = start, 1 = current, 2 = end), returning the new absolute
+    # position. Discards any undecoded carry, because the fd position changes.
+    native fn seek(self, offset: int, whence: int = 0) -> int!
+    # the current absolute position
+    native fn tell(self) -> int!
     # release the file descriptor (idempotent)
     native fn close(self) -> None!
     fn lines(self) -> Iterator[str]:

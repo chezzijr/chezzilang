@@ -389,6 +389,9 @@ pub enum Ty {
     /// `Reader` — a read-only file handle (R2b), the input twin of `Writer`, produced by
     /// `std.io.open`. Non-generic; a `spawn`ed fiber can read from it.
     Reader,
+    /// `Child` — a live child process handle (S2), produced by `std.process.spawn_child`. Its
+    /// stdin/stdout/stderr are pipes. Non-generic; a `spawn`ed fiber can drive it.
+    Child,
     /// `ptr` — an opaque C-ABI pointer handle (a raw `void*`). A builtin marshalling primitive (peer
     /// of `int`/`float`/`bool`/`str`) usable in `extern "lib":` signatures. Fully opaque: no methods,
     /// no fields; only `==`/`!=` against another `ptr` (incl. `std.ffi.null()`) and pass/return.
@@ -495,6 +498,7 @@ impl Ty {
             | Ty::Listener
             | Ty::Writer
             | Ty::Reader
+            | Ty::Child
             | Ty::Ptr
             | Ty::Width(_)
             | Ty::Protocol(..)
@@ -550,6 +554,7 @@ impl Ty {
             | Ty::Listener
             | Ty::Writer
             | Ty::Reader
+            | Ty::Child
             | Ty::Ptr
             | Ty::Width(_)
             | Ty::Protocol(..)
@@ -600,6 +605,7 @@ impl Ty {
             | Ty::Listener
             | Ty::Writer
             | Ty::Reader
+            | Ty::Child
             | Ty::Ptr
             | Ty::Protocol(..)
             | Ty::Module(_)
@@ -642,6 +648,7 @@ impl Ty {
             | other @ Ty::Listener
             | other @ Ty::Writer
             | other @ Ty::Reader
+            | other @ Ty::Child
             | other @ Ty::Ptr
             | other @ Ty::Protocol(..)
             | other @ Ty::Module(_)
@@ -694,6 +701,7 @@ impl Ty {
                 | Ty::Listener
                 | Ty::Writer
                 | Ty::Reader
+                | Ty::Child
                 | Ty::Ptr
                 | Ty::Width(_)
                 | Ty::Module(_)
@@ -738,6 +746,7 @@ impl Ty {
             | Ty::Listener
             | Ty::Writer
             | Ty::Reader
+            | Ty::Child
             | Ty::Ptr
             | Ty::Width(_)
             | Ty::Protocol(..)
@@ -833,6 +842,7 @@ pub fn compatible(expected: &Ty, actual: &Ty) -> bool {
         | (Listener, Listener)
         | (Writer, Writer)
         | (Reader, Reader)
+        | (Child, Child)
         | (Ptr, Ptr) => true,
         (Module(a), Module(b)) | (Param(a), Param(b)) => a == b,
         // Labels are surface-only: two function types differing only in parameter labels are the SAME
@@ -939,6 +949,7 @@ impl fmt::Display for Operand<'_> {
             | Ty::Listener
             | Ty::Writer
             | Ty::Reader
+            | Ty::Child
             | Ty::Ptr
             | Ty::Width(_)
             | Ty::Protocol(..)
@@ -1084,6 +1095,7 @@ impl Ty {
             | Ty::Listener
             | Ty::Writer
             | Ty::Reader
+            | Ty::Child
             | Ty::Ptr
             | Ty::Width(_) => {
                 out.insert(self.to_string());
@@ -1166,6 +1178,7 @@ impl Ty {
             Ty::Listener => write!(f, "Listener"),
             Ty::Writer => write!(f, "Writer"),
             Ty::Reader => write!(f, "Reader"),
+            Ty::Child => write!(f, "Child"),
             Ty::Ptr => write!(f, "ptr"),
             Ty::Width(c) => write!(f, "{}", c.width_name().unwrap_or("?")),
             // `n` is the qualified IDENTITY key (`<module-key>::Name`, TICKET-027); user-facing

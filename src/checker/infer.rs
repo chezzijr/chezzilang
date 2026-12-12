@@ -352,6 +352,7 @@ impl Checker {
             | t @ Ty::Listener
             | t @ Ty::Writer
             | t @ Ty::Reader
+            | t @ Ty::Child
             | t @ Ty::Ptr
             | t @ Ty::Protocol(..)
             | t @ Ty::Module(_)
@@ -832,6 +833,7 @@ impl Checker {
             | other @ Ty::Listener
             | other @ Ty::Writer
             | other @ Ty::Reader
+            | other @ Ty::Child
             | other @ Ty::Ptr
             | other @ Ty::Width(_)
             | other @ Ty::Protocol(..)
@@ -957,6 +959,7 @@ fn scalar_kind_of(ty: &Ty) -> Option<crate::fmtspec::ScalarKind> {
         | Ty::Listener
         | Ty::Writer
         | Ty::Reader
+        | Ty::Child
         | Ty::Ptr
         | Ty::Width(_)
         | Ty::Protocol(..)
@@ -993,6 +996,7 @@ fn renders_as_text(ty: &Ty) -> bool {
         | Ty::Listener
         | Ty::Writer
         | Ty::Reader
+        | Ty::Child
         | Ty::Ptr => true,
         Ty::Int
         | Ty::Width(_)

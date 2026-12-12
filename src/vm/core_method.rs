@@ -287,6 +287,7 @@ impl Vm {
             | Obj::Listener(_)
             | Obj::Writer(_)
             | Obj::Reader(_)
+            | Obj::Child(_)
             | Obj::Generator(_) => return Ok(None),
         };
         let r = self.heap.alloc(Obj::Bytes(raw.into()));
@@ -1430,6 +1431,7 @@ impl Vm {
             | Obj::Listener(_)
             | Obj::Writer(_)
             | Obj::Reader(_)
+            | Obj::Child(_)
             | Obj::Generator(_) => {
                 unreachable!("core_method dispatched a non-str/list/map/set receiver")
             }

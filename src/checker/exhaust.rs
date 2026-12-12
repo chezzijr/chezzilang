@@ -94,6 +94,7 @@ fn dom_of_ty(chk: &Checker, ty: &Ty) -> Dom {
         | Ty::Listener
         | Ty::Writer
         | Ty::Reader
+        | Ty::Child
         | Ty::Ptr
         | Ty::Width(_)
         | Ty::Protocol(..)

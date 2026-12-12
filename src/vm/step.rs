@@ -97,6 +97,7 @@ impl Vm {
                     | Obj::Listener(_)
                     | Obj::Writer(_)
                     | Obj::Reader(_)
+                    | Obj::Child(_)
                     | Obj::Generator(_) => None,
                 });
                 match v {
@@ -486,6 +487,7 @@ impl Vm {
                                 | Obj::Listener(_)
                                 | Obj::Writer(_)
                                 | Obj::Reader(_)
+                                | Obj::Child(_)
                                 | Obj::Generator(_) => None,
                             })
                             .unwrap_or(Value::nil()),

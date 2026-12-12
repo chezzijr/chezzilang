@@ -1562,6 +1562,7 @@ use walk::{EqThen, Scan};
 mod blocking;
 mod builtins;
 mod channel;
+mod child;
 mod demote;
 mod display;
 mod exec;

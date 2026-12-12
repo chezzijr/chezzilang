@@ -273,6 +273,7 @@ impl Checker {
             | Ty::Listener
             | Ty::Writer
             | Ty::Reader
+            | Ty::Child
             | Ty::Ptr
             | Ty::Width(_)
             | Ty::Protocol(..)
@@ -359,6 +360,7 @@ impl Checker {
             | Ty::Listener
             | Ty::Writer
             | Ty::Reader
+            | Ty::Child
             | Ty::Ptr
             | Ty::Width(_)
             | Ty::Protocol(..)
@@ -406,6 +408,7 @@ impl Checker {
             | Ty::Listener
             | Ty::Writer
             | Ty::Reader
+            | Ty::Child
             | Ty::Ptr
             | Ty::Width(_)
             | Ty::Protocol(..)
@@ -582,6 +585,7 @@ impl Checker {
                 | Ty::Listener
                 | Ty::Writer
                 | Ty::Reader
+                | Ty::Child
                 | Ty::Ptr
                 | Ty::Width(_)
                 | Ty::Protocol(..)
@@ -837,6 +841,7 @@ pub(super) fn c_vararg_ctype(ty: &Ty) -> Option<CType> {
         | Ty::Listener
         | Ty::Writer
         | Ty::Reader
+        | Ty::Child
         | Ty::Width(_)
         | Ty::Protocol(..)
         | Ty::Module(_)
@@ -901,6 +906,7 @@ fn builtin_ctor_head(ty: &Ty) -> Option<(Builtin, Vec<Ty>)> {
         | Ty::Listener
         | Ty::Writer
         | Ty::Reader
+        | Ty::Child
         | Ty::Ptr
         | Ty::Width(_)
         | Ty::Protocol(..)
@@ -940,6 +946,7 @@ pub(super) fn alias_type_head(name: &str, spelled: String, body: Ty) -> Option<T
         | other @ Ty::Listener
         | other @ Ty::Writer
         | other @ Ty::Reader
+        | other @ Ty::Child
         | other @ Ty::Ptr
         | other @ Ty::Width(_)
         | other @ Ty::Protocol(..)
@@ -1014,6 +1021,7 @@ pub(super) fn open_binding_message(name: &str, t: &Ty, site: BindSite) -> String
             | other @ Ty::Listener
             | other @ Ty::Writer
             | other @ Ty::Reader
+            | other @ Ty::Child
             | other @ Ty::Ptr
             | other @ Ty::Width(_)
             | other @ Ty::Module(_)
@@ -1049,6 +1057,7 @@ pub(super) fn open_binding_message(name: &str, t: &Ty, site: BindSite) -> String
         | Ty::Listener
         | Ty::Writer
         | Ty::Reader
+        | Ty::Child
         | Ty::Ptr
         | Ty::Width(_)
         | Ty::Protocol(..)

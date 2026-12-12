@@ -85,6 +85,127 @@ fn home_dir(h: &mut dyn Host) -> Result<NativeRet, HostError> {
     }
 }
 
+/// `cpu_count()` — the number of logical CPUs this process may use. `available_parallelism` respects
+/// affinity/cgroup limits and never returns 0; fall back to 1 if the OS query fails.
+fn cpu_count(h: &mut dyn Host) -> Result<NativeRet, HostError> {
+    expect_args(h, "cpu_count", 0)?;
+    let n = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1) as i64;
+    Ok(NativeRet::Int(n))
+}
+
+/// Is `p` a regular file this process may execute? On unix the any-execute bit decides; elsewhere
+/// `is_file` is the best portable answer.
+fn executable(p: &std::path::Path) -> bool {
+    let Ok(m) = std::fs::metadata(p) else {
+        return false;
+    };
+    if !m.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        m.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
+}
+
+/// `_which(name)` — search PATH (from the SAME injected env map `env` reads) for an executable
+/// regular file. A name containing a separator is checked directly. Returns the raw path bytes, so a
+/// non-UTF-8 PATH entry survives; the public `os.which` wraps it as `path.Path?`.
+fn which(h: &mut dyn Host) -> Result<NativeRet, HostError> {
+    expect_args(h, "_which", 1)?;
+    let name = h.arg_str(0)?;
+    let sep = if cfg!(unix) { '/' } else { '\\' };
+    let found = if name.contains(sep) {
+        let p = std::path::Path::new(&name);
+        executable(p).then(|| p.to_path_buf())
+    } else {
+        let path_var = h.os_env("PATH").unwrap_or_default();
+        let split = if cfg!(unix) { ':' } else { ';' };
+        path_var
+            .split(split)
+            .map(|dir| {
+                let dir = if dir.is_empty() { "." } else { dir };
+                std::path::Path::new(dir).join(&name)
+            })
+            .find(|p| executable(p))
+    };
+    match found {
+        Some(p) => Ok(NativeRet::Some(Box::new(NativeRet::Bytes(
+            super::fs::path_bytes(&p),
+        )))),
+        None => Ok(NativeRet::None),
+    }
+}
+
+/// `getppid()` — the parent process id. `0` on a non-unix target (the repo targets unix).
+fn getppid(h: &mut dyn Host) -> Result<NativeRet, HostError> {
+    expect_args(h, "getppid", 0)?;
+    #[cfg(unix)]
+    let ppid = unsafe { libc::getppid() } as i64;
+    #[cfg(not(unix))]
+    let ppid = 0;
+    Ok(NativeRet::Int(ppid))
+}
+
+/// `unsetenv(key)` — remove a key from the HostConfig env map (`env`/`environ` then stop seeing it).
+fn unsetenv(h: &mut dyn Host) -> Result<NativeRet, HostError> {
+    expect_args(h, "unsetenv", 1)?;
+    let key = h.arg_str(0)?;
+    h.os_unsetenv(key);
+    Ok(NativeRet::Nil)
+}
+
+/// `uid()` / `gid()` — the real user/group id. `0` on a non-unix target.
+fn uid(h: &mut dyn Host) -> Result<NativeRet, HostError> {
+    expect_args(h, "uid", 0)?;
+    #[cfg(unix)]
+    let id = unsafe { libc::getuid() } as i64;
+    #[cfg(not(unix))]
+    let id = 0;
+    Ok(NativeRet::Int(id))
+}
+
+fn gid(h: &mut dyn Host) -> Result<NativeRet, HostError> {
+    expect_args(h, "gid", 0)?;
+    #[cfg(unix)]
+    let id = unsafe { libc::getgid() } as i64;
+    #[cfg(not(unix))]
+    let id = 0;
+    Ok(NativeRet::Int(id))
+}
+
+/// `username()` — the login name of the real user id, via `getpwuid_r`. `None` when the lookup
+/// fails (no passwd entry, a non-unix target) rather than an empty string that names nobody.
+fn username(h: &mut dyn Host) -> Result<NativeRet, HostError> {
+    expect_args(h, "username", 0)?;
+    #[cfg(unix)]
+    {
+        let uid = unsafe { libc::getuid() };
+        let mut pwd: libc::passwd = unsafe { std::mem::zeroed() };
+        let mut buf = vec![0 as libc::c_char; 1024];
+        let mut out: *mut libc::passwd = std::ptr::null_mut();
+        let rc = unsafe { libc::getpwuid_r(uid, &mut pwd, buf.as_mut_ptr(), buf.len(), &mut out) };
+        if rc != 0 || out.is_null() || pwd.pw_name.is_null() {
+            return Ok(NativeRet::None);
+        }
+        let name = unsafe { std::ffi::CStr::from_ptr(pwd.pw_name) };
+        Ok(NativeRet::Some(Box::new(NativeRet::Str(
+            name.to_string_lossy().into_owned(),
+        ))))
+    }
+    #[cfg(not(unix))]
+    {
+        Ok(NativeRet::None)
+    }
+}
+
 /// `temp_dir()` — the system temp directory (`std::env::temp_dir()`). Engine-agnostic.
 ///
 /// W7-8 (review) — RAW OS bytes, like `getcwd`. `std::env::temp_dir()` reads `$TMPDIR` through
@@ -161,6 +282,13 @@ pub const MEMBERS: &[(&str, NativeFn, Kind)] = &[
     ("platform", platform, Kind::Inline),
     ("hostname", hostname, Kind::Inline),
     ("home_dir", home_dir, Kind::Inline),
+    ("cpu_count", cpu_count, Kind::Inline),
+    ("_which", which, Kind::Inline),
+    ("getppid", getppid, Kind::Inline),
+    ("unsetenv", unsetenv, Kind::Inline),
+    ("uid", uid, Kind::Inline),
+    ("gid", gid, Kind::Inline),
+    ("username", username, Kind::Inline),
     ("_temp_dir", temp_dir, Kind::Inline),
     ("environ", environ, Kind::Inline),
     ("setenv", setenv, Kind::Inline),

@@ -54,9 +54,10 @@ bytes**, so a filename that is not valid UTF-8 round-trips (`fs.exists(fs.list_d
   real path. Unlike the lexical `path.normalize` (no I/O), it **requires the path to exist** (`!e` on a
   nonexistent path).
 - `stat(path) -> FileInfo!`: read filesystem metadata into a
-  `struct FileInfo { size: int, mtime: int, mode: int, is_dir: bool, is_file: bool, is_symlink: bool }`.
-  `size` is bytes; `mtime` is Unix-epoch **seconds** (`0` if pre-epoch/unsupported); `mode` is the raw
-  unix `st_mode` (permission + type bits; `0` on non-unix). `stat` **follows symlinks** for
+  `struct FileInfo { size: int, mtime: int, atime: int, ctime: int, mode: int, uid: int, gid: int, ino: int, dev: int, nlink: int, is_dir: bool, is_file: bool, is_symlink: bool }`.
+  `size` is bytes; `mtime`/`atime`/`ctime` are Unix-epoch **seconds** (`0` if pre-epoch/unsupported);
+  `mode` is the raw unix `st_mode` (permission + type bits); `uid`/`gid`/`ino`/`dev`/`nlink` are the
+  unix identity fields (`0` on non-unix). `stat` **follows symlinks** for
   size/mtime/mode/is_dir/is_file (as `stat`/Python `os.stat`); `is_symlink` is separate (so a
   symlink-to-file has `is_file == true` **and** `is_symlink == true`). `!e` on a missing/unreadable path
   (a broken symlink included). `std.fs` **owns** `FileInfo`: read its fields off a returned value with no
@@ -75,6 +76,18 @@ panic):
 - `remove_file(path) -> None!`: delete a file (`!e` if missing or a directory).
 - `remove_dir(path) -> None!`: delete an **empty** directory; **non-recursive** (`!e` on a non-empty
   dir).
+- `remove_dir_all(path) -> None!`: delete a directory and everything under it. A missing path is
+  `!e` (deliberately not Go `RemoveAll`'s silent no-op, which would hide a typo).
+- `symlink(target, link) -> None!`: create a symbolic link at `link` pointing at `target`
+  (Python `os.symlink(src, dst)`). Unix-only; other targets `!e` `"symlink is unix-only"`.
+- `readlink(path) -> Path!`: the target of a symbolic link, as raw OS bytes. `!e` when `path` is not
+  a symlink.
+- `link(src, dst) -> None!`: create a hard link at `dst` for `src`.
+- `tempfile(prefix = "chz-", suffix = "") -> Path!` / `tempdir(prefix = "chz-") -> Path!`: create a
+  uniquely named empty file or directory in the system temp dir and return its path. The reservation
+  is atomic (`create_new`/`create_dir`), so concurrent tasks cannot collide.
+- `truncate(path, len: int) -> None!`: set the file length (`len < 0` is `!e`).
+- `utime(path, mtime: int) -> None!`: set the modification time to the Unix-epoch second `mtime`.
 - `rename(from, to) -> None!`: move/rename a path.
 - `copy(from, to) -> None!`: copy a file's contents (file-only; the byte count is dropped). It
   **`!e`s, leaving the file untouched, when `from` and `to` are the SAME FILE**: the same path, or two
@@ -91,9 +104,8 @@ panic):
   kept across the swap. It is **not** `fsync`'d: concurrent-observer atomicity, **not**
   crash/power-loss durability (same as `write_file`).
 
-**Limit:** there is no recursive directory removal (`remove_dir_all` / `rm -rf`): `remove_dir` is
-empty-only to prevent an accidental recursive wipe. Use `fs.walk` (reverse the list) +
-`remove_file`/`remove_dir` if you need it.
+**Recursive removal:** `remove_dir_all` is the explicit `rm -rf`; `remove_dir` stays empty-only so
+the safe form is the default.
 
 ### `std.time`
 `now() -> int` (Unix epoch seconds, UTC) · `now_ms() -> int` (Unix epoch **milliseconds**, UTC; a wall
@@ -114,15 +126,32 @@ The wake cannot cross the [uninterruptible in-flight call](04-native-core.md#blo
 itself: the join unwinds at once, and the child process it waited on runs to completion.
 
 ### `std.process`
-A running child is [uninterruptible while in flight](04-native-core.md#blocking-calls-cannot-be-interrupted):
-nothing in the language kills it. Bound it with `timeout N …` in the command line itself.
+A child is bounded by its own `timeout_ms` (one-shot `run`/`run_args` or `Child.wait_child`), or by a
+`timeout N …` in the command line. `Child.kill` sends `SIGKILL` (unix) / terminates (other targets).
 
 | Function | Returns |
 |---|---|
 | `cmd(line: str) -> str!` | Run `sh -c <line>` and capture stdout; `!stderr` on non-zero exit (on failure stdout is discarded; use `run` for the full result). Stdout must be valid UTF-8: a non-UTF-8 stream is a clean `!e` naming `run`, never a mangled string. |
-| `run(line: str) -> ProcResult!` | Run `sh -c <line>` and return `struct ProcResult { stdout: bytes, stderr: bytes, code: int }`. A non-zero exit is a normal `?ProcResult` with `code != 0` (both streams kept); **only a spawn failure** (no such program, permission denied) is `!e`. A signal-killed process reports `code = -1`. |
-| `run_args(prog: str, args: List[str]) -> ProcResult!` | Run `prog` directly with `args` as the argv vector, **NO shell**, so metacharacters in `args` (`$(...)`, `;`, `&&`, …) pass literally and are **injection-safe**. Same `?v`/`!e` contract as `run`. |
+| `run(line: str, stdin: bytes = b"", env: Map[str, str] = {}, cwd: PathLike = "", timeout_ms: int = 0) -> ProcResult!` | Run `sh -c <line>` and return `struct ProcResult { stdout: bytes, stderr: bytes, code: int }`. A non-zero exit is a normal `?ProcResult` with `code != 0` (both streams kept); **only a spawn failure** (no such program, permission denied) is `!e`. A signal-killed process reports `code = -1`. |
+| `run_args(prog: str, args: List[str], stdin: bytes = b"", env: Map[str, str] = {}, cwd: PathLike = "", timeout_ms: int = 0) -> ProcResult!` | Run `prog` directly with `args` as the argv vector, **NO shell**, so metacharacters in `args` (`$(...)`, `;`, `&&`, …) pass literally and are **injection-safe**. Same `?v`/`!e` contract as `run`. |
 | `run_bytes(line: str) -> bytes!` / `run_args_bytes(prog: str, args: List[str]) -> bytes!` | Return the child's stdout **byte-exactly**, on success only. |
+| `spawn_child(command: str, args: List[str] = [], env: Map[str, str] = {}, cwd: PathLike = "") -> Child!` | Start `command` with piped stdin/stdout/stderr and return the live `Child` handle. A spawn failure is `!e`. |
+
+**The optional controls are sentinel defaults**, so a call writes the value directly:
+`stdin = b""` (no input; the pipe is closed, so the child reads EOF), `env = {}` (keep the inherited
+environment; a **non-empty** map REPLACES the whole child environment — it is not a patch),
+`cwd = ""` (keep the parent's working directory; an empty path is never a valid cwd), and
+`timeout_ms = 0` (no deadline). A positive `timeout_ms` kills the child and returns `!e "timeout"`,
+promptly. The language spells an optional `T?` value `?x`, so `timeout_ms=50` would need `?50`; the
+sentinel form matches `std.request`'s `timeout_ms: int = 0`.
+
+`Child` (`import std.process`): `pid() -> int`, `write_stdin(data: bytes) -> int!`,
+`close_stdin() -> None!`, `read_stdout(n: int) -> bytes!`, `read_stderr(n: int) -> bytes!`,
+`wait_child(timeout_ms: int = 0) -> ProcResult!`, `kill() -> None!`. Every pipe read is **up to** `n`
+bytes (`b""` at EOF), decoded nothing: `bytes` is the carrier. `wait_child` reaps the child and
+returns its exit code with **empty** `stdout`/`stderr` (it does not drain the pipes, so read them
+first or use one-shot `run`). A `Child` pipe read/write rides the same host-fd wait as a `Reader` on
+a FIFO (it demotes the worker rather than pinning it); `spawn_child` itself is a blocking syscall.
 
 **Text vs binary: `ProcResult` is byte-exact; text is an explicit decode.** Both streams are `bytes`
 (the binary-carrier standard, [`stdlib-gaps.md`](../../design/stdlib-gaps.md#1-the-binary-carrier-standard-normative)).
@@ -136,16 +165,13 @@ therefore means "the command succeeded and these are its bytes" (the rule `reque
 a non-2xx). A command that exits non-zero **and** has meaningful stdout (`grep`, `diff`) belongs on
 `run`/`run_args`, which carry `code` + both byte streams.
 
-All five are blocking subprocess I/O (offloaded). `std.process` **owns** `ProcResult`: read its fields
-(`.stdout`/`.stderr`/`.code`) off a returned value with no import, but to name or construct the type
-(`p: ProcResult` / `ProcResult(...)`) import the module (`import std.process`, then `ProcResult(...)`
-or `process.ProcResult(...)`; or `import ProcResult from std.process`). A user `struct ProcResult`
-(without the import) is your own type.
+`std.process` **owns** `ProcResult` and `Child`: read a returned value's fields/methods with no
+import, but to name or construct the type (`p: ProcResult`, `c: Child`) import the module
+(`import std.process`, then `ProcResult(...)`/`process.ProcResult(...)`, `Child`/`process.Child`; or
+`import ProcResult from std.process`). A user `struct ProcResult` (without the import) is your own type.
 
 **Security:** `cmd`/`run` hand `line` to the shell. Never interpolate untrusted input into it
-(shell injection); use `run_args`.
-
-**Not yet:** stdin piping, output streaming, per-process env/cwd overrides.
+(shell injection); use `run_args`/`spawn_child`.
 
 ### `std.rand`
 Pseudo-random scalars (SplitMix64 PRNG). `seed(n: int) -> None` (reseed deterministically) ·

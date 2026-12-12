@@ -84,6 +84,7 @@ impl Checker {
             | Ty::Listener
             | Ty::Writer
             | Ty::Reader
+            | Ty::Child
             | Ty::Ptr
             | Ty::Width(_)
             | Ty::Protocol(..)
@@ -150,6 +151,7 @@ impl Checker {
             | Ty::Listener
             | Ty::Writer
             | Ty::Reader
+            | Ty::Child
             | Ty::Ptr
             | Ty::Width(_)
             | Ty::Protocol(..)
@@ -218,6 +220,7 @@ impl Checker {
             | Ty::Listener
             | Ty::Writer
             | Ty::Reader
+            | Ty::Child
             | Ty::Ptr
             | Ty::Width(_)
             | Ty::Protocol(..)
@@ -591,6 +594,7 @@ impl Checker {
             | Ty::Listener
             | Ty::Writer
             | Ty::Reader
+            | Ty::Child
             | Ty::Ptr
             | Ty::Width(_)
             | Ty::Module(_)

@@ -101,9 +101,9 @@ fn holes_parse_three_forms() {
         .collect();
     assert_eq!(holes.len(), 4);
     assert_eq!(holes[0], (false, &ExprKind::Int(1)));
-    assert_eq!(holes[1].0, true);
+    assert!(holes[1].0);
     assert_eq!(holes[2], (false, &ExprKind::Ident("name".into())));
-    assert_eq!(holes[3].0, false);
+    assert!(!holes[3].0);
 }
 
 #[test]

@@ -454,6 +454,7 @@ impl Checker {
                             | BuiltinType::Listener
                             | BuiltinType::Writer
                             | BuiltinType::Reader
+                            | BuiltinType::Child
                             | BuiltinType::Ptr
                             | BuiltinType::OwnedStr
                             | BuiltinType::AtomicInt => {}

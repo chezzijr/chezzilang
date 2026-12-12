@@ -296,6 +296,10 @@ pub enum Obj {
     /// [`Writer`](Obj::Writer)/[`Socket`](Obj::Socket); the core holds a `BufReader<File>` (no
     /// `GcRef`s), so it traces no GC children.
     Reader(Arc<ReaderCore>),
+    /// `Child` (S2) — a *handle* to a live child process and its three pipes [`ChildCore`]. Same
+    /// handle/core split as [`Reader`](Obj::Reader); the core holds OS process/pipe state (no
+    /// `GcRef`s), so it traces no GC children.
+    Child(Arc<super::core::ChildCore>),
     /// Experimental generators (VM-only) — a suspendable coroutine produced by calling a `yield`-ing
     /// function. Holds its bytecode + home/closure + lifecycle state + parked execution context; its
     /// `.next()` is intrinsic (see `Vm::gen_resume`). Boxed to keep `Obj` small (the core carries
@@ -336,6 +340,7 @@ pub enum HandleKind {
     Listener,
     Writer,
     Reader,
+    Child,
 }
 
 impl HandleKind {
@@ -351,6 +356,7 @@ impl HandleKind {
             HandleKind::Listener => "Listener",
             HandleKind::Writer => "Writer",
             HandleKind::Reader => "Reader",
+            HandleKind::Child => "Child",
         }
     }
 }
@@ -367,6 +373,7 @@ impl Obj {
             Obj::Listener(_) => HandleKind::Listener,
             Obj::Writer(_) => HandleKind::Writer,
             Obj::Reader(_) => HandleKind::Reader,
+            Obj::Child(_) => HandleKind::Child,
             Obj::Str(_)
             | Obj::Bytes(_)
             | Obj::ByteArray(_)
@@ -425,6 +432,7 @@ impl Obj {
             | Obj::Listener(_)
             | Obj::Writer(_)
             | Obj::Reader(_)
+            | Obj::Child(_)
             | Obj::Generator(_) => None,
         }
     }
@@ -462,6 +470,7 @@ impl Obj {
             | Obj::Listener(_)
             | Obj::Writer(_)
             | Obj::Reader(_)
+            | Obj::Child(_)
             | Obj::Generator(_) => None,
         }
     }
@@ -503,6 +512,7 @@ impl Obj {
             | Obj::Listener(_)
             | Obj::Writer(_)
             | Obj::Reader(_)
+            | Obj::Child(_)
             | Obj::Generator(_) => None,
         }
     }
@@ -540,6 +550,7 @@ impl Obj {
             | Obj::Listener(_)
             | Obj::Writer(_)
             | Obj::Reader(_)
+            | Obj::Child(_)
             | Obj::Generator(_) => None,
         }
     }
@@ -569,6 +580,7 @@ impl Obj {
             Obj::Listener(c) => core(Arc::as_ptr(c) as usize),
             Obj::Writer(c) => core(Arc::as_ptr(c) as usize),
             Obj::Reader(c) => core(Arc::as_ptr(c) as usize),
+            Obj::Child(c) => core(Arc::as_ptr(c) as usize),
             // Two `ptr` handles are the same iff they hold the same address; `std.ffi.null()` twice
             // is two slots around one address.
             Obj::Ptr(addr) => core(*addr),
@@ -629,6 +641,7 @@ fn obj_bytes_shallow(obj: &Obj) -> usize {
         | Obj::Listener(_)
         | Obj::Writer(_)
         | Obj::Reader(_)
+        | Obj::Child(_)
         | Obj::Generator(_) => 0,
     }
 }
@@ -1086,8 +1099,10 @@ impl Heap {
             Obj::Atomic(core) => push(&core.load()),
             // `AtomicInt` holds a plain i64 — no heap refs to trace.
             Obj::AtomicInt(_) => {}
-            // D6/R2/R2b: a socket/listener/writer/reader core holds only an fd/buffer + a key — no heap refs.
-            Obj::Socket(_) | Obj::Listener(_) | Obj::Writer(_) | Obj::Reader(_) => {}
+            // D6/R2/R2b/S2: a socket/listener/writer/reader/child core holds only an fd/buffer +
+            // a key — no heap refs.
+            Obj::Socket(_) | Obj::Listener(_) | Obj::Writer(_) | Obj::Reader(_) | Obj::Child(_) => {
+            }
             // Experimental generators — root the suspended frames/stack/args (see `gc_roots`).
             Obj::Generator(g) => out.extend(g.gc_roots()),
         }
@@ -1233,6 +1248,7 @@ impl Heap {
                 | other @ Obj::Listener(_)
                 | other @ Obj::Writer(_)
                 | other @ Obj::Reader(_)
+                | other @ Obj::Child(_)
                 | other @ Obj::Generator(_) => obj_bytes_shallow(other),
             };
         }

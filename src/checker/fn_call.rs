@@ -216,7 +216,8 @@ impl Checker {
             | Ty::Socket
             | Ty::Listener
             | Ty::Writer
-            | Ty::Reader => {
+            | Ty::Reader
+            | Ty::Child => {
                 let bare = BuiltinType::of(recv_ty).map_or("", BuiltinType::name);
                 self.structs
                     .get(bare)

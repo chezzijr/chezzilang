@@ -7,6 +7,7 @@
 use super::*;
 use crate::base::builtin_method::{ReaderMethod, WriterMethod};
 use crate::native::strip_eol;
+use std::io::Seek;
 
 /// R2 — the outcome of a low-level write to a [`WriterCore`].
 enum WriteErr {
@@ -79,6 +80,7 @@ impl Vm {
             | Obj::Socket(_)
             | Obj::Listener(_)
             | Obj::Reader(_)
+            | Obj::Child(_)
             | Obj::Generator(_) => unreachable!("writer_core on non-writer"),
         }
     }
@@ -360,6 +362,7 @@ impl Vm {
             | Obj::Socket(_)
             | Obj::Listener(_)
             | Obj::Writer(_)
+            | Obj::Child(_)
             | Obj::Generator(_) => unreachable!("reader_core on non-reader"),
         }
     }
@@ -404,8 +407,11 @@ impl Vm {
     /// * `close() -> Result[nil]` — idempotent: take + drop the `BufReader` (the fd closes on drop),
     ///   and discard any carry. Every read arm checks `inner.is_none()` BEFORE serving the carry, so
     ///   a carry can neither leak past `close` nor resurrect after EOF.
+    /// * `seek(offset, whence) -> Result[int]` / `tell() -> Result[int]` — move / report the absolute
+    ///   position. A seek discards any undecoded carry (the fd position changes, so the carried line
+    ///   would name the wrong bytes); both are `Err` on a closed reader.
     ///
-    /// These three are the WHOLE Reader dispatch surface (`call.rs` routes every `Reader` method
+    /// These are the WHOLE Reader dispatch surface (`call.rs` routes every `Reader` method
     /// here; an unknown one faults below). The fourth read path, `lines()`, is a BODIED pure-Chezzi
     /// generator over `read_line` (`std/io.chz`) — it inherits the carry and the stickiness for free.
     ///
@@ -458,6 +464,77 @@ impl Vm {
                     }
                     Err(None) => Ok(self.sock_err("read_bytes on a closed reader")),
                     Err(Some(e)) => Ok(self.sock_err(e)),
+                }
+            }
+            ReaderMethod::Seek => {
+                // 1 or 2 args: `whence` has a declared default, but a direct call passes both.
+                if args.is_empty() || args.len() > 2 {
+                    return Err(self.err(
+                        format!("seek() expects 1 or 2 argument(s), got {}", args.len()),
+                        span,
+                    ));
+                }
+                let offset = match args.first() {
+                    Some(v) if self.is_integral(*v) => self.int_of(*v),
+                    _ => return Err(self.err("seek expects an int offset".into(), span)),
+                };
+                let whence = match args.get(1) {
+                    Some(v) if self.is_integral(*v) => self.int_of(*v),
+                    None => 0,
+                    Some(_) => return Err(self.err("seek expects an int whence".into(), span)),
+                };
+                let core = self.reader_core(h);
+                let outcome = self.with_reader_locks(
+                    &core,
+                    span,
+                    |_, _| true,
+                    move |carry, guard| match guard {
+                        Some(reader) => {
+                            // The fd position is about to move: a retained undecoded line would
+                            // belong to the old position and must not be served after the seek.
+                            carry.reset();
+                            let from = match whence {
+                                0 if offset >= 0 => std::io::SeekFrom::Start(offset as u64),
+                                0 => return Err("seek: offset from the start must be >= 0".into()),
+                                1 => std::io::SeekFrom::Current(offset),
+                                2 => std::io::SeekFrom::End(offset),
+                                _ => {
+                                    return Err(format!(
+                                        "seek: whence must be 0, 1 or 2, got {whence}"
+                                    ));
+                                }
+                            };
+                            match reader.seek(from) {
+                                Ok(pos) => Ok(pos as i64),
+                                Err(e) => Err(format!("seek: {e}")),
+                            }
+                        }
+                        None => Err("seek on a closed reader".into()),
+                    },
+                )?;
+                match outcome {
+                    Ok(pos) => Ok(self.sock_ok(Value::int(pos))),
+                    Err(e) => Ok(self.sock_err(e)),
+                }
+            }
+            ReaderMethod::Tell => {
+                self.arity_err("tell", args, 0, span)?;
+                let core = self.reader_core(h);
+                let outcome = self.with_reader_locks(
+                    &core,
+                    span,
+                    |_, _| true,
+                    |_, guard| match guard {
+                        Some(reader) => reader
+                            .stream_position()
+                            .map(|p| p as i64)
+                            .map_err(|e| format!("tell: {e}")),
+                        None => Err("tell on a closed reader".into()),
+                    },
+                )?;
+                match outcome {
+                    Ok(pos) => Ok(self.sock_ok(Value::int(pos))),
+                    Err(e) => Ok(self.sock_err(e)),
                 }
             }
             ReaderMethod::Close => {

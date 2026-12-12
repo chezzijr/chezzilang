@@ -161,6 +161,7 @@ impl Vm {
                         | Obj::Listener(_)
                         | Obj::Writer(_)
                         | Obj::Reader(_)
+                        | Obj::Child(_)
                         | Obj::Generator(_) => {
                             return Err(self.err(
                                 format!(
@@ -221,6 +222,7 @@ impl Vm {
                 | Obj::Listener(_)
                 | Obj::Writer(_)
                 | Obj::Reader(_)
+                | Obj::Child(_)
                 | Obj::Generator(_) => {
                     return Err(self.err(
                         format!("cannot use `in` on {}", self.type_name(container)),
@@ -582,6 +584,7 @@ impl Vm {
             | Obj::Listener(_)
             | Obj::Writer(_)
             | Obj::Reader(_)
+            | Obj::Child(_)
             | Obj::Generator(_) => None,
         }
     }

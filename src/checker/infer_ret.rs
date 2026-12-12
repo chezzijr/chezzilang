@@ -907,6 +907,7 @@ impl Checker {
             | Ty::Listener
             | Ty::Writer
             | Ty::Reader
+            | Ty::Child
             | Ty::Ptr
             | Ty::Module(_) => t.clone(),
         }

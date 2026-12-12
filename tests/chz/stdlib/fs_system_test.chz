@@ -1,0 +1,145 @@
+# tests/chz/stdlib/fs_system_test.chz — P1 fs system core (symlink, remove_dir_all, tempfile,
+# truncate, utime, Reader.seek/tell, the extended FileInfo).
+#
+# Run: `cargo run -- test tests/chz/stdlib/fs_system_test.chz`.
+# Paths carry the pid so a concurrent suite run cannot collide.
+
+import std.fs
+import std.io
+import std.os
+
+fn scratch(name: str) -> str:
+    return os.temp_dir().str() + "/chz_fs_system_" + name + "_{os.getpid()}"
+
+fn make_dir(p: str):
+    match fs.mkdir(p):
+        ?_: pass
+        !e: assert false, "mkdir: " + e.error()
+
+test fn symlink_readlink_and_hard_link():
+    dir := scratch("sym")
+    make_dir(dir)
+    defer fs.remove_dir_all(dir)
+    target := dir + "/target.txt"
+    match io.write_file(target, "hello"):
+        ?_: pass
+        !e: assert false, "write: " + e.error()
+    link := dir + "/link"
+    match fs.symlink(target, link):
+        ?_: pass
+        !e: assert false, "symlink: " + e.error()
+    match fs.readlink(link):
+        ?p: assert p.str() == target, p.str()
+        !e: assert false, "readlink: " + e.error()
+    match fs.stat(link):
+        ?info: assert info.is_symlink
+        !e: assert false, "stat link: " + e.error()
+    ino := 0
+    match fs.stat(target):
+        ?info:
+            assert not info.is_symlink
+            ino = info.ino
+        !e: assert false, "stat target: " + e.error()
+    hard := dir + "/hard.txt"
+    match fs.link(target, hard):
+        ?_: pass
+        !e: assert false, "link: " + e.error()
+    match fs.stat(hard):
+        ?info: assert info.ino == ino, "a hard link must share the inode: {info.ino} != {ino}"
+        !e: assert false, "stat hard: " + e.error()
+
+test fn remove_dir_all_removes_a_nested_tree():
+    dir := scratch("tree")
+    make_dir(dir + "/a/b")
+    match io.write_file(dir + "/a/b/file.txt", "x"):
+        ?_: pass
+        !e: assert false, "write: " + e.error()
+    match fs.remove_dir_all(dir):
+        ?_: pass
+        !e: assert false, "remove_dir_all: " + e.error()
+    assert not fs.exists(dir)
+    # A second call on the missing path is a clean `!e`, never a fault.
+    match fs.remove_dir_all(dir):
+        ?_: assert false, "remove_dir_all on a missing path must be !e"
+        !e: pass
+
+test fn tempfile_and_tempdir_are_unique():
+    match fs.tempfile("chz-fs-", ".tmp"):
+        ?f:
+            defer fs.remove_file(f)
+            match fs.tempfile("chz-fs-", ".tmp"):
+                ?g:
+                    defer fs.remove_file(g)
+                    assert f.str() != g.str(), "tempfile names must differ"
+                    assert fs.exists(f)
+                    assert not fs.is_dir(f)
+                    match fs.size(f):
+                        ?n: assert n == 0, "a fresh tempfile is empty"
+                        !e: assert false, "size: " + e.error()
+                !e: assert false, "second tempfile: " + e.error()
+        !e: assert false, "tempfile: " + e.error()
+    match fs.tempdir("chz-fs-"):
+        ?d:
+            defer fs.remove_dir_all(d)
+            assert fs.is_dir(d)
+            assert fs.exists(d)
+        !e: assert false, "tempdir: " + e.error()
+
+test fn truncate_and_utime():
+    dir := scratch("trunc")
+    make_dir(dir)
+    defer fs.remove_dir_all(dir)
+    p := dir + "/f.txt"
+    match io.write_file(p, "abcdef"):
+        ?_: pass
+        !e: assert false, "write: " + e.error()
+    match fs.truncate(p, 3):
+        ?_: pass
+        !e: assert false, "truncate: " + e.error()
+    match io.read_file(p):
+        ?s: assert s == "abc", s
+        !e: assert false, "read: " + e.error()
+    match fs.utime(p, 1000000000):
+        ?_: pass
+        !e: assert false, "utime: " + e.error()
+    match fs.stat(p):
+        ?info:
+            assert info.mtime == 1000000000, "{info.mtime}"
+            assert info.size == 3
+            assert info.ino > 0
+            assert info.nlink >= 1
+        !e: assert false, "stat: " + e.error()
+
+test fn reader_seek_and_tell():
+    dir := scratch("seek")
+    make_dir(dir)
+    defer fs.remove_dir_all(dir)
+    p := dir + "/f.txt"
+    match io.write_file(p, "abcdef"):
+        ?_: pass
+        !e: assert false, "write: " + e.error()
+    match io.open(p):
+        ?r:
+            defer r.close()
+            match r.tell():
+                ?n: assert n == 0, "{n}"
+                !e: assert false, "tell: " + e.error()
+            match r.read_bytes(2):
+                ?b: assert b == b"ab", "{b}"
+                !e: assert false, "read: " + e.error()
+            match r.tell():
+                ?n: assert n == 2, "{n}"
+                !e: assert false, "tell: " + e.error()
+            match r.seek(0):
+                ?n: assert n == 0, "{n}"
+                !e: assert false, "seek: " + e.error()
+            match r.read_bytes(1):
+                ?b: assert b == b"a", "{b}"
+                !e: assert false, "read: " + e.error()
+            match r.seek(-1, 2):
+                ?n: assert n == 5, "{n}"
+                !e: assert false, "seek end: " + e.error()
+            match r.read_bytes(1):
+                ?b: assert b == b"f", "{b}"
+                !e: assert false, "read: " + e.error()
+        !e: assert false, "open: " + e.error()

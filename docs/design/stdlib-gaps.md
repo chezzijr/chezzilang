@@ -1,7 +1,8 @@
 # Standard library — open gaps and the binary-carrier standard
 
-Status: open design document. Nothing here is scheduled work; [`PROGRESS.md`](../../PROGRESS.md) is
-the source of truth for what is scheduled and done. Current behaviour is owned by the stdlib reference
+Status: open design document, revised **2026-12-12**. Nothing here is scheduled work;
+[`PROGRESS.md`](../../PROGRESS.md) is the source of truth for what is scheduled and done. The P1
+order is in §5. Current behaviour is owned by the stdlib reference
 ([`docs/reference/stdlib/`](../reference/stdlib/01-builtins.md)); this file lists only what is missing
 or inconsistent, so it does not restate a chapter.
 
@@ -126,7 +127,9 @@ Do not add a `ConcurrentQueue`: `Channel[T]` already is the concurrent FIFO.
 
 There is no `std.signal` module: a program cannot handle `SIGINT`/`SIGTERM`, ignore a signal, or send
 one to another process. This is separate from the sync primitives above. Ancestor: Python `signal`,
-Go `os/signal`. Priority: P2 for server programs.
+Go `os/signal`. Priority: **P2, not scheduled** (owner decision 2026-12-12: no OS signals for now).
+A handler needs a process-global registration plus a safe wake into the M:N run, so it stays a
+design spike when it is picked up.
 
 ---
 
@@ -148,11 +151,11 @@ queue (`Deque`), priority queue (`Heap`).
 | `Matrix[T]` | numpy (out of scope) | not a scripting-language need yet | P4 |
 | `LinkedList[T]` | Rust `LinkedList` | almost never the right choice | skip |
 
-### 3.2 `std.binary` — no module exists
+### 3.2 `std.binary` — remaining work
 
 Do not name it `std.bytes`: a module named `bytes` collides with the builtin type in `bytes.find(...)`
-(the std precedent is `std.string`, not `std.str`). `std.binary` is the proposed home.
-`bytes`/`bytearray` today have `decode`, `decode_lossy`, `len`, index/slice, `+`, `in`, `copy`,
+(the std precedent is `std.string`, not `std.str`). `std.binary` is the home.
+`bytes`/`bytearray` also have `decode`, `decode_lossy`, `len`, index/slice, `+`, `in`, `copy`,
 `push`/`pop`/`extend`. **Landed 2026-12-05:** `std.binary` has `find`/`rfind` (carrier), `starts_with`/
 `ends_with`, `split`/`rsplit`/`split_at`/`join`, `replace`, `strip`/`lstrip`/`rstrip`,
 `strip_prefix`/`strip_suffix`, `hex`/`from_hex`. Remaining:
@@ -196,41 +199,82 @@ Priority: P3.
 
 ---
 
-## 4. Other module gaps
+## 4. Module gaps
 
-| area | missing | ancestor | priority |
+A row is deleted when it ships. Data structures and text helpers stay in §3; this section owns the
+platform surface and the modules that wrap an external format or crate.
+
+### 4.1 P1 — the system surface
+
+Chezzi cannot be a server or a serious CLI tool without these. They are typed wrappers, not a raw
+`syscall(number, ...)` module: a syscall number is platform-specific and unsafe, and `std.ffi`
+already covers the exotic case. §5 schedules the first three slices (fs, process, os);
+the remaining rows are P1 once those ship.
+
+| area | missing | ancestor | cost |
 |---|---|---|---|
-| compression | gzip, zlib/deflate, zip, tar | Python `gzip`/`zipfile`/`tarfile`, Go `compress/*` | **P1** (HTTP/file work) |
-| network | UDP, Unix-domain sockets, DNS, socket options, TLS server, **HTTP server**, WebSocket | Go `net`, Python `socket`/`http.server` | **P1** (servers) |
-| process | stdin piping, streaming output, per-child env/cwd, kill | Python `subprocess`, Go `os/exec` | **P1** (same as §1) |
-| filesystem | `remove_dir_all` (documented limit), symlink/readlink, tempfile, seek/random access, file locking, mmap | Python `os`/`shutil`, Go `os` | P2 |
-| OS | signals, users/groups, kill, raw argv/env (non-lossy) | Python `os`/`signal`, Go `os/signal` | P2 |
-| datetime | timezone/DST, `strftime`/`strptime` | Python `datetime`/`zoneinfo`, Go `time` | P2 |
-| crypto | password hashing (argon2/bcrypt), symmetric ciphers, KDF, constant-time compare, TLS client config | Python `hashlib`/`ssl`, Go `crypto/*` | **P1 for security**, large scope |
-| serialization | YAML, TOML, MessagePack, CBOR | serde ecosystem | P3 |
-| text | Unicode normalization, grapheme clusters, latin1/utf16 codecs | Python `unicodedata`, Rust `unicode-*` | P3 |
-| regex | compiled `Regex` handle, named-group access | Python `re`, Rust `regex` | P3 |
-| json | streaming parser, JSON pointer | serde_json, Go `encoding/json` | P3 |
-| log | structured fields, handlers, hierarchical loggers | Go `slog`, Python `logging` | P3 |
-| flag | subcommands, required flags, duplicate detection | Go `flag`/cobra | P3 |
-| testing | table-driven subtests, skip/xfail, benchmark helper | Go `testing`, pytest | P2 |
-| terminal | ANSI/color, progress bars, TTY width | Python `colorama`/`rich` | P4 |
-| numeric | decimal/fixed-point, statistics, distributions, linear algebra | Python `decimal`/`statistics`, numpy | P4 (bignum is a non-goal) |
+| `std.fs` | `lock`/`try_lock`, `mmap` | Python `os`/`shutil`, Go `os` | medium: both need handles |
+| `std.os` | `users`/`groups`, `umask`, `getrlimit` | Python `os`, Go `os` | small/medium |
+| `std.net` | UDP, Unix-domain sockets, DNS (`resolve`/`reverse`), socket options (`nodelay`/`keepalive`/`reuseaddr`/`shutdown`/`local_addr`/`peer_addr`) | Go `net`, Python `socket` | medium: new handles |
+| `std.http` | a server: `serve(addr, handler)`, `Request`, `Response`; TLS server | Go `net/http`, Python `http.server` | large: new handles |
+| compression | gzip, zlib/deflate, zip, tar | Python `gzip`/`zipfile`/`tarfile`, Go `compress/*` | medium; one-shot is cheap, streaming needs handles |
+| `std.crypto` | password hashing (argon2/bcrypt), KDF (pbkdf2/scrypt/hkdf), AEAD (AES-GCM/ChaCha20), constant-time compare | Python `hashlib`/`ssl`, Go `crypto/*` | medium; AEAD needs a handle |
+| `std.datetime` | timezone/tzdb, DST, `strftime`/`strptime` | Python `datetime`/`zoneinfo`, Go `time` | medium; data-heavy, no VM change |
+
+Correctness notes after S1-S3:
+
+- `os.setenv` stays the in-process `Map`; a child gets its environment from `process`'s per-child
+  `env` (the S2 route), and does not inherit the virtual map.
+- `io.stdin` still has no `read_bytes`; a binary stdin consumer must go through a file. (P2.)
+- `FileInfo` now carries `atime`/`ctime`/`uid`/`gid`/`ino`/`dev`/`nlink` (S1).
+
+### 4.2 P2 — next
+
+| area | missing | ancestor |
+|---|---|---|
+| serialization | YAML, TOML, MessagePack, CBOR (JSON and CSV exist; `std.codec` is the experimental schema derive) | serde ecosystem |
+| testing | table-driven subtests, skip/xfail, benchmark helper | Go `testing`, pytest |
+| concurrency | a `Task` arm in `wait:` and `Task.run(f)` (see §2.2) | Rust `JoinHandle`, tokio `select!` |
+| ergonomics | receiver forwarders `List.enumerate/zip/any/all/find/flatten/reduce/take/drop` (see `backlog.md`) | Python `list`/`itertools` |
+| checksums | `crc32`, `adler32`, `fnv` | Python `zlib.crc32`, Go `hash/crc32` |
+| regex | a compiled `Regex` handle, named groups (the per-worker cache exists, the handle does not) | Python `re`, Rust `regex` |
+| json | streaming parser, JSON pointer/patch; `json.decode[T: Schema]` waits on one shared `Value` tree (a `json -> codec -> experiment -> json` cycle) | serde_json, Go `encoding/json` |
+| log | structured fields, handlers | Go `slog`, Python `logging` |
+| flag | subcommands, required flags, duplicate detection | Go `flag`/`cobra` |
+| os | raw argv/env bytes (the current map is deliberately lossy) | Python `os.environb`, Go `os.Environ` |
+
+### 4.3 P3/P4 — long tail
+
+| area | missing | priority |
+|---|---|---|
+| text | Unicode normalization, grapheme clusters, latin1/utf16 codecs | P3 |
+| numeric | `statistics`, decimal/fixed-point, random distributions (`rand.choice`/`shuffle`/`uniform`/`gauss`) | P3/P4 |
+| terminal | ANSI/color, progress bars, TTY width | P4 |
+| bignum | stays a non-goal | — |
 
 ---
 
-## 5. Batches (suggested order)
+## 5. P1 plan (2026-12-12)
 
-| batch | contents | size |
-|---|---|---|
-| A | the binary standard + `Response.body: bytes` + `ProcResult.stdout/stderr: bytes`; docs and tests | small |
-| B | `std.concurrency.sync`: `Once[T]`, `Semaphore`, `Event`, `Ticker` — **landed 2026-12-05**; `cancel.current()` remains a design spike | medium |
-| C | `std.binary`, `std.iter` and `std.string` — **landed 2026-12-05** (`std.binary` search/split/transform/hex; `std.iter` eager + lazy helpers; `std.string` partition/center/zfill/predicates/casefold/expandtabs/lstrip) | medium |
-| D | platform breadth: gzip/zlib, HTTP server, UDP, process stdin/kill, fs symlinks/`remove_dir_all` | large |
-| E | security/serialization: password hashing, ciphers, YAML/TOML/MessagePack | large |
-| F | ergonomics: compiled regex, JSON pointer, structured log, flag subcommands, test helpers | medium |
+P1 is one unit with three workstreams (owner decision 2026-12-12: no ticket splitting). It merges
+when all three are green, with the reference chapters and tests in the same commit.
 
-Batch A is the first because every later module inherits its rule.
+| workstream | contents | size | why first |
+|---|---|---|---|
+| S1 | `std.fs` system core: `remove_dir_all`, `symlink`/`readlink`/`link`, `tempfile`/`tempdir`, `Reader.seek`/`tell`, `truncate`, `utime`, and the missing `FileInfo` fields | medium | stateless natives, no new engine concept; unblocks file tools |
+| S2 | `std.process` full control: `stdin`, `env`, `cwd`, `timeout_ms`, `kill`, and a `Child` handle with streaming pipes | large | the tool-runner case; one handle |
+| S3 | `std.os` queries: `cpu_count`, `which`, `getppid`, `uid`/`gid`, `setenv`/`unsetenv` (real or documented) | small | unblocks CLI tools; no VM change |
+
+**S1/S2/S3 shipped 2026-12-12.** Two surface renames the language forced: `spawn` and `wait` are
+keywords, so the handle constructor and reap are `spawn_child` / `wait_child`. The optional controls
+are sentinel defaults (`b""`/`{}`/`""`/`0` = unset), because a `T?` argument must be spelled `?x`.
+A `Child` pipe read rides the `HostFd` wait (demote), the `Reader`-on-a-FIFO path, not a new park
+row.
+
+After S1-S3: `std.net` breadth (UDP, Unix sockets, DNS, socket options), then the `std.http` server,
+then crypto/compression, then datetime timezone. Batches A-C landed on 2026-12-05; the old D/E/F
+batches are replaced by the S-slices above. OS signals are deferred to P2 (owner decision
+2026-12-12).
 
 ## 6. Adding an item (process)
 
@@ -246,8 +290,11 @@ Batch A is the first because every later module inherits its rule.
 
 - **Answered 2026-12-05:** the breaking P1 change is accepted (no compatibility field); it landed with
   no semver promise.
+- **Answered 2026-12-12:** no OS signals for now; `std.signal` is P2, not scheduled. P1 ships as
+  one unit with workstreams S1 fs, S2 process, S3 os queries (§5). `which` returns `path.Path?`;
+  `setenv` stays virtual with per-child `env`.
 - `BytesLike`: a protocol (recommended, mirrors `PathLike`) or per-function overloads?
 - Is a bare `Lock`/`RwLock` wanted even though `Shared`/`RwShared` cover the value case? Recommendation:
   document `Shared` as the mutex and add `Lock` only when a program needs a multi-value guard.
-- Is `std.signal` (OS signals) in scope for the next server milestone, or deferred with the HTTP server?
-- Which batch after B: C (binary/iter/string), D (platform), or file tickets for all?
+- After S3: network breadth (UDP/Unix/DNS/socket options) or crypto/compression first? Recommendation:
+  network breadth, because a server unblocks the HTTP-server slice and dogfoods the handles.

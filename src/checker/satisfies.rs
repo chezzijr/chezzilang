@@ -162,6 +162,7 @@ impl Checker {
             | BuiltinType::Listener
             | BuiltinType::Writer
             | BuiltinType::Reader
+            | BuiltinType::Child
             | BuiltinType::Ptr
             | BuiltinType::OwnedStr
             | BuiltinType::Shared
@@ -222,6 +223,7 @@ impl Checker {
                     | Ty::Listener
                     | Ty::Writer
                     | Ty::Reader
+                    | Ty::Child
                     | Ty::Ptr
                     | Ty::Width(_)
                     | Ty::Protocol(..)
@@ -260,6 +262,7 @@ impl Checker {
                     | Ty::Listener
                     | Ty::Writer
                     | Ty::Reader
+                    | Ty::Child
                     | Ty::Ptr
                     | Ty::Width(_)
                     | Ty::Protocol(..)
@@ -312,6 +315,7 @@ impl Checker {
                 | Ty::Listener
                 | Ty::Writer
                 | Ty::Reader
+                | Ty::Child
                 | Ty::Ptr
                 | Ty::Width(_)
                 | Ty::Module(_)
@@ -517,6 +521,7 @@ impl Checker {
             | Ty::Listener
             | Ty::Writer
             | Ty::Reader
+            | Ty::Child
             | Ty::Ptr
             | Ty::Width(_)
             | Ty::Protocol(..)
@@ -648,6 +653,7 @@ impl Checker {
             | Ty::Listener
             | Ty::Writer
             | Ty::Reader
+            | Ty::Child
             | Ty::Ptr
             | Ty::Width(_)
             | Ty::Protocol(..)
@@ -869,6 +875,7 @@ fn is_holey(t: &Ty) -> bool {
         | Ty::Listener
         | Ty::Writer
         | Ty::Reader
+        | Ty::Child
         | Ty::Ptr
         | Ty::Width(_)
         | Ty::Module(_)
@@ -909,6 +916,7 @@ fn arg_matches(listed: &Ty, required: &Ty, join: impl Fn(&Ty, &Ty) -> bool) -> b
         | Ty::Listener
         | Ty::Writer
         | Ty::Reader
+        | Ty::Child
         | Ty::Ptr
         | Ty::Width(_)
         | Ty::Protocol(..)
@@ -956,6 +964,7 @@ fn element_tys(ty: &Ty) -> Option<Vec<Ty>> {
         | Ty::Listener
         | Ty::Writer
         | Ty::Reader
+        | Ty::Child
         | Ty::Ptr
         | Ty::Width(_)
         | Ty::Protocol(..)
@@ -994,6 +1003,7 @@ fn own_type_args(ty: &Ty) -> Vec<Ty> {
         | Ty::Listener
         | Ty::Writer
         | Ty::Reader
+        | Ty::Child
         | Ty::Ptr
         | Ty::Width(_)
         | Ty::Module(_)

@@ -733,6 +733,7 @@ impl Vm {
                 | Obj::Listener(_)
                 | Obj::Writer(_)
                 | Obj::Reader(_)
+                | Obj::Child(_)
                 | Obj::Generator(_) => {
                     Err(format!("json.encode: cannot encode {}", self.type_name(v)))
                 }
@@ -773,6 +774,7 @@ impl Vm {
             | Obj::Listener(_)
             | Obj::Writer(_)
             | Obj::Reader(_)
+            | Obj::Child(_)
             | Obj::Generator(_) => None,
         }
     }

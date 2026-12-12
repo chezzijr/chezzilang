@@ -21,6 +21,7 @@ pub(crate) enum BuiltinType {
     Listener,
     Writer,
     Reader,
+    Child,
     Ptr,
     OwnedStr,
     Shared,
@@ -30,7 +31,7 @@ pub(crate) enum BuiltinType {
 }
 
 impl BuiltinType {
-    pub(crate) const ALL: [BuiltinType; 22] = [
+    pub(crate) const ALL: [BuiltinType; 23] = [
         BuiltinType::Int,
         BuiltinType::Float,
         BuiltinType::Bool,
@@ -47,6 +48,7 @@ impl BuiltinType {
         BuiltinType::Listener,
         BuiltinType::Writer,
         BuiltinType::Reader,
+        BuiltinType::Child,
         BuiltinType::Ptr,
         BuiltinType::OwnedStr,
         BuiltinType::Shared,
@@ -73,6 +75,7 @@ impl BuiltinType {
             BuiltinType::Listener => "Listener",
             BuiltinType::Writer => "Writer",
             BuiltinType::Reader => "Reader",
+            BuiltinType::Child => "Child",
             BuiltinType::Ptr => "ptr",
             BuiltinType::OwnedStr => "owned_str",
             BuiltinType::Shared => "Shared",
@@ -109,6 +112,7 @@ impl BuiltinType {
             Ty::Listener => BuiltinType::Listener,
             Ty::Writer => BuiltinType::Writer,
             Ty::Reader => BuiltinType::Reader,
+            Ty::Child => BuiltinType::Child,
             Ty::Ptr => BuiltinType::Ptr,
             Ty::Nil
             | Ty::Func { .. }
@@ -152,6 +156,7 @@ impl BuiltinType {
             | BuiltinType::Listener
             | BuiltinType::Writer
             | BuiltinType::Reader
+            | BuiltinType::Child
             | BuiltinType::Ptr
             | BuiltinType::OwnedStr
             | BuiltinType::Shared
@@ -168,6 +173,7 @@ impl BuiltinType {
             BuiltinType::Listener => Some(Ty::Listener),
             BuiltinType::Writer => Some(Ty::Writer),
             BuiltinType::Reader => Some(Ty::Reader),
+            BuiltinType::Child => Some(Ty::Child),
             BuiltinType::Ptr => Some(Ty::Ptr),
             BuiltinType::AtomicInt => Some(Ty::AtomicInt),
             BuiltinType::OwnedStr => Some(Ty::Str),
@@ -216,6 +222,7 @@ impl BuiltinType {
             | BuiltinType::Listener
             | BuiltinType::Writer
             | BuiltinType::Reader
+            | BuiltinType::Child
             | BuiltinType::Ptr
             | BuiltinType::OwnedStr
             | BuiltinType::AtomicInt => None,
@@ -251,6 +258,7 @@ impl BuiltinType {
             BuiltinType::Iterator => super::graph_pass::std_protocol_owner(self.name()),
             BuiltinType::Socket | BuiltinType::Listener => Some("std.net"),
             BuiltinType::Writer | BuiltinType::Reader => Some("std.io"),
+            BuiltinType::Child => Some("std.process"),
             BuiltinType::Ptr | BuiltinType::OwnedStr => Some("std.ffi"),
             BuiltinType::Shared
             | BuiltinType::RwShared

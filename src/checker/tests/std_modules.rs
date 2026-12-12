@@ -468,7 +468,7 @@ fn harvest_optional_tail_from_trailing_default() {
     assert_eq!(gs.min_params, 2, "no defaults → min_params == len");
 }
 
-/// PROVENANCE + exact sigs — std.process's 5 fns + the `ProcResult` StructInfo come from the
+/// PROVENANCE + exact sigs — std.process's 6 public fns + the `ProcResult` StructInfo come from the
 /// file-backed `std/process.chz` (harvested), byte-identical to the deleted hand-built arm.
 #[test]
 fn process_fn_sigs_exact() {
@@ -476,12 +476,43 @@ fn process_fn_sigs_exact() {
     let proc = || Ty::Struct("ProcResult".to_string(), vec![]);
     let expected: Vec<(&str, Vec<Ty>, Ty, usize)> = vec![
         ("cmd", vec![Ty::Str], Ty::result(Ty::Str), 1),
-        ("run", vec![Ty::Str], Ty::result(proc()), 1),
+        // S2 — the full one-shot controls (stdin/env/cwd/timeout_ms) are trailing defaults.
+        (
+            "run",
+            vec![
+                Ty::Str,
+                Ty::Bytes,
+                Ty::map(Ty::Str, Ty::Str),
+                Ty::Protocol("PathLike".into(), vec![]),
+                Ty::Int,
+            ],
+            Ty::result(proc()),
+            1,
+        ),
         (
             "run_args",
-            vec![Ty::Str, Ty::list(Ty::Str)],
+            vec![
+                Ty::Str,
+                Ty::list(Ty::Str),
+                Ty::Bytes,
+                Ty::map(Ty::Str, Ty::Str),
+                Ty::Protocol("PathLike".into(), vec![]),
+                Ty::Int,
+            ],
             Ty::result(proc()),
             2,
+        ),
+        // S2 — the live handle constructor.
+        (
+            "spawn_child",
+            vec![
+                Ty::Str,
+                Ty::list(Ty::Str),
+                Ty::map(Ty::Str, Ty::Str),
+                Ty::Protocol("PathLike".into(), vec![]),
+            ],
+            Ty::result(Ty::Child),
+            1,
         ),
         // W6-4 — the byte-exact stdout twins of the two spawn forms.
         ("run_bytes", vec![Ty::Str], Ty::result(Ty::Bytes), 1),
@@ -620,8 +651,9 @@ fn procresult_chz_harvests_its_layout() {
     assert!(harvested.type_params.is_empty());
     assert!(harvested.methods.is_empty());
     assert!(matches!(harvested.origin, StructOrigin::Builtin));
-    // 3 str-returning fns + the 2 W6-4 bytes twins (`run_bytes` / `run_args_bytes`).
-    assert_eq!(sig.fns().count(), 5, "std/process.chz must harvest 5 fns");
+    // 6 public fns (`cmd`, `run`, `run_args`, `spawn_child`, the 2 W6-4 bytes twins) + the 3
+    // `_` byte seams behind the wrappers = 9.
+    assert_eq!(sig.fns().count(), 9, "std/process.chz must harvest 9 fns");
     // Import-gating preserved: no bare-name leak.
     assert!(
         !c.struct_names.contains("ProcResult"),
@@ -814,8 +846,9 @@ fn math_io_os_rand_fs_representative_sigs_exact() {
     assert_eq!(setenv.params, vec![Ty::Str, Ty::Str]);
     assert_eq!(setenv.ret, Ty::Nil);
     assert_eq!(os.certain_fn("chdir").unwrap().ret, Ty::result(Ty::Nil));
-    // 12 public fns; the 3 `_` byte-seam natives are internal to std and not exported (TICKET-243).
-    assert_eq!(os.fns().count(), 12);
+    // 19 public fns (12 original + S3's cpu_count/which/getppid/unsetenv/uid/gid/username); the
+    // `_` byte-seam natives are internal to std and not exported (TICKET-243).
+    assert_eq!(os.fns().count(), 19);
 
     let rand = native_module_sig_via_graph("rand");
     let ri = rand.certain_fn("int").expect("rand.int");
@@ -850,11 +883,11 @@ fn math_io_os_rand_fs_representative_sigs_exact() {
         fs.certain_fn("atomic_write").unwrap().ret,
         Ty::result(Ty::Nil)
     );
-    // --- fs.stat/fs.walk (gaps §6 metadata READ + recursive walk): 15 + stat + walk = 17.
-    // (FileInfo is a native struct, not a function — not counted here.)
-    // 17 public fns; the 17 `_` byte-seam natives and `_wrap_many` are internal to std and not
-    // exported (TICKET-243).
-    assert_eq!(fs.fns().count(), 17);
+    // --- fs.stat/fs.walk (gaps §6 metadata READ + recursive walk): 15 + stat + walk = 17, plus
+    // S1's 8 system wrappers (remove_dir_all/symlink/readlink/link/tempfile/tempdir/truncate/utime)
+    // = 25. (FileInfo is a native struct, not a function — not counted here.) The `_` byte-seam
+    // natives and `_wrap_many` are internal to std and not exported (TICKET-243).
+    assert_eq!(fs.fns().count(), 25);
 }
 
 /// Hybrid native+Chezzi module: a BODIED `fn` (`math.divmod`) declared alongside the bodyless
@@ -901,11 +934,13 @@ fn math_io_os_rand_fs_runtime_tables_unchanged() {
     // read_char (R2 grab-bag stdin twins) + 3 isatty TTY-detection variants (gaps §6) = 20.
     assert_eq!(crate::native::native_members("std.io").len(), 20);
     // std.os: 4 original (args/env/getcwd/exit) + gaps §6's 8 system fns
-    // (getpid/platform/hostname/home_dir/temp_dir/environ/setenv/chdir) = 12.
-    assert_eq!(crate::native::native_members("std.os").len(), 12);
+    // (getpid/platform/hostname/home_dir/temp_dir/environ/setenv/chdir) + S3's 7
+    // (cpu_count/which/getppid/unsetenv/uid/gid/username) = 19.
+    assert_eq!(crate::native::native_members("std.os").len(), 19);
     assert_eq!(crate::native::native_members("std.rand").len(), 4);
-    // --- fs.stat/fs.walk (gaps §6): 15 original + stat + walk = 17 runtime members.
-    assert_eq!(crate::native::native_members("std.fs").len(), 17);
+    // --- fs.stat/fs.walk (gaps §6): 15 original + stat + walk = 17 runtime members; S1 adds 8
+    // system natives (remove_dir_all/symlink/readlink/link/tempfile/tempdir/truncate/utime) = 25.
+    assert_eq!(crate::native::native_members("std.fs").len(), 25);
     let math_sig = native_module_sig_via_graph("math");
     let mut consts: Vec<&str> = math_sig
         .members

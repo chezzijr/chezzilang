@@ -29,6 +29,10 @@ The core language is implemented through M24 and still evolves:
   macro returns `std.meta.Attr`, and `std.codec`'s `rename`/`rename_all` set Schema wire names;
 - a list or string repeat/pad larger than the memory available to the run (host free memory or a
   smaller cgroup limit) is a recoverable fault (`src/vm/alloc_budget.rs`);
+- the P1 system surface (2026-12-12, plan `2026-12-12-stdlib-p1`): `std.fs` mutations, symlinks,
+  temp files/dirs, `truncate`/`utime`, `Reader.seek`/`tell`, and the full `FileInfo`; `std.process`
+  one-shot `stdin`/`env`/`cwd`/`timeout_ms` and a live `Child` handle with streaming pipes; `std.os`
+  `cpu_count`/`which`/`getppid`/`uid`/`gid`/`username`/`unsetenv`;
 - packages from a local path or a git tag/commit: per-package import aliases, a `chezzi.lock` that
   pins a full commit, `chezzi add`/`fetch`/`vendor`, and a package-shipped `.so` through
   `[libraries]` (2026-12-07, plan `2026-12-07-package-manager`);

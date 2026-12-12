@@ -136,6 +136,9 @@ pub(super) fn builtin_type_doc(name: &str) -> Option<String> {
         "Reader" => {
             "read-only file handle from std.io open() — line/chunk streaming of a large file"
         }
+        "Child" => {
+            "live child process handle from std.process spawn_child() — drive/stream it, then wait_child()"
+        }
         // Types without a built-in method table (usage line only) --------------------------------
         "Range" => {
             "a range of ints as a value — a..b, a..=b, ..b, a.., with `.by(step)` for a step; iterable, `in`, slices"

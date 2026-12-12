@@ -5,9 +5,9 @@
 //! one dense entry per call; it decides nothing by name.
 
 use crate::base::builtin_method::{
-    AtomicIntMethod, AtomicMethod, BytearrayMethod, BytesMethod, ChannelMethod, DECLARED_METHODS,
-    FloatMethod, IntMethod, ListMethod, ListenerMethod, MapMethod, ReaderMethod, RwSharedMethod,
-    RwSharedPrim, SetMethod, SharedMethod, SocketMethod, StrMethod, WriterMethod,
+    AtomicIntMethod, AtomicMethod, BytearrayMethod, BytesMethod, ChannelMethod, ChildMethod,
+    DECLARED_METHODS, FloatMethod, IntMethod, ListMethod, ListenerMethod, MapMethod, ReaderMethod,
+    RwSharedMethod, RwSharedPrim, SetMethod, SharedMethod, SocketMethod, StrMethod, WriterMethod,
 };
 use crate::base::hooks::{HOOKS, Hook, Unhooked, protocol_method};
 use crate::base::intrinsic::{INTRINSIC_PROTO_METHODS, RecvKind};
@@ -110,10 +110,11 @@ pub enum MethodRow {
     Listener,
     Writer,
     Reader,
+    Child,
 }
 
 impl MethodRow {
-    pub const ALL: [MethodRow; 26] = [
+    pub const ALL: [MethodRow; 27] = [
         MethodRow::Int,
         MethodRow::Float,
         MethodRow::Bool,
@@ -140,6 +141,7 @@ impl MethodRow {
         MethodRow::Listener,
         MethodRow::Writer,
         MethodRow::Reader,
+        MethodRow::Child,
     ];
 
     /// The builtin type this row is, as its std decl spells it (the `DECLARED_METHODS` and
@@ -164,6 +166,7 @@ impl MethodRow {
             MethodRow::Listener => Some("Listener"),
             MethodRow::Writer => Some("Writer"),
             MethodRow::Reader => Some("Reader"),
+            MethodRow::Child => Some("Child"),
             MethodRow::Ptr => Some("ptr"),
             MethodRow::Nil
             | MethodRow::Tuple
@@ -207,6 +210,7 @@ impl MethodRow {
             MethodRow::Listener => all(ListenerMethod::ALL, NativeArm::Listener),
             MethodRow::Writer => all(WriterMethod::ALL, NativeArm::Writer),
             MethodRow::Reader => all(ReaderMethod::ALL, NativeArm::Reader),
+            MethodRow::Child => all(ChildMethod::ALL, NativeArm::Child),
             MethodRow::Bool
             | MethodRow::Nil
             | MethodRow::Tuple
@@ -255,7 +259,8 @@ impl MethodRow {
             | MethodRow::Socket
             | MethodRow::Listener
             | MethodRow::Writer
-            | MethodRow::Reader => &[],
+            | MethodRow::Reader
+            | MethodRow::Child => &[],
         }
     }
 }
@@ -295,6 +300,7 @@ impl RecvKind {
                 MethodRow::Listener,
                 MethodRow::Writer,
                 MethodRow::Reader,
+                MethodRow::Child,
                 MethodRow::Ptr,
             ]),
             RecvKind::Struct => KindRows::Structs,
@@ -325,6 +331,7 @@ pub enum NativeArm {
     Listener(ListenerMethod),
     Writer(WriterMethod),
     Reader(ReaderMethod),
+    Child(ChildMethod),
 }
 
 impl NativeArm {
@@ -348,6 +355,7 @@ impl NativeArm {
             NativeArm::Listener(m) => m.name(),
             NativeArm::Writer(m) => m.name(),
             NativeArm::Reader(m) => m.name(),
+            NativeArm::Child(m) => m.name(),
         }
     }
 }

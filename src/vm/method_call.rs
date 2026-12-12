@@ -118,6 +118,7 @@ impl Vm {
             | Obj::Listener(_)
             | Obj::Writer(_)
             | Obj::Reader(_)
+            | Obj::Child(_)
             | Obj::Generator(_) => None,
         };
         set.is_some_and(|bits| bits & bit != 0)
@@ -178,6 +179,7 @@ impl Vm {
             | Obj::Listener(_)
             | Obj::Writer(_)
             | Obj::Reader(_)
+            | Obj::Child(_)
             | Obj::Generator(_) => None,
         }
     }
@@ -332,6 +334,7 @@ impl Vm {
             | Obj::Listener(_)
             | Obj::Writer(_)
             | Obj::Reader(_)
+            | Obj::Child(_)
             | Obj::Generator(_) => self.type_name(recv).to_string(),
         };
         self.err(format!("{who} has no '{method}' method"), span)
@@ -409,7 +412,8 @@ impl Vm {
             | NativeArm::Socket(_)
             | NativeArm::Listener(_)
             | NativeArm::Writer(_)
-            | NativeArm::Reader(_) => false,
+            | NativeArm::Reader(_)
+            | NativeArm::Child(_) => false,
         };
         if !admitted {
             return None;
@@ -595,6 +599,7 @@ impl Vm {
                 Obj::Listener(_) => ShapeKey::Row(MethodRow::Listener),
                 Obj::Writer(_) => ShapeKey::Row(MethodRow::Writer),
                 Obj::Reader(_) => ShapeKey::Row(MethodRow::Reader),
+                Obj::Child(_) => ShapeKey::Row(MethodRow::Child),
                 Obj::Generator(_) => ShapeKey::Row(MethodRow::Generator),
             },
         }
@@ -775,6 +780,11 @@ impl Vm {
                 self.sched_seed_point();
                 self.reader_method(recv.as_gcref(), m, &args, span)?
             }
+            // S2: a Child pipe op waits in the `HostFd` row, exactly like a Reader on a FIFO.
+            NativeArm::Child(m) => {
+                self.sched_seed_point();
+                self.child_method(recv.as_gcref(), m, &args, span)?
+            }
         };
         self.push(result);
         Ok(())
@@ -938,6 +948,7 @@ impl Vm {
             | Obj::Listener(_)
             | Obj::Writer(_)
             | Obj::Reader(_) => format!("type {} has no method '{m}'", self.type_name(recv)),
+            Obj::Child(_) => format!("type Child has no method '{m}'"),
         };
         self.err(text, span)
     }

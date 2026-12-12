@@ -110,9 +110,11 @@ impl WaitSpec {
             Kind::TimedWait => Some(WaitSpec::Sleep),
             Kind::Blocking => Some(WaitSpec::Offload),
             Kind::HostWait => Some(WaitSpec::HostFd),
-            Kind::Inline | Kind::InterceptIo(_) | Kind::InterceptNet(_) | Kind::InterceptTimer => {
-                None
-            }
+            Kind::Inline
+            | Kind::InterceptIo(_)
+            | Kind::InterceptNet(_)
+            | Kind::InterceptProcess(_)
+            | Kind::InterceptTimer => None,
         }
     }
 

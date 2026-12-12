@@ -454,7 +454,6 @@ pub trait Host {
             message: "this host does not support bytes arguments".into(),
         })
     }
-
     /// Append to the program's captured stdout buffer.
     fn write_stdout(&mut self, s: &str);
     /// Append to the program's captured stderr buffer.
@@ -499,6 +498,9 @@ pub trait Host {
     /// Set an environment variable in the injected env (the SAME map `os_env`/`os_environ` read), so a
     /// `std.os.setenv` is observed by both. DEFAULTED to a no-op (test/off-heap hosts).
     fn os_setenv(&mut self, _key: String, _value: String) {}
+    /// Remove an environment variable from the injected env (the same map `os_env`/`os_environ` read).
+    /// DEFAULTED to a no-op (test/off-heap hosts).
+    fn os_unsetenv(&mut self, _key: String) {}
 
     /// Record a cooperative-exit request (`std.os.exit(code)`). The engine stores the code and the
     /// native fn returns an error sentinel that unwinds past any `recover:` to the top level, where
@@ -555,6 +557,10 @@ pub enum Kind {
     /// (allocates a `Socket`/`Listener` handle over an `Arc`'d core); run by
     /// `Vm::net_connect_or_listen`, and the registered `net::intercepted` placeholder never executes.
     InterceptNet(NetOp),
+    /// S2 — `std.process._spawn`, named by its [`ProcessOp`]. Same reason as [`Kind::InterceptIo`]
+    /// (allocates a `Child` handle over an `Arc`'d core); run by `Vm::process_spawn`, and the
+    /// registered `process::intercepted` placeholder never executes.
+    InterceptProcess(ProcessOp),
     /// TICKET-151 (W14-40) — an inline native that WAITS ON THE HOST for an unbounded time (`std.io`'s
     /// stdin readers). It touches host stdio, so it cannot be offloaded (the off-heap host's
     /// `read_line` is `unreachable!`); instead the engine demotes the worker around the call and
@@ -582,6 +588,7 @@ impl Kind {
             | Kind::HostWait
             | Kind::InterceptIo(_)
             | Kind::InterceptNet(_)
+            | Kind::InterceptProcess(_)
             | Kind::InterceptTimer => false,
         }
     }
@@ -600,6 +607,7 @@ impl Kind {
             | Kind::TimedWait
             | Kind::InterceptIo(_)
             | Kind::InterceptNet(_)
+            | Kind::InterceptProcess(_)
             | Kind::InterceptTimer => false,
         }
     }
@@ -630,6 +638,14 @@ pub enum NetOp {
     Connect,
     /// `listen(addr)`: a bound `Listener`.
     Listen,
+}
+
+/// The `std.process` call a [`Kind::InterceptProcess`] member is: the engine's `Vm::process_spawn`
+/// matches it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProcessOp {
+    /// `_spawn(command, args, env, cwd)`: a running `Child` with piped stdin/stdout/stderr.
+    Spawn,
 }
 
 impl HostError {
@@ -1080,13 +1096,21 @@ mod tests {
     fn every_syscall_module_member_is_blocking() {
         for module in ["std.fs", "std.request", "std.process"] {
             for (name, kind) in kinds(module) {
+                // S2 — `_spawn` allocates a handle, so the engine runs it (`InterceptProcess`).
+                if module == "std.process" && name == "_spawn" {
+                    assert!(
+                        matches!(kind, Kind::InterceptProcess(_)),
+                        "_spawn must be intercepted"
+                    );
+                    continue;
+                }
                 assert_eq!(kind, Kind::Blocking, "{module}.{name} must be blocking");
             }
         }
     }
 
-    /// `std.process` exposes exactly `cmd`/`run`/`run_args` + the W6-4 bytes twins
-    /// `run_bytes`/`run_args_bytes`.
+    /// `std.process` exposes `cmd` + the `_` byte seams behind the public wrappers (`_run`,
+    /// `_run_args`, `_spawn`) + the W6-4 bytes twins (`run_bytes`/`run_args_bytes`).
     #[test]
     fn native_process_members_and_blocking() {
         let names: Vec<&str> = native_members("std.process")
@@ -1095,7 +1119,14 @@ mod tests {
             .collect();
         assert_eq!(
             names,
-            vec!["cmd", "run", "run_args", "run_bytes", "run_args_bytes"]
+            vec![
+                "cmd",
+                "_run",
+                "_run_args",
+                "run_bytes",
+                "run_args_bytes",
+                "_spawn"
+            ]
         );
     }
 

@@ -17,11 +17,19 @@ import std.path
 # FileInfo — filesystem metadata read by `stat`. This decl is its one layout: the build reads its
 # field names in order (`NATIVE_STRUCT_LAYOUTS`) for the runtime; the `native/fs.rs` stat builder
 # names each field (its test checks the set), and the checker harvests their types. `mode` is the raw unix st_mode (perm + type bits; 0 on non-unix);
-# `mtime` is UNIX-epoch seconds (0 if pre-epoch/unsupported).
+# `mtime`/`atime`/`ctime` are UNIX-epoch seconds (0 if pre-epoch/unsupported). `uid`/`gid`/`ino`/
+# `dev`/`nlink` are the unix identity fields (0 on non-unix).
 native struct FileInfo:
     size: int
     mtime: int
+    atime: int
+    ctime: int
     mode: int
+    uid: int
+    gid: int
+    ino: int
+    dev: int
+    nlink: int
     is_dir: bool
     is_file: bool
     is_symlink: bool
@@ -59,6 +67,22 @@ native fn _mkdir(path: bytes) -> None!
 native fn _remove_file(path: bytes) -> None!
 # remove the empty directory (`!e` when it is not empty)
 native fn _remove_dir(path: bytes) -> None!
+# remove the directory and everything under it (`!e` on failure)
+native fn _remove_dir_all(path: bytes) -> None!
+# create a symbolic link at `link` that points at `target` (`!e` on failure)
+native fn _symlink(target: bytes, link: bytes) -> None!
+# the target of the symbolic link (`!e` when `path` is not a symlink)
+native fn _readlink(path: bytes) -> bytes!
+# create a hard link at `dst` for `src` (`!e` on failure)
+native fn _link(src: bytes, dst: bytes) -> None!
+# create a uniquely named file in the temp dir and return its path (`!e` on failure)
+native fn _tempfile(prefix: str, suffix: str) -> bytes!
+# create a uniquely named directory in the temp dir and return its path (`!e` on failure)
+native fn _tempdir(prefix: str) -> bytes!
+# set the file length to `len` bytes, truncating or zero-extending (`!e` on failure)
+native fn _truncate(path: bytes, len: int) -> None!
+# set the file's modification time to the UNIX-epoch second `mtime` (`!e` on failure)
+native fn _utime(path: bytes, mtime: int) -> None!
 # rename `src` to `dst`, replacing `dst` (`!e` on failure)
 native fn _rename(src: bytes, dst: bytes) -> None!
 # copy `src`'s bytes over `dst` (`!e` on failure)
@@ -124,6 +148,44 @@ fn remove_file(p: PathLike) -> None!:
 
 fn remove_dir(p: PathLike) -> None!:
     return _remove_dir(p.as_path())
+
+# remove_dir_all removes the directory and everything under it.
+fn remove_dir_all(p: PathLike) -> None!:
+    return _remove_dir_all(p.as_path())
+
+# symlink creates a symbolic link at `link` pointing at `target` (Python `os.symlink(src, dst)`).
+fn symlink(target: PathLike, link: PathLike) -> None!:
+    return _symlink(target.as_path(), link.as_path())
+
+# readlink returns the target of the symbolic link at `p` (`!e` when `p` is not a symlink).
+fn readlink(p: PathLike) -> path.Path!:
+    match _readlink(p.as_path()):
+        ?b: return ?path.Path(b)
+        !e: return !e
+
+# link creates a hard link at `dst` for `src`.
+fn link(src: PathLike, dst: PathLike) -> None!:
+    return _link(src.as_path(), dst.as_path())
+
+# tempfile creates a uniquely named empty file in the system temp dir and returns its path.
+fn tempfile(prefix: str = "chz-", suffix: str = "") -> path.Path!:
+    match _tempfile(prefix, suffix):
+        ?b: return ?path.Path(b)
+        !e: return !e
+
+# tempdir creates a uniquely named empty directory in the system temp dir and returns its path.
+fn tempdir(prefix: str = "chz-") -> path.Path!:
+    match _tempdir(prefix):
+        ?b: return ?path.Path(b)
+        !e: return !e
+
+# truncate sets the file length to `len` bytes (shortening or zero-extending it).
+fn truncate(p: PathLike, len: int) -> None!:
+    return _truncate(p.as_path(), len)
+
+# utime sets the file's modification time to the UNIX-epoch second `mtime`.
+fn utime(p: PathLike, mtime: int) -> None!:
+    return _utime(p.as_path(), mtime)
 
 fn rename(src: PathLike, dst: PathLike) -> None!:
     return _rename(src.as_path(), dst.as_path())

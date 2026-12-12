@@ -133,6 +133,7 @@ impl Checker {
             | Ty::Listener
             | Ty::Writer
             | Ty::Reader
+            | Ty::Child
             | Ty::Ptr
             | Ty::Width(_) => {
                 if let Some(info) = BuiltinType::of(ty).and_then(|b| self.struct_shape(b.name())) {

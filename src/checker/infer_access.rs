@@ -298,6 +298,7 @@ impl Checker {
             | other @ Ty::Listener
             | other @ Ty::Writer
             | other @ Ty::Reader
+            | other @ Ty::Child
             | other @ Ty::Ptr
             | other @ Ty::Width(_)
             | other @ Ty::Protocol(..)
@@ -463,6 +464,7 @@ impl Checker {
             | other @ Ty::Listener
             | other @ Ty::Writer
             | other @ Ty::Reader
+            | other @ Ty::Child
             | other @ Ty::Ptr
             | other @ Ty::Width(_)
             | other @ Ty::Protocol(..)
@@ -574,6 +576,7 @@ impl Checker {
             | Ty::Listener
             | Ty::Writer
             | Ty::Reader
+            | Ty::Child
             | Ty::Ptr
             | Ty::Width(_)
             | Ty::Module(_)
@@ -839,6 +842,7 @@ impl Checker {
             | other @ Ty::Listener
             | other @ Ty::Writer
             | other @ Ty::Reader
+            | other @ Ty::Child
             | other @ Ty::Ptr
             | other @ Ty::Width(_)
             | other @ Ty::Protocol(..)
@@ -974,6 +978,7 @@ impl Checker {
             | other @ Ty::Listener
             | other @ Ty::Writer
             | other @ Ty::Reader
+            | other @ Ty::Child
             | other @ Ty::Ptr
             | other @ Ty::Width(_)
             | other @ Ty::Protocol(..)
@@ -1063,6 +1068,7 @@ impl Checker {
                 | other @ Ty::Listener
                 | other @ Ty::Writer
                 | other @ Ty::Reader
+                | other @ Ty::Child
                 | other @ Ty::Ptr
                 | other @ Ty::Width(_)
                 | other @ Ty::Protocol(..)
@@ -1111,6 +1117,7 @@ impl Checker {
                 | other @ Ty::Listener
                 | other @ Ty::Writer
                 | other @ Ty::Reader
+                | other @ Ty::Child
                 | other @ Ty::Ptr
                 | other @ Ty::Width(_)
                 | other @ Ty::Protocol(..)
@@ -1180,6 +1187,7 @@ impl Checker {
                     | other @ Ty::Listener
                     | other @ Ty::Writer
                     | other @ Ty::Reader
+                    | other @ Ty::Child
                     | other @ Ty::Ptr
                     | other @ Ty::Width(_)
                     | other @ Ty::Protocol(..)
@@ -1226,6 +1234,7 @@ impl Checker {
                     | other @ Ty::Listener
                     | other @ Ty::Writer
                     | other @ Ty::Reader
+                    | other @ Ty::Child
                     | other @ Ty::Ptr
                     | other @ Ty::Width(_)
                     | other @ Ty::Protocol(..)
@@ -1262,6 +1271,7 @@ impl Checker {
             | other @ Ty::Listener
             | other @ Ty::Writer
             | other @ Ty::Reader
+            | other @ Ty::Child
             | other @ Ty::Ptr
             | other @ Ty::Width(_)
             | other @ Ty::Protocol(..)
@@ -1339,6 +1349,7 @@ impl Checker {
                 | Ty::Listener
                 | Ty::Writer
                 | Ty::Reader
+                | Ty::Child
                 | Ty::Ptr
                 | Ty::Width(_)
                 | Ty::Protocol(..)
@@ -1371,6 +1382,7 @@ impl Checker {
             | Ty::Listener
             | Ty::Writer
             | Ty::Reader
+            | Ty::Child
             | Ty::Ptr
             | Ty::Width(_)
             | Ty::Protocol(..)

@@ -122,6 +122,7 @@ pub(super) fn native_receiver(t: &Ty) -> Option<&'static str> {
         | Ty::Listener
         | Ty::Writer
         | Ty::Reader
+        | Ty::Child
         | Ty::Ptr
         | Ty::Width(_)
         | Ty::Protocol(..)
@@ -159,6 +160,7 @@ pub(super) fn builtin_slice(t: &Ty) -> bool {
         | Ty::Listener
         | Ty::Writer
         | Ty::Reader
+        | Ty::Child
         | Ty::Ptr
         | Ty::Width(_)
         | Ty::Protocol(..)
@@ -195,6 +197,7 @@ pub(super) fn native_container(t: &Ty) -> bool {
         | Ty::Listener
         | Ty::Writer
         | Ty::Reader
+        | Ty::Child
         | Ty::Ptr
         | Ty::Width(_)
         | Ty::Protocol(..)

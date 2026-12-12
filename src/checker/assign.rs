@@ -216,6 +216,7 @@ impl Checker {
                     | other @ Ty::Listener
                     | other @ Ty::Writer
                     | other @ Ty::Reader
+                    | other @ Ty::Child
                     | other @ Ty::Ptr
                     | other @ Ty::Width(_)
                     | other @ Ty::Protocol(..)
@@ -341,6 +342,7 @@ impl Checker {
                     | other @ Ty::Listener
                     | other @ Ty::Writer
                     | other @ Ty::Reader
+                    | other @ Ty::Child
                     | other @ Ty::Ptr
                     | other @ Ty::Width(_)
                     | other @ Ty::Protocol(..)

@@ -318,10 +318,8 @@ fn a_user_protocol_named_like_a_std_one_keeps_its_embed_rules() {
     );
     // (2) a cyclic embed chain through the same-named protocol.
     rejects(
-        &format!(
-            "protocol Schema(Base):\n    fn bar(self) -> int\n\
-             protocol Base(Schema):\n    fn foo(self) -> int\n"
-        ),
+        "protocol Schema(Base):\n    fn bar(self) -> int\n\
+         protocol Base(Schema):\n    fn foo(self) -> int\n",
         "cyclic protocol embedding involving 'Schema'",
     );
 }

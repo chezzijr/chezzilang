@@ -49,13 +49,15 @@ fn kind_of(o: &Obj) -> &'static str {
         Obj::Listener(_) => "Listener",
         Obj::Writer(_) => "Writer",
         Obj::Reader(_) => "Reader",
+        Obj::Child(_) => "Child",
         Obj::Generator(..) => "generator",
     }
 }
 
-/// Every kind with cells. `cell` and `ptr` have none: a cell is never a receiver, and a `ptr` is
-/// made only by an `extern` call (its methods are its `Eq`/`Stringable` rows, which the table
-/// test reads).
+/// Every kind with cells. `cell`, `ptr` and `Child` have none: a cell is never a receiver, a `ptr`
+/// is made only by an `extern` call (its methods are its `Eq`/`Stringable` rows, which the table
+/// test reads), and a `Child` comes from a live subprocess (`tests/chz/stdlib/process_control_test.chz`
+/// drives its fixed method row).
 const KINDS: &[&str] = &[
     "int",
     "float",

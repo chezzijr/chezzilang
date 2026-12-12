@@ -1,0 +1,65 @@
+# tests/chz/stdlib/process_control_test.chz — P1 S2 `std.process` control surface.
+#
+# Run: `cargo run -- test tests/chz/stdlib/process_control_test.chz`.
+# Covers one-shot stdin/env/cwd/timeout and the `Child` handle (spawn/stream/wait/kill).
+
+import std.process
+import std.os
+
+test fn one_shot_stdin_is_written_then_closed():
+    match process.run("cat", stdin=b"hi\n"):
+        ?r:
+            assert r.stdout == b"hi\n", "cat must echo the fed stdin"
+            assert r.code == 0, "cat exits 0"
+        !e: assert false, "run: " + e.error()
+
+test fn one_shot_cwd_is_the_child_working_directory():
+    want := os.temp_dir().str()
+    match process.run("pwd", cwd=want):
+        ?r: assert r.stdout.decode_lossy().trim() == want, "pwd: " + r.stdout.decode_lossy()
+        !e: assert false, "run: " + e.error()
+
+test fn one_shot_env_is_the_whole_environment():
+    env := Map.from_iter([("CHZ_P1", "yes")])
+    match process.run("sh -c 'printf %s $CHZ_P1'", env=env):
+        ?r: assert r.stdout == b"yes", "child env: " + r.stdout.decode_lossy()
+        !e: assert false, "run: " + e.error()
+    assert os.env("CHZ_P1") == None, "a child env must not leak into the parent"
+
+test fn one_shot_timeout_is_prompt_and_recoverable():
+    match process.run_args("sleep", ["5"], timeout_ms=50):
+        ?_: assert false, "sleep 5 must time out"
+        !e: assert e.error() == "timeout", "got: " + e.error()
+
+test fn child_streams_write_read_wait():
+    match process.spawn_child("cat"):
+        ?c:
+            assert c.pid() > 0, "pid"
+            match c.write_stdin(b"x"):
+                ?n: assert n == 1, "write count"
+                !e: assert false, "write_stdin: " + e.error()
+            _ := c.close_stdin()
+            match c.read_stdout(1):
+                ?b: assert b == b"x", "read_stdout"
+                !e: assert false, "read_stdout: " + e.error()
+            match c.wait_child():
+                ?r: assert r.code == 0, "wait code"
+                !e: assert false, "wait_child: " + e.error()
+        !e: assert false, "spawn_child: " + e.error()
+
+test fn child_kill_is_reaped_not_an_error():
+    match process.spawn_child("sleep", ["60"]):
+        ?c:
+            _ := c.kill()
+            match c.wait_child():
+                ?r: assert r.code != 0, "a killed child has no zero exit"
+                !e: assert false, "wait_child after kill: " + e.error()
+        !e: assert false, "spawn_child: " + e.error()
+
+test fn child_wait_timeout_kills():
+    match process.spawn_child("sleep", ["60"]):
+        ?c:
+            match c.wait_child(50):
+                ?_: assert false, "wait_child(50) must time out"
+                !e: assert e.error() == "timeout", "got: " + e.error()
+        !e: assert false, "spawn_child: " + e.error()

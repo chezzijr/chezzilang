@@ -127,6 +127,7 @@ impl Checker {
             | BuiltinType::Listener
             | BuiltinType::Writer
             | BuiltinType::Reader
+            | BuiltinType::Child
             | BuiltinType::Ptr
             | BuiltinType::OwnedStr => b.plain_ty(),
             // Global builtins: no std module exports them by qualified path.
@@ -556,6 +557,7 @@ impl Checker {
             | Ty::Listener
             | Ty::Writer
             | Ty::Reader
+            | Ty::Child
             | Ty::Ptr
             | Ty::Width(_)
             | Ty::Module(_)

@@ -46,6 +46,7 @@ impl Vm {
             | Obj::Listener(_)
             | Obj::Writer(_)
             | Obj::Reader(_)
+            | Obj::Child(_)
             | Obj::Generator(_) => None,
         }
     }
@@ -91,6 +92,7 @@ impl Vm {
             | Obj::Listener(_)
             | Obj::Writer(_)
             | Obj::Reader(_)
+            | Obj::Child(_)
             | Obj::Generator(_) => Value::nil(),
         };
         if v.is_uninit() {
@@ -136,6 +138,7 @@ impl Vm {
             | Obj::Listener(_)
             | Obj::Writer(_)
             | Obj::Reader(_)
+            | Obj::Child(_)
             | Obj::Generator(_) => None,
         }
     }
@@ -221,6 +224,7 @@ impl Vm {
             | Obj::Listener(_)
             | Obj::Writer(_)
             | Obj::Reader(_)
+            | Obj::Child(_)
             | Obj::Generator(_) => String::new(),
         }
     }

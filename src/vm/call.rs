@@ -141,6 +141,7 @@ impl Vm {
             | Obj::Listener(_)
             | Obj::Writer(_)
             | Obj::Reader(_)
+            | Obj::Child(_)
             | Obj::Generator(_) => None,
         }
     }
@@ -507,6 +508,7 @@ impl Vm {
             | Obj::Listener(_)
             | Obj::Writer(_)
             | Obj::Reader(_)
+            | Obj::Child(_)
             | Obj::Generator(_) => None,
         }
     }
@@ -569,6 +571,10 @@ impl Vm {
                 return self.net_connect_or_listen(op, args, span);
             }
             Kind::InterceptIo(op) => return self.io_native(op, args, span),
+            Kind::InterceptProcess(op) => {
+                self.sched_seed_point();
+                return self.process_spawn(op, args, span);
+            }
             Kind::InterceptTimer => return self.new_timer(&args, span),
             Kind::Inline | Kind::Blocking | Kind::TimedWait | Kind::HostWait => {}
         }
@@ -632,6 +638,7 @@ impl Vm {
                 | Kind::Blocking
                 | Kind::InterceptIo(_)
                 | Kind::InterceptNet(_)
+                | Kind::InterceptProcess(_)
                 | Kind::HostWait
                 | Kind::InterceptTimer => Some(OffloadReq {
                     func,

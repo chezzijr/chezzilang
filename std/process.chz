@@ -13,21 +13,70 @@
 # This decl is `ProcResult`'s one layout: the build reads its field names in order
 # (`NATIVE_STRUCT_LAYOUTS`) for the runtime; `native/process.rs` proc_result_ret names each
 # field (`native_layout_is_the_std_decl` checks the set), and the checker harvests their types.
-
+#
 # The two streams are RAW BYTES (the binary-carrier standard, docs/design/stdlib-gaps.md §1). Text is
 # `.decode()` (strict, `str!`) or `.decode_lossy()` (display only). `cmd` is the text convenience and
 # decodes strictly; `run_bytes`/`run_args_bytes` stay as the "succeed or fail" stdout-only twins.
+#
+# S2 — CONTROL. The optional controls are non-optional parameters with a SENTINEL default, so a call
+# spells the value directly (`stdin=b"hi\n"`, `env=Map.from_iter(…), cwd=some_dir, timeout_ms=50`):
+#   * `stdin = b""`        – no input; the child's stdin is closed (it reads EOF). A non-empty buffer
+#                            is written, then the pipe is closed.
+#   * `env = {}`           – keep the inherited environment. A NON-empty map REPLACES the whole child
+#                            environment (it is not a patch).
+#   * `cwd = ""`           – keep the parent's working directory. An empty path is never a valid cwd.
+#   * `timeout_ms = 0`     – no deadline. A positive value kills the child and yields `!e "timeout"`.
+# (The language spells an optional `T?` value `?x`, so `timeout_ms=50` would otherwise need `?50`;
+# `std.request` already uses this `0 = unset` convention.)
+
+import std.path
+
 native struct ProcResult:
     stdout: bytes
     stderr: bytes
     code: int
 
+# A running child with piped stdin/stdout/stderr, produced by `spawn_child`. Every stream is RAW
+# BYTES; `read_stdout`/`read_stderr` return `b""` at EOF (and at most `n`). The pipes can be read
+# while the child runs; a child that writes more than a pipe buffer holds is only safe when the
+# caller drains it. `wait_child` does NOT drain the streams, so a caller that never reads a chatty
+# child should use `run`/`run_args` instead.
+native struct Child(Eq, Stringable):
+    # the OS process id
+    native fn pid(self) -> int
+    # write `data` to the child's stdin, returning the byte count (`!e` on a closed/broken pipe)
+    native fn write_stdin(self, data: bytes) -> int!
+    # close the child's stdin (idempotent); a child reading to EOF then sees it
+    native fn close_stdin(self) -> None!
+    # up to `n` bytes from stdout (`b""` at EOF; `!e` on an I/O error)
+    native fn read_stdout(self, n: int) -> bytes!
+    # up to `n` bytes from stderr (`b""` at EOF; `!e` on an I/O error)
+    native fn read_stderr(self, n: int) -> bytes!
+    # reap the child; a positive `timeout_ms` kills it and returns `!e "timeout"`. Streams are not
+    # drained: use `read_stdout`/`read_stderr` (or the one-shot `run`) for the output. Named
+    # `wait_child` because `wait` is a language keyword.
+    native fn wait_child(self, timeout_ms: int = 0) -> ProcResult!
+    # send `SIGKILL` (unix) / terminate the child (other targets); `!e` if the signal fails
+    native fn kill(self) -> None!
+
 # run `command` through the shell and return its stdout, or `!e` on a non-zero exit
 native fn cmd(command: str) -> str!
+
 # run `command` through the shell, capturing both streams and the exit code
-native fn run(command: str) -> ProcResult!
+fn run(command: str, stdin: bytes = b"", env: Map[str, str] = {}, cwd: PathLike = "",
+       timeout_ms: int = 0) -> ProcResult!:
+    return _run(command, stdin, env, cwd.as_path(), timeout_ms)
+
 # run `command` with `args` (no shell), capturing both streams and the exit code
-native fn run_args(command: str, args: List[str]) -> ProcResult!
+fn run_args(command: str, args: List[str], stdin: bytes = b"", env: Map[str, str] = {},
+            cwd: PathLike = "", timeout_ms: int = 0) -> ProcResult!:
+    return _run_args(command, args, stdin, env, cwd.as_path(), timeout_ms)
+
+# spawn `command` with `args` (no shell) and piped stdin/stdout/stderr. Named `spawn_child`
+# because `spawn` is a language keyword.
+fn spawn_child(command: str, args: List[str] = [], env: Map[str, str] = {},
+               cwd: PathLike = "") -> Child!:
+    return _spawn(command, args, env, cwd.as_path())
 
 # W6-4 — stdout-only byte capture on SUCCESS. `ProcResult` now carries both streams byte-exactly, so
 # this is the no-status-channel convenience: any failed child is `!e` (stderr as the message, else a
@@ -36,3 +85,17 @@ native fn run_args(command: str, args: List[str]) -> ProcResult!
 native fn run_bytes(command: str) -> bytes!
 # run `command` with `args` (no shell), returning stdout bytes or `!e` on a non-zero exit
 native fn run_args_bytes(command: str, args: List[str]) -> bytes!
+
+# --- the internal byte seam ---
+#
+# These take every control already normalized: raw OS path bytes and the sentinel defaults above.
+# A `_` name is internal to std: the checker hides it from user modules (TICKET-243).
+
+# `run` over the byte seam: shell command
+native fn _run(command: str, stdin: bytes, env: Map[str, str], cwd: bytes,
+               timeout_ms: int) -> ProcResult!
+# `run_args` over the byte seam: argv vector, no shell
+native fn _run_args(command: str, args: List[str], stdin: bytes, env: Map[str, str],
+                    cwd: bytes, timeout_ms: int) -> ProcResult!
+# `spawn_child` over the byte seam: argv vector, no shell, piped streams
+native fn _spawn(command: str, args: List[str], env: Map[str, str], cwd: bytes) -> Child!

@@ -4,20 +4,25 @@ Each is `import std.<name>` then `name.func(...)`. They are implemented in Rust 
 
 ### Blocking calls cannot be interrupted
 
-The `std.io` file seams, every `std.fs` syscall, every `std.process` runner (`cmd`/`run`/`run_args`/
-`run_bytes`/`run_args_bytes`) and every `std.request` call are **offloaded** to a dirty-pool thread so
-they never pin an OS-thread worker. The price: a thread inside one has **no cancellation checkpoint
-until the call returns**. A sibling's fault (scope cancel), a `cancel.Token`, `os.exit` and
-`chezzi test --timeout` therefore do **not** abort a call already in flight; the halt takes effect
-when the call returns. Size the operation itself (a subprocess `timeout 5 …`, a request timeout) if you
-need a bound. A fault of a child of a nursery that the caller owns arrives the same way: at the return,
-and the call's result is dropped. The `std.io` stdin readers obey the same rule (Go's `os.Stdin.Read`
-and CPython's `input()` are not cancelled either). An `extern` C call obeys it too: the halt takes
-effect at the call's return (Go does not interrupt a cgo call either).
+The `std.io` file seams, every `std.fs` syscall, every `std.process` one-shot runner (`cmd`/`_run`/
+`_run_args`/`run_bytes`/`run_args_bytes`) and every `std.request` call are **offloaded** to a
+dirty-pool thread so they never pin an OS-thread worker. The price: a thread inside one has **no
+cancellation checkpoint until the call returns**. A sibling's fault (scope cancel), a `cancel.Token`,
+`os.exit` and `chezzi test --timeout` therefore do **not** abort a call already in flight; the halt takes
+effect when the call returns. Size the operation itself (`timeout_ms` on `run`/`run_args`, a request
+timeout) if you need a bound. A fault of a child of a nursery that the caller owns arrives the same
+way: at the return, and the call's result is dropped. The `std.io` stdin readers obey the same rule
+(Go's `os.Stdin.Read` and CPython's `input()` are not cancelled either). An `extern` C call obeys it
+too: the halt takes effect at the call's return (Go does not interrupt a cgo call either).
+`std.process.spawn_child` is engine-intercepted (it allocates the `Child` handle); the handle's pipe
+reads/writes ride the host-fd wait (the `Reader`-on-a-FIFO demote), so they hand the runner slot over
+and wake on a cancel, like a file pipe.
 
-**Planned:** `std.process` calls will become killable: a cancelled task will signal the child's
-process group instead of waiting it out (design: [`killable-subprocess.md`](../../design/killable-subprocess.md)).
-`std.fs`/`std.io` will stay uninterruptible, as in Go, which does not cancel file I/O either.
+**Planned:** a cancelled `run`/`run_args` will become killable: a cancelled task will signal the
+child's process group instead of waiting it out (design:
+[`killable-subprocess.md`](../../design/killable-subprocess.md)). The explicit `timeout_ms` and
+`Child.kill` are already available. `std.fs`/`std.io` will stay uninterruptible, as in Go, which
+does not cancel file I/O either.
 
 `chezzi test --timeout` therefore reports such a test `TIMED-OUT` **after** it finishes; its message
 says `… could not be aborted (a blocking … call has no checkpoint until it returns)`, which tells it
@@ -149,6 +154,8 @@ cap does not apply).
 |--------|-----------|-------|
 | `read_line` | `() -> str?` | **Three** outcomes: one line (ONE trailing `\n`, then ONE `\r`, **stripped**, as Go `bufio.Scanner` and the module-level `read_line()`), `None` at EOF, or a clean **fault** on a mid-read I/O error / non-UTF-8 line, pointing at `read_bytes` (a `T?` cannot carry the error, like `read_file`). The non-UTF-8 fault is **non-destructive**: see the carry rule below. |
 | `read_bytes` | `(n: int) -> bytes!` | At most `n` bytes (exactly `n` until a short final chunk); **empty bytes = EOF**; `!e` on closed / I/O. The binary and error-reporting form. `n <= 0` → `?(b"")`. Drains a pending **carry** first, without touching the fd. |
+| `seek` | `(offset: int, whence: int = 0) -> int!` | Move the read position and return the new absolute byte position: `whence` 0 = start, 1 = current, 2 = end. A negative offset from the start is `!e`. Discards any undecoded carry, because the fd position changes. |
+| `tell` | `() -> int!` | The current absolute byte position. |
 | `close` | `() -> None!` | Release the fd, and discard any carry. Idempotent; a read after `close` is a clean `!e` (`read_bytes`) / fault (`read_line`), never a panic. |
 | `lines` | `() -> Iterator[str]` | **Lazy** line stream: `for ln in r.lines():` (Python `for l in f` / Go `bufio.Scanner` / Rust `BufRead::lines`). A generator over `read_line()`: each line is fetched on demand (the file is **not** snapshotted; an early `break` stops reading), one trailing `\n`, then one `\r`, stripped, ends at EOF. A mid-read non-UTF-8 fault surfaces as in `read_line`, carry included. |
 
@@ -184,7 +191,6 @@ r.read_bytes(100)                 # b'line3\n'
 - **Cross-task read order on one shared `Reader` is unspecified**: two tasks that read one handle race
   for the file offset (Go's `bufio`-not-goroutine-safe rule). Each single read is one atomic critical
   section; read from one task if you need order.
-- Not supported: seek / random access.
 
 **Output contract (`chezzi run`).** The CLI **streams**: output appears when it happens (a prompt before
 its read; a long-running program prints incrementally; a killed program keeps what it printed; a spawned
@@ -249,6 +255,12 @@ remainder (so a later read in any task sees EOF); `read_char` consumes one scala
 | `environ` | `() -> Map[str, str]` | ALL environment variables, **sorted by key** (deterministic across runs). Same source as `env`. Keys + values are decoded **lossily**: see the decoding note. |
 | `setenv` | `(key: str, value: str) -> None` | Set an env var. `env` and `environ` see it, and it is **visible across tasks** (one env map for all M:N workers, process-global like Python `os.environ` / Go `os.Setenv`). Writes the injected env map, **not** a child's real env; `process.cmd` still inherits the real process env. |
 | `getpid` | `() -> int` | Current process id. |
+| `getppid` | `() -> int` | Parent process id (`0` on a non-unix target). |
+| `cpu_count` | `() -> int` | Logical CPUs available to this process (at least 1; respects affinity/cgroup limits). |
+| `which` | `(name: str) -> path.Path?` | Search `PATH` (the injected env) for an executable regular file. A name containing `/` is checked directly. `None` when absent; the result is `path.Path` because a PATH entry can be non-UTF-8. |
+| `unsetenv` | `(key: str) -> None` | Remove `key` from the injected env (`env`/`environ` stop seeing it). |
+| `uid` / `gid` | `() -> int` | The real user/group id (`0` on a non-unix target). |
+| `username` | `() -> str?` | The login name of the real user id (`getpwuid_r`); `None` when the lookup fails. |
 | `platform` | `() -> str` | OS name: `"linux"` / `"macos"` / `"windows"` / … (`std::env::consts::OS`). |
 | `hostname` | `() -> str?` | System hostname (`None` on the rare `gethostname` syscall failure). |
 | `home_dir` | `() -> str?` | User home (`$HOME`; `None` if unset). Unix-focused. **Stays `str`**: unlike `getcwd`/`temp_dir` it reads the injected env map, which is a lossy surface (see the decoding note). |

@@ -171,7 +171,7 @@ impl ArgCopy {
         }
         Err(crate::native::HostError::arg_type(i, "ptr", self.ty))
     }
-    fn str(self, i: usize) -> Result<String, crate::native::HostError> {
+    pub(super) fn str(self, i: usize) -> Result<String, crate::native::HostError> {
         if let ArgShape::Str(s) = self.shape {
             return Ok(s);
         }
@@ -180,7 +180,7 @@ impl ArgCopy {
     /// R1 — a `bytes` ONLY: the checker types every seam param `bytes`, and neither a `bytearray`
     /// (not assignable to a `bytes` sink — 7b29552) nor a `list[int]` (a `bytes()`-ctor
     /// convenience, not a seam contract) can reach here from typed code.
-    fn bytes(self, i: usize) -> Result<Vec<u8>, crate::native::HostError> {
+    pub(super) fn bytes(self, i: usize) -> Result<Vec<u8>, crate::native::HostError> {
         if let ArgShape::Bytes(b) = self.shape {
             return Ok(b);
         }
@@ -212,7 +212,7 @@ impl ArgCopy {
         }
     }
     /// In list order (it IS the argv). Every element must be a str.
-    fn str_list(self, i: usize) -> Result<Vec<String>, crate::native::HostError> {
+    pub(super) fn str_list(self, i: usize) -> Result<Vec<String>, crate::native::HostError> {
         match self.shape {
             ArgShape::List(Some(xs)) => Ok(xs),
             ArgShape::List(None) => {
@@ -233,7 +233,10 @@ impl ArgCopy {
     }
     /// In insertion order, so header order is deterministic and matches the off-heap host. Every
     /// key and value must be a str.
-    fn str_map(self, i: usize) -> Result<Vec<(String, String)>, crate::native::HostError> {
+    pub(super) fn str_map(
+        self,
+        i: usize,
+    ) -> Result<Vec<(String, String)>, crate::native::HostError> {
         match self.shape {
             ArgShape::Map(Some(pairs)) => Ok(pairs),
             ArgShape::Map(None) => Err(crate::native::HostError::arg_type(
@@ -366,6 +369,7 @@ impl Vm {
                 | Obj::Listener(_)
                 | Obj::Writer(_)
                 | Obj::Reader(_)
+                | Obj::Child(_)
                 | Obj::Generator(_) => ArgShape::Other,
             }
         } else {
@@ -436,6 +440,14 @@ fn env_set(host: &crate::native::HostConfig, key: String, value: String) {
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .insert(key, value);
+}
+
+/// `std.os.unsetenv`. Removes from the SAME HostConfig map `os_env`/`os_environ` read.
+fn env_unset(host: &crate::native::HostConfig, key: &str) {
+    host.env
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(key);
 }
 
 /// `std.os.getcwd`. W7-8 — RAW bytes, not `display().to_string()`: a non-UTF-8 cwd used to come
@@ -553,6 +565,9 @@ impl crate::native::Host for DoorHost<'_, '_> {
     fn os_setenv(&mut self, key: String, value: String) {
         env_set(self.door.host_ref(), key, value);
     }
+    fn os_unsetenv(&mut self, key: String) {
+        env_unset(self.door.host_ref(), &key);
+    }
     fn os_getcwd(&self) -> Result<Vec<u8>, crate::native::HostError> {
         cwd_bytes()
     }
@@ -659,6 +674,9 @@ impl crate::native::Host for VmHost<'_> {
     }
     fn os_setenv(&mut self, key: String, value: String) {
         env_set(&self.vm.host, key, value);
+    }
+    fn os_unsetenv(&mut self, key: String) {
+        env_unset(&self.vm.host, &key);
     }
     fn os_getcwd(&self) -> Result<Vec<u8>, crate::native::HostError> {
         cwd_bytes()

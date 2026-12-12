@@ -1289,6 +1289,7 @@ impl Vm {
             | Obj::Listener(_)
             | Obj::Writer(_)
             | Obj::Reader(_)
+            | Obj::Child(_)
             | Obj::Generator(_) => unreachable!("channel_core_ptr on a non-channel park handle"),
         }
     }

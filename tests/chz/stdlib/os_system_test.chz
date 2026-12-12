@@ -1,0 +1,37 @@
+# tests/chz/stdlib/os_system_test.chz — P1 os queries (cpu_count, which, getppid, uid/gid,
+# username, unsetenv).
+#
+# Run: `cargo run -- test tests/chz/stdlib/os_system_test.chz`.
+
+import std.os
+
+test fn cpu_count_is_positive():
+    assert os.cpu_count() >= 1, "{os.cpu_count()}"
+
+test fn which_finds_sh_and_misses_an_unknown_name():
+    match os.which("sh"):
+        ?p: assert p.str().len() > 0, "which('sh') returned an empty path"
+        None: assert false, "which('sh') must find the shell"
+    match os.which("no-such-chz-command-xyz"):
+        ?p: assert false, "which found a command that does not exist: {p}"
+        None: pass
+
+test fn ids_and_parent_are_non_negative():
+    assert os.uid() >= 0
+    assert os.gid() >= 0
+    assert os.getppid() > 0, "{os.getppid()}"
+
+test fn username_is_an_option():
+    match os.username():
+        ?_: pass
+        None: pass
+
+test fn setenv_and_unsetenv_use_the_same_map():
+    os.setenv("CHZ_P1_ENV", "yes")
+    match os.env("CHZ_P1_ENV"):
+        ?v: assert v == "yes", v
+        None: assert false, "setenv did not reach env"
+    os.unsetenv("CHZ_P1_ENV")
+    match os.env("CHZ_P1_ENV"):
+        ?v: assert false, "unsetenv left {v}"
+        None: pass

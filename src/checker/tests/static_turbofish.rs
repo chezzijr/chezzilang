@@ -1717,7 +1717,7 @@ fn builtin_method_grid_declared_checked_and_hovered() {
     use crate::base::builtin_method::DECLARED_METHODS;
     use std::collections::BTreeSet;
     let cc = prelude_container_checker();
-    let sigs: Vec<ModuleSig> = ["concurrency", "net", "io", "fs"]
+    let sigs: Vec<ModuleSig> = ["concurrency", "net", "io", "fs", "process"]
         .iter()
         .map(|m| native_module_sig_via_graph(m))
         .collect();

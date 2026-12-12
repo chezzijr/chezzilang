@@ -167,6 +167,7 @@ impl TyVars {
             | Ty::Listener
             | Ty::Writer
             | Ty::Reader
+            | Ty::Child
             | Ty::Ptr
             | Ty::Width(_)
             | Ty::Protocol(..)
@@ -256,6 +257,7 @@ pub(super) fn map_ty(t: &Ty, f: &mut dyn FnMut(&Ty) -> Option<Ty>) -> Ty {
         | other @ Ty::Listener
         | other @ Ty::Writer
         | other @ Ty::Reader
+        | other @ Ty::Child
         | other @ Ty::Ptr
         | other @ Ty::Width(_)
         | other @ Ty::Module(_)
@@ -332,6 +334,7 @@ impl Checker {
                         | Ty::Listener
                         | Ty::Writer
                         | Ty::Reader
+                        | Ty::Child
                         | Ty::Ptr
                         | Ty::Width(_)
                         | Ty::Protocol(..)
@@ -660,6 +663,7 @@ impl Checker {
                 | z @ Ty::Listener
                 | z @ Ty::Writer
                 | z @ Ty::Reader
+                | z @ Ty::Child
                 | z @ Ty::Ptr
                 | z @ Ty::Width(_)
                 | z @ Ty::Protocol(..)
@@ -695,6 +699,7 @@ impl Checker {
                 | z @ Ty::Listener
                 | z @ Ty::Writer
                 | z @ Ty::Reader
+                | z @ Ty::Child
                 | z @ Ty::Ptr
                 | z @ Ty::Width(_)
                 | z @ Ty::Protocol(..)
@@ -751,6 +756,7 @@ impl Checker {
             | t @ Ty::Listener
             | t @ Ty::Writer
             | t @ Ty::Reader
+            | t @ Ty::Child
             | t @ Ty::Ptr
             | t @ Ty::Width(_)
             | t @ Ty::Protocol(..)

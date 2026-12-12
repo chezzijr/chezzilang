@@ -134,17 +134,22 @@ fn stat(h: &mut dyn Host) -> Result<NativeRet, HostError> {
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0);
-    let mode: i64 = {
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::MetadataExt;
-            m.mode() as i64
-        }
-        #[cfg(not(unix))]
-        {
-            0
-        }
+    #[cfg(unix)]
+    let (atime, ctime, mode, uid, gid, ino, dev, nlink) = {
+        use std::os::unix::fs::MetadataExt;
+        (
+            m.atime(),
+            m.ctime(),
+            m.mode() as i64,
+            m.uid() as i64,
+            m.gid() as i64,
+            m.ino() as i64,
+            m.dev() as i64,
+            m.nlink() as i64,
+        )
     };
+    #[cfg(not(unix))]
+    let (atime, ctime, mode, uid, gid, ino, dev, nlink) = (0, 0, 0, 0, 0, 0, 0, 0);
     let is_symlink = std::fs::symlink_metadata(&path)
         .map(|sm| sm.file_type().is_symlink())
         .unwrap_or(false);
@@ -153,7 +158,14 @@ fn stat(h: &mut dyn Host) -> Result<NativeRet, HostError> {
         fields: vec![
             ("size".into(), NativeRet::Int(m.len() as i64)),
             ("mtime".into(), NativeRet::Int(mtime)),
+            ("atime".into(), NativeRet::Int(atime)),
+            ("ctime".into(), NativeRet::Int(ctime)),
             ("mode".into(), NativeRet::Int(mode)),
+            ("uid".into(), NativeRet::Int(uid)),
+            ("gid".into(), NativeRet::Int(gid)),
+            ("ino".into(), NativeRet::Int(ino)),
+            ("dev".into(), NativeRet::Int(dev)),
+            ("nlink".into(), NativeRet::Int(nlink)),
             ("is_dir".into(), NativeRet::Bool(m.is_dir())),
             ("is_file".into(), NativeRet::Bool(m.is_file())),
             ("is_symlink".into(), NativeRet::Bool(is_symlink)),
@@ -508,6 +520,173 @@ fn append(h: &mut dyn Host) -> Result<NativeRet, HostError> {
     }
 }
 
+/// Remove a directory and everything under it (Python `shutil.rmtree`, Go `os.RemoveAll`). A missing
+/// path is an `Err`, unlike Go's `RemoveAll`: this module reports a missing path everywhere else, and
+/// a silent no-op would hide a typo.
+fn remove_dir_all(h: &mut dyn Host) -> Result<NativeRet, HostError> {
+    expect_args(h, "remove_dir_all", 1)?;
+    let path = arg_path(h, 0)?;
+    match std::fs::remove_dir_all(&path) {
+        Ok(()) => Ok(NativeRet::Ok(Box::new(NativeRet::Nil))),
+        Err(e) => Ok(NativeRet::Err(format!("{}: {e}", shown(&path)))),
+    }
+}
+
+/// Create a symbolic link at `link` pointing at `target`. Unix-only; a non-unix target returns a
+/// clean `Err` rather than guessing file-vs-directory (`symlink_file`/`symlink_dir`).
+fn symlink(h: &mut dyn Host) -> Result<NativeRet, HostError> {
+    expect_args(h, "symlink", 2)?;
+    let target = arg_path(h, 0)?;
+    let link = arg_path(h, 1)?;
+    #[cfg(unix)]
+    {
+        match std::os::unix::fs::symlink(&target, &link) {
+            Ok(()) => Ok(NativeRet::Ok(Box::new(NativeRet::Nil))),
+            Err(e) => Ok(NativeRet::Err(format!(
+                "{} -> {}: {e}",
+                shown(&link),
+                shown(&target)
+            ))),
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (&target, &link);
+        Ok(NativeRet::Err("symlink is unix-only".into()))
+    }
+}
+
+/// Read the target of a symbolic link. The target is returned as raw OS bytes, so a non-UTF-8
+/// target survives; a path that is not a symlink is an `Err` (the OS's `EINVAL`).
+fn readlink(h: &mut dyn Host) -> Result<NativeRet, HostError> {
+    expect_args(h, "readlink", 1)?;
+    let path = arg_path(h, 0)?;
+    match std::fs::read_link(&path) {
+        Ok(target) => Ok(NativeRet::Ok(Box::new(NativeRet::Bytes(path_bytes(
+            &target,
+        ))))),
+        Err(e) => Ok(NativeRet::Err(format!("{}: {e}", shown(&path)))),
+    }
+}
+
+/// Create a hard link at `dst` for `src`.
+fn link(h: &mut dyn Host) -> Result<NativeRet, HostError> {
+    expect_args(h, "link", 2)?;
+    let src = arg_path(h, 0)?;
+    let dst = arg_path(h, 1)?;
+    match std::fs::hard_link(&src, &dst) {
+        Ok(()) => Ok(NativeRet::Ok(Box::new(NativeRet::Nil))),
+        Err(e) => Ok(NativeRet::Err(format!(
+            "{} -> {}: {e}",
+            shown(&src),
+            shown(&dst)
+        ))),
+    }
+}
+
+/// A unique path in the system temp dir. `create_new`/`create_dir` makes the reservation atomic, so
+/// two tasks racing the same counter still get different names; a collision retries with the next
+/// sequence number instead of failing.
+fn unique_temp(prefix: &str, suffix: &str, is_dir: bool) -> Result<std::path::PathBuf, String> {
+    let root = std::env::temp_dir();
+    for _ in 0..128 {
+        let seq = ATOMIC_SEQ.fetch_add(1, Ordering::Relaxed);
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.subsec_nanos())
+            .unwrap_or(0);
+        let name = format!("{prefix}{}_{seq}_{nanos}{suffix}", std::process::id());
+        let path = root.join(name);
+        let made = if is_dir {
+            std::fs::create_dir(&path)
+        } else {
+            std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&path)
+                .map(|_| ())
+        };
+        match made {
+            Ok(()) => return Ok(path),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(format!("{}: {e}", shown(&path))),
+        }
+    }
+    Err(format!("{}: could not create a unique name", shown(&root)))
+}
+
+/// Create a uniquely named empty file in the system temp dir and return its raw path bytes.
+fn tempfile(h: &mut dyn Host) -> Result<NativeRet, HostError> {
+    expect_args(h, "tempfile", 2)?;
+    let prefix = h.arg_str(0)?;
+    let suffix = h.arg_str(1)?;
+    match unique_temp(&prefix, &suffix, false) {
+        Ok(p) => Ok(NativeRet::Ok(Box::new(NativeRet::Bytes(path_bytes(&p))))),
+        Err(e) => Ok(NativeRet::Err(e)),
+    }
+}
+
+/// Create a uniquely named empty directory in the system temp dir and return its raw path bytes.
+fn tempdir(h: &mut dyn Host) -> Result<NativeRet, HostError> {
+    expect_args(h, "tempdir", 1)?;
+    let prefix = h.arg_str(0)?;
+    match unique_temp(&prefix, "", true) {
+        Ok(p) => Ok(NativeRet::Ok(Box::new(NativeRet::Bytes(path_bytes(&p))))),
+        Err(e) => Ok(NativeRet::Err(e)),
+    }
+}
+
+/// Set a file's length: shorten it, or zero-extend it. A negative `len` is an `Err` (a length cannot
+/// be negative); the OS also rejects a length it cannot represent.
+fn truncate(h: &mut dyn Host) -> Result<NativeRet, HostError> {
+    expect_args(h, "truncate", 2)?;
+    let path = arg_path(h, 0)?;
+    let len = h.arg_int(1)?;
+    if len < 0 {
+        return Ok(NativeRet::Err(format!(
+            "{}: length must be >= 0, got {len}",
+            shown(&path)
+        )));
+    }
+    let result = std::fs::OpenOptions::new()
+        .write(true)
+        .open(&path)
+        .and_then(|f| f.set_len(len as u64));
+    match result {
+        Ok(()) => Ok(NativeRet::Ok(Box::new(NativeRet::Nil))),
+        Err(e) => Ok(NativeRet::Err(format!("{}: {e}", shown(&path)))),
+    }
+}
+
+/// Set a file's modification time to the UNIX-epoch second `mtime` (negative = before the epoch).
+/// Uses `File::set_modified` so the call is fd-based; a read-only open is tried after a writable one,
+/// because `futimens` only needs ownership on unix, not write access.
+fn utime(h: &mut dyn Host) -> Result<NativeRet, HostError> {
+    expect_args(h, "utime", 2)?;
+    let path = arg_path(h, 0)?;
+    let secs = h.arg_int(1)?;
+    let delta = std::time::Duration::from_secs(secs.unsigned_abs());
+    let when = if secs >= 0 {
+        std::time::UNIX_EPOCH.checked_add(delta)
+    } else {
+        std::time::UNIX_EPOCH.checked_sub(delta)
+    };
+    let Some(when) = when else {
+        return Ok(NativeRet::Err(format!(
+            "{}: mtime {secs} is out of range",
+            shown(&path)
+        )));
+    };
+    let file = std::fs::OpenOptions::new()
+        .write(true)
+        .open(&path)
+        .or_else(|_| std::fs::File::open(&path));
+    match file.and_then(|f| f.set_modified(when)) {
+        Ok(()) => Ok(NativeRet::Ok(Box::new(NativeRet::Nil))),
+        Err(e) => Ok(NativeRet::Err(format!("{}: {e}", shown(&path)))),
+    }
+}
+
 /// Length in bytes of the UTF-8 scalar starting at `n[i]`, or `1` when `i` begins no valid sequence.
 /// This is what keeps `glob`'s `?` counting CHARACTERS (Python `fnmatch` / Go `filepath.Match`) on a
 /// normal filename while staying defined on a non-UTF-8 one — where "one character" has no meaning and
@@ -682,6 +861,14 @@ pub const MEMBERS: &[(&str, NativeFn, Kind)] = &[
     ("_mkdir", mkdir, Kind::Blocking),
     ("_remove_file", remove_file, Kind::Blocking),
     ("_remove_dir", remove_dir, Kind::Blocking),
+    ("_remove_dir_all", remove_dir_all, Kind::Blocking),
+    ("_symlink", symlink, Kind::Blocking),
+    ("_readlink", readlink, Kind::Blocking),
+    ("_link", link, Kind::Blocking),
+    ("_tempfile", tempfile, Kind::Blocking),
+    ("_tempdir", tempdir, Kind::Blocking),
+    ("_truncate", truncate, Kind::Blocking),
+    ("_utime", utime, Kind::Blocking),
     ("_rename", rename, Kind::Blocking),
     ("_copy", copy, Kind::Blocking),
     ("_append", append, Kind::Blocking),
@@ -1019,15 +1206,15 @@ mod tests {
         assert_eq!(fields[0].1, NativeRet::Int(6)); // size
         assert!(matches!(fields[1].1, NativeRet::Int(t) if t > 0)); // mtime
         #[cfg(unix)]
-        assert!(matches!(fields[2].1, NativeRet::Int(m) if m != 0)); // mode
-        assert_eq!(fields[3].1, NativeRet::Bool(false)); // is_dir
-        assert_eq!(fields[4].1, NativeRet::Bool(true)); // is_file
-        assert_eq!(fields[5].1, NativeRet::Bool(false)); // is_symlink
+        assert!(matches!(fields[4].1, NativeRet::Int(m) if m != 0)); // mode
+        assert_eq!(fields[10].1, NativeRet::Bool(false)); // is_dir
+        assert_eq!(fields[11].1, NativeRet::Bool(true)); // is_file
+        assert_eq!(fields[12].1, NativeRet::Bool(false)); // is_symlink
 
         // stat a directory → is_dir true / is_file false.
         let (_, dfields) = ok_struct_fields(stat(&mut host(&[&at(&tmp, ".")])).unwrap());
-        assert_eq!(dfields[3].1, NativeRet::Bool(true)); // is_dir
-        assert_eq!(dfields[4].1, NativeRet::Bool(false)); // is_file
+        assert_eq!(dfields[10].1, NativeRet::Bool(true)); // is_dir
+        assert_eq!(dfields[11].1, NativeRet::Bool(false)); // is_file
 
         // stat a missing path → Err (recoverable, not a fault).
         assert!(is_err(stat(&mut host(&[&at(&tmp, "nope")])).unwrap()));
@@ -1045,8 +1232,8 @@ mod tests {
         std::os::unix::fs::symlink(&target, &link).unwrap();
         let (_, fields) = ok_struct_fields(stat(&mut host(&[&link])).unwrap());
         assert_eq!(fields[0].1, NativeRet::Int(4)); // size = target (followed)
-        assert_eq!(fields[4].1, NativeRet::Bool(true)); // is_file (target)
-        assert_eq!(fields[5].1, NativeRet::Bool(true)); // is_symlink
+        assert_eq!(fields[11].1, NativeRet::Bool(true)); // is_file (target)
+        assert_eq!(fields[12].1, NativeRet::Bool(true)); // is_symlink
     }
 
     /// Unwrap `Ok(List(Bytes…))` into the path strings, else panic (W7-8 — raw bytes now).

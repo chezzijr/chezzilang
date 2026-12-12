@@ -710,6 +710,7 @@ fn is_pure_index_read(vm: &Vm, obj: Value, key: Value) -> bool {
             | Obj::Listener(_)
             | Obj::Writer(_)
             | Obj::Reader(_)
+            | Obj::Child(_)
             | Obj::Generator(_) => false,
         },
         None => false,
@@ -749,6 +750,7 @@ fn is_pure_index_write(vm: &Vm, obj: Value, key: Value) -> bool {
             | Obj::Listener(_)
             | Obj::Writer(_)
             | Obj::Reader(_)
+            | Obj::Child(_)
             | Obj::Generator(_) => false,
         },
         None => false,
@@ -1200,6 +1202,7 @@ pub(super) extern "C" fn host_call(
             | Obj::Listener(_)
             | Obj::Writer(_)
             | Obj::Reader(_)
+            | Obj::Child(_)
             | Obj::Generator(_) => None,
         },
         None => None,

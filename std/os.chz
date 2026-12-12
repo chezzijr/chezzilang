@@ -17,6 +17,20 @@ import std.path
 native fn args() -> List[str]
 # the value of an environment variable (`None` when unset)
 native fn env(key: str) -> str?
+# the number of logical CPUs available to this process (at least 1)
+native fn cpu_count() -> int
+# the absolute path of `name` searched on PATH, or `None` when not found (raw bytes seam)
+native fn _which(name: str) -> bytes?
+# the parent process id
+native fn getppid() -> int
+# remove an environment variable from the in-process map (`env`/`environ`)
+native fn unsetenv(key: str) -> None
+# the real user id (0 on non-unix)
+native fn uid() -> int
+# the real group id (0 on non-unix)
+native fn gid() -> int
+# the login name of the current user (`None` when the lookup fails)
+native fn username() -> str?
 # halt the program with `code` as the exit status (does not run `defer`s)
 native fn exit(code: int) -> None
 
@@ -24,6 +38,14 @@ native fn exit(code: int) -> None
 native fn _getcwd() -> bytes!
 # set the process working directory from the path bytes (`!e` on failure)
 native fn _chdir(path: bytes) -> None!
+
+# `which` returns the OUTPUT position `path.Path`, as `getcwd`/`temp_dir` do: a PATH entry can be
+# non-UTF-8. A name containing `/` is checked directly; otherwise each PATH component is tried in
+# order and the first executable regular file wins.
+fn which(name: str) -> path.Path?:
+    match _which(name):
+        ?b: return ?path.Path(b)
+        None: return None
 
 # `getcwd()` hands back a `path.Path` — the raw cwd bytes, NOT a lossily-decoded `str` (a non-UTF-8
 # cwd used to come back U+FFFD-substituted, naming nothing). CONCRETE return type: no type argument,

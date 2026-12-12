@@ -72,6 +72,7 @@ impl Vm {
                 | Obj::Listener(_)
                 | Obj::Writer(_)
                 | Obj::Reader(_)
+                | Obj::Child(_)
                 | Obj::Generator(_) => Err(self.err(
                     format!(
                         "{} is not hashable (cannot be a map/set key)",
@@ -118,6 +119,7 @@ impl Vm {
             | Obj::Listener(_)
             | Obj::Writer(_)
             | Obj::Reader(_)
+            | Obj::Child(_)
             | Obj::Generator(_) => unreachable!("hash_user receiver is a struct or enum"),
         }
     }
@@ -178,6 +180,7 @@ impl Vm {
                 | Obj::Listener(_)
                 | Obj::Writer(_)
                 | Obj::Reader(_)
+                | Obj::Child(_)
                 | Obj::Generator(_) => 0,
             },
         }
@@ -357,6 +360,7 @@ impl Vm {
             | Obj::Listener(_)
             | Obj::Writer(_)
             | Obj::Reader(_)
+            | Obj::Child(_)
             | Obj::Generator(_) => {
                 done.insert(h, ()); // leaf / by-reference object: never descended when copying
                 return false;
@@ -531,6 +535,7 @@ impl Vm {
             | Obj::Listener(_)
             | Obj::Writer(_)
             | Obj::Reader(_)
+            | Obj::Child(_)
             | Obj::Generator(_) => v,
         }
     }

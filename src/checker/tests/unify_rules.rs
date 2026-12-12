@@ -288,6 +288,7 @@ fn builtin_type_of_round_trip_grid() {
             | BuiltinType::Listener
             | BuiltinType::Writer
             | BuiltinType::Reader
+            | BuiltinType::Child
             | BuiltinType::Ptr
             | BuiltinType::Shared
             | BuiltinType::RwShared
@@ -383,6 +384,7 @@ fn type_name_is_never_a_value_grid() {
         "std.io",
         "std.iter",
         "std.net",
+        "std.process",
     ]
     .iter()
     .map(|m| {
@@ -518,6 +520,7 @@ enum F:
             | BuiltinType::Listener
             | BuiltinType::Writer
             | BuiltinType::Reader
+            | BuiltinType::Child
             | BuiltinType::Ptr
             | BuiltinType::AtomicInt => format!("fn f(x: {n}):\n    pass\n"),
             BuiltinType::Iterator
