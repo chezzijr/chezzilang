@@ -5,6 +5,7 @@
 
 import std.process
 import std.os
+import std.time
 
 test fn one_shot_stdin_is_written_then_closed():
     match process.run("cat", stdin=b"hi\n"):
@@ -30,6 +31,14 @@ test fn one_shot_timeout_is_prompt_and_recoverable():
     match process.run_args("sleep", ["5"], timeout_ms=50):
         ?_: assert false, "sleep 5 must time out"
         !e: assert e.error() == "timeout", "got: " + e.error()
+    # A SHELL child leaves a grandchild (`true` forces one; a bare `sh -c 'sleep 5'` may be exec'd)
+    # holding the inherited drain pipes. A bounded call must return at the deadline, not when that
+    # grandchild finally closes them.
+    t0 := time.monotonic()
+    match process.run("sh -c 'sleep 5; true'", timeout_ms=50):
+        ?_: assert false, "sh -c 'sleep 5; true' must time out"
+        !e: assert e.error() == "timeout", "got: " + e.error()
+    assert time.monotonic() - t0 < 2.0, "timeout_ms must not wait for the drained pipes to close"
 
 test fn child_streams_write_read_wait():
     match process.spawn_child("cat"):
@@ -62,4 +71,41 @@ test fn child_wait_timeout_kills():
             match c.wait_child(50):
                 ?_: assert false, "wait_child(50) must time out"
                 !e: assert e.error() == "timeout", "got: " + e.error()
+        !e: assert false, "spawn_child: " + e.error()
+
+# Each pipe has its own lock: a reader blocked with no data must not stop a sibling from feeding the
+# child (the interactive `cat`/REPL pattern), and the writer must not block the reader. One lock for
+# the whole handle deadlocked both ways: the reader held it across `read`, the writer waited for it.
+fn feed_stdin(c: process.Child, data: bytes, out: List[int]):
+    match c.write_stdin(data):
+        ?n: out.push(n)
+        !e: out.push(-1)
+
+# Read until `want` bytes or EOF; `read_stdout` is one `read(2)`, so a loop is the caller's job.
+fn drain_stdout(c: process.Child, want: int, out: List[int]):
+    total := 0
+    while total < want:
+        match c.read_stdout(65536):
+            ?b:
+                if b.len() == 0:
+                    break
+                total = total + b.len()
+            !e: break
+    out.push(total)
+
+test fn a_blocked_pipe_op_does_not_block_the_other_pipe():
+    data := "x".repeat(200000).encode()
+    match process.spawn_child("cat"):
+        ?c:
+            wrote := List[int]()
+            got := List[int]()
+            parallel:
+                spawn: feed_stdin(c, data, wrote)
+                spawn: drain_stdout(c, data.len(), got)
+            _ := c.close_stdin()
+            match c.wait_child():
+                ?r: assert r.code == 0, "wait: {r.code}"
+                !e: assert false, "wait: " + e.error()
+            assert wrote.len() == 1 and wrote[0] == data.len(), "write: {wrote}"
+            assert got.len() == 1 and got[0] == data.len(), "read: {got}"
         !e: assert false, "spawn_child: " + e.error()

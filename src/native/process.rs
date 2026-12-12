@@ -35,13 +35,16 @@
 //! semantics as `cmd`, same injection caveat); `run_args` runs `prog` directly with `args` as the
 //! argv vector — NO shell — so metacharacters in `args` are passed literally and are injection-safe.
 //!
-//! S2 — CONTROL. `run`/`run_args` add optional `stdin: bytes?`, `env: Map[str, str]?`,
-//! `cwd: PathLike?` and `timeout_ms: int?` (the public wrappers in `std/process.chz` normalize
-//! `PathLike` to raw bytes; these native fns take `bytes?`). `stdin` writes the bytes then closes
-//! the pipe; `None` leaves the child's stdin at EOF, which is `Command::output`'s existing behaviour
+//! S2 — CONTROL. `run`/`run_args` add the public controls `stdin: bytes = b""`,
+//! `env: Map[str, str] = {}`, `cwd: PathLike = ""` and `timeout_ms: int = 0` — SENTINEL defaults,
+//! not `T?` (a `T?` argument must be spelled `?x`). The wrappers in `std/process.chz` normalize
+//! `PathLike` to raw bytes, so these native seams (`_run`/`_run_args`) take `bytes` with the same
+//! sentinel, and the empty value becomes the internal `Option` ("unset"). `stdin` writes the bytes
+//! then closes the pipe, so the child reads EOF; that matches `Command::output`'s existing behaviour
 //! (it never inherits the parent's terminal). `env` is the WHOLE child environment, not a patch.
-//! `timeout_ms` kills the child and returns `Err("timeout")`. `_spawn` is engine-intercepted: it
-//! allocates an `Obj::Child` handle over an `Arc`'d core and returns it from `Vm::process_spawn`.
+//! `timeout_ms` kills the child and returns `Err("timeout")` without waiting for a surviving
+//! grandchild to close the drained pipes. `_spawn` is engine-intercepted: it allocates an
+//! `Obj::Child` handle over an `Arc`'d core and returns it from `Vm::process_spawn`.
 //! The `Child` methods are dispatched by `vm/child.rs`; pipe reads ride the `HostFd` wait (a pipe
 //! can wait without end), exactly like `Reader` on a FIFO.
 
@@ -238,6 +241,16 @@ pub(super) fn run_controlled(
     let stdout = drain(child.stdout.take());
     let stderr = drain(child.stderr.take());
     let status = wait_child(&mut child, timeout_ms);
+    // A timed-out call returns now, without joining the drain threads: a surviving GRANDCHILD can
+    // hold the inherited pipes open for minutes (`sh -c 'sleep 3; true'` is killed at the deadline,
+    // but its `sleep` child is not), and a bounded call must not wait for that. The threads end at
+    // EOF on their own; dropping a `JoinHandle` detaches it.
+    if matches!(status, Ok(None)) {
+        drop(stdout);
+        drop(stderr);
+        drop(writer);
+        return NativeRet::Err("timeout".into());
+    }
     let stdout = stdout
         .map(|h| h.join().unwrap_or_default())
         .unwrap_or_default();
@@ -249,6 +262,7 @@ pub(super) fn run_controlled(
     }
     match status {
         Ok(Some(status)) => proc_result_parts(stdout, stderr, status),
+        // `Ok(None)` returned above.
         Ok(None) => NativeRet::Err("timeout".into()),
         Err(e) => NativeRet::Err(format!("failed to wait for command: {e}")),
     }

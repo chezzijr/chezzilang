@@ -15,6 +15,27 @@ use std::sync::Mutex;
 /// n", so a bigger request is answered with this many rather than a hostile allocation.
 const MAX_CHILD_READ: usize = 64 * 1024 * 1024;
 
+/// One read of up to `take` bytes from `pipe` under ITS OWN lock (empty at EOF). Generic over the two
+/// `ChildStd*` types so stdout and stderr share the loop; holding the pipe's lock, never a sibling
+/// pipe's, is what lets a blocked read coexist with a `write_stdin`/`kill` from another task.
+fn read_once<T: Read>(pipe: &Mutex<Option<T>>, take: usize) -> std::io::Result<Vec<u8>> {
+    let mut guard = pipe.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(p) = guard.as_mut() else {
+        return Ok(Vec::new());
+    };
+    let mut buf = vec![0u8; take];
+    loop {
+        match p.read(&mut buf) {
+            Ok(got) => {
+                buf.truncate(got);
+                return Ok(buf);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
+}
+
 impl Vm {
     /// S2 — `std.process._spawn(command, args, env, cwd)`: allocate the `Child` handle. Intercepted in
     /// `invoke_native` because it allocates a heap object over an `Arc`'d core (a pure off-heap
@@ -68,12 +89,10 @@ impl Vm {
         };
         let pid = child.id() as i64;
         let core = std::sync::Arc::new(ChildCore {
-            inner: Mutex::new(core::ChildInner {
-                stdin: child.stdin.take(),
-                stdout: child.stdout.take(),
-                stderr: child.stderr.take(),
-                child,
-            }),
+            stdin: Mutex::new(child.stdin.take()),
+            stdout: Mutex::new(child.stdout.take()),
+            stderr: Mutex::new(child.stderr.take()),
+            child: Mutex::new(child),
             key: core::next_poll_key(),
             pid,
         });
@@ -147,8 +166,8 @@ impl Vm {
                     span,
                     &[],
                     move |_| {
-                        let mut inner = core.inner.lock().unwrap_or_else(|e| e.into_inner());
-                        let Some(pipe) = inner.stdin.as_mut() else {
+                        let mut stdin = core.stdin.lock().unwrap_or_else(|e| e.into_inner());
+                        let Some(pipe) = stdin.as_mut() else {
                             return Err("write_stdin on a closed child stdin".to_string());
                         };
                         pipe.write_all(&data)
@@ -170,8 +189,8 @@ impl Vm {
                     span,
                     &[],
                     |_| {
-                        let mut inner = core.inner.lock().unwrap_or_else(|e| e.into_inner());
-                        inner.stdin.take();
+                        let mut stdin = core.stdin.lock().unwrap_or_else(|e| e.into_inner());
+                        stdin.take();
                     },
                 )?;
                 Ok(self.sock_ok(Value::nil()))
@@ -193,8 +212,8 @@ impl Vm {
                     span,
                     &[],
                     move |_| {
-                        let mut inner = core.inner.lock().unwrap_or_else(|e| e.into_inner());
-                        crate::native::process::wait_child(&mut inner.child, timeout)
+                        let mut child = core.child.lock().unwrap_or_else(|e| e.into_inner());
+                        crate::native::process::wait_child(&mut child, timeout)
                     },
                 )?;
                 match outcome {
@@ -218,10 +237,10 @@ impl Vm {
                 let core = self.child_core(h);
                 let outcome =
                     self.wait_once(Some(WaitSpec::HostFd), "a child kill", span, &[], |_| {
-                        let mut inner = core.inner.lock().unwrap_or_else(|e| e.into_inner());
-                        match inner.child.try_wait() {
+                        let mut child = core.child.lock().unwrap_or_else(|e| e.into_inner());
+                        match child.try_wait() {
                             Ok(Some(_)) => Ok(()), // already exited (and possibly reaped)
-                            Ok(None) => inner.child.kill().map_err(|e| e.to_string()),
+                            Ok(None) => child.kill().map_err(|e| e.to_string()),
                             Err(e) => Err(e.to_string()),
                         }
                     })?;
@@ -260,28 +279,10 @@ impl Vm {
             span,
             &[],
             move |_| {
-                let mut inner = core.inner.lock().unwrap_or_else(|e| e.into_inner());
-                let pipe: &mut dyn Read = if stdout {
-                    match inner.stdout.as_mut() {
-                        Some(p) => p,
-                        None => return Ok(Vec::new()),
-                    }
+                if stdout {
+                    read_once(&core.stdout, take).map_err(|e| e.to_string())
                 } else {
-                    match inner.stderr.as_mut() {
-                        Some(p) => p,
-                        None => return Ok(Vec::new()),
-                    }
-                };
-                let mut buf = vec![0u8; take];
-                loop {
-                    match pipe.read(&mut buf) {
-                        Ok(got) => {
-                            buf.truncate(got);
-                            return Ok(buf);
-                        }
-                        Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
-                        Err(e) => return Err(e.to_string()),
-                    }
+                    read_once(&core.stderr, take).map_err(|e| e.to_string())
                 }
             },
         )?;

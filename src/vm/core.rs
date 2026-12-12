@@ -1423,26 +1423,23 @@ impl ReaderCarry {
 
 /// S2 — `Child` core: a live child process and its three pipes, the shared half of an
 /// `Obj::Child`. Same handle/core split as [`ReaderCore`]: an `Arc`'d core outside every heap, so a
-/// `spawn`ed fiber can alias the handle. One `Mutex` guards the whole state, so a read and a write
-/// on the same child never interleave a syscall. `pid` is cached at the spawn (the OS may recycle
-/// it once the child is reaped); `key` is a stable identity like [`SocketCore::key`]. A child pipe
-/// can wait without end for the other end, so its methods ride the `HostFd` wait, exactly like a
-/// `Reader` on a FIFO.
+/// `spawn`ed fiber can alias the handle. **One `Mutex` per pipe, plus one for the process**: a pipe
+/// read/write holds its own lock across a syscall that can block without end, so a sibling's
+/// `write_stdin` on the other pipe (the `cat`/REPL pattern) or its `kill`/`close_stdin` never queues
+/// behind it. `pid` is cached at the spawn (the OS may recycle it once the child is reaped); `key`
+/// is a stable identity like [`SocketCore::key`]. A child pipe can wait without end for the other
+/// end, so its methods ride the `HostFd` wait, exactly like a `Reader` on a FIFO.
 #[derive(Debug)]
 pub struct ChildCore {
-    pub inner: Mutex<ChildInner>,
+    /// The process itself: `wait_child`/`kill` only (neither touches a pipe).
+    pub child: Mutex<std::process::Child>,
+    /// Each pipe is an `Option` so `close_stdin` can take + drop its end (the child then sees EOF);
+    /// stdout/stderr stay open until the handle is dropped.
+    pub stdin: Mutex<Option<std::process::ChildStdin>>,
+    pub stdout: Mutex<Option<std::process::ChildStdout>>,
+    pub stderr: Mutex<Option<std::process::ChildStderr>>,
     pub key: usize,
     pub pid: i64,
-}
-
-/// The mutable inside of a [`ChildCore`]. Each pipe is an `Option` so `close_stdin` can take + drop
-/// its end (the child then sees EOF); stdout/stderr stay open until the handle is dropped.
-#[derive(Debug)]
-pub struct ChildInner {
-    pub child: std::process::Child,
-    pub stdin: Option<std::process::ChildStdin>,
-    pub stdout: Option<std::process::ChildStdout>,
-    pub stderr: Option<std::process::ChildStderr>,
 }
 
 /// R2 — `Writer` core: a write-only file/stream handle, the shared half of an `Obj::Writer`. Same
