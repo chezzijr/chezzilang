@@ -179,25 +179,13 @@ impl Vm {
             ChildMethod::ReadStdout => self.child_read(h, args, span, true),
             ChildMethod::ReadStderr => self.child_read(h, args, span, false),
             ChildMethod::WaitChild => {
-                if args.len() > 1 {
-                    return Err(self.err(
-                        format!(
-                            "wait_child() expects at most 1 argument, got {}",
-                            args.len()
-                        ),
-                        span,
-                    ));
-                }
-                let timeout = match args.first() {
-                    Some(v) if self.is_integral(*v) => {
-                        let ms = self.int_of(*v);
-                        (ms > 0).then_some(ms)
-                    }
-                    Some(_) => {
-                        return Err(self.err("wait_child expects an int timeout_ms".into(), span));
-                    }
-                    None => None,
+                // `timeout_ms` is a decl default (`= 0`): the binder fills it, so the arm takes one.
+                self.arity_err("wait_child", args, 1, span)?;
+                let ms = match args.first() {
+                    Some(v) if self.is_integral(*v) => self.int_of(*v),
+                    _ => return Err(self.err("wait_child expects an int timeout_ms".into(), span)),
                 };
+                let timeout = (ms > 0).then_some(ms);
                 let core = self.child_core(h);
                 let outcome = self.wait_once(
                     Some(WaitSpec::HostFd),

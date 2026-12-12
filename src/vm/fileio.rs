@@ -467,21 +467,15 @@ impl Vm {
                 }
             }
             ReaderMethod::Seek => {
-                // 1 or 2 args: `whence` has a declared default, but a direct call passes both.
-                if args.is_empty() || args.len() > 2 {
-                    return Err(self.err(
-                        format!("seek() expects 1 or 2 argument(s), got {}", args.len()),
-                        span,
-                    ));
-                }
+                // `whence` is a decl default (`= 0`): the binder fills it, so the arm takes both.
+                self.arity_err("seek", args, 2, span)?;
                 let offset = match args.first() {
                     Some(v) if self.is_integral(*v) => self.int_of(*v),
                     _ => return Err(self.err("seek expects an int offset".into(), span)),
                 };
                 let whence = match args.get(1) {
                     Some(v) if self.is_integral(*v) => self.int_of(*v),
-                    None => 0,
-                    Some(_) => return Err(self.err("seek expects an int whence".into(), span)),
+                    _ => return Err(self.err("seek expects an int whence".into(), span)),
                 };
                 let core = self.reader_core(h);
                 let outcome = self.with_reader_locks(
