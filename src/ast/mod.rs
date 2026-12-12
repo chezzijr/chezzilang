@@ -1251,6 +1251,14 @@ pub enum RecoverForm {
     Block,
 }
 
+/// A closure body: one expression (implicit return), or an indented statement block (a declared
+/// return type; `return` leaves the closure). One type decides the form; no second flag.
+#[derive(Debug, Clone, PartialEq, borsh::BorshSerialize, borsh::BorshDeserialize)]
+pub enum ClosureBody {
+    Expr(Box<Expr>),
+    Block(Block),
+}
+
 #[derive(Debug, Clone, PartialEq, borsh::BorshSerialize, borsh::BorshDeserialize)]
 pub enum ExprKind {
     Int(i64),
@@ -1429,11 +1437,12 @@ pub enum ExprKind {
         /// `a`'s `Expr::span` and one key would collide two different carrier modes.
         op_span: Span,
     },
-    /// `fn(params) [-> ret]: body` — an anonymous function; body is a single expression.
+    /// `fn(params) [-> ret]: body` — an anonymous function. The body is one expression or an
+    /// indented statement block (see [`ClosureBody`]).
     Closure {
         params: Vec<Param>,
         ret: Option<Type>,
-        body: Box<Expr>,
+        body: ClosureBody,
     },
     /// Expression-position `match` (`x := match s:` with `pattern: expr` arms). Distinct from the
     /// statement form (`StmtKind::Match`, block arms): every arm body is a single value-expression
@@ -2090,7 +2099,10 @@ fn ids_in_expr(e: &mut Expr, f: &mut dyn FnMut(&mut NodeId, Span, u32)) {
         }
         ExprKind::Closure { params, body, .. } => {
             ids_in_params(params, f);
-            go(body, f);
+            match body {
+                ClosureBody::Expr(body) => go(body, f),
+                ClosureBody::Block(block) => ids_in_block(block, f),
+            }
         }
         ExprKind::Match { scrutinee, arms } => {
             go(scrutinee, f);

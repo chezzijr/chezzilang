@@ -12,8 +12,9 @@
 //!      forward references resolve) and one proto per `fn` / method / closure.
 
 use crate::ast::{
-    AssignOp, BinaryOp, Block, Chunk, DeferTarget, Expr, ExprKind, FnDecl, Import, LitPattern,
-    MatchArm, MatchExprArm, Module, Pattern, Span, SpawnTarget, Stmt, StmtKind, Type, WaitArmKind,
+    AssignOp, BinaryOp, Block, Chunk, ClosureBody, DeferTarget, Expr, ExprKind, FnDecl, Import,
+    LitPattern, MatchArm, MatchExprArm, Module, Pattern, Span, SpawnTarget, Stmt, StmtKind, Type,
+    WaitArmKind,
 };
 use crate::base::builtin::Builtin;
 use crate::base::module_id::ResolvedImport;

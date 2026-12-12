@@ -3,7 +3,7 @@
 //! Split out of `src/compiler/mod.rs`. `super::*` is the parent module.
 
 use super::*;
-use crate::ast::{Chunk, Expr, ExprKind, Span, Stmt, StmtKind};
+use crate::ast::{Chunk, ClosureBody, Expr, ExprKind, Span, Stmt, StmtKind};
 use crate::base::builtin_method::NativeStatic;
 use crate::base::op::{CapEntry, Op, ProtoId};
 use crate::checker::Resolution;
@@ -1037,15 +1037,15 @@ impl Compiler {
         &mut self,
         fc: &mut FnComp,
         params: &[crate::ast::Param],
-        body: &Expr,
+        body: &ClosureBody,
         span: Span,
     ) -> Result<(), CompileError> {
         // Capture ONLY the names this body references from the enclosing frame (its free-variable
-        // set), not every visible local. `free_names_expr` is a trusted over-approximation (it also
-        // drives cell-boxing).
+        // set), not every visible local. `free_names_closure_body` is a trusted
+        // over-approximation (it also drives cell-boxing).
         let params_set: HashSet<String> = params.iter().map(|p| p.name.clone()).collect();
         let mut free = FreeNames::default();
-        free_names_expr(body, &params_set, &mut free);
+        free_names_closure_body(body, &params_set, &mut free);
         let snap = fc.snapshot_entries();
         // M24 Task 4: a closure captures only FREE VARIABLES, and the enclosing frame's `$w:T` is
         // never spelled in the source — so it is appended explicitly (M24-2: when this body can
@@ -1070,8 +1070,19 @@ impl Compiler {
         }
         // Uniform by-reference capture: box any param captured by a nested closure.
         self.emit_box_param_prologue(&mut child, params);
-        self.compile_expr(&mut child, body)?;
-        child.emit(Op::Return, span);
+        match body {
+            ClosureBody::Expr(body) => {
+                self.compile_expr(&mut child, body)?;
+                child.emit(Op::Return, span);
+            }
+            // The block is the closure's own frame: its `return`s leave here, and a fall-through
+            // (legal only for `-> None`, checked by the checker) returns None.
+            ClosureBody::Block(block) => {
+                self.compile_block_scoped(&mut child, block)?;
+                child.emit(Op::Nil, span);
+                child.emit(Op::Return, span);
+            }
+        }
         let pid = self.finish(child);
 
         fc.emit(Op::MakeClosure(pid, entries), span);

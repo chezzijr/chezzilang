@@ -1160,7 +1160,10 @@ fn overlay_expr(expr: &crate::ast::Expr, map: &mut std::collections::HashMap<(us
             if let Some(r) = ret {
                 overlay_type(r, map);
             }
-            overlay_expr(body, map);
+            match body {
+                crate::ast::ClosureBody::Expr(body) => overlay_expr(body, map),
+                crate::ast::ClosureBody::Block(block) => overlay_block(block, map),
+            }
         }
         ExprKind::Match { scrutinee, arms } => {
             overlay_expr(scrutinee, map);

@@ -103,6 +103,7 @@ const SHAPES: [&str; 5] = ["loop", "rec", "mutual", "map", "sortkey"];
 /// is a run-wide halt that lands at every function entry; that gap is open (plan P2, Open issues),
 /// and this row must not assert what the engine does not provide. `os.exit` is a run-wide halt and
 /// still covers every shape at T=1 and T=2.
+#[allow(clippy::type_complexity)] // one table row: party, event, body, exit code, stderr, shapes
 const EVENTS: [(&str, &str, &[&str], i32, &str, &[&str]); 3] = [
     (
         "main",

@@ -13,8 +13,8 @@
 //! read; a compound `+=` counts as a read (Go counts it as a use).
 
 use crate::ast::{
-    Block, DeferTarget, Expr, ExprKind, FnDecl, Param, Pattern, Span, SpawnTarget, Stmt, StmtKind,
-    WaitArmKind,
+    Block, ClosureBody, DeferTarget, Expr, ExprKind, FnDecl, Param, Pattern, Span, SpawnTarget,
+    Stmt, StmtKind, WaitArmKind,
 };
 use crate::compiler::chunk_exprs;
 use std::collections::HashSet;
@@ -386,7 +386,10 @@ impl Scan {
             }
             ExprKind::Closure { params, body, .. } => self.scoped(|s| {
                 s.params(params);
-                s.expr(body);
+                match body {
+                    ClosureBody::Expr(body) => s.expr(body),
+                    ClosureBody::Block(block) => s.block(block),
+                }
             }),
             ExprKind::Match { scrutinee, arms } => {
                 self.expr(scrutinee);

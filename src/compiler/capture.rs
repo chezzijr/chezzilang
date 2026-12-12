@@ -269,7 +269,7 @@ pub(super) fn find_boundary_free_expr(e: &Expr, out: &mut HashSet<String>) {
     match &e.kind {
         ExprKind::Closure { params, body, .. } => {
             let bound: HashSet<String> = params.iter().map(|p| p.name.clone()).collect();
-            out.extend(free_names_of_expr(body, &bound));
+            out.extend(free_names_of_closure_body(body, &bound));
         }
         // A `{…}` fragment is an ordinary child (a closure could nest in one).
         ExprKind::Interp(chunks) => {
@@ -917,6 +917,29 @@ pub(crate) fn free_names_block(stmts: &[Stmt], bound: &HashSet<String>, out: &mu
     }
 }
 
+/// Free names of a closure body relative to `bound` (the closure's own params), for both body
+/// forms: the one expression, or the statement block with its left-to-right lets.
+pub(crate) fn free_names_closure_body(
+    body: &ClosureBody,
+    bound: &HashSet<String>,
+    out: &mut FreeNames,
+) {
+    match body {
+        ClosureBody::Expr(e) => free_names_expr(e, bound, out),
+        ClosureBody::Block(block) => free_names_block(block, bound, out),
+    }
+}
+
+/// [`free_names_closure_body`] for callers that want only the free-variable set.
+pub(super) fn free_names_of_closure_body(
+    body: &ClosureBody,
+    bound: &HashSet<String>,
+) -> HashSet<String> {
+    let mut f = FreeNames::default();
+    free_names_closure_body(body, bound, &mut f);
+    f.names
+}
+
 /// Free names of an expression relative to `bound`: referenced idents not in `bound`. Descends
 /// THROUGH nested closures/comprehensions/matches, subtracting each inner scope's binds.
 pub(crate) fn free_names_expr(e: &Expr, bound: &HashSet<String>, out: &mut FreeNames) {
@@ -1042,7 +1065,7 @@ pub(crate) fn free_names_expr(e: &Expr, bound: &HashSet<String>, out: &mut FreeN
         ExprKind::Closure { params, body, .. } => {
             let mut b = bound.clone();
             b.extend(params.iter().map(|p| p.name.clone()));
-            free_names_expr(body, &b, out);
+            free_names_closure_body(body, &b, out);
         }
         ExprKind::Match { scrutinee, arms } => {
             free_names_expr(scrutinee, bound, out);
@@ -1070,18 +1093,25 @@ pub(crate) fn free_names_expr(e: &Expr, bound: &HashSet<String>, out: &mut FreeN
     }
 }
 
-/// The closure/expression analogue of [`captured_names_of_body`]: compute the boxed-name set for a
-/// closure whose body is the single expression `body` with parameters `params`. (A `fn(x): expr`
-/// closure has no statement block — its frame binds come from `params` plus any `match`/`recover`/
-/// comprehension binds inside the body expression.)
+/// The closure analogue of [`captured_names_of_body`]: compute the boxed-name set for a closure
+/// whose body is one expression or a statement block, with parameters `params`. The frame binds
+/// come from `params` plus the body's own `let`/loop/match binders.
 pub(super) fn captured_names_of_closure(
-    body: &Expr,
+    body: &ClosureBody,
     params: &[crate::ast::Param],
 ) -> HashSet<String> {
     let mut captured = HashSet::new();
-    find_boundary_free_expr(body, &mut captured);
     let mut frame_binds: HashSet<String> = params.iter().map(|p| p.name.clone()).collect();
-    collect_frame_binds_expr(body, &mut frame_binds);
+    match body {
+        ClosureBody::Expr(body) => {
+            find_boundary_free_expr(body, &mut captured);
+            collect_frame_binds_expr(body, &mut frame_binds);
+        }
+        ClosureBody::Block(block) => {
+            find_boundary_free_block(block, &mut captured);
+            collect_frame_binds(block, &mut frame_binds);
+        }
+    }
     captured.retain(|n| frame_binds.contains(n));
     captured
 }

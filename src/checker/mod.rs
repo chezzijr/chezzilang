@@ -9,9 +9,9 @@
 mod ty;
 
 use crate::ast::{
-    AssignOp, BinaryOp, Block, Bound, CompClause, CompKind, DeferTarget, Expr, ExprKind, FnDecl,
-    Import, ListedProtocol, LitPattern, MethodSig, NativeDecl, Param, Pattern, Span, SpawnTarget,
-    Stmt, StmtKind, Type, TypeParam, UnaryOp, WaitArm, WaitArmKind,
+    AssignOp, BinaryOp, Block, Bound, ClosureBody, CompClause, CompKind, DeferTarget, Expr,
+    ExprKind, FnDecl, Import, ListedProtocol, LitPattern, MethodSig, NativeDecl, Param, Pattern,
+    Span, SpawnTarget, Stmt, StmtKind, Type, TypeParam, UnaryOp, WaitArm, WaitArmKind,
 };
 use crate::base::hooks::{HOOKS, Hook, HookSet};
 use crate::base::module_id::{ModuleId, ResolvedImport};

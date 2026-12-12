@@ -322,7 +322,10 @@ fn visit_expr(e: &mut Expr, f: &mut Visit<'_>, quotes: bool) -> bool {
                     return false;
                 }
             }
-            go(body, f)
+            match body {
+                ClosureBody::Expr(body) => go(body, f),
+                ClosureBody::Block(block) => visit_block_ref(block, f, quotes),
+            }
         }
         ExprKind::Match { scrutinee, arms } => {
             if !go(scrutinee, f) {

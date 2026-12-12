@@ -592,7 +592,7 @@ impl Checker {
                     .as_ref()
                     .map(|h| h.slot_payload())
                     .filter(|h| matches!(h, Ty::Func { .. }));
-                self.infer_closure(params, ret.as_ref(), body, exp)
+                self.infer_closure(params, ret.as_ref(), body, expr.span, exp)
             }
             ExprKind::Match { scrutinee, arms } => self.infer_match(scrutinee, arms, owned),
             ExprKind::IfElse { cond, then, els } => self.infer_if_else(cond, then, els, owned),

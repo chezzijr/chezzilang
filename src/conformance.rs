@@ -391,6 +391,7 @@ fn parser_rules_match_fns() {
         ("importStmt", "parse_import"),
         ("dottedPath", "parse_dotted_path"),
         ("block", "parse_block"),
+        ("closureBlock", "parse_block_after_colon"),
         ("type", "parse_type"),
         ("expr", "parse_expr"),
         // The macro surface (plan M12): attributes decorate a declaration, `@name(…)` is a macro
@@ -803,6 +804,11 @@ const GRAMMAR_LOOSER: &[(&str, &str, &str)] = &[
         "valueExpr",
         "expected identifier",
         "harness: the synthesized stream puts layout INSIDE an attribute's parentheses; a real lexer emits none there (the same source parses), and `attribute_end_at` bails on the stray NEWLINE",
+    ),
+    (
+        "closureBody",
+        "expected identifier, found '@'",
+        "harness: same as the valueExpr entry — a synthesized closureBlock spells layout inside an attribute's parentheses, where the real lexer emits none",
     ),
     (
         "exprStmt",

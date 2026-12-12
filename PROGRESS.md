@@ -23,7 +23,8 @@ The core language is implemented through M24 and still evolves:
 - generics with nominal protocols (a type lists what it conforms to), user `==` and display through
   an unlisted exact-shape `eq`/`str` hook, static protocol requirements through witness passing,
   UFCS `Protocol.method(value, …)`, and a field-wise derived `hash`/`compare` for a listed struct;
-- exhaustive `match` with guards, closures and higher-order functions;
+- exhaustive `match` with guards, closures and higher-order functions; a closure body is one
+  expression or an indented statement block (the block requires `-> T` and has no implicit return);
 - modules, including Python full paths (`a.b.X`) and `_` names private to their module;
 - attribute macros: every `@name` is a macro call (the import is the gate), a declaration-position
   macro returns `std.meta.Attr`, and `std.codec`'s `rename`/`rename_all` set Schema wire names;
