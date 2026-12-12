@@ -33,6 +33,10 @@ The core language is implemented through M24 and still evolves:
   temp files/dirs, `truncate`/`utime`, `Reader.seek`/`tell`, and the full `FileInfo`; `std.process`
   one-shot `stdin`/`env`/`cwd`/`timeout_ms` and a live `Child` handle with streaming pipes; `std.os`
   `cpu_count`/`which`/`getppid`/`uid`/`gid`/`username`/`unsetenv`;
+- the P2 `std.net` breadth (2026-12-12, plan `2026-12-12-stdlib-p2`): `UdpSocket`/`udp_bind` with a
+  netpoller-parked `recv_from`, `resolve`, Unix-domain `connect_unix`/`listen_unix` over the same
+  `Socket`/`Listener` (TCP or Unix via one stream core), `listen(reuseaddr)`, and
+  `Socket.set_nodelay`/`set_keepalive`/`local_addr`/`peer_addr`;
 - packages from a local path or a git tag/commit: per-package import aliases, a `chezzi.lock` that
   pins a full commit, `chezzi add`/`fetch`/`vendor`, and a package-shipped `.so` through
   `[libraries]` (2026-12-07, plan `2026-12-07-package-manager`);
