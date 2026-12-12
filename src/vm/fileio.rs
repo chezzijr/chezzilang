@@ -408,8 +408,10 @@ impl Vm {
     ///   and discard any carry. Every read arm checks `inner.is_none()` BEFORE serving the carry, so
     ///   a carry can neither leak past `close` nor resurrect after EOF.
     /// * `seek(offset, whence) -> Result[int]` / `tell() -> Result[int]` — move / report the absolute
-    ///   position. A seek discards any undecoded carry (the fd position changes, so the carried line
-    ///   would name the wrong bytes); both are `Err` on a closed reader.
+    ///   position. A SUCCESSFUL seek discards any undecoded carry (the fd position changed, so the
+    ///   carried line would name the wrong bytes); a rejected or failed seek leaves the carry alone.
+    ///   `tell` reports the position of the next byte this Reader will serve, so a pending carry is
+    ///   subtracted from the fd position. Both are `Err` on a closed reader.
     ///
     /// These are the WHOLE Reader dispatch surface (`call.rs` routes every `Reader` method
     /// here; an unknown one faults below). The fourth read path, `lines()`, is a BODIED pure-Chezzi
@@ -484,9 +486,6 @@ impl Vm {
                     |_, _| true,
                     move |carry, guard| match guard {
                         Some(reader) => {
-                            // The fd position is about to move: a retained undecoded line would
-                            // belong to the old position and must not be served after the seek.
-                            carry.reset();
                             let from = match whence {
                                 0 if offset >= 0 => std::io::SeekFrom::Start(offset as u64),
                                 0 => return Err("seek: offset from the start must be >= 0".into()),
@@ -499,7 +498,14 @@ impl Vm {
                                 }
                             };
                             match reader.seek(from) {
-                                Ok(pos) => Ok(pos as i64),
+                                Ok(pos) => {
+                                    // The fd position moved: a retained undecoded line would
+                                    // belong to the old position and must not be served after the
+                                    // seek. Only a SUCCESSFUL seek discards it; a rejected or failed
+                                    // one leaves the stream (and the carry) where it was.
+                                    carry.reset();
+                                    Ok(pos as i64)
+                                }
                                 Err(e) => Err(format!("seek: {e}")),
                             }
                         }
@@ -518,10 +524,12 @@ impl Vm {
                     &core,
                     span,
                     |_, _| true,
-                    |_, guard| match guard {
+                    |carry, guard| match guard {
+                        // A retained undecoded line was already pulled off the fd, so the next byte
+                        // this Reader serves lies `carry.len()` bytes BEFORE `stream_position()`.
                         Some(reader) => reader
                             .stream_position()
-                            .map(|p| p as i64)
+                            .map(|p| p.saturating_sub(carry.bytes.len() as u64) as i64)
                             .map_err(|e| format!("tell: {e}")),
                         None => Err("tell on a closed reader".into()),
                     },

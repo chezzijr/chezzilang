@@ -127,6 +127,65 @@ test fn close_discards_the_carry():
                 ?b: assert false, "a carry must not be served past close, got {b}"
                 !e: assert e.error().contains("closed"), e.error()
 
+test fn a_failed_seek_keeps_the_carry():
+    # A seek that is REJECTED (bad whence) or fails (a closed fd) does not move the position, so it
+    # must not destroy the undecoded carry either: only a successful seek invalidates it.
+    p := make("failedseek", b"A\xffB\nline2\n")
+    defer fs.remove_file(p)
+    match io.open(p):
+        !e: assert false, e.error()
+        ?r:
+            x := recover: r.read_line()
+            match x:
+                ?_: assert false, "expected a fault"
+                !e: pass
+            match r.seek(0, 9):
+                ?n: assert false, "whence 9 must be !e, got {n}"
+                !e: pass
+            assert eqb(r.read_bytes(100), b"A\xffB\n"), "a failed seek must not discard the carry"
+            assert eqb(r.read_bytes(100), b"line2\n"), "and the fd did not move"
+
+test fn a_successful_seek_discards_the_carry():
+    p := make("seeksuccess", b"A\xffB\nline2\n")
+    defer fs.remove_file(p)
+    match io.open(p):
+        !e: assert false, e.error()
+        ?r:
+            x := recover: r.read_line()
+            match x:
+                ?_: assert false, "expected a fault"
+                !e: pass
+            # `whence 1, offset 0` keeps the fd exactly where it is and still succeeds: the position
+            # did not change, but the seek is successful, so the carry is invalidated (it would be
+            # served at a position the caller no longer holds).
+            match r.seek(0, 1):
+                ?n: assert n == 4, "{n}"  # the bad line is 4 bytes: A, 0xFF, B, \n
+                !e: assert false, "seek: " + e.error()
+            # The fd stayed at 4, so the next file bytes are the second line. Without the reset the
+            # carry would be served first and this would be b"A\xffB\n" again.
+            assert eqb(r.read_bytes(100), b"line2\n"), "a successful seek discarded the carry"
+
+test fn tell_subtracts_the_pending_carry():
+    p := make("tellcarry", b"line0\nA\xffB\nline3\n")
+    defer fs.remove_file(p)
+    match io.open(p):
+        !e: assert false, e.error()
+        ?r:
+            assert "{r.read_line()}" == "line0", "line0"
+            x := recover: r.read_line()
+            match x:
+                ?_: assert false, "expected a fault"
+                !e: pass
+            # The fd is already at 10: the bad line's 4 bytes were pulled off and are in the carry.
+            # The next byte this Reader will SERVE is at 6.
+            match r.tell():
+                ?n: assert n == 6, "tell with a carry: {n}"
+                !e: assert false, "tell: " + e.error()
+            assert eqb(r.read_bytes(100), b"A\xffB\n"), "the carry"
+            match r.tell():
+                ?n: assert n == 10, "tell after the drain: {n}"
+                !e: assert false, "tell: " + e.error()
+
 test fn eof_does_not_resurrect_a_carry():
     p := make("eof", b"a\nb\n")
     defer fs.remove_file(p)
