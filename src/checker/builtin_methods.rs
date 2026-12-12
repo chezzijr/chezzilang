@@ -128,9 +128,9 @@ pub(super) fn builtin_type_doc(name: &str) -> Option<String> {
             "cross-task atomic cell — Atomic(v) (import std.concurrency; add/sub need numeric T)"
         }
         "AtomicInt" => "monomorphic lock-free int atomic — AtomicInt(v) (import std.concurrency)",
-        "Socket" => "TCP connection handle from std.net connect()/accept()",
+        "Socket" => "stream socket handle (TCP or Unix) from std.net connect()/accept()",
         "UdpSocket" => "UDP datagram socket handle from std.net udp_bind()",
-        "Listener" => "TCP listening socket from std.net listen()",
+        "Listener" => "listening socket (TCP or Unix) from std.net listen()/listen_unix()",
         "Writer" => {
             "write-only file/stream handle from std.io create()/append()/stdout()/stderr()/buffered()"
         }

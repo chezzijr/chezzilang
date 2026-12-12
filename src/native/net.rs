@@ -1,4 +1,4 @@
-//! `std.net` — minimal non-blocking TCP surface (D6).
+//! `std.net` — non-blocking stream/datagram surface: TCP and Unix sockets, UDP, DNS (D6/P2).
 //!
 //! Unlike the other native modules, `std.net`'s members are **not** plain off-heap natives: a
 //! `connect`/`listen` allocates a `Socket`/`Listener` *handle* (a heap object over an `Arc`'d core)
@@ -64,9 +64,24 @@ pub fn finish_connect(stream: &TcpStream) -> std::io::Result<()> {
     }
 }
 
+/// Resolve a `"host:port"` string to every socket address, in resolution order. The ONE resolver:
+/// `resolve` (first entry), `listen` (tries each until one binds) and `send_to` (picks the family
+/// the socket already is) all read it.
+pub fn resolve_addrs(addr: &str) -> std::io::Result<Vec<std::net::SocketAddr>> {
+    let addrs: Vec<std::net::SocketAddr> = addr.to_socket_addrs()?.collect();
+    if addrs.is_empty() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "no address resolved",
+        ));
+    }
+    Ok(addrs)
+}
+
 /// Resolve a `"host:port"` string to a single socket address (first resolved entry).
 fn resolve(addr: &str) -> std::io::Result<std::net::SocketAddr> {
-    addr.to_socket_addrs()?
+    resolve_addrs(addr)?
+        .into_iter()
         .next()
         .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "no address resolved"))
 }
@@ -83,7 +98,24 @@ pub fn listen_nonblocking_opts(addr: &str, reuseaddr: bool) -> std::io::Result<T
     // Bind through `socket2` for BOTH settings: `std::net::TcpListener::bind` sets SO_REUSEADDR on
     // Unix by default, which would make `reuseaddr: false` indistinguishable from `true`. Setting
     // it EXPLICITLY (including clearing it) is what makes the flag mean what it says.
-    let target = resolve(addr)?;
+    //
+    // Every resolved address is tried until one binds, as `TcpListener::bind` does: "localhost"
+    // resolves to `::1` and `127.0.0.1` here, and a bind must land on the family the host has free
+    // rather than fail on the first (the old `resolve(..).next()` lost that).
+    let mut last: Option<std::io::Error> = None;
+    for target in resolve_addrs(addr)? {
+        match bind_listener(target, reuseaddr) {
+            Ok(listener) => return Ok(listener),
+            Err(e) => last = Some(e),
+        }
+    }
+    Err(last.unwrap_or_else(|| {
+        std::io::Error::new(std::io::ErrorKind::InvalidInput, "no address resolved")
+    }))
+}
+
+/// One `bind(2)` for [`listen_nonblocking_opts`]: the `socket2` socket, the option, the bind + listen.
+fn bind_listener(target: std::net::SocketAddr, reuseaddr: bool) -> std::io::Result<TcpListener> {
     let domain = if target.is_ipv4() {
         Domain::IPV4
     } else {
@@ -282,6 +314,24 @@ mod tests {
         let mut deduped = xs.clone();
         deduped.dedup();
         assert_eq!(deduped, xs, "resolve_host returned a duplicate address");
+    }
+
+    /// P2 review R1 — the ONE resolver: `resolve_addrs` yields every address in order, and the
+    /// single-address `resolve` is its first entry. With the v6 twin of a port held, the multi-entry
+    /// list is what lets `listen` fall back to the free family.
+    #[test]
+    fn resolve_addrs_is_the_list_resolve_takes_its_first_entry_from() {
+        let xs = resolve_addrs("localhost:0").expect("resolve localhost");
+        assert!(!xs.is_empty());
+        assert_eq!(resolve("localhost:0").unwrap(), xs[0]);
+        // Hold the v6 twin of an ephemeral port, leaving its v4 twin free.
+        let Ok(v6) = listen_nonblocking_opts("[::1]:0", false) else {
+            return; // no IPv6 loopback on this host
+        };
+        let port = v6.local_addr().unwrap().port();
+        let l = listen_nonblocking_opts(&format!("localhost:{port}"), false)
+            .expect("a free family address must bind");
+        assert_eq!(l.local_addr().unwrap().port(), port);
     }
 
     /// P2 — a Unix listener + connect on a temp path, both non-blocking, and the second bind on the

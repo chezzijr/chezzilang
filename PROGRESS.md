@@ -36,7 +36,8 @@ The core language is implemented through M24 and still evolves:
 - the P2 `std.net` breadth (2026-12-12, plan `2026-12-12-stdlib-p2`): `UdpSocket`/`udp_bind` with a
   netpoller-parked `recv_from`, `resolve`, Unix-domain `connect_unix`/`listen_unix` over the same
   `Socket`/`Listener` (TCP or Unix via one stream core), `listen(reuseaddr)`, and
-  `Socket.set_nodelay`/`set_keepalive`/`local_addr`/`peer_addr`;
+  `Socket.set_nodelay`/`set_keepalive`/`local_addr`/`peer_addr`; a hostname `send_to` resolves off
+  the worker and picks the bound socket's family, and `listen` tries every resolved address;
 - packages from a local path or a git tag/commit: per-package import aliases, a `chezzi.lock` that
   pins a full commit, `chezzi add`/`fetch`/`vendor`, and a package-shipped `.so` through
   `[libraries]` (2026-12-07, plan `2026-12-07-package-manager`);

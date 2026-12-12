@@ -79,6 +79,13 @@ them. Socket/Listener methods are in §3. See `concurrency.md`.
 The `Socket`/`Listener`/`UdpSocket` TYPE names require `import std.net` to use bare in an annotation
 (whole-module, or `import Socket from std.net`); they are not global builtins.
 
+**Address resolution.** `connect`, `listen` and a hostname `send_to` resolve `"host:port"` with
+getaddrinfo on a blocking-pool worker, never on a scheduler worker. `listen` tries every resolved
+address until one binds (the `TcpListener::bind` rule), so `listen("localhost:P")` still binds its
+free family when the other one's port is taken. `connect` and `send_to` use the FIRST address whose
+family matches the socket (`send_to` resolves before it takes the socket, and picks the family the
+bound socket already is).
+
 **One handle, two families.** A `Socket` is a TCP stream or a Unix-domain stream (an fd is an fd):
 `read`/`read_bytes`/`write`/`write_bytes`/`close` are identical, `local_addr`/`peer_addr` return a
 `path.Path` (`host:port` for TCP, the socket path for Unix), and a second `listen_unix` on a live path
@@ -88,11 +95,13 @@ is the OS's `!e`. The caller owns a Unix path: close removes nothing.
 `close`). `reuseaddr` is the one option that must be set BEFORE bind, hence the `listen` parameter:
 `listen(addr, true)` rebinds a TIME_WAIT port, `listen(addr)` does not (Linux).
 
-**UDP.** `udp_bind` binds a datagram socket; `send_to(data, addr) -> int!` sends one datagram;
+**UDP.** `udp_bind` binds a datagram socket; `send_to(data, addr) -> int!` sends one datagram to a
+`host:port` (a name resolves off the worker; the address is picked from the socket's own family);
 `recv_from(n, timeout_ms) -> (bytes, str)!` returns one datagram (truncated to `n`) and its peer's
 `host:port`. `timeout_ms` mirrors the stream ops (`0` polls once and an empty socket is
 `!"timeout"`, `n > 0` waits, `None` waits), and a would-block `recv_from` parks on the netpoller
-exactly like `Socket.read`.
+exactly like `Socket.read`. `recv_from(0)` takes a pending datagram and reports it as `(b"", peer)`,
+as CPython's `recvfrom(0)` does.
 
 **Text and binary:** `Socket.read -> str!` decodes UTF-8 and never lossily (see §3): a split codepoint
 is carried across reads and reassembled exactly, while a **binary** payload is a clear `!e`. For

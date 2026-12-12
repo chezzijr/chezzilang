@@ -77,7 +77,7 @@ Modes:
 | `sleep_ms` | P | D | yes |
 | blocking native (`fs`, `request`, `process`) | P | D | yes |
 | stdin (`io.input`, …), a `Writer`/`Reader` on a FIFO, pipe or device | D | D | yes |
-| socket `accept`/`read`/`write` | P | D | yes |
+| socket `accept`/`read`/`write`/`recv_from` | P | D | yes |
 | `net.connect` handshake | P | I | yes |
 | `Shared` update guard | P | D | no |
 | a pool's `shutdown()` (a channel wait) | P | D | no |
@@ -107,9 +107,9 @@ How `will_return` drives the deadlock accounting, and the cells judged against G
 
 A fiber parks on the netpoller: `main`, a `spawn`/`parallel:` task and a pool job alike. A
 socket op **blocks its thread in place** only in the Reentered context (an FFI callback or a map/set
-probe hook): `accept`/`read`/`read_bytes`/`write` demote the worker first (a replacement worker runs
-the other fibers), and a `connect` handshake blocks in place and keeps its slot, since the kernel
-completes it and it starves no Chezzi party. Use `spawn`/`parallel:` for socket work.
+probe hook): `accept`/`read`/`read_bytes`/`write`/`recv_from` demote the worker first (a replacement
+worker runs the other fibers), and a `connect` handshake blocks in place and keeps its slot, since the
+kernel completes it and it starves no Chezzi party. Use `spawn`/`parallel:` for socket work.
 
 - **On top-level `main`, an untimed op has NO escape but SIGINT.** The escapes are the op's own
   `timeout_ms`, the run's `--timeout`, and cancellation. Under `chezzi run` two of those three do not

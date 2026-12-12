@@ -93,7 +93,8 @@ native struct Listener(Eq, Stringable):
 # the stream ops (`0` polls once, `n > 0` waits, `None` waits). `close` is a plain `None`, like
 # `Socket.close`.
 native struct UdpSocket(Eq, Stringable):
-    # send one datagram to `addr`, returning the byte count (`!e` on a socket error)
+    # send one datagram to `addr`, returning the byte count (`!e` on a socket error). A hostname is
+    # resolved off the worker; the address is picked from the socket's own family.
     native fn send_to(self, data: bytes, addr: str) -> int!
     # receive one datagram (up to `n` bytes) as `(data, peer)` (`!e` on a socket error or timeout)
     native fn recv_from(self, n: int, timeout_ms: int? = None) -> (bytes, str)!
@@ -108,7 +109,8 @@ native struct UdpSocket(Eq, Stringable):
 # open a TCP connection to `addr` (`!e` when the dial fails)
 native fn connect(addr: str) -> Socket!
 # bind and listen on `addr`, e.g. `"127.0.0.1:8080"` (`!e` when the bind fails). `reuseaddr` sets
-# SO_REUSEADDR BEFORE bind, so a rebind over a TIME_WAIT port succeeds.
+# SO_REUSEADDR BEFORE bind, so a rebind over a TIME_WAIT port succeeds. Every resolved address is
+# tried until one binds, as `TcpListener::bind` does.
 native fn listen(addr: str, reuseaddr: bool = false) -> Listener!
 # bind a UDP socket on `addr`, e.g. `"127.0.0.1:0"` (`!e` when the bind fails)
 native fn udp_bind(addr: str) -> UdpSocket!

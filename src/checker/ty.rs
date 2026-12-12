@@ -377,13 +377,14 @@ pub enum Ty {
     /// `set` acquire the EXCLUSIVE write guard. Reach for it over `Shared` when reads dominate.
     /// Constructed value-first as `RwShared(v)` (`T` = `typeof v`).
     RwShared(Box<Ty>),
-    /// `Socket` — a connected non-blocking TCP stream (D6), produced by `std.net.connect` /
+    /// `Socket` — a connected non-blocking stream (TCP or Unix, D6/P2), produced by `std.net.connect` /
     /// `Listener.accept`. Non-generic; a `spawn`ed fiber can service it.
     Socket,
     /// `UdpSocket` — a bound non-blocking datagram socket (P2), produced by `std.net.udp_bind`.
     /// Non-generic; a `spawn`ed fiber can service it.
     Udp,
-    /// `Listener` — a non-blocking accepting TCP socket (D6), produced by `std.net.listen`. Non-generic,
+    /// `Listener` — a non-blocking accepting socket (TCP or Unix, D6/P2), produced by `std.net.listen`
+    /// or `std.net.listen_unix`. Non-generic,
     /// like `Socket`.
     Listener,
     /// `Writer` — a write-only file/stream handle (R2), produced by `std.io.create`/`append`/`stdout`/

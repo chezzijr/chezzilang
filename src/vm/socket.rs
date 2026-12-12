@@ -1206,11 +1206,47 @@ impl Vm {
                     Some(Some(Obj::Str(s))) => s.to_string(),
                     _ => return Err(self.err("send_to expects a str address".into(), span)),
                 };
+                // A numeric target needs no lookup. A NAME resolves on the offload door, BEFORE the
+                // fd lock is taken: `getaddrinfo` must not run on an M:N worker holding the socket
+                // (the `connect`/`listen` rule), and `send_to` must not resolve under it a second
+                // time inside `UdpSocket::send_to`.
+                let addrs: Vec<std::net::SocketAddr> = match target.parse() {
+                    Ok(a) => vec![a],
+                    Err(_) => {
+                        match self.wait_once(
+                            Some(WaitSpec::Offload),
+                            "a name lookup",
+                            span,
+                            &[],
+                            |_| crate::native::net::resolve_addrs(&target),
+                        )? {
+                            Ok(xs) => xs,
+                            Err(e) => return Ok(self.sock_err(format!("{target}: {e}"))),
+                        }
+                    }
+                };
                 let core = self.udp_core(h);
                 let r = {
                     let guard = core.socket.lock().unwrap_or_else(|e| e.into_inner());
                     match guard.as_ref() {
-                        Some(socket) => socket.send_to(&data, target.as_str()),
+                        Some(socket) => {
+                            // Pick the family the socket already is: "localhost" lists `::1`
+                            // before `127.0.0.1`, and sending a v4 socket to `::1` is EAFNOSUPPORT.
+                            let pick = match socket.local_addr() {
+                                Ok(local) => addrs
+                                    .iter()
+                                    .find(|a| a.is_ipv4() == local.is_ipv4())
+                                    .copied(),
+                                Err(_) => addrs.first().copied(),
+                            };
+                            match pick {
+                                Some(addr) => socket.send_to(&data, addr),
+                                None => Err(std::io::Error::new(
+                                    std::io::ErrorKind::InvalidInput,
+                                    format!("no address of the socket's family for '{target}'"),
+                                )),
+                            }
+                        }
                         None => return Ok(self.sock_err("send_to on a closed socket")),
                     }
                 };

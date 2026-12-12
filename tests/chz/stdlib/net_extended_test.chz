@@ -70,6 +70,36 @@ fn resolve_localhost() -> None!:
             has_loopback = true
     assert has_loopback, "resolve(localhost) = {xs}"
 
+# P2 review R1 — the port of a `host:port` / `[v6]:port` address string.
+fn port_of(addr: str) -> str:
+    parts := addr.split(":")
+    return parts[parts.len() - 1]
+
+# P2 review R1 — `send_to` with a HOSTNAME picks an address of the socket's own family, as
+# `connect` does. A 127.0.0.1 socket + "localhost" must send (today: the first resolved address,
+# ::1 here, is EAFNOSUPPORT).
+fn udp_send_to_hostname() -> None!:
+    a := net.udp_bind("127.0.0.1:0")?
+    b := net.udp_bind("127.0.0.1:0")?
+    target := "localhost:" + port_of(b.local_addr()?.str())
+    sent := a.send_to(b"ping", target)?
+    assert sent == 4, "send_to('{target}') returned {sent}"
+    pair := b.recv_from(64, ?1000)?
+    data, _peer := pair
+    assert data == b"ping", data.decode_lossy()
+    a.close()
+    b.close()
+
+# P2 review R1 — `listen` tries every resolved address, like `TcpListener::bind`: with the v6 twin
+# of the port held, "localhost:<port>" still binds its free v4 address.
+fn listen_hostname_falls_back() -> None!:
+    v6 := net.listen("[::1]:0")?
+    port := port_of(v6.addr()?)
+    ln := net.listen("localhost:" + port)?
+    assert port_of(ln.addr()?) == port, ln.addr()?
+    ln.close()
+    v6.close()
+
 # The live-fd options succeed on a connected socket and are `!e` after `close`.
 fn socket_options() -> None!:
     ln := net.listen("127.0.0.1:0")?
@@ -111,6 +141,12 @@ test fn unix_listen_and_connect_round_trip():
 
 test fn resolve_returns_numeric_loopback_addresses():
     expect_ok(resolve_localhost())
+
+test fn udp_send_to_a_hostname_uses_the_socket_family():
+    expect_ok(udp_send_to_hostname())
+
+test fn listen_tries_every_resolved_address():
+    expect_ok(listen_hostname_falls_back())
 
 test fn socket_options_apply_live_and_err_after_close():
     expect_ok(socket_options())
