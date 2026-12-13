@@ -8,6 +8,12 @@ chezzi-syntax = { path = "../chezzi-syntax" }
 
 [dependencies]
 chezzi-syntax = { path = "../chezzi-syntax" }
+# P2 Unit 3 — `std.crypto` password hashing / KDF / AEAD (owner-approved RustCrypto crates,
+# version-pinned with `=`: a `cargo update` must not move them under the RFC-vector tests).
+argon2 = { version = "=0.6.0", default-features = false, features = ["alloc"] }
+chacha20poly1305 = { version = "=0.11.0", default-features = false, features = ["alloc"] }
+pbkdf2 = { version = "=0.13.0", features = ["sha2"] }
+subtle = "=2.6.1"
 libc = "0.2.186"
 libffi = "3"
 libloading = "0.8"

@@ -14,7 +14,7 @@
 //! `subject[m.start:m.end] == m.text` holds — Chezzi slicing is codepoint-indexed. `groups` holds
 //! capture groups 1..n as strings; a non-participating optional group becomes `""`.
 
-use super::{Host, HostError, Kind, NativeFn, NativeRet, expect_args};
+use super::{Host, HostError, Kind, NativeFn, NativeRet, expect_args, result_of};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -305,14 +305,6 @@ pub(super) fn match_to_ret(m: MatchData) -> NativeRet {
                 NativeRet::List(m.groups.into_iter().map(NativeRet::Str).collect()),
             ),
         ],
-    }
-}
-
-/// Map a helper's `Result<T, String>` to a chezzi `Result` (`Err` carries the regex error message).
-fn result_of<T>(r: Result<T, String>, ok: impl FnOnce(T) -> NativeRet) -> NativeRet {
-    match r {
-        Ok(v) => NativeRet::Ok(Box::new(ok(v))),
-        Err(e) => NativeRet::Err(e),
     }
 }
 

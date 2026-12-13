@@ -277,6 +277,15 @@ pub struct HostError {
     pub message: String,
 }
 
+/// Map a helper's `Result<T, String>` to a chezzi `Result` (`Err` carries the helper's message).
+/// THE one `T!E` lowering for a native's own helper result — `regex` and `crypto` both call it.
+pub(crate) fn result_of<T>(r: Result<T, String>, ok: impl FnOnce(T) -> NativeRet) -> NativeRet {
+    match r {
+        Ok(v) => NativeRet::Ok(Box::new(ok(v))),
+        Err(e) => NativeRet::Err(e),
+    }
+}
+
 /// A value produced by a native function, in a host-neutral form. The VM lowers this
 /// into its own `Value` once the native call returns — allocating heap objects at that point.
 /// `Ok`/`Err`/`Some`/`None` lower to the built-in
@@ -1017,7 +1026,13 @@ mod tests {
                 "md5",
                 "hmac_sha256",
                 "secure_bytes",
-                "token_hex"
+                "token_hex",
+                "ct_eq",
+                "pbkdf2_sha256",
+                "argon2id",
+                "argon2id_verify",
+                "aead_seal",
+                "aead_open"
             ]
         );
         let uid: Vec<&str> = native_members("std.uuid")

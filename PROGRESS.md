@@ -45,6 +45,11 @@ The core language is implemented through M24 and still evolves:
   and 64 MiB body caps, response header CR/LF neutralised, a 400 before the handler, a 500 for a
   handler fault and a 408 for a silent peer; the `std.request` client type is now `ClientResponse`
   (the server owns `Response`);
+- the P2 `std.crypto` password/KDF/AEAD surface (2026-12-13, plan `2026-12-12-stdlib-p2`):
+  `pbkdf2_sha256`, `argon2id`/`argon2id_verify` (raw 32-byte tag, Go `IDKey` shape),
+  `aead_seal`/`aead_open` (ChaCha20-Poly1305) and constant-time `ct_eq`, on the owner-approved
+  RustCrypto crates pinned in `crates/chezzi-native/Cargo.toml`; every invalid parameter is a
+  recoverable `!e` (PBKDF2 ≤ 10M iters / 1 MiB / 2M total work, Argon2 m ≤ 256 MiB / t ≤ 1024 / p ≤ 256 / m*t ≤ 2^20);
 - packages from a local path or a git tag/commit: per-package import aliases, a `chezzi.lock` that
   pins a full commit, `chezzi add`/`fetch`/`vendor`, and a package-shipped `.so` through
   `[libraries]` (2026-12-07, plan `2026-12-07-package-manager`);

@@ -219,7 +219,7 @@ the `std.os` queries. The remaining rows are the next P1 work.
 | `std.net` | **shipped 2026-12-12 (P2 Unit 1):** UDP, Unix-domain sockets, `resolve`, `nodelay`/`keepalive`/`reuseaddr`/`local_addr`/`peer_addr`. Remaining: reverse DNS, `shutdown` | Go `net`, Python `socket` | medium: new handles |
 | `std.http` | **shipped 2026-12-12 (P2 Unit 2):** `serve(listener, handler)`, `Request`/`Response`, `text`/`bytes`/`json` — pure Chezzi over `std.net`. Remaining: TLS, keep-alive, chunked bodies, an HTTP client (that is `std.request`) | Go `net/http`, Python `http.server` | large: no new handles (it rides `Listener`/`Socket`) |
 | compression | gzip, zlib/deflate, zip, tar | Python `gzip`/`zipfile`/`tarfile`, Go `compress/*` | medium; one-shot is cheap, streaming needs handles |
-| `std.crypto` | password hashing (argon2/bcrypt), KDF (pbkdf2/scrypt/hkdf), AEAD (AES-GCM/ChaCha20), constant-time compare | Python `hashlib`/`ssl`, Go `crypto/*` | medium; AEAD needs a handle |
+| `std.crypto` | **shipped 2026-12-13 (P2 Unit 3):** Argon2id (`argon2id`/`argon2id_verify`), PBKDF2-HMAC-SHA-256, ChaCha20-Poly1305 AEAD, constant-time `ct_eq`. Remaining: bcrypt, scrypt, HKDF, AES-GCM | Python `hashlib`/`ssl`, Go `crypto/*` | medium; the one-shot surface needs no handle |
 | `std.datetime` | timezone/tzdb, DST, `strftime`/`strptime` | Python `datetime`/`zoneinfo`, Go `time` | medium; data-heavy, no VM change |
 
 Correctness notes after S1-S3:
@@ -272,9 +272,10 @@ are sentinel defaults (`b""`/`{}`/`""`/`0` = unset), because a `T?` argument mus
 A `Child` pipe read rides the `HostFd` wait (demote), the `Reader`-on-a-FIFO path, not a new park
 row.
 
-After S1-S3: `std.net` breadth (UDP, Unix sockets, DNS, socket options), then the `std.http` server,
-then crypto/compression, then datetime timezone. Batches A-C landed on 2026-12-05; the old D/E/F
-batches are replaced by the S-slices above. OS signals are deferred to P2 (owner decision
+After S1-S3: `std.net` breadth (UDP, Unix sockets, DNS, socket options) shipped 2026-12-12 (P2
+Unit 1), then the `std.http` server (Unit 2) and the `std.crypto` password/KDF/AEAD surface (Unit 3,
+2026-12-13); compression and the datetime timezone are next. Batches A-C landed on 2026-12-05; the
+old D/E/F batches are replaced by the S-slices above. OS signals are deferred to P2 (owner decision
 2026-12-12).
 
 ## 6. Adding an item (process)
@@ -297,5 +298,5 @@ batches are replaced by the S-slices above. OS signals are deferred to P2 (owner
 - `BytesLike`: a protocol (recommended, mirrors `PathLike`) or per-function overloads?
 - Is a bare `Lock`/`RwLock` wanted even though `Shared`/`RwShared` cover the value case? Recommendation:
   document `Shared` as the mutex and add `Lock` only when a program needs a multi-value guard.
-- After S3: network breadth (UDP/Unix/DNS/socket options) or crypto/compression first? Recommendation:
-  network breadth, because a server unblocks the HTTP-server slice and dogfoods the handles.
+- **Answered 2026-12-12:** network breadth first (shipped as P2 Unit 1), because a server unblocks
+  the HTTP-server slice and dogfoods the handles.

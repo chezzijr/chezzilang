@@ -1,4 +1,4 @@
-# std.crypto — hand-rolled digests, declared in Chezzi (phase 4e).
+# std.crypto — digests, HMAC, password hashing / KDF, AEAD (phase 4e + P2 Unit 3).
 #
 # FILE-BACKED, IMPORT-GATED native module (same pattern as std/regex.chz). Its functions are in scope
 # ONLY after `import std.crypto` (or an `import … from std.crypto`). The resolver loads this real file
@@ -6,8 +6,10 @@
 # module's SIGNATURE source — retiring the hand-built `native_module_sig` crypto arm.
 #
 # Every declaration is BODY-LESS: the implementations stay native (name-keyed in `src/native/crypto.rs`,
-# dispatched via `native_members("std.crypto")`). Each fn hashes the str's UTF-8 bytes → lowercase-hex
-# `str` (infallible).
+# dispatched via `native_members("std.crypto")`). Each digest hashes the str's UTF-8 bytes → lowercase-hex
+# `str` (infallible). The P2 password-hashing / AEAD members use the owner-approved RustCrypto crates;
+# they take and return raw `bytes` (the binary-carrier standard), and an invalid key/nonce/parameter is
+# a `!e`, never a panic or a silent truncation.
 
 # SHA-256 of the string's UTF-8 bytes, as lowercase hex
 native fn sha256(s: str) -> str
@@ -38,3 +40,39 @@ native fn secure_bytes(n: int) -> bytes
 # be >= 0, got -1` / `token_hex: n exceeds the 1048576-byte cap, got …`); Python's `secrets.token_hex`
 # raises `ValueError` on negative `n` and has no upper cap.
 native fn token_hex(n: int) -> str
+
+# ---- P2 Unit 3: constant-time compare, KDF, AEAD ----
+
+# Constant-time equality of two `bytes` (Python `hmac.compare_digest`). Equal-length contents are
+# compared without an early exit; a different length is immediately `false` (the length is not a
+# secret). Infallible.
+native fn ct_eq(a: bytes, b: bytes) -> bool
+
+# PBKDF2-HMAC-SHA-256 (RFC 8018 §5.2) → `length` raw key bytes. `iterations` must be
+# 1..=10000000, `length` 0..=1048576 (1 MiB), and the total work
+# `iterations * ceil(length / 32)` at most 2000000 HMAC rounds, else `!e`; the caps keep a hostile
+# argument from pinning a worker or allocating without bound. Pass raw `bytes` (a str password via
+# `.encode()`).
+native fn pbkdf2_sha256(password: bytes, salt: bytes, iterations: int, length: int) -> bytes!
+
+# Argon2id (RFC 9106, version 0x13) → one 32-byte raw tag (Go `argon2.IDKey`, not a PHC string), so
+# the caller keeps the salt and cost parameters for `argon2id_verify`. `m_cost` is KiB
+# (8..=262144, i.e. up to 256 MiB), `t_cost` 1..=1024, `parallelism` 1..=256, and
+# `m_cost * t_cost <= 1048576`; the salt must be at least 8 bytes. An invalid parameter is `!e`.
+native fn argon2id(password: bytes, salt: bytes, m_cost: int, t_cost: int, parallelism: int) -> bytes!
+
+# Re-derive the Argon2id tag with the caller's parameters and compare it to `expected` in constant
+# time. A wrong password, a different parameter set, or an `expected` that is not 32 bytes is
+# `false`; only an invalid parameter is `!e` (same rules as `argon2id`).
+native fn argon2id_verify(password: bytes, salt: bytes, expected: bytes, m_cost: int, t_cost: int, parallelism: int) -> bool!
+
+# ChaCha20-Poly1305 AEAD (RFC 8439 §2.8): encrypt `plaintext` under a 32-byte `key` and 12-byte
+# `nonce`, authenticating `aad` (associated data; pass `b""` for none). Returns
+# `ciphertext || 16-byte tag`. A wrong key/nonce length is `!e`. `nonce` MUST be unique for every
+# seal under the same key: reuse leaks the XOR of the plaintexts and the Poly1305 key (forgery).
+# Use a fresh `secure_bytes(12)` per message (or a counter that never repeats).
+native fn aead_seal(key: bytes, nonce: bytes, plaintext: bytes, aad: bytes) -> bytes!
+
+# Verify and decrypt a `ciphertext || tag` produced by `aead_seal`. Any tamper (ciphertext, tag,
+# key, nonce or `aad`) is `!e "authentication failed"`; unverified plaintext is never returned.
+native fn aead_open(key: bytes, nonce: bytes, ciphertext: bytes, aad: bytes) -> bytes!

@@ -1,0 +1,89 @@
+# tests/chz/stdlib/crypto_kdf_test.chz — P2 Unit 3: `std.crypto` beyond hashing.
+#
+# End-to-end across the native seam: constant-time compare, PBKDF2, Argon2id and ChaCha20-Poly1305.
+# The expected strings are PUBLISHED vectors, not values read back off this implementation:
+#   * PBKDF2-HMAC-SHA-256: RFC 7914 §11
+#   * Argon2id: the reference implementation's KATs (`phc-winner-argon2/src/test.c`, 256 KiB cases)
+#   * ChaCha20-Poly1305: RFC 8439 §2.8.2
+# The Rust tests in `src/native/crypto.rs` carry the 80 000-round PBKDF2 vector and the RFC 9106
+# §5.3 Argon2id vector (which needs a secret and associated data that this module's raw-key surface
+# does not carry).
+#
+# Run: `cargo run -- test tests/chz/stdlib/crypto_kdf_test.chz`.
+
+import std.crypto
+import std.binary as bin
+
+fn expect_ok(r: None!):
+    match r:
+        ?_: pass
+        !e: assert false, e.error()
+
+fn err_text[T](r: T!) -> str:
+    match r:
+        ?_: return "returned Ok"
+        !e: return e.error()
+
+fn pbkdf2_vectors() -> None!:
+    got := crypto.pbkdf2_sha256(b"passwd", b"salt", 1, 64)?
+    assert bin.hex(got) == "55ac046e56e3089fec1691c22544b605f94185216dde0465e68b9d57c20dacbc49ca9cccf179b645991664b39d77ef317c71b845b1e30bd509112041d3a19783", bin.hex(got)
+    # A zero-length output is legal and allocates nothing.
+    assert crypto.pbkdf2_sha256(b"p", b"s", 1, 0)?.len() == 0
+
+fn argon2id_vectors() -> None!:
+    p1 := crypto.argon2id(b"password", b"somesalt", 256, 2, 1)?
+    assert bin.hex(p1) == "9dfeb910e80bad0311fee20f9c0e2b12c17987b4cac90c2ef54d5b3021c68bfe", bin.hex(p1)
+    p2 := crypto.argon2id(b"password", b"somesalt", 256, 2, 2)?
+    assert bin.hex(p2) == "6d093c501fd5999645e0ea3bf620d7b8be7fd2db59c20d9fff9539da2bf57037", bin.hex(p2)
+
+    # Verify re-derives the same tag; a wrong password or a different cost factor is false.
+    assert crypto.argon2id_verify(b"password", b"somesalt", p1, 256, 2, 1)?
+    assert not crypto.argon2id_verify(b"passwore", b"somesalt", p1, 256, 2, 1)?
+    assert not crypto.argon2id_verify(b"password", b"somesalt", p1, 512, 2, 1)?
+    # A truncated expected tag cannot match and is not a fault.
+    assert not crypto.argon2id_verify(b"password", b"somesalt", p1[0..16], 256, 2, 1)?
+
+fn aead_rfc8439_vector() -> None!:
+    key := bin.from_hex("808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f")?
+    nonce := bin.from_hex("070000004041424344454647")?
+    aad := bin.from_hex("50515253c0c1c2c3c4c5c6c7")?
+    plaintext := b"Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it."
+
+    sealed := crypto.aead_seal(key, nonce, plaintext, aad)?
+    assert bin.hex(sealed) == "d31a8d34648e60db7b86afbc53ef7ec2a4aded51296e08fea9e2b5a736ee62d63dbea45e8ca9671282fafb69da92728b1a71de0a9e060b2905d6a5b67ecd3b3692ddbd7f2d778b8c9803aee328091b58fab324e4fad675945585808b4831d7bc3ff4def08e4b7a9de576d26586cec64b61161ae10b594f09e26a7e902ecbd0600691", bin.hex(sealed)
+    assert crypto.aead_open(key, nonce, sealed, aad)? == plaintext
+
+    # A single flipped ciphertext bit fails authentication and yields no plaintext.
+    ba := bytearray.from_iter(sealed)
+    ba[0] = ba[0] ^ 1
+    tampered := bytes.from_iter(ba)
+    assert err_text(crypto.aead_open(key, nonce, tampered, aad)) == "aead_open: authentication failed"
+    # A different associated data fails too.
+    assert err_text(crypto.aead_open(key, nonce, sealed, b"other")) == "aead_open: authentication failed"
+
+fn parameter_faults():
+    assert err_text(crypto.pbkdf2_sha256(b"p", b"s", 0, 16)) == "pbkdf2_sha256: iterations must be >= 1, got 0"
+    assert err_text(crypto.pbkdf2_sha256(b"p", b"s", 1, -1)) == "pbkdf2_sha256: length must be >= 0, got -1"
+    assert err_text(crypto.argon2id(b"p", b"12345678", 0, 1, 1)) == "argon2id: m_cost must be >= 8, got 0"
+    assert err_text(crypto.argon2id(b"p", b"short", 256, 1, 1)) == "argon2id: salt is too short"
+    assert err_text(crypto.aead_seal(b"short", b"123456789012", b"", b"")) == "aead_seal: key must be 32 bytes, got 5"
+    assert err_text(crypto.aead_seal(b"01234567890123456789012345678901", b"12345678", b"", b"")) == "aead_seal: nonce must be 12 bytes, got 8"
+
+test fn ct_eq_matches_equal_lengths_and_rejects_others():
+    assert crypto.ct_eq(b"abc", b"abc")
+    assert not crypto.ct_eq(b"abc", b"abd")
+    assert not crypto.ct_eq(b"\x00\x00", b"\x00\x01")
+    assert not crypto.ct_eq(b"ab", b"abc")
+    assert crypto.ct_eq(b"", b"")
+
+test fn pbkdf2_sha256_matches_rfc7914():
+    expect_ok(pbkdf2_vectors())
+
+test fn argon2id_matches_the_reference_kat_and_verifies():
+    expect_ok(argon2id_vectors())
+
+test fn aead_matches_rfc8439_and_rejects_tamper():
+    expect_ok(aead_rfc8439_vector())
+
+test fn invalid_parameters_fault_recoverably():
+    parameter_faults()

@@ -1,9 +1,14 @@
-//! `std.crypto` — hand-rolled cryptographic digests + HMAC (zero new crates).
+//! `std.crypto` — digests, HMAC, password hashing / KDF, AEAD, constant-time compare.
 //!
 //! `sha256`/`sha1`/`sha512`/`md5` hash the UTF-8 bytes of a `str`; their `_bytes` twins hash raw
 //! `bytes`. All return the lowercase-hex digest as a `str` (always valid UTF-8, so infallible — no
 //! `Result`). SHA-256/SHA-1/SHA-512 follow FIPS 180-4; MD5 follows RFC 1321. `hmac_sha256(key, msg)`
 //! is HMAC-SHA-256 (RFC 2104) over two `bytes` args.
+//!
+//! P2 (Unit 3) adds the password-hashing / KDF / AEAD surface on the owner-approved RustCrypto crates:
+//! `ct_eq` (subtle), `pbkdf2_sha256` (pbkdf2 + hmac + sha2), `argon2id`/`argon2id_verify` (argon2),
+//! and `aead_seal`/`aead_open` (chacha20poly1305). The digests and HMAC above stay hand-rolled;
+//! those four crates are the only new dependency.
 //!
 //! NOT for security: MD5 and SHA-1 are cryptographically broken — kept for checksums / git object
 //! ids / legacy interop only.
@@ -15,7 +20,9 @@
 //! All are pure CPU transforms (no I/O) → [`super::Kind::Inline`] on their registry entry; they run
 //! inline, by construction at the NativeFn seam.
 
-use super::{Host, HostError, Kind, NativeFn, NativeRet, expect_args};
+use super::{Host, HostError, Kind, NativeFn, NativeRet, expect_args, result_of};
+use chacha20poly1305::KeyInit as _;
+use subtle::ConstantTimeEq as _;
 
 // ---- SHA-256 (FIPS 180-4) ----
 
@@ -505,7 +512,9 @@ fn hmac_sha256_fn(h: &mut dyn Host) -> Result<NativeRet, HostError> {
 // Fills exactly `n` bytes from the OS entropy source, FAILING CLOSED: there is NO weak `SystemTime`
 // fallback anywhere on this path — if the OS can't give us entropy we return a recoverable
 // `HostError` rather than degraded bytes. A CSPRNG that silently weakens is a security bug.
-const SECURE_BYTES_MAX: usize = 1 << 20; // 1 MiB — reject absurd n before allocating (no OOM).
+// THE crypto module's per-call byte cap: one `secure_bytes`/`token_hex` draw or one KDF output.
+// Checked before any allocation, so an absurd size is a fault/`!e`, never an OOM.
+const MAX_CRYPTO_BYTES: usize = 1 << 20;
 
 /// Fill `buf` from the OS CSPRNG. THE one entropy source for the whole runtime — `rand::auto_seed`
 /// and `uuid::v4` call it too, so there is a single copy of the OS-specific code.
@@ -613,9 +622,9 @@ fn secure_len(h: &mut dyn Host, name: &str) -> Result<usize, HostError> {
             message: format!("{name}: n must be >= 0, got {n}"),
         });
     }
-    if n as u64 > SECURE_BYTES_MAX as u64 {
+    if n as u64 > MAX_CRYPTO_BYTES as u64 {
         return Err(HostError {
-            message: format!("{name}: n exceeds the {SECURE_BYTES_MAX}-byte cap, got {n}"),
+            message: format!("{name}: n exceeds the {MAX_CRYPTO_BYTES}-byte cap, got {n}"),
         });
     }
     Ok(n as usize)
@@ -634,6 +643,253 @@ fn token_hex(h: &mut dyn Host) -> Result<NativeRet, HostError> {
     Ok(NativeRet::Str(to_hex(&secure_random_bytes(n)?)))
 }
 
+// ---- P2 Unit 3: constant-time compare, PBKDF2, Argon2id, ChaCha20-Poly1305 ----
+//
+// The primitives come from the owner-approved RustCrypto crates (pinned in
+// `crates/chezzi-native/Cargo.toml`). All bounds below are checked BEFORE a crate allocates or
+// loops, so a hostile argument is a `!e` value, never an OOM or an unbounded native call.
+//
+// A declared `T!E` native must hand back `NativeRet::Ok`/`NativeRet::Err`: the VM lowers those to
+// the built-in Result value the caller matches on. (`HostError` is the OTHER channel — a hard,
+// `recover:`-only fault — and is used here only for a checker-prevented argument-shape error.)
+
+const PBKDF2_MAX_ITERATIONS: u32 = 10_000_000;
+/// Total PBKDF2 work: `iterations × ceil(length / 32)` HMAC-SHA-256 rounds. Bounding the two
+/// arguments separately still allowed days of work (`10M × 1 MiB` output = 3.28e11 rounds), and an
+/// inline native has no cancellation point. 2M rounds is <1 s optimized.
+const PBKDF2_MAX_WORK: u64 = 2_000_000;
+const ARGON2_OUT_LEN: usize = 32;
+const ARGON2_MAX_M_COST: u32 = 256 * 1024; // KiB ⇒ 256 MiB of working memory (4× the RFC 9106 size).
+const ARGON2_MAX_T_COST: u32 = 1024;
+const ARGON2_MAX_P_COST: u32 = 256;
+/// Total Argon2 work: `m_cost × t_cost`, in KiB-iterations. The legal maxima multiplied out to
+/// ~1 TiB of block passes; this bounds one call to 1 GiB of traffic (~1 s optimized, ~15 s debug).
+const ARGON2_MAX_WORK: u64 = 1 << 20;
+const AEAD_KEY_LEN: usize = 32;
+const AEAD_NONCE_LEN: usize = 12;
+
+/// Check an `int` argument against `min..=max` before narrowing it to `u32`. Over the cap is a
+/// recoverable error: PBKDF2 iterations / Argon2 cost factors are CPU and memory the caller must
+/// not hand the runtime without a limit (there is no cancellation inside a native call).
+fn bounded_u32(field: &str, raw: i64, min: u32, max: u32) -> Result<u32, String> {
+    if raw < i64::from(min) {
+        return Err(format!("{field} must be >= {min}, got {raw}"));
+    }
+    if raw > i64::from(max) {
+        return Err(format!("{field} exceeds the {max} cap, got {raw}"));
+    }
+    Ok(raw as u32)
+}
+
+/// `ct_eq(a, b)` — constant-time equality of two `bytes` (Python `hmac.compare_digest`). The
+/// LENGTH is not a secret (and a different length is immediately false); equal-length contents are
+/// compared without an early exit, so a timing attacker learns nothing beyond "same length".
+fn ct_eq(h: &mut dyn Host) -> Result<NativeRet, HostError> {
+    expect_args(h, "ct_eq", 2)?;
+    let a = h.arg_bytes(0)?;
+    let b = h.arg_bytes(1)?;
+    Ok(NativeRet::Bool(bool::from(a.ct_eq(&b))))
+}
+
+/// Pure PBKDF2-HMAC-SHA-256 (RFC 8018 §5.2, RFC 7914 §11 vectors) → `length` raw key bytes.
+/// `iterations < 1` is an error (RFC requires `c > 0`); the caps keep a hostile argument from
+/// pinning a worker or allocating without bound.
+fn pbkdf2_sha256_impl(
+    password: &[u8],
+    salt: &[u8],
+    iterations: i64,
+    length: i64,
+) -> Result<Vec<u8>, String> {
+    let iterations = bounded_u32("iterations", iterations, 1, PBKDF2_MAX_ITERATIONS)?;
+    let length = bounded_u32("length", length, 0, MAX_CRYPTO_BYTES as u32)? as usize;
+    let work = u64::from(iterations) * (length.div_ceil(32) as u64);
+    if work > PBKDF2_MAX_WORK {
+        return Err(format!(
+            "total work (iterations * output blocks) exceeds the {PBKDF2_MAX_WORK} cap, got {work}"
+        ));
+    }
+    let mut out = vec![0u8; length];
+    pbkdf2::pbkdf2_hmac::<pbkdf2::sha2::Sha256>(password, salt, iterations, &mut out);
+    Ok(out)
+}
+
+fn pbkdf2_sha256(h: &mut dyn Host) -> Result<NativeRet, HostError> {
+    expect_args(h, "pbkdf2_sha256", 4)?;
+    let password = h.arg_bytes(0)?;
+    let salt = h.arg_bytes(1)?;
+    let iterations = h.arg_int(2)?;
+    let length = h.arg_int(3)?;
+    Ok(result_of(
+        pbkdf2_sha256_impl(&password, &salt, iterations, length)
+            .map_err(|m| format!("pbkdf2_sha256: {m}")),
+        NativeRet::Bytes,
+    ))
+}
+
+/// Read the three shared Argon2 cost arguments starting at `first`, validated to the bounds the
+/// crate accepts and to the runtime caps. Both `argon2id` and `argon2id_verify` use this.
+fn argon2_costs(
+    name: &str,
+    m_cost: i64,
+    t_cost: i64,
+    parallelism: i64,
+) -> Result<(u32, u32, u32), String> {
+    let m_cost = bounded_u32(
+        "m_cost",
+        m_cost,
+        argon2::Params::MIN_M_COST,
+        ARGON2_MAX_M_COST,
+    )
+    .map_err(|m| format!("{name}: {m}"))?;
+    let t_cost = bounded_u32(
+        "t_cost",
+        t_cost,
+        argon2::Params::MIN_T_COST,
+        ARGON2_MAX_T_COST,
+    )
+    .map_err(|m| format!("{name}: {m}"))?;
+    let parallelism = bounded_u32(
+        "parallelism",
+        parallelism,
+        argon2::Params::MIN_P_COST,
+        ARGON2_MAX_P_COST,
+    )
+    .map_err(|m| format!("{name}: {m}"))?;
+    let work = u64::from(m_cost) * u64::from(t_cost);
+    if work > ARGON2_MAX_WORK {
+        return Err(format!(
+            "{name}: m_cost * t_cost exceeds the {ARGON2_MAX_WORK} cap, got {work}"
+        ));
+    }
+    Ok((m_cost, t_cost, parallelism))
+}
+
+/// Derive one 32-byte Argon2id tag (RFC 9106 §3.1, version 0x13). A crate-level parameter error
+/// (salt shorter than 8 bytes, memory below `8 * p_cost`, …) keeps the crate's reason under our
+/// function name.
+fn argon2id_derive(
+    name: &str,
+    password: &[u8],
+    salt: &[u8],
+    m_cost: u32,
+    t_cost: u32,
+    parallelism: u32,
+) -> Result<[u8; ARGON2_OUT_LEN], String> {
+    let params = argon2::Params::new(m_cost, t_cost, parallelism, Some(ARGON2_OUT_LEN))
+        .map_err(|e| format!("{name}: {e}"))?;
+    let mut out = [0u8; ARGON2_OUT_LEN];
+    argon2::Argon2::new(argon2::Algorithm::Argon2id, argon2::Version::V0x13, params)
+        .hash_password_into(password, salt, &mut out)
+        .map_err(|e| format!("{name}: {e}"))?;
+    Ok(out)
+}
+
+/// `argon2id(password, salt, m_cost, t_cost, parallelism)` — one 32-byte Argon2id tag. This is the
+/// raw-key shape (Go `argon2.IDKey`, not a PHC password-storage string), so the caller keeps the
+/// salt and cost parameters; `argon2id_verify` re-derives and compares.
+fn argon2id(h: &mut dyn Host) -> Result<NativeRet, HostError> {
+    expect_args(h, "argon2id", 5)?;
+    let password = h.arg_bytes(0)?;
+    let salt = h.arg_bytes(1)?;
+    let m_cost = h.arg_int(2)?;
+    let t_cost = h.arg_int(3)?;
+    let parallelism = h.arg_int(4)?;
+    let derived = argon2_costs("argon2id", m_cost, t_cost, parallelism)
+        .and_then(|(m, t, p)| argon2id_derive("argon2id", &password, &salt, m, t, p));
+    Ok(result_of(derived.map(|tag| tag.to_vec()), NativeRet::Bytes))
+}
+
+/// `argon2id_verify(password, salt, expected, m_cost, t_cost, parallelism)` — re-derive the tag with
+/// the caller's parameters and compare it to `expected` in constant time. A wrong password, wrong
+/// parameter or wrong-length `expected` is `false`, never an error; only an invalid parameter is
+/// `!e` (same rules as `argon2id`).
+fn argon2id_verify(h: &mut dyn Host) -> Result<NativeRet, HostError> {
+    expect_args(h, "argon2id_verify", 6)?;
+    let password = h.arg_bytes(0)?;
+    let salt = h.arg_bytes(1)?;
+    let expected = h.arg_bytes(2)?;
+    let m_cost = h.arg_int(3)?;
+    let t_cost = h.arg_int(4)?;
+    let parallelism = h.arg_int(5)?;
+    let verified = argon2_costs("argon2id_verify", m_cost, t_cost, parallelism)
+        .and_then(|(m, t, p)| argon2id_derive("argon2id_verify", &password, &salt, m, t, p))
+        .map(|tag| bool::from(tag.ct_eq(expected.as_slice())));
+    Ok(result_of(verified, NativeRet::Bool))
+}
+
+/// Convert the fixed AEAD sizes: ChaCha20-Poly1305 takes a 32-byte key and a 12-byte nonce. The
+/// conversion IS the check, so no later call can fail on a size (one error path, not three).
+fn aead_inputs(
+    name: &str,
+    key: &[u8],
+    nonce: &[u8],
+) -> Result<(chacha20poly1305::Key, chacha20poly1305::Nonce), String> {
+    let key: [u8; AEAD_KEY_LEN] = key.try_into().map_err(|_| {
+        format!(
+            "{name}: key must be {AEAD_KEY_LEN} bytes, got {}",
+            key.len()
+        )
+    })?;
+    let nonce: [u8; AEAD_NONCE_LEN] = nonce.try_into().map_err(|_| {
+        format!(
+            "{name}: nonce must be {AEAD_NONCE_LEN} bytes, got {}",
+            nonce.len()
+        )
+    })?;
+    Ok((
+        chacha20poly1305::Key::from(key),
+        chacha20poly1305::Nonce::from(nonce),
+    ))
+}
+
+/// `aead_seal(key, nonce, plaintext, aad)` — ChaCha20-Poly1305 (RFC 8439 §2.8) encryption of
+/// `plaintext` with `aad` as associated data. Returns `ciphertext || 16-byte tag`. A wrong key or
+/// nonce size is an error (the crate would otherwise drop bytes silently).
+fn aead_seal(h: &mut dyn Host) -> Result<NativeRet, HostError> {
+    expect_args(h, "aead_seal", 4)?;
+    let key = h.arg_bytes(0)?;
+    let nonce = h.arg_bytes(1)?;
+    let plaintext = h.arg_bytes(2)?;
+    let aad = h.arg_bytes(3)?;
+    let sealed = aead_inputs("aead_seal", &key, &nonce).and_then(|(key, nonce)| {
+        let cipher = chacha20poly1305::ChaCha20Poly1305::new(&key);
+        chacha20poly1305::aead::Aead::encrypt(
+            &cipher,
+            &nonce,
+            chacha20poly1305::aead::Payload {
+                msg: &plaintext,
+                aad: &aad,
+            },
+        )
+        .map_err(|_| "aead_seal: encryption failed".to_string())
+    });
+    Ok(result_of(sealed, NativeRet::Bytes))
+}
+
+/// `aead_open(key, nonce, ciphertext, aad)` — verify and decrypt a `ciphertext || tag` from
+/// `aead_seal`. Any tamper (ciphertext, tag, key, nonce or `aad`) fails authentication and is a
+/// `!e`; the plaintext is never returned unverified.
+fn aead_open(h: &mut dyn Host) -> Result<NativeRet, HostError> {
+    expect_args(h, "aead_open", 4)?;
+    let key = h.arg_bytes(0)?;
+    let nonce = h.arg_bytes(1)?;
+    let ciphertext = h.arg_bytes(2)?;
+    let aad = h.arg_bytes(3)?;
+    let plaintext = aead_inputs("aead_open", &key, &nonce).and_then(|(key, nonce)| {
+        let cipher = chacha20poly1305::ChaCha20Poly1305::new(&key);
+        chacha20poly1305::aead::Aead::decrypt(
+            &cipher,
+            &nonce,
+            chacha20poly1305::aead::Payload {
+                msg: &ciphertext,
+                aad: &aad,
+            },
+        )
+        .map_err(|_| "aead_open: authentication failed".to_string())
+    });
+    Ok(result_of(plaintext, NativeRet::Bytes))
+}
+
 /// Callable members. `(name, fn, kind)`.
 pub const MEMBERS: &[(&str, NativeFn, Kind)] = &[
     ("sha256", sha256, Kind::Inline),
@@ -646,6 +902,12 @@ pub const MEMBERS: &[(&str, NativeFn, Kind)] = &[
     ("hmac_sha256", hmac_sha256_fn, Kind::Inline),
     ("secure_bytes", secure_bytes, Kind::Inline),
     ("token_hex", token_hex, Kind::Inline),
+    ("ct_eq", ct_eq, Kind::Inline),
+    ("pbkdf2_sha256", pbkdf2_sha256, Kind::Inline),
+    ("argon2id", argon2id, Kind::Inline),
+    ("argon2id_verify", argon2id_verify, Kind::Inline),
+    ("aead_seal", aead_seal, Kind::Inline),
+    ("aead_open", aead_open, Kind::Inline),
 ];
 
 #[cfg(test)]
@@ -942,6 +1204,549 @@ mod tests {
         assert_eq!(
             digest(md5, "abcdefghijklmnopqrstuvwxyz"),
             "c3fcd3d76192e4007dfb496cca67e13b"
+        );
+    }
+
+    // ---- P2 Unit 3: ct_eq / PBKDF2 / Argon2id / ChaCha20-Poly1305 ----
+
+    /// An argument fixture that holds ints and bytes in any slot, so a multi-arg KDF call can be
+    /// driven exactly as the VM passes it.
+    #[derive(Clone)]
+    enum Arg {
+        Int(i64),
+        Bytes(Vec<u8>),
+    }
+
+    #[derive(Default)]
+    struct MixedHost {
+        args: Vec<Arg>,
+    }
+
+    impl Host for MixedHost {
+        fn arg_count(&self) -> usize {
+            self.args.len()
+        }
+        fn arg_int(&mut self, i: usize) -> Result<i64, HostError> {
+            match self.args.get(i) {
+                Some(Arg::Int(v)) => Ok(*v),
+                _ => Err(HostError {
+                    message: "missing int arg".into(),
+                }),
+            }
+        }
+        fn arg_float(&mut self, i: usize) -> Result<f64, HostError> {
+            Ok(self.arg_int(i)? as f64)
+        }
+        fn arg_is_int(&self, i: usize) -> bool {
+            matches!(self.args.get(i), Some(Arg::Int(_)))
+        }
+        fn arg_str(&mut self, _i: usize) -> Result<String, HostError> {
+            Err(HostError {
+                message: "no str args".into(),
+            })
+        }
+        fn arg_bytes(&mut self, i: usize) -> Result<Vec<u8>, HostError> {
+            match self.args.get(i) {
+                Some(Arg::Bytes(v)) => Ok(v.clone()),
+                _ => Err(HostError {
+                    message: "missing bytes arg".into(),
+                }),
+            }
+        }
+        fn arg_str_map(&mut self, _i: usize) -> Result<Vec<(String, String)>, HostError> {
+            Err(HostError {
+                message: "no map args".into(),
+            })
+        }
+        fn write_stdout(&mut self, _s: &str) {}
+        fn write_stderr(&mut self, _s: &str) {}
+        fn read_line(&mut self) -> Result<Option<String>, HostError> {
+            Ok(None)
+        }
+        fn os_args(&self) -> Vec<String> {
+            vec![]
+        }
+        fn os_env(&self, _key: &str) -> Option<String> {
+            None
+        }
+        fn os_getcwd(&self) -> Result<Vec<u8>, HostError> {
+            Ok(b"/".to_vec())
+        }
+    }
+
+    fn call(f: NativeFn, args: Vec<Arg>) -> Result<NativeRet, HostError> {
+        f(&mut MixedHost { args })
+    }
+
+    /// Unwrap a fallible native's `Ok(inner)`, or hand back its `!e` text.
+    fn call_result(f: NativeFn, args: Vec<Arg>) -> Result<NativeRet, String> {
+        match call(f, args) {
+            Ok(NativeRet::Ok(inner)) => Ok(*inner),
+            Ok(NativeRet::Err(msg)) => Err(msg),
+            Ok(other) => panic!("expected a Result, got {other:?}"),
+            Err(e) => panic!("argument error: {}", e.message),
+        }
+    }
+
+    fn call_bytes(f: NativeFn, args: Vec<Arg>) -> Result<Vec<u8>, String> {
+        match call_result(f, args)? {
+            NativeRet::Bytes(b) => Ok(b),
+            other => panic!("expected Bytes, got {other:?}"),
+        }
+    }
+
+    fn call_bool(f: NativeFn, args: Vec<Arg>) -> Result<bool, String> {
+        match call_result(f, args)? {
+            NativeRet::Bool(b) => Ok(b),
+            other => panic!("expected Bool, got {other:?}"),
+        }
+    }
+
+    /// `ct_eq` is deliberately infallible, so it returns a bare `Bool`.
+    fn plain_bool(f: NativeFn, args: Vec<Arg>) -> bool {
+        match call(f, args).unwrap() {
+            NativeRet::Bool(b) => b,
+            other => panic!("expected Bool, got {other:?}"),
+        }
+    }
+
+    fn unhex(s: &str) -> Vec<u8> {
+        assert!(s.len().is_multiple_of(2), "odd hex length");
+        s.as_bytes()
+            .chunks(2)
+            .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
+            .collect()
+    }
+
+    fn bytes_arg(v: &[u8]) -> Arg {
+        Arg::Bytes(v.to_vec())
+    }
+
+    fn int_arg(v: i64) -> Arg {
+        Arg::Int(v)
+    }
+
+    /// subtle compares equal-length contents without an early exit; a different length is false.
+    #[test]
+    fn ct_eq_equal_and_different() {
+        assert!(plain_bool(
+            ct_eq,
+            vec![bytes_arg(b"abc"), bytes_arg(b"abc")]
+        ));
+        assert!(!plain_bool(
+            ct_eq,
+            vec![bytes_arg(b"abc"), bytes_arg(b"abd")]
+        ));
+        // Every differing byte position must be observed.
+        assert!(!plain_bool(
+            ct_eq,
+            vec![bytes_arg(b"\x00\x00"), bytes_arg(b"\x00\x01")]
+        ));
+        // A length mismatch is false (not an error, not a panic).
+        assert!(!plain_bool(
+            ct_eq,
+            vec![bytes_arg(b"ab"), bytes_arg(b"abc")]
+        ));
+        assert!(plain_bool(ct_eq, vec![bytes_arg(b""), bytes_arg(b"")]));
+    }
+
+    /// RFC 7914 §11 PBKDF2-HMAC-SHA-256 vectors. The 80 000-round case is the only one that
+    /// exercises a multi-block output (dkLen 64 = two SHA-256 blocks) and many rounds.
+    #[test]
+    fn pbkdf2_sha256_rfc7914_vectors() {
+        let one = call_bytes(
+            pbkdf2_sha256,
+            vec![
+                bytes_arg(b"passwd"),
+                bytes_arg(b"salt"),
+                int_arg(1),
+                int_arg(64),
+            ],
+        )
+        .unwrap();
+        assert_eq!(
+            to_hex(&one),
+            "55ac046e56e3089fec1691c22544b605f94185216dde0465e68b9d57c20dacbc\
+             49ca9cccf179b645991664b39d77ef317c71b845b1e30bd509112041d3a19783"
+        );
+
+        let many = call_bytes(
+            pbkdf2_sha256,
+            vec![
+                bytes_arg(b"Password"),
+                bytes_arg(b"NaCl"),
+                int_arg(80_000),
+                int_arg(64),
+            ],
+        )
+        .unwrap();
+        assert_eq!(
+            to_hex(&many),
+            "4ddcd8f60b98be21830cee5ef22701f9641a4418d04c0414aeff08876b34ab56\
+             a1d425a1225833549adb841b51c9b3176a272bdebba1d078478f62b397f33c8d"
+        );
+    }
+
+    #[test]
+    fn pbkdf2_bounds_fault() {
+        // c = 0 is not PBKDF2 (RFC 8018 requires c > 0); a negative length cannot allocate.
+        let zero_rounds = call_bytes(
+            pbkdf2_sha256,
+            vec![bytes_arg(b"p"), bytes_arg(b"s"), int_arg(0), int_arg(16)],
+        );
+        assert_eq!(
+            zero_rounds.unwrap_err(),
+            "pbkdf2_sha256: iterations must be >= 1, got 0"
+        );
+        let neg_len = call_bytes(
+            pbkdf2_sha256,
+            vec![bytes_arg(b"p"), bytes_arg(b"s"), int_arg(1), int_arg(-1)],
+        );
+        assert_eq!(
+            neg_len.unwrap_err(),
+            "pbkdf2_sha256: length must be >= 0, got -1"
+        );
+        // A zero-length output is legal and returns no bytes.
+        let empty = call_bytes(
+            pbkdf2_sha256,
+            vec![bytes_arg(b"p"), bytes_arg(b"s"), int_arg(1), int_arg(0)],
+        )
+        .unwrap();
+        assert!(empty.is_empty());
+        // The output cap is checked before allocation.
+        let too_long = call_bytes(
+            pbkdf2_sha256,
+            vec![
+                bytes_arg(b"p"),
+                bytes_arg(b"s"),
+                int_arg(1),
+                int_arg((1 << 20) + 1),
+            ],
+        );
+        assert_eq!(
+            too_long.unwrap_err(),
+            "pbkdf2_sha256: length exceeds the 1048576 cap, got 1048577"
+        );
+        // The two per-argument caps are not enough: their product is the work that matters.
+        let too_much_work = call_bytes(
+            pbkdf2_sha256,
+            vec![
+                bytes_arg(b"p"),
+                bytes_arg(b"s"),
+                int_arg(2_000_001),
+                int_arg(32),
+            ],
+        );
+        assert_eq!(
+            too_much_work.unwrap_err(),
+            "pbkdf2_sha256: total work (iterations * output blocks) exceeds the 2000000 cap, got 2000001"
+        );
+    }
+
+    /// The reference implementation's `argon2id` KATs (`phc-winner-argon2/src/test.c`), the
+    /// 256 KiB cases so the debug test stays fast. Password "password", salt "somesalt", t=2.
+    #[test]
+    fn argon2id_reference_kat() {
+        let p1 = call_bytes(
+            argon2id,
+            vec![
+                bytes_arg(b"password"),
+                bytes_arg(b"somesalt"),
+                int_arg(256),
+                int_arg(2),
+                int_arg(1),
+            ],
+        )
+        .unwrap();
+        assert_eq!(
+            to_hex(&p1),
+            "9dfeb910e80bad0311fee20f9c0e2b12c17987b4cac90c2ef54d5b3021c68bfe"
+        );
+
+        let p2 = call_bytes(
+            argon2id,
+            vec![
+                bytes_arg(b"password"),
+                bytes_arg(b"somesalt"),
+                int_arg(256),
+                int_arg(2),
+                int_arg(2),
+            ],
+        )
+        .unwrap();
+        assert_eq!(
+            to_hex(&p2),
+            "6d093c501fd5999645e0ea3bf620d7b8be7fd2db59c20d9fff9539da2bf57037"
+        );
+    }
+
+    /// RFC 9106 §5.3 Argon2id vector, including the 8-byte secret and 12-byte associated data.
+    /// Those two inputs are not part of this module's 5-argument surface (it exposes a raw key, not
+    /// a PHC string), so the test calls the pinned crate directly: it is the proof that the version
+    /// we shipped is RFC-conformant. The wrapper itself is pinned by `argon2id_reference_kat`.
+    #[test]
+    fn argon2id_rfc9106_vector() {
+        use argon2::{Algorithm, Argon2, AssociatedData, ParamsBuilder, Version};
+
+        let params = ParamsBuilder::new()
+            .m_cost(32)
+            .t_cost(3)
+            .p_cost(4)
+            .data(AssociatedData::new(&[0x04; 12]).unwrap())
+            .build()
+            .unwrap();
+        let ctx = Argon2::new_with_secret(&[0x03; 8], Algorithm::Argon2id, Version::V0x13, params)
+            .unwrap();
+        let mut out = [0u8; 32];
+        ctx.hash_password_into(&[0x01; 32], &[0x02; 16], &mut out)
+            .unwrap();
+        assert_eq!(
+            to_hex(&out),
+            "0d640df58d78766c08c037a34a8b53c9d01ef0452d75b65eb52520e96b01e659"
+        );
+    }
+
+    #[test]
+    fn argon2id_verify_accepts_only_the_derived_tag() {
+        let password = b"correct horse battery staple".to_vec();
+        let salt = b"12345678".to_vec();
+        let tag = call_bytes(
+            argon2id,
+            vec![
+                bytes_arg(&password),
+                bytes_arg(&salt),
+                int_arg(256),
+                int_arg(2),
+                int_arg(1),
+            ],
+        )
+        .unwrap();
+
+        let verify = |pw: &[u8], expected: &[u8], m: i64| {
+            call_bool(
+                argon2id_verify,
+                vec![
+                    bytes_arg(pw),
+                    bytes_arg(&salt),
+                    bytes_arg(expected),
+                    int_arg(m),
+                    int_arg(2),
+                    int_arg(1),
+                ],
+            )
+        };
+
+        assert!(verify(&password, &tag, 256).unwrap());
+        assert!(!verify(b"wrong password", &tag, 256).unwrap());
+        // Same password, different cost ⇒ a different tag ⇒ false.
+        assert!(!verify(&password, &tag, 512).unwrap());
+        // A truncated tag cannot match, and is not a fault.
+        assert!(!verify(&password, &tag[..16], 256).unwrap());
+    }
+
+    #[test]
+    fn argon2_bounds_and_crate_errors_fault() {
+        // m_cost below the crate's 8-block minimum.
+        let low_m = call_bytes(
+            argon2id,
+            vec![
+                bytes_arg(b"p"),
+                bytes_arg(b"12345678"),
+                int_arg(0),
+                int_arg(1),
+                int_arg(1),
+            ],
+        );
+        assert_eq!(low_m.unwrap_err(), "argon2id: m_cost must be >= 8, got 0");
+        // A salt shorter than 8 bytes is the crate's own error, kept under our name.
+        let short_salt = call_bytes(
+            argon2id,
+            vec![
+                bytes_arg(b"p"),
+                bytes_arg(b"short"),
+                int_arg(256),
+                int_arg(1),
+                int_arg(1),
+            ],
+        );
+        assert_eq!(short_salt.unwrap_err(), "argon2id: salt is too short");
+        // The parallelism cap is checked before the crate spends memory.
+        let too_parallel = call_bool(
+            argon2id_verify,
+            vec![
+                bytes_arg(b"p"),
+                bytes_arg(b"12345678"),
+                bytes_arg(&[0u8; 32]),
+                int_arg(256),
+                int_arg(1),
+                int_arg(257),
+            ],
+        );
+        assert_eq!(
+            too_parallel.unwrap_err(),
+            "argon2id_verify: parallelism exceeds the 256 cap, got 257"
+        );
+        // The memory cap and the m*t work cap are checked before any allocation.
+        let too_much_mem = call_bytes(
+            argon2id,
+            vec![
+                bytes_arg(b"p"),
+                bytes_arg(b"12345678"),
+                int_arg(262_145),
+                int_arg(1),
+                int_arg(1),
+            ],
+        );
+        assert_eq!(
+            too_much_mem.unwrap_err(),
+            "argon2id: m_cost exceeds the 262144 cap, got 262145"
+        );
+        let too_much_work = call_bytes(
+            argon2id,
+            vec![
+                bytes_arg(b"p"),
+                bytes_arg(b"12345678"),
+                int_arg(262_144),
+                int_arg(5),
+                int_arg(1),
+            ],
+        );
+        assert_eq!(
+            too_much_work.unwrap_err(),
+            "argon2id: m_cost * t_cost exceeds the 1048576 cap, got 1310720"
+        );
+    }
+
+    /// RFC 8439 §2.8.2 ChaCha20-Poly1305 AEAD vector (ciphertext, then the 16-byte tag).
+    #[test]
+    fn aead_rfc8439_vector() {
+        let key = unhex("808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f");
+        let nonce = unhex("070000004041424344454647");
+        let aad = unhex("50515253c0c1c2c3c4c5c6c7");
+        let plaintext = b"Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it.";
+
+        let sealed = call_bytes(
+            aead_seal,
+            vec![
+                bytes_arg(&key),
+                bytes_arg(&nonce),
+                bytes_arg(plaintext),
+                bytes_arg(&aad),
+            ],
+        )
+        .unwrap();
+        assert_eq!(
+            to_hex(&sealed),
+            "d31a8d34648e60db7b86afbc53ef7ec2a4aded51296e08fea9e2b5a736ee62d6\
+             3dbea45e8ca9671282fafb69da92728b1a71de0a9e060b2905d6a5b67ecd3b36\
+             92ddbd7f2d778b8c9803aee328091b58fab324e4fad675945585808b4831d7bc\
+             3ff4def08e4b7a9de576d26586cec64b6116\
+             1ae10b594f09e26a7e902ecbd0600691"
+        );
+
+        let opened = call_bytes(
+            aead_open,
+            vec![
+                bytes_arg(&key),
+                bytes_arg(&nonce),
+                bytes_arg(&sealed),
+                bytes_arg(&aad),
+            ],
+        )
+        .unwrap();
+        assert_eq!(opened, plaintext);
+    }
+
+    #[test]
+    fn aead_rejects_tamper_and_wrong_inputs() {
+        let key = [7u8; 32];
+        let nonce = [9u8; 12];
+        let sealed = call_bytes(
+            aead_seal,
+            vec![
+                bytes_arg(&key),
+                bytes_arg(&nonce),
+                bytes_arg(b"secret"),
+                bytes_arg(b"header"),
+            ],
+        )
+        .unwrap();
+
+        // Flip one ciphertext bit: authentication must fail, never yield plaintext.
+        let mut tampered = sealed.clone();
+        tampered[0] ^= 1;
+        let err = call_bytes(
+            aead_open,
+            vec![
+                bytes_arg(&key),
+                bytes_arg(&nonce),
+                bytes_arg(&tampered),
+                bytes_arg(b"header"),
+            ],
+        )
+        .unwrap_err();
+        assert_eq!(err, "aead_open: authentication failed");
+
+        // The tag is part of the input: a short ciphertext is also a failure.
+        let short = call_bytes(
+            aead_open,
+            vec![
+                bytes_arg(&key),
+                bytes_arg(&nonce),
+                bytes_arg(&sealed[..sealed.len() - 1]),
+                bytes_arg(b"header"),
+            ],
+        );
+        assert_eq!(short.unwrap_err(), "aead_open: authentication failed");
+
+        // Wrong AAD, key and nonce each fail the same way.
+        for (k, n, aad) in [
+            (key, nonce, &b"other"[..]),
+            ([8u8; 32], nonce, &b"header"[..]),
+            (key, [10u8; 12], &b"header"[..]),
+        ] {
+            let r = call_bytes(
+                aead_open,
+                vec![
+                    bytes_arg(&k),
+                    bytes_arg(&n),
+                    bytes_arg(&sealed),
+                    bytes_arg(aad),
+                ],
+            );
+            assert_eq!(r.unwrap_err(), "aead_open: authentication failed");
+        }
+    }
+
+    #[test]
+    fn aead_sizes_fault() {
+        let key = [0u8; 32];
+        let nonce = [0u8; 12];
+        let bad_key = call_bytes(
+            aead_seal,
+            vec![
+                bytes_arg(&key[..31]),
+                bytes_arg(&nonce),
+                bytes_arg(b""),
+                bytes_arg(b""),
+            ],
+        );
+        assert_eq!(
+            bad_key.unwrap_err(),
+            "aead_seal: key must be 32 bytes, got 31"
+        );
+        let bad_nonce = call_bytes(
+            aead_open,
+            vec![
+                bytes_arg(&key),
+                bytes_arg(&nonce[..8]),
+                bytes_arg(b""),
+                bytes_arg(b""),
+            ],
+        );
+        assert_eq!(
+            bad_nonce.unwrap_err(),
+            "aead_open: nonce must be 12 bytes, got 8"
         );
     }
 }

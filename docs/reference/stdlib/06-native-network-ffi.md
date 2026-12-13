@@ -281,15 +281,48 @@ The `str` members UTF-8-validate their decoded output, so a non-UTF-8 result is 
 binary round-trips through `base64_encode_bytes`/`base64_decode_bytes`. There is no gzip/zlib.
 
 ### `std.crypto`
-Hand-written digests + HMAC (zero dependencies). Each `str`-taking fn hashes the str's UTF-8 bytes and
-returns the lowercase-hex digest as a `str` (infallible, no `T!E`); the `_bytes` twins hash raw `bytes`
-(e.g. `io.read_bytes(p)` → hash a file).
+Two halves. The **digests and HMAC are hand-written** (zero dependencies for that half): each
+`str`-taking fn hashes the str's UTF-8 bytes and returns the lowercase-hex digest as a `str`
+(infallible, no `T!E`); the `_bytes` twins hash raw `bytes` (e.g. `io.read_bytes(p)` → hash a file).
 `sha256(s) -> str` / `sha256_bytes(b: bytes) -> str` (FIPS 180-4) ·
 `sha1(s) -> str` / `sha1_bytes(b: bytes) -> str` (FIPS 180-4) ·
 `sha512(s) -> str` / `sha512_bytes(b: bytes) -> str` (FIPS 180-4) ·
 `md5(s) -> str` (RFC 1321) ·
 `hmac_sha256(key: bytes, msg: bytes) -> str` (HMAC-SHA-256, RFC 2104, keyed message authentication;
 pass a `str` key/msg as a `b"..."` literal).
+
+The **password-hashing, KDF and AEAD half** uses the owner-approved RustCrypto crates, pinned in
+`crates/chezzi-native/Cargo.toml`: `subtle` (constant-time compare), `pbkdf2` (PBKDF2-SHA-256; it
+pulls `hmac`/`sha2`), `argon2` (Argon2id), and `chacha20poly1305` (ChaCha20-Poly1305):
+
+- `ct_eq(a: bytes, b: bytes) -> bool` — constant-time equality (Python `hmac.compare_digest`).
+  Equal-length contents are compared without an early exit, so a timing attacker learns nothing
+  beyond "same length"; a different length is immediately `false` (the length is not a secret).
+  Use it to compare a token, MAC or tag, never plain `==`.
+- `pbkdf2_sha256(password: bytes, salt: bytes, iterations: int, length: int) -> bytes!` —
+  PBKDF2-HMAC-SHA-256 (RFC 8018 §5.2; vectors: RFC 7914 §11) → `length` raw key bytes.
+  `iterations` must be `1..=10000000`, `length` `0..=1048576` (1 MiB), and the total work
+  `iterations * ceil(length / 32)` at most 2000000 HMAC rounds, else `!e`. The combined work cap is
+  the one that matters: two independent per-argument caps still allowed days of work.
+- `argon2id(password: bytes, salt: bytes, m_cost: int, t_cost: int, parallelism: int) -> bytes!` —
+  one 32-byte Argon2id tag (RFC 9106, version 0x13). This is the **raw-key shape** (Go
+  `argon2.IDKey`), not a PHC password-storage string, so the caller keeps the salt and cost
+  parameters. `m_cost` is KiB in `8..=262144` (up to 256 MiB), `t_cost` `1..=1024`,
+  `parallelism` `1..=256`, `m_cost * t_cost <= 1048576`, and the salt must be at least 8 bytes; an
+  invalid parameter is `!e`. The product cap bounds one call to 1 GiB of Argon2 memory traffic.
+- `argon2id_verify(password, salt, expected: bytes, m_cost, t_cost, parallelism) -> bool!` —
+  re-derives the tag with the caller's parameters and compares it to `expected` in constant time. A
+  wrong password, a different cost parameter, or an `expected` that is not 32 bytes is `false`; only
+  an invalid parameter is `!e`.
+- `aead_seal(key: bytes, nonce: bytes, plaintext: bytes, aad: bytes) -> bytes!` — ChaCha20-Poly1305
+  AEAD (RFC 8439 §2.8) with associated data (`b""` for none). `key` must be 32 bytes and `nonce`
+  12 bytes, else `!e`. Returns `ciphertext || 16-byte tag`. **`nonce` must be unique for every seal
+  under the same key**: reusing a `(key, nonce)` pair leaks the XOR of the plaintexts and the
+  Poly1305 key, which allows forgery. Draw a fresh 12-byte nonce with `secure_bytes(12)` per
+  message, or use a counter that never repeats.
+- `aead_open(key: bytes, nonce: bytes, ciphertext: bytes, aad: bytes) -> bytes!` — verifies and
+  decrypts a value from `aead_seal`. Any tamper (ciphertext, tag, key, nonce or `aad`) is
+  `!e "authentication failed"`; unverified plaintext is never returned.
 
 **CSPRNG** (Python `secrets`): `secure_bytes(n: int) -> bytes` returns `n` cryptographically-secure
 random bytes; `token_hex(n: int) -> str` returns `n` secure random bytes as a `2n`-char lowercase-hex
@@ -304,9 +337,14 @@ On a **non-unix** target (Windows, unsupported) both fns **fail closed** with a 
 message ends `no secure entropy source on this platform`.
 
 **Security:** MD5 **and SHA-1** are **cryptographically broken**: use them only for checksums / git
-object ids / legacy interop, never for passwords, signatures, or integrity against an adversary. There
-is no password hashing (bcrypt/argon2). All members are pure CPU or a fast entropy syscall (no blocking
-I/O) and run inline.
+object ids / legacy interop, never for passwords, signatures, or integrity against an adversary.
+For passwords use `argon2id`/`argon2id_verify` (preferred) or `pbkdf2_sha256`, with a fresh random
+salt (`secure_bytes(16)`) per stored password. There is no bcrypt, scrypt, HKDF or AES-GCM.
+
+All members are pure CPU or a fast entropy syscall (no blocking I/O) and run inline. `pbkdf2_sha256`
+and `argon2id` are deliberately slow by design; the combined work caps bound the worst case to a few
+seconds (not minutes or days), and a cancelled task does not interrupt the derivation (the call is
+not a cancellation point).
 
 ### `std.uuid`
 RFC 4122 version-4 (random) UUIDs. `v4() -> str` returns a fresh random UUID as the canonical 36-char

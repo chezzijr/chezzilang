@@ -1576,6 +1576,32 @@ fn crypto_fn_sigs_exact() {
         ("hmac_sha256", vec![Ty::Bytes, Ty::Bytes], Ty::Str),
         ("secure_bytes", vec![Ty::Int], Ty::Bytes),
         ("token_hex", vec![Ty::Int], Ty::Str),
+        ("ct_eq", vec![Ty::Bytes, Ty::Bytes], Ty::Bool),
+        (
+            "pbkdf2_sha256",
+            vec![Ty::Bytes, Ty::Bytes, Ty::Int, Ty::Int],
+            Ty::result(Ty::Bytes),
+        ),
+        (
+            "argon2id",
+            vec![Ty::Bytes, Ty::Bytes, Ty::Int, Ty::Int, Ty::Int],
+            Ty::result(Ty::Bytes),
+        ),
+        (
+            "argon2id_verify",
+            vec![Ty::Bytes, Ty::Bytes, Ty::Bytes, Ty::Int, Ty::Int, Ty::Int],
+            Ty::result(Ty::Bool),
+        ),
+        (
+            "aead_seal",
+            vec![Ty::Bytes, Ty::Bytes, Ty::Bytes, Ty::Bytes],
+            Ty::result(Ty::Bytes),
+        ),
+        (
+            "aead_open",
+            vec![Ty::Bytes, Ty::Bytes, Ty::Bytes, Ty::Bytes],
+            Ty::result(Ty::Bytes),
+        ),
     ];
     assert_eq!(sig.fns().count(), expected.len(), "std.crypto fn count");
     for (name, params, ret) in &expected {
