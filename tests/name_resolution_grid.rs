@@ -921,7 +921,7 @@ fn t187_cells() -> Vec<Cell> {
         one(
             "t187/decode/int_receiver",
             "n := 5\nprint(n.decode[int](\"7\"))\n".into(),
-            Expect::Rejects("method 'decode' takes no type argument(s)"),
+            Expect::Rejects("type int has no method 'decode'"),
         ),
         one(
             "t187/decode/user_generic_method",

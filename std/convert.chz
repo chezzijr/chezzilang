@@ -22,20 +22,20 @@ protocol Into[T]:
 protocol TryInto[T]:
     fn try_into(self) -> T!
 
-# ---- carrier helpers: the two force forms (Rust `Option::unwrap`, `Result::expect`) ----
+# ---- carrier helpers: Rust's two force forms (`unwrap` on an absent value, `expect` on an error) ----
 #
 # A force form PANICS (a recoverable fault, catchable by `recover:`) instead of returning a
 # carrier. Prefer `?`, `??`, `else:` or `match`; reach for these only when a failure is a bug
 # in the program, as in a script's `expect(s.to_int(), "day 1 input")`.
 
-# The present value, or `panic("unwrap: None")` on `None` (Rust `Option::unwrap`).
+# The present value, or `panic("unwrap: None")` on `None` (Rust's `unwrap`).
 fn unwrap[T](x: T?) -> T:
     v := x else:
         panic("unwrap: None")
     return v
 
-# The success value, or `panic("<msg>: <error>")` (Rust `Result::expect`; with the default
-# message it is `Result::unwrap`).
+# The success value, or `panic("<msg>: <error>")` (Rust's `expect`; with the default message it
+# is the error-form `unwrap`).
 fn expect[T, E: Error](x: T!E, msg: str = "unexpected error") -> T:
     v := x else e:
         panic("{msg}: {e.error()}")
