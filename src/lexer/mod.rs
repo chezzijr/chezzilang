@@ -447,6 +447,12 @@ pub struct Tok {
     /// The count of leading spaces of the physical line, set only on the first token of a line whose
     /// leading whitespace is spaces only. The parser reads it through [`open_layout`].
     pub indent: Option<u32>,
+    /// The first token of a line the LEXER joined onto the previous logical line as a method-chain
+    /// continuation (`Lexer::chain_continues`). The parser refuses a `.` / `?.` that carries it as
+    /// a binary operand, so a chain never crosses an operator; a line-opening token inside brackets
+    /// carries `false` (the bracket rule spliced the line, not the chain rule) and keeps its
+    /// ordinary postfix reading.
+    pub chain_continuation: bool,
 }
 
 /// One step of the indent stack for a content line at column `width`: `[Indent]` when deeper,
@@ -499,6 +505,7 @@ pub fn open_layout(toks: &mut Vec<Tok>, colon: usize) -> Result<bool, LexError> 
         kind,
         span: at.span,
         indent: None,
+        chain_continuation: false,
     };
     loop {
         let t = &toks[j];
@@ -830,6 +837,9 @@ pub struct Lexer {
     /// deeper than the line the chain started on, and this stays at that start across the
     /// suppressed continuation lines.
     line_width: usize,
+    /// The newline just consumed was suppressed as a chain continuation: the next real token opens
+    /// the spliced line and carries [`Tok::chain_continuation`]. Cleared when that token is built.
+    spliced_line: bool,
 }
 
 impl Lexer {
@@ -857,6 +867,7 @@ impl Lexer {
             after_operand: false,
             after_dot: false,
             line_width: 0,
+            spliced_line: false,
         }
     }
 
@@ -1102,6 +1113,7 @@ impl Lexer {
                         kind: Token::Newline,
                         span,
                         indent: None,
+                        chain_continuation: false,
                     });
                 }
                 // 2. ...then emit one Dedent per still-open indent level...
@@ -1111,6 +1123,7 @@ impl Lexer {
                         kind: Token::Dedent,
                         span,
                         indent: None,
+                        chain_continuation: false,
                     });
                 }
                 // 3. ...and finally Eof.
@@ -1118,6 +1131,7 @@ impl Lexer {
                     kind: Token::Eof,
                     span,
                     indent: None,
+                    chain_continuation: false,
                 });
             }
 
@@ -1143,6 +1157,7 @@ impl Lexer {
                     // indent, so the two are ONE logical line. Suppress the Newline exactly as the
                     // bracket rule does: no layout, spans stay honest, and the parser sees an
                     // ordinary postfix chain. `continue` (not recurse) keeps a long chain flat.
+                    self.spliced_line = true;
                     continue 'scan;
                 }
                 self.at_line_start = true;
@@ -1150,6 +1165,7 @@ impl Lexer {
                     kind: Token::Newline,
                     span,
                     indent: None,
+                    chain_continuation: false,
                 });
             }
 
@@ -1377,7 +1393,13 @@ impl Lexer {
                 }
             };
             self.after_dot = matches!(kind, Token::Dot | Token::QuestionDot);
-            return Ok(Tok { kind, span, indent });
+            let chain_continuation = std::mem::take(&mut self.spliced_line);
+            return Ok(Tok {
+                kind,
+                span,
+                indent,
+                chain_continuation,
+            });
         }
     }
 
@@ -1417,62 +1439,6 @@ impl Lexer {
             line: span.line as usize,
             col: span.col as usize,
             message: message.to_string(),
-        }
-    }
-
-    /// Does the logical line continue past the newline just consumed? Multi-line method chains:
-    /// only `.` / `?.` continue a chain. Two forms:
-    ///   - a TRAILING dot: the last real token was `.` / `?.`, and the next content line starts
-    ///     with a member name (a word char — `1.` then `5` is not a chain);
-    ///   - a LEADING dot: the next content line starts with `.` / `?.` (not `..` / `?..`) and a
-    ///     member name follows it (a leading `.5` is not a chain).
-    ///
-    /// Either way the continuation line must be indented DEEPER than the line the chain started on
-    /// (`line_width`, unchanged across suppressed lines), as in Python; a same-indent or dedented
-    /// dot keeps normal layout and stays a syntax error. Blank and comment-only lines between are
-    /// skipped. A tab in the continuation's indentation is not a chain: `scan_indentation` rejects
-    /// it with its own message.
-    fn chain_continues(&self) -> bool {
-        let mut i = self.pos;
-        loop {
-            let mut width = 0;
-            while self.chars.get(i) == Some(&' ') {
-                i += 1;
-                width += 1;
-            }
-            match self.chars.get(i) {
-                None => return false,
-                Some('\n') => {
-                    i += 1;
-                    continue;
-                }
-                Some('#') => {
-                    while !matches!(self.chars.get(i), None | Some('\n')) {
-                        i += 1;
-                    }
-                    continue;
-                }
-                Some(_) => {
-                    if width <= self.line_width || self.chars.get(i) == Some(&'\t') {
-                        return false;
-                    }
-                    let at = |j: usize| self.chars.get(j).copied();
-                    // A member name starts like an identifier (letter or `_`), never a digit:
-                    // `.5` is not a chain.
-                    let name_after =
-                        |j: usize| at(j).is_some_and(|c| c.is_alphabetic() || c == '_');
-                    if self.after_dot {
-                        return name_after(i);
-                    }
-                    return match (at(i), at(i + 1), at(i + 2)) {
-                        (Some('.'), Some('.'), _) => false,
-                        (Some('.'), _, _) => name_after(i + 1),
-                        (Some('?'), Some('.'), Some('.')) => false,
-                        (Some('?'), Some('.'), _) => name_after(i + 2),
-                        _ => false,
-                    };
-                }
-            }
         }
     }
 
@@ -1554,6 +1520,7 @@ impl Lexer {
                             kind,
                             span,
                             indent: None,
+                            chain_continuation: false,
                         })
                         .collect(),
                 )),
@@ -1985,6 +1952,7 @@ impl Lexer {
                     kind: Token::Eof,
                     span: tok.span,
                     indent: None,
+                    chain_continuation: false,
                 });
                 return Ok((tokens, false));
             }
@@ -2000,6 +1968,7 @@ impl Lexer {
                     kind: Token::Eof,
                     span: tok.span,
                     indent: None,
+                    chain_continuation: false,
                 });
                 return Ok((tokens, true));
             }
@@ -2503,6 +2472,8 @@ pub struct IdentWords {
     pub at: Vec<(u32, std::ops::Range<usize>)>,
     pub members: Vec<String>,
 }
+
+mod chain;
 
 #[cfg(test)]
 mod tests;

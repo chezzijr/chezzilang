@@ -341,9 +341,11 @@ impl Parser {
                 // A dot that OPENS its line is a continuation the lexer spliced in (no Newline
                 // precedes it). It may continue the chain only when this postfix chain is a whole
                 // value; as a binary operand (`a + b` newline `.foo`) it ends the operand, so the
-                // statement ends at `b` and the dot line is a syntax error.
+                // statement ends at `b` and the dot line is a syntax error. The token carries
+                // `chain_continuation` because a line-opening dot INSIDE brackets (whose newline
+                // the bracket rule suppressed) keeps the ordinary postfix reading.
                 Token::Dot | Token::QuestionDot
-                    if !allow_newline && self.toks[self.pos].indent.is_some() =>
+                    if !allow_newline && self.toks[self.pos].chain_continuation =>
                 {
                     break;
                 }

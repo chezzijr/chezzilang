@@ -46,3 +46,10 @@ test fn a_chain_mixes_both_dot_forms():
 
 test fn int_then_dot_still_calls_a_method():
     assert 1.to_float() == 1.0
+
+test fn a_chain_inside_brackets_after_a_binary_operand_still_parses():
+    # A bracket already joins the lines into one logical expression, so the dot keeps the ordinary
+    # postfix reading of the operand (`1 + 2.to_float()`); there is no statement boundary to protect.
+    n := (1 + 2
+        .to_float())
+    assert n == 3.0

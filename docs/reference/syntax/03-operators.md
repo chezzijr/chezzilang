@@ -40,7 +40,9 @@ dedented dot is a syntax error, as in Python. No binary operator continues: `a +
 ends the statement at `b`. The lexer joins the lines into ONE logical line (the `tokens` view shows
 no Newline between them), so the chain is an ordinary postfix chain and the AST, checker and engine
 are unchanged. `1.` is Int then Dot, so `1.to_float()` stays a method call and a leading `.5` is
-never a continuation.
+never a continuation. The statement-level rule does not reach inside brackets, where a line break is
+already whitespace: `f(1 + 2` newline `.to_float())` is `f(1 + 2.to_float())`, exactly as before
+multi-line chains.
 
 **Shifts and overflow.**
 
