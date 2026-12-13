@@ -1203,6 +1203,16 @@ fn native_module_consts_come_from_the_file() {
         assert!(m.is_const, "math.{c} must be const");
         assert!(m.certain_fn.is_none(), "math.{c} is a value");
     }
+    // the i64 bounds are int consts beside the float ones
+    for c in ["max_int", "min_int"] {
+        let m = math
+            .members
+            .get(c)
+            .unwrap_or_else(|| panic!("math.{c} missing"));
+        assert_eq!(m.ty, Ty::Int, "math.{c}");
+        assert!(m.is_const, "math.{c} must be const");
+        assert!(m.certain_fn.is_none(), "math.{c} is a value");
+    }
     rejects_entry(
         "import std.math\nmath.pi = 1.0\n",
         "it is declared const in module 'math'",

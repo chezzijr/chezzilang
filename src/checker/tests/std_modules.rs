@@ -952,7 +952,7 @@ fn math_io_os_rand_fs_runtime_tables_unchanged() {
         .map(|(n, _)| n.as_str())
         .collect();
     consts.sort();
-    assert_eq!(consts, vec!["e", "inf", "nan", "pi"]);
+    assert_eq!(consts, vec!["e", "inf", "max_int", "min_int", "nan", "pi"]);
 }
 
 /// Phase 4c-net — std.net is FILE-BACKED: its `Socket`/`Listener` native structs carry a harvested
