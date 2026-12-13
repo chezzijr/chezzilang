@@ -55,7 +55,7 @@ fn members_of_a_module_are_its_published_surface() {
     let names = names(&c, &Ty::Module("math".to_string()));
     assert!(names.contains(&"sqrt".to_string()), "got: {names:?}");
     assert!(
-        names.contains(&"pi".to_string()),
+        names.contains(&"PI".to_string()),
         "const member, got: {names:?}"
     );
     let sqrt = c

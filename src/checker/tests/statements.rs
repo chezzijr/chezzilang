@@ -812,8 +812,8 @@ fn read_above_import_shadowed_by_an_inner_binding_ok() {
 #[test]
 fn const_from_imported_rebind_names_const() {
     // A from-imported const, rebound, gets a const-specific message (not the snapshot-mutator one
-    // whose "call a mutator fn" advice is wrong for an immutable value). `math.pi` is a native const.
-    let errs = check_entry("import pi from std.math\npi = 3.0\n");
+    // whose "call a mutator fn" advice is wrong for an immutable value). `math.PI` is a native const.
+    let errs = check_entry("import PI from std.math\nPI = 3.0\n");
     assert!(
         errs.iter().any(|e| e.message.contains("const")),
         "expected a const-specific message, got: {errs:?}"
@@ -822,7 +822,7 @@ fn const_from_imported_rebind_names_const() {
 
 #[test]
 fn const_qualified_module_write_names_const() {
-    let errs = check_entry("import std.math\nmath.pi = 3.0\n");
+    let errs = check_entry("import std.math\nmath.PI = 3.0\n");
     assert!(
         errs.iter().any(|e| e.message.contains("const")),
         "expected a const-specific message, got: {errs:?}"

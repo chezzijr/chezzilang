@@ -716,7 +716,7 @@ fn completion_module_members() {
     assert!(names.contains(&"sqrt".to_string()), "got: {names:?}");
     assert!(names.contains(&"gcd".to_string()), "got: {names:?}");
     assert!(
-        names.contains(&"pi".to_string()),
+        names.contains(&"PI".to_string()),
         "const member, got: {names:?}"
     );
 }

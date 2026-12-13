@@ -261,7 +261,7 @@ fn module_export_grid() {
         ("const_from_import_typed_let", CO.into(), "import Y from lib\nY: int = 7\nprint(Y)\n".into(), Some(IMP)),
         ("const_from_import_fn", CO.into(), "import Y from lib\nfn Y() -> int:\n    return 1\n".into(), Some(IMP)),
         ("plain_from_import_colon_eq", PL.into(), "import Y from lib\nY := 7\nprint(Y)\n".into(), Some(IMP)),
-        ("native_const_from_import_colon_eq", PL.into(), "import pi from std.math\npi := 3.0\nprint(pi)\n".into(), Some(IMP)),
+        ("native_const_from_import_colon_eq", PL.into(), "import PI from std.math\nPI := 3.0\nprint(PI)\n".into(), Some(IMP)),
         ("const_from_import_inner_shadow", CO.into(), "import Y from lib\nfn g():\n    Y := 3\n    print(Y)\ng()\n".into(), None),
         ("const_from_import_assign", CO.into(), "import Y from lib\nY = 7\n".into(), Some(RE_Y)),
         ("const_from_import_compound", CO.into(), "import Y from lib\nY += 1\n".into(), Some(RE_Y)),

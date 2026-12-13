@@ -117,7 +117,7 @@ test fn encode_faults_on_a_non_encodable_value():
         ?_: assert false, "expected a Result to fault"
         !e: assert e.error() == "json.encode: cannot encode a result value (`T!E`)"
 
-    r2 := recover: json.encode(math.nan)
+    r2 := recover: json.encode(math.NAN)
     match r2:
         ?_: assert false, "expected a non-finite float to fault"
         !e: assert e.error() == "cannot serialize non-finite float to JSON"

@@ -18,14 +18,14 @@ test fn gcd_lcm_sign_trunc():
 test fn float_fns_and_constants():
     assert math.hypot(3.0, 4.0) == 5.0
     assert math.cbrt(27.0) == 3.0
-    assert math.inf > 1e308, "inf exceeds any finite"
-    assert (math.nan != math.nan) == true, "NaN is not equal to itself"
+    assert math.INF > 1e308, "inf exceeds any finite"
+    assert (math.NAN != math.NAN) == true, "NaN is not equal to itself"
 
 test fn int_bounds_are_the_i64_limits():
-    assert math.max_int == 9223372036854775807
-    assert math.min_int == -9223372036854775808
-    assert math.max_int + math.min_int == -1
-    assert math.min_int < math.max_int
+    assert math.MAX_INT == 9223372036854775807
+    assert math.MIN_INT == -9223372036854775808
+    assert math.MAX_INT + math.MIN_INT == -1
+    assert math.MIN_INT < math.MAX_INT
 
 test fn factorial():
     match math.factorial(0):

@@ -82,10 +82,11 @@ Number / integer functions (Python `math` semantics):
   - A well-formed numeral outside i64 fails with `overflows i64 (range
     -9223372036854775808..=9223372036854775807)`.
 
-Constants (all `const`: reassigning `math.pi`, or `import pi from std.math; pi = x`, is a type error
-naming them const): `math.pi`, `math.e`, `math.inf` (positive infinity), `math.nan` (NaN;
-`math.nan != math.nan`), and the `int` bounds `math.max_int` (`9223372036854775807`, i64::MAX) and
-`math.min_int` (`-9223372036854775808`, i64::MIN). Arithmetic past either bound faults
+Constants (all `const`: reassigning `math.PI`, or `import PI from std.math; PI = x`, is a type error
+naming them const): `math.PI`, `math.E`, `math.INF` (positive infinity), `math.NAN` (NaN;
+`math.NAN != math.NAN`), and the `int` bounds `math.MAX_INT` (`9223372036854775807`, i64::MAX) and
+`math.MIN_INT` (`-9223372036854775808`, i64::MIN; the same values `std.ffi`'s `INT64_MAX`/`INT64_MIN`
+carry for the C type). Arithmetic past either bound faults
 (`integer overflow`), it never wraps. They are `NAME: const T = value` lets in `std/math.chz`.
 
 ### `std.io`

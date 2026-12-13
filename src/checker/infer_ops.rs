@@ -56,7 +56,7 @@ impl Checker {
             // the read resolved in, but `lookup` walks innermost-first: a parameter, fn-local `:=`,
             // loop variable, or block-scope binding that shadows the name owns this read, so the
             // gate's own sentence ("this reads the imported binding") is false there and firing is a
-            // FALSE REJECT (`fn circumference(pi: float, ...)` above `import pi from std.math`).
+            // FALSE REJECT (`fn circumference(PI: float, ...)` above `import PI from std.math`).
             // Any scope above 0 holding the name means it is not the import's binding.
             let shadowed = self.scopes.iter().skip(1).any(|s| s.contains_key(name));
             let is_import = !shadowed

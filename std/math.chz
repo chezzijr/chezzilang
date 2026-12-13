@@ -12,19 +12,19 @@
 #
 # The language has no implicit int→float, so params are `float` (callers pass floats). `abs`/`sign`
 # are `[T: Num]` generics (int->int, float->float); every other param is `float`. The module
-# constants below (`math.pi`) are ordinary `NAME: const T = value` lets: the checker harvests each as a
+# constants below (`math.PI`) are ordinary `NAME: const T = value` lets: the checker harvests each as a
 # const member, and running this module's toplevel binds its value.
 
-pi: const float = 3.141592653589793
-e: const float = 2.718281828459045
-inf: const float = 1.0 / 0.0
-nan: const float = 0.0 / 0.0
+PI: const float = 3.141592653589793
+E: const float = 2.718281828459045
+INF: const float = 1.0 / 0.0
+NAN: const float = 0.0 / 0.0
 
-# The widest `int` values (Go `math.MaxInt64`/`MinInt64`, Rust `i64::MAX`/`MIN`). `min_int` is the
+# The widest `int` values (Go `math.MaxInt64`/`MinInt64`, Rust `i64::MAX`/`MIN`). `MIN_INT` is the
 # boundary literal, legal because it is written directly negated (a bare 9223372036854775808 is
 # "number too large"). Arithmetic past either bound faults (`integer overflow`), it never wraps.
-max_int: const int = 9223372036854775807
-min_int: const int = -9223372036854775808
+MAX_INT: const int = 9223372036854775807
+MIN_INT: const int = -9223372036854775808
 
 # absolute value (int→int, float→float)
 native fn abs[T: Num](x: T) -> T

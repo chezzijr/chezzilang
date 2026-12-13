@@ -181,8 +181,8 @@ fn cells() -> Vec<Cell> {
         ),
         ("beyond", "1e39".to_string(), fault(&f32, "1e39")),
         ("neg_beyond", "-1e39".to_string(), fault(&f32, "-1e39")),
-        ("nan", "math.nan".to_string(), "ok NaN".to_string()),
-        ("inf", "math.inf".to_string(), "ok inf".to_string()),
+        ("nan", "math.NAN".to_string(), "ok NaN".to_string()),
+        ("inf", "math.INF".to_string(), "ok inf".to_string()),
     ] {
         cell(
             format!("float32_param_{label}"),
