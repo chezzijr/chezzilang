@@ -84,7 +84,9 @@ Number / integer functions (Python `math` semantics):
 
 Constants (all `const`: reassigning `math.pi`, or `import pi from std.math; pi = x`, is a type error
 naming them const): `math.pi`, `math.e`, `math.inf` (positive infinity), `math.nan` (NaN;
-`math.nan != math.nan`). They are `NAME: const float = value` lets in `std/math.chz`.
+`math.nan != math.nan`), and the `int` bounds `math.max_int` (`9223372036854775807`, i64::MAX) and
+`math.min_int` (`-9223372036854775808`, i64::MIN). Arithmetic past either bound faults
+(`integer overflow`), it never wraps. They are `NAME: const T = value` lets in `std/math.chz`.
 
 ### `std.io`
 The file seams (`read_file`/`write_file`/`read_bytes`/`write_bytes`) are

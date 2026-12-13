@@ -21,6 +21,12 @@ test fn float_fns_and_constants():
     assert math.inf > 1e308, "inf exceeds any finite"
     assert (math.nan != math.nan) == true, "NaN is not equal to itself"
 
+test fn int_bounds_are_the_i64_limits():
+    assert math.max_int == 9223372036854775807
+    assert math.min_int == -9223372036854775808
+    assert math.max_int + math.min_int == -1
+    assert math.min_int < math.max_int
+
 test fn factorial():
     match math.factorial(0):
         ?v: assert v == 1

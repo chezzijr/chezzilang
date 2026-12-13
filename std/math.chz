@@ -20,6 +20,12 @@ e: const float = 2.718281828459045
 inf: const float = 1.0 / 0.0
 nan: const float = 0.0 / 0.0
 
+# The widest `int` values (Go `math.MaxInt64`/`MinInt64`, Rust `i64::MAX`/`MIN`). `min_int` is the
+# boundary literal, legal because it is written directly negated (a bare 9223372036854775808 is
+# "number too large"). Arithmetic past either bound faults (`integer overflow`), it never wraps.
+max_int: const int = 9223372036854775807
+min_int: const int = -9223372036854775808
+
 # absolute value (int→int, float→float)
 native fn abs[T: Num](x: T) -> T
 # the largest integer not greater than `x`, as a float
