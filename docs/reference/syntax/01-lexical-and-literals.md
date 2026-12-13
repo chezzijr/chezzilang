@@ -63,6 +63,10 @@ struct Point:
   - LSP completion offers the members of the expression left of a `.` in code (`xs.`, `self.cfg.`,
     `math.`, `f().`, `xs[0].`, `xs.map(f).`), each with the same signature and doc hover shows. A `.`
     inside a string literal or a comment is not a member access and completes nothing.
+  - Semantic highlighting is lossy on purpose: when lexing stops at an error, every token before the
+    broken text still highlights, so a buffer mid-edit keeps its colors. An unterminated `"`, `b"` or
+    triple-quoted literal only leaves its own text, to EOF, unhighlighted. Diagnostics still report
+    the real error at its real span.
   - A hover on a DECLARED function, method or struct constructor also lists its parameter names
     (`fn(a: int, b: str) -> bool`), including a variadic slot (`...xs: T`) and keyword-only
     parameters. A synthetic builtin constructor with no named parameters (`Shared(0)`) shows only

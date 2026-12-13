@@ -2113,3 +2113,33 @@ fn at_and_dollar_lex_as_punctuation() {
         ]
     );
 }
+
+/// The lossy form keeps every token scanned before the first error; the strict form stays the
+/// compiler's all-or-nothing input, so a caller that tolerates a mid-edit buffer opts in.
+#[test]
+fn tokenize_lossy_returns_the_partial_stream() {
+    let (toks, err) = Lexer::new("a := 1\nb := \"oops\n").tokenize_lossy();
+    assert_eq!(err.expect("the unterminated string is a lex error").line, 2);
+    let got: Vec<Token> = toks.into_iter().map(|t| t.kind).collect();
+    assert_eq!(
+        got,
+        vec![
+            Token::Ident("a".into()),
+            Token::Walrus,
+            Token::Int(1),
+            Token::Newline,
+            Token::Ident("b".into()),
+            Token::Walrus,
+        ]
+    );
+}
+
+/// On a buffer with no error the lossy stream is the strict stream: `tokenize` is defined over it,
+/// so the compiler's input cannot drift from the editor's.
+#[test]
+fn tokenize_lossy_matches_strict_without_an_error() {
+    let src = "fn f(x: int) -> int:\n    y := [x, 2]\n    return y[0]\n";
+    let (toks, err) = Lexer::new(src).tokenize_lossy();
+    assert!(err.is_none());
+    assert_eq!(toks, Lexer::new(src).tokenize().unwrap());
+}

@@ -949,20 +949,42 @@ impl Lexer {
 
     // ----- the main driver -----
 
-    /// Produce all tokens. This outer loop is provided so you can see how the pieces connect:
-    /// it just calls `next_token` until it returns `Eof`. The real work is in `next_token`
-    /// (and the indentation handling it triggers).
-    pub fn tokenize(mut self) -> Result<Vec<Tok>, LexError> {
+    /// The one scan loop all three entry points below read: `next_token` until `Eof`, stopping at
+    /// the first error and keeping the tokens already scanned. Also returns the doc-comment side
+    /// table, which the strict forms simply drop.
+    fn scan_all(mut self) -> (Vec<Tok>, Vec<DocComment>, Option<LexError>) {
         let mut tokens = Vec::new();
         loop {
-            let tok = self.next_token()?;
-            let done = tok.kind == Token::Eof;
-            tokens.push(tok);
-            if done {
-                break;
+            match self.next_token() {
+                Ok(tok) => {
+                    let done = tok.kind == Token::Eof;
+                    tokens.push(tok);
+                    if done {
+                        break;
+                    }
+                }
+                Err(err) => return (tokens, self.doc_comments, Some(err)),
             }
         }
-        Ok(tokens)
+        (tokens, self.doc_comments, None)
+    }
+
+    /// Produce all tokens. The compiler's input: an error discards the partial stream, so no phase
+    /// ever sees a truncated program.
+    pub fn tokenize(self) -> Result<Vec<Tok>, LexError> {
+        match self.scan_all() {
+            (tokens, _, None) => Ok(tokens),
+            (_, _, Some(err)) => Err(err),
+        }
+    }
+
+    /// Like [`tokenize`](Self::tokenize), but a lex error keeps the tokens scanned before it
+    /// instead of discarding them. For a caller that must stay useful on a buffer being typed (the
+    /// editor's semantic highlighting), where the tail from the broken text to EOF simply stays
+    /// unhighlighted. The compiler never uses this form.
+    pub fn tokenize_lossy(self) -> (Vec<Tok>, Option<LexError>) {
+        let (tokens, _, err) = self.scan_all();
+        (tokens, err)
     }
 
     /// Like [`tokenize`](Self::tokenize), but also returns the captured doc-comment side table
@@ -970,17 +992,11 @@ impl Lexer {
     /// `tokenize` — the comments live purely on the side channel — so the only callers that need
     /// this are the ones threading docs into the AST (the resolver). `tokenize` keeps its exact
     /// signature so every existing caller and the `tokens` CLI snapshot stay unchanged.
-    pub fn tokenize_with_comments(mut self) -> Result<(Vec<Tok>, Vec<DocComment>), LexError> {
-        let mut tokens = Vec::new();
-        loop {
-            let tok = self.next_token()?;
-            let done = tok.kind == Token::Eof;
-            tokens.push(tok);
-            if done {
-                break;
-            }
+    pub fn tokenize_with_comments(self) -> Result<(Vec<Tok>, Vec<DocComment>), LexError> {
+        match self.scan_all() {
+            (tokens, comments, None) => Ok((tokens, comments)),
+            (_, _, Some(err)) => Err(err),
         }
-        Ok((tokens, self.doc_comments))
     }
 
     /// Produce the next single token, and record whether it ends an operand ([`ends_operand`]).
@@ -2157,6 +2173,11 @@ impl Lexer {
 /// Convenience free function: `lexer::tokenize(src)`.
 pub fn tokenize(source: &str) -> Result<Vec<Tok>, LexError> {
     Lexer::new(source).tokenize()
+}
+
+/// Convenience free function: `lexer::tokenize_lossy(src)` — the partial stream kept on an error.
+pub fn tokenize_lossy(source: &str) -> (Vec<Tok>, Option<LexError>) {
+    Lexer::new(source).tokenize_lossy()
 }
 
 /// TICKET-265 — call `each` with the line and the text of each identifier of `toks`, in token

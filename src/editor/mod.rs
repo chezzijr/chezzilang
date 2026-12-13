@@ -497,7 +497,9 @@ pub struct SemTok {
 /// `number`, identifiers → `variable`; layout tokens are skipped. Comments (which the lexer strips)
 /// are recovered by a `#`-scan that skips hashes living inside string literals.
 ///
-/// A lexer error yields no tokens (the editor still shows the error via [`diagnostics`]).
+/// A lex error keeps the tokens scanned before it, so a buffer being typed stays highlighted up to
+/// the broken text (an unterminated `"` does not blank the whole document); the tail from there to
+/// EOF renders unhighlighted, and [`diagnostics`] still reports the real error.
 ///
 /// Runs on the dedicated front-end stack: unlike [`diagnostics`]/[`hover`] this never touches the
 /// resolver/checker, but it still lexes + parses the buffer (`semantic_overlay`, below) and then
@@ -518,10 +520,7 @@ fn semantic_tokens_inner(source: &str) -> Vec<SemTok> {
     let source = crate::lexer::strip_bom(source);
     let chars: Vec<char> = crate::lexer::source_chars(source);
     let line_starts = line_start_offsets(&chars);
-    let toks = match lexer::tokenize(source) {
-        Ok(t) => t,
-        Err(_) => return Vec::new(),
-    };
+    let (toks, _err) = lexer::tokenize_lossy(source);
     let mut out: Vec<SemTok> = Vec::new();
     // Absolute char ranges of string literals, so the comment scan can ignore `#` inside them.
     let mut string_extents: Vec<(usize, usize)> = Vec::new();

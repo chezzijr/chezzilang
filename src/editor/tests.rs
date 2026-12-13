@@ -1178,6 +1178,49 @@ fn overlay_graceful_on_parse_error() {
     );
 }
 
+/// An unterminated `"` on a later line must not throw away the tokens already scanned: a buffer is
+/// mid-edit most of the time it is being typed, so line 1 keeps its highlighting.
+#[test]
+fn unterminated_string_keeps_earlier_tokens() {
+    let toks = semantic_tokens("fn f()\n    \"oops\n");
+    assert_eq!(role_at(&toks, 0, 0), Some(KEYWORD), "fn before the error");
+    assert_eq!(
+        role_at(&toks, 0, 3),
+        Some(VARIABLE),
+        "name before the error"
+    );
+}
+
+/// Same for an unterminated bytes literal (`b"…`), whose opener is two chars.
+#[test]
+fn unterminated_bytes_keeps_earlier_tokens() {
+    let toks = semantic_tokens("x := 1\ny := b\"oops\n");
+    assert_eq!(
+        role_at(&toks, 0, 0),
+        Some(VARIABLE),
+        "name before the error"
+    );
+    assert_eq!(
+        role_at(&toks, 0, 5),
+        Some(NUMBER),
+        "number before the error"
+    );
+}
+
+/// An unclosed bracket is not a lex error (layout is suppressed inside brackets), so the whole
+/// buffer highlights. Pinned: this must not regress to an empty token list.
+#[test]
+fn unclosed_bracket_keeps_base_tokens() {
+    for src in ["f(\n", "xs := [1,\n", "m := {\n"] {
+        let toks = semantic_tokens(src);
+        assert!(!toks.is_empty(), "no tokens for {src:?}");
+    }
+    assert_eq!(
+        role_at(&semantic_tokens("xs := [1,\n"), 0, 0),
+        Some(VARIABLE)
+    );
+}
+
 /// Build the measured worst-parser-accepted-depth source: `R(0) = "a"`, `R(k) = "f(g(" +
 /// R(k-1) + ")" + ".f".repeat(498) + ")"`. `lv = 15` is the deepest level the parser still
 /// accepts; `lv = 16` trips the parser's own "expression nested too deeply" — this is a
