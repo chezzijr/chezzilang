@@ -1285,6 +1285,9 @@ fn closure_expr() {
         ExprKind::Closure { params, ret, body } => {
             assert_eq!(params.len(), 1);
             assert_eq!(ret, Some(Type::named("int")));
+            let ClosureBody::Expr(body) = body else {
+                panic!("expected an expression body");
+            };
             assert!(matches!(
                 body.kind,
                 ExprKind::Binary {
@@ -1295,6 +1298,25 @@ fn closure_expr() {
         }
         other => panic!("{other:?}"),
     }
+}
+
+/// A closure body inside brackets opens its layout up to the matching `)`.
+#[test]
+fn closure_block_body_inside_a_call() {
+    let StmtKind::Expr(call) = only("xs.map(fn(x: int) -> int:\n    return x\n)\n") else {
+        panic!("expected a call statement");
+    };
+    let ExprKind::Call { args, .. } = call.kind else {
+        panic!("expected a call");
+    };
+    let ExprKind::Closure { body, .. } = &args[0].kind else {
+        panic!("expected a closure");
+    };
+    let ClosureBody::Block(block) = body else {
+        panic!("expected a block body");
+    };
+    assert_eq!(block.len(), 1);
+    assert!(matches!(block[0].kind, StmtKind::Return(Some(_))));
 }
 
 /// `1 + 2 * 3` must parse as `1 + (2 * 3)`.

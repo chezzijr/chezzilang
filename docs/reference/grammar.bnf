@@ -868,11 +868,15 @@
 # a parameter default and a match-expression arm value. It is never an operand, an argument, an
 # element, a parenthesized value, an interpolation hole or an inline `if` body. `x := match n: ...`
 # and `fn g() -> int: match n: ...` are values; `1 + match n: ...` and `f(match n: ...)` are errors.
+# A CLOSURE BODY BLOCK is a different production (statements, not a block expression), so it is
+# legal wherever the closure itself is — an argument included: `f(fn(x) -> int:` + its indented
+# body + `)`. The parser opens that layout with `request_layout`, up to the matching `)`.
 # An INLINE quotation consumes the line end itself (its body is a statement without one), so it is a
 # whole value here; `return @quote: e`, `x := @quote: e` and a bare `@quote: e` statement each end at
 # that one line end. Inside brackets a quotation is refused (its body would have no line end).
 <value>       ::= <expr> "NEWLINE" | <blockValue> | <blockLambda> | <quoteExpr>
-# The value at a parameter default or a lambda body: inside brackets nothing ends it with a NEWLINE.
+# The value at a parameter default or a lambda's expression/block-value body: inside brackets
+# nothing ends it with a NEWLINE.
 <valueExpr>   ::= <expr> | <blockValue>
 # A block expression as a whole value; also the head of an `else` guard on a let.
 <blockValue>   ::= <matchExpr> | <recoverBlock>
@@ -887,9 +891,12 @@
                 | "FN" "LPAREN" "RPAREN" "ARROW" <type> "COLON"
                 | "FN" "LPAREN" <params> "RPAREN" "ARROW" <type> "COLON"
 
-# `PASS` is the no-op closure body (`fn(): pass`) — legal ONLY here, never in statement position
-# inside the closure's own body (which is a single expression, not a block).
-<closureBody> ::= <valueExpr> | "PASS"
+# A closure body is one value expression, `PASS` (`fn(): pass`), or an indented statement block.
+# The block form REQUIRES an annotated return type (`<closureHead>` with "ARROW" <type>); it has no
+# implicit return, so its `return`s (and a legal `-> None` fall-through) are its leaves. `PASS` is
+# legal ONLY here, never in statement position inside the closure's own body.
+<closureBody> ::= <valueExpr> | <closureBlock> | "PASS"
+<closureBlock> ::= "NEWLINE" "INDENT" <stmts> "DEDENT"
 
 # ===== macro surface =====
 # An ATTRIBUTE is a line (`@name` or `@name(args)`) that decorates the declaration below it. It is

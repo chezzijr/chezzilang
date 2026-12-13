@@ -115,8 +115,9 @@ task or a pool job.
 | `Ticker.tick` | `() -> bool` | Block for the next tick (`true`), or `false` after `stop`. |
 | `Ticker.stop` | `() -> None` | Stop the daemon (idempotent). The tick channel is bounded at 1 and a slow reader **drops** ticks, as Go's `time.Ticker` does. Use `defer t.stop()`; without it the daemon lives until `main` ends. |
 
-**No multi-statement closures.** `Semaphore.with` takes `fn() -> R`; pass a named function or a
-single-expression closure, or call `acquire`/`defer release` yourself. `Once` takes a named `fn`.
+**Callback bodies.** `Semaphore.with` takes `fn() -> R`; pass a named function, an expression
+closure, or a block-bodied closure (`fn() -> R:` plus its indented statements), or call `acquire` /
+`defer release` yourself. `Once` takes a named `fn`.
 
 **Not provided:** `cancel.current()` (a task reading its own token) is an open item; a bare `Lock` /
 `RwLock` is not added because `Shared`/`RwShared` guard one value and a multi-value lock has no real

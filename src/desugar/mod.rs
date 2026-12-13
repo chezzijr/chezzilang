@@ -16,8 +16,8 @@
 //! default chains compose to any depth. See [`Dflt`] and [`SlotSpec`].
 
 use crate::ast::{
-    Block, Chunk, DeferTarget, Expr, ExprKind, MatchExprArm, Module, OptCall, Pattern, Span,
-    SpawnTarget, Stmt, StmtKind, Type, TypeParam, WaitArmKind,
+    Block, Chunk, ClosureBody, DeferTarget, Expr, ExprKind, MatchExprArm, Module, OptCall, Pattern,
+    Span, SpawnTarget, Stmt, StmtKind, Type, TypeParam, WaitArmKind,
 };
 use crate::base::provider_name::{Slot, provider_label, provider_name};
 use crate::resolver::{ModuleGraph, ResolveError};
@@ -713,6 +713,118 @@ pub(crate) fn check_provider_cycles_in(
 /// `fn g[T](x: int = json.decode[T](src()).is_ok().to_int())`: `b1307258` 1 error, before this arm
 /// **3**, after it 1 again; on `fn h[T](x: int = apply(fn(a: T) -> int: 0))`: 1, **2**, 1. Both
 /// shapes were, and stay, rejected — the arms buy the diagnostic, not the verdict.
+fn walk_block_idents_and_types(
+    stmts: &[Stmt],
+    f: &mut impl FnMut(&str),
+    tf: &mut impl FnMut(&Type),
+) {
+    for stmt in stmts {
+        match &stmt.kind {
+            StmtKind::Let { ty, value, .. } => {
+                if let Some(t) = ty {
+                    tf(t);
+                }
+                walk_idents_and_types(value, f, tf);
+            }
+            StmtKind::Assign { target, value, .. } => {
+                walk_idents_and_types(target, f, tf);
+                walk_idents_and_types(value, f, tf);
+            }
+            StmtKind::Fn(decl) => {
+                for p in &decl.params {
+                    if let Some(t) = &p.ty {
+                        tf(t);
+                    }
+                    if let Some(d) = &p.default {
+                        walk_idents_and_types(d, f, tf);
+                    }
+                }
+                if let Some(t) = &decl.ret {
+                    tf(t);
+                }
+                walk_block_idents_and_types(&decl.body, f, tf);
+            }
+            StmtKind::Return(Some(e)) | StmtKind::Yield(e) | StmtKind::Expr(e) => {
+                walk_idents_and_types(e, f, tf)
+            }
+            StmtKind::Assert { cond, msg } => {
+                walk_idents_and_types(cond, f, tf);
+                if let Some(m) = msg {
+                    walk_idents_and_types(m, f, tf);
+                }
+            }
+            StmtKind::If {
+                branches,
+                else_block,
+            } => {
+                for (cond, body) in branches {
+                    walk_idents_and_types(cond, f, tf);
+                    walk_block_idents_and_types(body, f, tf);
+                }
+                if let Some(b) = else_block {
+                    walk_block_idents_and_types(b, f, tf);
+                }
+            }
+            StmtKind::For { iter, body, .. } => {
+                walk_idents_and_types(iter, f, tf);
+                walk_block_idents_and_types(body, f, tf);
+            }
+            StmtKind::While { cond, body } => {
+                walk_idents_and_types(cond, f, tf);
+                walk_block_idents_and_types(body, f, tf);
+            }
+            StmtKind::Match { scrutinee, arms } => {
+                walk_idents_and_types(scrutinee, f, tf);
+                for arm in arms {
+                    if let Some(g) = &arm.guard {
+                        walk_idents_and_types(g, f, tf);
+                    }
+                    walk_block_idents_and_types(&arm.body, f, tf);
+                }
+            }
+            StmtKind::Parallel { body } => walk_block_idents_and_types(body, f, tf),
+            StmtKind::Wait { arms, else_block } => {
+                for arm in arms {
+                    if let Some(g) = &arm.guard {
+                        walk_idents_and_types(g, f, tf);
+                    }
+                    match &arm.kind {
+                        WaitArmKind::Recv { chan, .. } => walk_idents_and_types(chan, f, tf),
+                        WaitArmKind::Send { chan, value } => {
+                            walk_idents_and_types(chan, f, tf);
+                            walk_idents_and_types(value, f, tf);
+                        }
+                    }
+                    walk_block_idents_and_types(&arm.body, f, tf);
+                }
+                if let Some(b) = else_block {
+                    walk_block_idents_and_types(b, f, tf);
+                }
+            }
+            StmtKind::Defer(DeferTarget::Call(e)) | StmtKind::Spawn(SpawnTarget::Call(e)) => {
+                walk_idents_and_types(e, f, tf)
+            }
+            StmtKind::Defer(DeferTarget::Block(b)) | StmtKind::Spawn(SpawnTarget::Block(b)) => {
+                walk_block_idents_and_types(b, f, tf)
+            }
+            StmtKind::Return(None)
+            | StmtKind::Break
+            | StmtKind::Continue
+            | StmtKind::Pass
+            | StmtKind::Struct { .. }
+            | StmtKind::Protocol { .. }
+            | StmtKind::Enum { .. }
+            | StmtKind::TypeAlias { .. }
+            | StmtKind::Import(_)
+            | StmtKind::Extern { .. }
+            | StmtKind::Native(_)
+            | StmtKind::NativeStruct { .. }
+            | StmtKind::NativeEnum { .. }
+            | StmtKind::NativeType { .. } => {}
+        }
+    }
+}
+
 fn walk_idents_and_types(e: &Expr, f: &mut impl FnMut(&str), tf: &mut impl FnMut(&Type)) {
     match &e.kind {
         ExprKind::Ident(n) => f(n),
@@ -831,7 +943,10 @@ fn walk_idents_and_types(e: &Expr, f: &mut impl FnMut(&str), tf: &mut impl FnMut
             if let Some(t) = ret {
                 tf(t);
             }
-            walk_idents_and_types(body, f, tf);
+            match body {
+                ClosureBody::Expr(body) => walk_idents_and_types(body, f, tf),
+                ClosureBody::Block(block) => walk_block_idents_and_types(block, f, tf),
+            }
         }
         ExprKind::Match { scrutinee, arms } => {
             walk_idents_and_types(scrutinee, f, tf);
@@ -1192,7 +1307,10 @@ impl Walker {
                 }
             }
             ExprKind::Try(inner) => self.walk_expr(inner)?,
-            ExprKind::Closure { body, .. } => self.walk_expr(body)?,
+            ExprKind::Closure { body, .. } => match body {
+                ClosureBody::Expr(body) => self.walk_expr(body)?,
+                ClosureBody::Block(block) => self.walk_block(block)?,
+            },
             ExprKind::Match { scrutinee, arms } => {
                 self.walk_expr(scrutinee)?;
                 for arm in arms.iter_mut() {

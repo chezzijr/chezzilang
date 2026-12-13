@@ -9,6 +9,12 @@ impl Parser {
     /// single inline statement on the same line.
     pub(super) fn parse_block(&mut self) -> PResult<Block> {
         self.expect(&Token::Colon)?;
+        self.parse_block_after_colon()
+    }
+
+    /// Parse the statements of a block whose `:` has just been consumed: an indented
+    /// `Newline Indent … Dedent` group, or a single inline statement on the same line.
+    pub(super) fn parse_block_after_colon(&mut self) -> PResult<Block> {
         if self.check(&Token::Newline) {
             self.advance(); // the Newline
             self.expect(&Token::Indent)?;
@@ -29,11 +35,12 @@ impl Parser {
     /// The `:` at token `colon` ends a block expression's head. Inside brackets the lexer emitted no
     /// layout, so ask it to open the block now ([`crate::lexer::open_layout`]); at bracket depth 0 the
     /// next token is already `Newline`, and a same-line body is left for the caller to reject.
-    pub(super) fn request_layout(&mut self, colon: usize) -> PResult<()> {
+    /// Returns whether a block's layout now starts at `colon + 1`.
+    pub(super) fn request_layout(&mut self, colon: usize) -> PResult<bool> {
         if self.toks[colon + 1].kind == Token::Newline {
-            return Ok(());
+            return Ok(true);
         }
-        crate::lexer::open_layout(&mut self.toks, colon).map_err(|e| ParseError {
+        let opened = crate::lexer::open_layout(&mut self.toks, colon).map_err(|e| ParseError {
             message: e.message,
             span: Span {
                 line: e.line as u32,
@@ -41,7 +48,7 @@ impl Parser {
                 file: self.toks[self.pos].span.file,
             },
         })?;
-        Ok(())
+        Ok(opened)
     }
 
     /// Open an indented block for declarations whose bodies are not statements (`struct`, `enum`):

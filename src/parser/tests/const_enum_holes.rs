@@ -657,6 +657,9 @@ fn block_value_lambda_body_in_call_spans_lines() {
     let ExprKind::Closure { body, .. } = &inner[0].kind else {
         panic!("expected a lambda");
     };
+    let ClosureBody::Expr(body) = body else {
+        panic!("expected an expression body");
+    };
     assert!(matches!(body.kind, ExprKind::Match { .. }));
 }
 

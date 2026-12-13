@@ -697,6 +697,9 @@ fn closure_body_pass_parses() {
     let ExprKind::Closure { body, .. } = value.kind else {
         panic!("expected a closure");
     };
+    let ClosureBody::Expr(body) = body else {
+        panic!("expected an expression body");
+    };
     assert_eq!(body.kind, ExprKind::Pass);
 }
 

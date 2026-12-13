@@ -262,10 +262,12 @@ A closure captures only the names its body references (its free variables).
    that several tasks make, use `Shared[T]` / `RwShared[T]` / `Atomic` / `Channel[T]`
    (see [`concurrency.md`](../concurrency/01-model.md)).
 
-**Mutating a captured local.** A closure body is a single expression, so `fn(): n = n + 1` is a parse
-error. Three ways to write through a captured binding:
+**Mutating a captured local.** An expression-body closure cannot hold an assignment, so
+`fn(): n = n + 1` is a parse error. Four ways to write through a captured binding:
 
 - a **method call** (an expression): `bump := fn(): xs.push(2)`
+- a **block-bodied closure** (a statement body, requiring `-> T`):
+  `bump := fn() -> None:` then `n = n + 1` on an indented line
 - a **`defer:` / `spawn:` block** (a statement body): `defer: n = n + 1`
 - a **nested `fn` declaration** (below): `fn bump(): n = n + 1`
 

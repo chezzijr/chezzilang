@@ -183,7 +183,7 @@ and a race is your bug, as in Go. Go finds a race with `go run -race`; Chezzi ha
 
 ## 3. Surface syntax
 
-`spawn` is a **statement** in two forms (both sidestep the single-expression closure limit):
+`spawn` is a **statement** in two forms:
 
 ```chezzi
 spawn worker(1, ch)        # form 1: spawn a named call (Go's `go f(x)`)

@@ -11,11 +11,147 @@ impl Checker {
     /// a member access on the bare param (`x.f` / `x.m()`) whose name is declared by exactly one struct.
     /// Source #2 wins. Does NOT descend into nested closures (an inner param shadowing the name is
     /// unrelated). Read-only; returns `None` when nothing pins the param.
-    pub(super) fn scan_free_closure_param(&self, name: &str, body: &Expr) -> Option<Ty> {
+    pub(super) fn scan_free_closure_param(&self, name: &str, body: &ClosureBody) -> Option<Ty> {
         let mut match_pin = None;
         let mut member_pin = None;
-        self.scan_expr_for_pin(name, body, &mut match_pin, &mut member_pin);
+        match body {
+            ClosureBody::Expr(body) => {
+                self.scan_expr_for_pin(name, body, &mut match_pin, &mut member_pin)
+            }
+            ClosureBody::Block(block) => {
+                self.scan_block_for_pin(name, block, &mut match_pin, &mut member_pin)
+            }
+        }
         match_pin.or(member_pin)
+    }
+
+    /// Scan a closure's block body for the same two param-pinning sources as
+    /// [`Self::scan_expr_for_pin`]. A top-level `let` that binds `name` shadows the closure param
+    /// for the rest of the block, so the scan stops there; a nested block's binder follows the
+    /// same rule inside that block only.
+    fn scan_block_for_pin(
+        &self,
+        name: &str,
+        stmts: &[Stmt],
+        match_pin: &mut Option<Ty>,
+        member_pin: &mut Option<Ty>,
+    ) {
+        for s in stmts {
+            if match_pin.is_some() {
+                return;
+            }
+            match &s.kind {
+                StmtKind::Let { target, value, .. } => {
+                    self.scan_expr_for_pin(name, value, match_pin, member_pin);
+                    if target.binders().iter().any(|(n, _)| *n == name) {
+                        return;
+                    }
+                }
+                StmtKind::Assign { target, op, value } => {
+                    if *op != crate::ast::AssignOp::Eq || !matches!(target.kind, ExprKind::Ident(_))
+                    {
+                        self.scan_expr_for_pin(name, target, match_pin, member_pin);
+                    }
+                    self.scan_expr_for_pin(name, value, match_pin, member_pin);
+                }
+                StmtKind::Fn(decl) => {
+                    if decl.name == name {
+                        return;
+                    }
+                }
+                StmtKind::Return(Some(e)) | StmtKind::Yield(e) | StmtKind::Expr(e) => {
+                    self.scan_expr_for_pin(name, e, match_pin, member_pin)
+                }
+                StmtKind::Assert { cond, msg } => {
+                    self.scan_expr_for_pin(name, cond, match_pin, member_pin);
+                    if let Some(m) = msg {
+                        self.scan_expr_for_pin(name, m, match_pin, member_pin);
+                    }
+                }
+                StmtKind::If {
+                    branches,
+                    else_block,
+                } => {
+                    for (cond, body) in branches {
+                        self.scan_expr_for_pin(name, cond, match_pin, member_pin);
+                        self.scan_block_for_pin(name, body, match_pin, member_pin);
+                    }
+                    if let Some(b) = else_block {
+                        self.scan_block_for_pin(name, b, match_pin, member_pin);
+                    }
+                }
+                StmtKind::For { target, iter, body } => {
+                    self.scan_expr_for_pin(name, iter, match_pin, member_pin);
+                    if !target.binders().iter().any(|(n, _)| *n == name) {
+                        self.scan_block_for_pin(name, body, match_pin, member_pin);
+                    }
+                }
+                StmtKind::While { cond, body } => {
+                    self.scan_expr_for_pin(name, cond, match_pin, member_pin);
+                    self.scan_block_for_pin(name, body, match_pin, member_pin);
+                }
+                StmtKind::Match { scrutinee, arms } => {
+                    self.scan_expr_for_pin(name, scrutinee, match_pin, member_pin);
+                    for arm in arms {
+                        if arm.pattern.binders().iter().any(|(n, _)| *n == name) {
+                            continue;
+                        }
+                        if let Some(g) = &arm.guard {
+                            self.scan_expr_for_pin(name, g, match_pin, member_pin);
+                        }
+                        self.scan_block_for_pin(name, &arm.body, match_pin, member_pin);
+                    }
+                }
+                StmtKind::Parallel { body } => {
+                    self.scan_block_for_pin(name, body, match_pin, member_pin)
+                }
+                StmtKind::Defer(crate::ast::DeferTarget::Block(b))
+                | StmtKind::Spawn(crate::ast::SpawnTarget::Block(b)) => {
+                    self.scan_block_for_pin(name, b, match_pin, member_pin)
+                }
+                StmtKind::Defer(crate::ast::DeferTarget::Call(e))
+                | StmtKind::Spawn(crate::ast::SpawnTarget::Call(e)) => {
+                    self.scan_expr_for_pin(name, e, match_pin, member_pin)
+                }
+                StmtKind::Wait { arms, else_block } => {
+                    for arm in arms {
+                        if let Some(g) = &arm.guard {
+                            self.scan_expr_for_pin(name, g, match_pin, member_pin);
+                        }
+                        match &arm.kind {
+                            WaitArmKind::Recv { target, chan } => {
+                                self.scan_expr_for_pin(name, chan, match_pin, member_pin);
+                                if target.binders().iter().any(|(n, _)| *n == name) {
+                                    continue;
+                                }
+                            }
+                            WaitArmKind::Send { chan, value } => {
+                                self.scan_expr_for_pin(name, chan, match_pin, member_pin);
+                                self.scan_expr_for_pin(name, value, match_pin, member_pin);
+                            }
+                        }
+                        self.scan_block_for_pin(name, &arm.body, match_pin, member_pin);
+                    }
+                    if let Some(b) = else_block {
+                        self.scan_block_for_pin(name, b, match_pin, member_pin);
+                    }
+                }
+                StmtKind::Return(None)
+                | StmtKind::Break
+                | StmtKind::Continue
+                | StmtKind::Pass
+                | StmtKind::Struct { .. }
+                | StmtKind::Protocol { .. }
+                | StmtKind::Enum { .. }
+                | StmtKind::TypeAlias { .. }
+                | StmtKind::Import(_)
+                | StmtKind::Extern { .. }
+                | StmtKind::Native(_)
+                | StmtKind::NativeStruct { .. }
+                | StmtKind::NativeEnum { .. }
+                | StmtKind::NativeType { .. } => {}
+            }
+        }
     }
 
     /// Walk `e` (skipping nested closures) accumulating the source-#2 (`match_pin`) and source-#3
@@ -340,10 +476,24 @@ impl Checker {
         &mut self,
         params: &[Param],
         ret: Option<&Type>,
-        body: &Expr,
+        body: &ClosureBody,
+        closure_span: Span,
         expected: Option<&Ty>,
     ) -> Ty {
-        self.receiver_or_report(params, None, body.span);
+        let body_span = match body {
+            ClosureBody::Expr(body) => body.span,
+            ClosureBody::Block(block) => block.first().map_or(closure_span, |stmt| stmt.span),
+        };
+        self.receiver_or_report(params, None, body_span);
+        // A block body has no implicit return, so its return type is required: without `-> T`
+        // there is no type to check the block's `return`s against (a named fn has the same rule).
+        let block_missing_ret = matches!(body, ClosureBody::Block(_)) && ret.is_none();
+        if block_missing_ret {
+            self.error(
+                closure_span,
+                "a block-bodied closure needs a return type: write `fn(…) -> T:`",
+            );
+        }
         // Source #1 — the *expected* type of the slot the closure literal sits in. When it is a
         // `fn(..)` whose arity matches, an UNANNOTATED param binds to the expected param type
         // (checking-mode), and a non-`Unknown` expected return becomes the body's return context.
@@ -376,10 +526,18 @@ impl Checker {
         // errors). Mirrors `check_fn_body`'s `current_ret` handling. An expected (slot) return type
         // supplies that context when the closure is unannotated.
         let declared_ret = ret
-            .map(|t| self.resolve_ret_type(t, body.span))
+            .map(|t| self.resolve_ret_type(t, body_span))
             .or_else(|| exp_ret.clone().filter(|r| !r.is_unknown()))
             .unwrap_or(Ty::Unknown);
-        let saved_ret = std::mem::replace(&mut self.current_ret, declared_ret);
+        // A block whose `-> T` is missing already got its one error above; keep the body's `?` from
+        // cascading a second one against a type the user never wrote.
+        let check_ret = if block_missing_ret {
+            Ty::Unknown
+        } else {
+            declared_ret.clone()
+        };
+        let saved_ret_decl = std::mem::replace(&mut self.ret_declared, ret.is_some());
+        let saved_ret = std::mem::replace(&mut self.current_ret, check_ret);
         // A closure body is a fn body: a `?` on a `Nil`-returning closure is rejected here (already the
         // pre-existing behavior via `current_ret == Unknown` for an unannotated closure; this keeps the
         // signal exact for an explicitly `-> nil` closure too). Saved/restored beside `current_ret`.
@@ -391,10 +549,9 @@ impl Checker {
         let saved_frame = self.enter_own_frame();
         // A closure inside a generator is NOT itself a generator: clear the yield context so a stray
         // `yield` in the closure is diagnosed as "outside a generator", not bound to the enclosing
-        // one. (Closure bodies are single expressions today, so this is a latent-invariant guard.)
+        // one. A block body can spell `yield`, so this guard is load-bearing.
         let saved_yield = self.yield_ty.take();
         // Same for the in-bounds signal: a `yield` inside the closure must be out-of-bounds.
-        // (Defensive; closures are single-expression so a closure `yield` is unparseable today.)
         let saved_ig = std::mem::replace(&mut self.in_generator, false);
         // M24 Task 4: the witness scope CARRIES INTO a closure body. `$w:T` is never a free variable
         // (it is unspellable), so `compile_closure` appends it to the capture entries explicitly —
@@ -416,7 +573,7 @@ impl Checker {
                 // An annotated param keeps its type; an unannotated param takes the expected (slot)
                 // param type (source #1), else is inferred from the body, else `Unknown`.
                 let ty = match &p.ty {
-                    Some(t) => self.resolve_type(t, body.span),
+                    Some(t) => self.resolve_type(t, body_span),
                     None => {
                         // An unannotated param: prefer the expected (slot) param type (source #1);
                         // else infer it from the body — source #2 (a match whose scrutinee is the
@@ -486,19 +643,48 @@ impl Checker {
             }
         };
         let body_mark = self.tyvar_mark();
-        let body_ty = self.inline_body_ty(body, slot);
+        let mut block_falls_through = false;
+        let body_ty = match body {
+            ClosureBody::Expr(body) => self.inline_body_ty(body, slot),
+            ClosureBody::Block(block) => {
+                for stmt in block {
+                    self.check_stmt(stmt);
+                }
+                // The block has no implicit return: its declared type is the closure's type, and a
+                // non-None return type must be satisfied on every path (the same flow check a named
+                // fn's body gets).
+                block_falls_through = self.block_flow(block).falls_through;
+                declared_ret.clone()
+            }
+        };
         let closure_had_err = self.errors.len() > closure_mark;
         self.pop_scope();
         self.loop_depth = saved_loop_depth;
         self.current_ret = saved_ret;
+        self.ret_declared = saved_ret_decl;
         self.in_fn_body = saved_in_fn;
         self.in_default_provider = saved_in_dflt;
         self.exit_own_frame(saved_frame);
         self.yield_ty = saved_yield;
         self.in_generator = saved_ig;
-        let ret_ty = match ret {
-            Some(t) => {
-                let declared = self.resolve_ret_type(t, body.span);
+        let ret_ty = match (body, ret) {
+            // A block with no `-> T` already reported its one error; its value is None, matching a
+            // named fn's block body.
+            (ClosureBody::Block(_), None) => Ty::Nil,
+            (ClosureBody::Block(_), Some(_)) => {
+                let declared = declared_ret.clone();
+                if block_falls_through && declared != Ty::Nil && !declared.is_unknown() {
+                    self.error(
+                        body_span,
+                        format!(
+                            "closure has return type {declared} but can fall off the end without returning a value; add an explicit `return`, or use an expression body"
+                        ),
+                    );
+                }
+                declared
+            }
+            (ClosureBody::Expr(body), Some(t)) => {
+                let declared = self.resolve_ret_type(t, body_span);
                 // The body owned the declared return as its slot, so a plain body is not wrapped:
                 // the compare below names `?x` (TICKET-227).
                 if !self.assignable(&declared, &body_ty) {
@@ -518,7 +704,7 @@ impl Checker {
             // sitting in a `fn`-typed slot (source #1) is untouched, and `!generic_arg_prepass` so the
             // proto.rs generic/HOF loop-back contexts (where an `Unknown`/`Param` return is legit and
             // resolved later) are excluded. `!body_had_err` avoids piling onto a real body error.
-            None => {
+            (ClosureBody::Expr(body), None) => {
                 if expected.is_none() && !self.generic_arg_prepass && !closure_had_err {
                     // TICKET-238 -- a free closure's return binds its body: close the body's
                     // variables first, so `fn(): ?5` is `fn() -> int?`.

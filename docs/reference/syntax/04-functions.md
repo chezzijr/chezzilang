@@ -12,7 +12,21 @@ fn log(msg: str):                  # block body, no '-> T' → returns nothing (
 # closures / anonymous functions — body after ':'
 twice := fn(x: int) -> int: x * 2
 nums.map(fn(x): x * 2)             # param/return types inferred in closures
+
+# a closure may take an indented statement block; it declares its return type
+parse := fn(s: str) -> int:
+    n := s.to_int() else e:
+        panic("Not an int: {e}")
+    return n
 ```
+
+**A closure body is one expression or an indented statement block.** An expression body
+(`fn(x): x * 2`) implicitly returns its value, as before. A block body (`fn(x) -> int:` plus
+indented statements) has no implicit return: it **requires** the `-> T`, its `return`s leave the
+closure, `?` targets the closure's own carrier, and `break`/`continue` target a loop inside the
+closure. A block that falls off the end returns `None`; that is legal only for `-> None` (a
+non-`None` return type must `return` on every path). The block form works inside brackets too,
+including as a call argument: `xs.map(fn(x) -> int:` + the indented body + `)`.
 
 **Closure-parameter inference.** An unannotated closure parameter gets a concrete type from its
 context (never dynamic). Sources, in priority order:
@@ -151,6 +165,13 @@ An inline body may be a **closure literal**: `fn (` opens a closure, `fn name` a
 ```chezzi
 fn adder(n: int) -> fn(int) -> int: fn(x: int) -> int: x + n    # adder(1)(2) == 3
 ```
+
+A closure's own body may be an indented statement block instead of one expression, but only with a
+written return type: `fn(s: str) -> int:` then indented statements. That block is the closure's
+frame — `return` leaves the closure, not the function that defines it; `?` targets the closure's
+carrier; a `break`/`continue` targets a loop inside the closure. Unlike an inline expression body it
+does **not** return implicitly, and a non-`None` return type must return on every path. A block body
+is also legal inside brackets, including as a call argument.
 
 **An inline body is exactly one simple statement**, after every `:` that opens a block (a fn, a
 method, `if`, `for`, `while`, a `match` arm, `parallel:`, an `else` guard).

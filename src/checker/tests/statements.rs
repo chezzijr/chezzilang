@@ -124,6 +124,32 @@ fn list_map_ok() {
 }
 
 #[test]
+fn block_closure_without_a_return_type_is_rejected_at_its_fn_token() {
+    let errs = check_src("f := fn(x: int):\n    return x\n");
+    let e = errs
+        .iter()
+        .find(|e| {
+            e.message
+                .contains("block-bodied closure needs a return type")
+        })
+        .unwrap_or_else(|| panic!("expected the block-body error, got: {errs:?}"));
+    assert_eq!((e.span.line, e.span.col), (1, 6), "got: {e:?}");
+}
+
+#[test]
+fn block_closure_that_can_fall_off_a_non_none_return_is_rejected() {
+    rejects(
+        "f := fn() -> int:\n    x := 1\n",
+        "can fall off the end without returning a value",
+    );
+}
+
+#[test]
+fn block_closure_with_a_return_on_every_path_is_ok() {
+    ok("f := fn(x: int) -> int:\n    if x > 0:\n        return x\n    return -x\nprint(f(-2))\n");
+}
+
+#[test]
 fn list_filter_ok() {
     ok("xs := [1,2,3]\nys := xs.filter(fn(x: int) -> bool: x > 1)\n");
 }

@@ -108,24 +108,23 @@ impl Parser {
             None
         };
         self.expect(&Token::Colon)?;
+        let colon = self.pos - 1;
         let body = if self.check(&Token::Pass) {
             let pass_span = self.cur_span();
             self.advance();
-            Expr {
+            ClosureBody::Expr(Box::new(Expr {
                 id: crate::ast::NodeId::fresh(),
                 kind: ExprKind::Pass,
                 span: pass_span,
-            }
+            }))
+        } else if self.request_layout(colon)? {
+            ClosureBody::Block(self.parse_block_after_colon()?)
         } else {
-            self.parse_value(ValueSite::Lambda)?
+            ClosureBody::Expr(Box::new(self.parse_value(ValueSite::Lambda)?))
         };
         Ok(Expr {
             id: crate::ast::NodeId::fresh(),
-            kind: ExprKind::Closure {
-                params,
-                ret,
-                body: Box::new(body),
-            },
+            kind: ExprKind::Closure { params, ret, body },
             span,
         })
     }
