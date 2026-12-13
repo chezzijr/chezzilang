@@ -1632,12 +1632,23 @@ fn nested_fn_decl_check_is_not_exponential() {
         Ok((Ok(()), checks)) => checks,
         other => panic!("{N} nested fn declarations must check clean, got: {other:?}"),
     };
+    let own = checks - prelude_fn_body_baseline();
     assert!(
-        (N..=2 * N).contains(&checks),
-        "checking {N} nested fn declarations checked {checks} fn bodies (want {N}..={}) -- \
+        (N..=2 * N).contains(&own),
+        "checking {N} nested fn declarations checked {own} entry fn bodies (want {N}..={}) -- \
          exponential checker cost in nested-fn-declaration depth (TICKET-109 / W12-12)",
         2 * N
     );
+}
+
+/// The fn bodies the always-linked prelude checks in EVERY pass (its ordinary fns and bodied
+/// native-struct methods). Subtracted from a count so a bound measures the ENTRY module's bodies
+/// only: adding a prelude function must not move a nesting-cost bound.
+fn prelude_fn_body_baseline() -> usize {
+    match check_counting_fn_body_checks(&crate::ast::Module { stmts: Vec::new() }) {
+        (Ok(()), n) => n,
+        other => panic!("the empty program must check clean, got: {other:?}"),
+    }
 }
 
 /// A HashMap's entries as sorted `key => value` Debug lines, so two runs compare deterministically.
@@ -1781,9 +1792,10 @@ fn deep_nested_fn_decl_chain_checks_clean_and_fast() {
         Ok((_, checks)) => checks,
         Err(err) => panic!("24 nested fn declarations were refused: {}", err.message),
     };
+    let own = checks - prelude_fn_body_baseline();
     assert!(
-        (N..=2 * N).contains(&checks),
-        "checking {N} nested fn declarations checked {checks} fn bodies (want {N}..={})",
+        (N..=2 * N).contains(&own),
+        "checking {N} nested fn declarations checked {own} entry fn bodies (want {N}..={})",
         2 * N
     );
 }

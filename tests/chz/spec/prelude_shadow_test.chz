@@ -1,0 +1,13 @@
+# The prelude's universe functions bind like a builtin: a module's own declaration of the name
+# shadows it, and a module-level `fn` keeps the module's meaning for every call in that module.
+
+fn unwrap(x: int) -> int:
+    return x + 1
+
+test fn a_local_fn_shadows_the_prelude_one():
+    assert unwrap(1) == 2
+
+test fn a_nested_fn_shadows_it_too():
+    fn unwrap(x: int) -> int:
+        return x + 10
+    assert unwrap(1) == 11

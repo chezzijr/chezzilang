@@ -127,7 +127,7 @@ pub struct PreludeStruct {
 }
 
 /// The structs of `std.prelude` that every module sees with no `import` line: the one list the
-/// resolver's implicit import ([`prelude_struct_import`]) and the
+/// resolver's implicit import ([`prelude_import`]) and the
 /// TICKET-255 method gate ([`PreludeUse`]) read. `RecvError` is built by `Channel.recv`, so a
 /// `recv` in the source (a call or a `wait:` recv arm) uses it. `Location` is built by `origin()`.
 pub const PRELUDE_STRUCTS: [PreludeStruct; 3] = [
@@ -533,16 +533,41 @@ pub fn graph_global_binds(graph: &ModuleGraph) -> Vec<Vec<(String, GlobalSource)
     out
 }
 
-/// TICKET-253 — the import no one wrote that gives every module but the prelude the
-/// [`PRELUDE_STRUCTS`]: `import Range, RecvError, Location from std.prelude`, with `prelude` the
-/// prelude's id.
-pub fn prelude_struct_import(prelude: ModuleId) -> ResolvedImport {
+/// The import no one wrote that gives every module but the prelude the prelude's universe names:
+/// the [`PRELUDE_STRUCTS`] and its ordinary top-level `fn`s (`unwrap`, `expect`). Every module
+/// resolves it as `import Range, RecvError, Location, unwrap, expect from std.prelude`, so the
+/// checker, compiler and VM carry the names through the ordinary from-import path — a prelude fn is
+/// a universe function exactly as a prelude struct is a universe type. `taken` holds the names the
+/// module already binds itself (its own declaration or an explicit import): those are left out, so
+/// the module shadows the prelude name without binding one slot twice. `Span::NOWHERE` marks the
+/// import as written by no one (no unused-import or duplicate diagnostic).
+pub fn prelude_import(prelude: ModuleId, taken: &HashSet<String>) -> ResolvedImport {
+    let fns = std_module_ast("prelude.chz")
+        .into_iter()
+        .flat_map(|m| m.stmts.iter())
+        .filter_map(|s| {
+            // A native decl is already universe through its `Builtin` id, and a `_` name is private
+            // to its module; neither may ride this import.
+            if let crate::ast::StmtKind::Fn(d) = &s.kind
+                && !d.name.starts_with('_')
+                && !taken.contains(&d.name)
+            {
+                Some((d.name.clone(), None))
+            } else {
+                None
+            }
+        });
+    let names: Vec<(String, Option<String>)> = PRELUDE_STRUCTS
+        .map(|p| (p.name.to_string(), None))
+        .into_iter()
+        .chain(fns)
+        .collect();
     ResolvedImport {
         target: prelude,
         import: Import::From {
             path: vec!["std".to_string(), "prelude".to_string()],
-            names: PRELUDE_STRUCTS.map(|p| (p.name.to_string(), None)).to_vec(),
-            name_spans: vec![Span::NOWHERE; PRELUDE_STRUCTS.len()],
+            name_spans: vec![Span::NOWHERE; names.len()],
+            names,
         },
         span: Span::NOWHERE,
     }
@@ -551,7 +576,8 @@ pub fn prelude_struct_import(prelude: ModuleId) -> ResolvedImport {
 /// The one-module graph of the test entry points that take a parsed module (`checker::check`,
 /// `compiler::compile_module_standalone`): `stmts` as the entry `<main>` (file 0), after the
 /// always-linked prelude as [`build_graph`] loads it (read once per process). The entry imports
-/// what a real entry imports implicitly ([`prelude_struct_import`]). With no source text to read
+/// what a real entry imports implicitly ([`prelude_import`], with the entry's own binds
+/// left out of it). With no source text to read
 /// names from, every prelude body is kept ([`PreludeUse::ALL`], no skipped fn).
 #[cfg(any(test, feature = "test-api"))]
 pub fn standalone_graph(stmts: &[crate::ast::Stmt]) -> ModuleGraph {
@@ -580,7 +606,13 @@ pub fn standalone_graph(stmts: &[crate::ast::Stmt]) -> ModuleGraph {
                     stmts: stmts.to_vec(),
                 },
                 file: 0,
-                imports: vec![prelude_struct_import(prelude.id.clone())],
+                imports: vec![prelude_import(
+                    prelude.id.clone(),
+                    &module_global_binds(&[], stmts, None, &|_, _| true)
+                        .into_iter()
+                        .map(|(name, _)| name)
+                        .collect(),
+                )],
                 native: None,
             },
         ],
@@ -1374,15 +1406,25 @@ impl Builder {
                 });
             }
         }
-        // TICKET-253: the [`PRELUDE_STRUCTS`] (`Range`, `RecvError`, `Location`) are structs of
-        // `std.prelude` that every module sees with no `import` line. The one seam that makes it so:
-        // each module but the prelude itself resolves the import `import Range, RecvError, Location
-        // from std.prelude`, so the checker, compiler and VM carry the types through the ordinary
-        // from-import path. `Span::NOWHERE` marks it as written by no one.
+        // TICKET-253 / universe fns: the [`PRELUDE_STRUCTS`] and the prelude's ordinary fns
+        // (`unwrap`, `expect`) are names of `std.prelude` that every module sees with no `import`
+        // line. The one seam that makes it so: each module but the prelude itself resolves
+        // `import Range, RecvError, Location, unwrap, expect from std.prelude`, so the checker,
+        // compiler and VM carry them through the ordinary from-import path. A name the module binds
+        // itself is left out of that import, so a declaration or an explicit import shadows the
+        // prelude name (as a builtin) without binding one slot twice. `Span::NOWHERE` marks the
+        // import as written by no one.
         if dotted != ["std".to_string(), "prelude".to_string()] {
             let prelude_path = ["std".to_string(), "prelude".to_string()];
             let file = module_file(&prelude_path, &self.project_root, &self.std_root);
-            resolved.push(prelude_struct_import(ModuleId(canonical_or_abs(&file))));
+            // Over-approximate the module's own binds (`holds_slot` true): a name an import *might*
+            // bind must not also come from the prelude, or the two would share one slot.
+            let taken: HashSet<String> =
+                module_global_binds(&resolved, &ast.stmts, None, &|_, _| true)
+                    .into_iter()
+                    .map(|(name, _)| name)
+                    .collect();
+            resolved.push(prelude_import(ModuleId(canonical_or_abs(&file)), &taken));
         }
         self.on_stack.pop();
         Ok(resolved)

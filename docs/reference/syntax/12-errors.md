@@ -460,14 +460,12 @@ fn span(path: str) -> int!str:
   loop, or use `?`. `os.exit` ends the program but does not count as leaving for the checker. Inside a nested fn or a generator `return` leaves that fn.
 - A `spawn:` block and a `defer:` block reject it, as they reject `?`.
 
-### Force helpers: `unwrap` and `expect` (`std.convert`)
+### Force helpers: `unwrap` and `expect` (prelude)
 
 There is no `expr!` force-unwrap operator. When a failure is a bug in the program, the two Rust-style
-helpers are import-gated from `std.convert`:
+helpers are prelude functions, so every module sees them with no import line:
 
 ```chezzi
-import unwrap, expect from std.convert
-
 n := unwrap(?5)                       # 5
 m := expect("42".to_int(), "day 1")   # 42
 expect("x".to_int(), "day 1")         # panics: day 1: to_int: cannot parse 'x' as int
@@ -478,14 +476,18 @@ expect("x".to_int(), "day 1")         # panics: day 1: to_int: cannot parse 'x' 
 | `unwrap[T](x: T?) -> T` | `T?` | `panic("unwrap: None")` |
 | `expect[T, E: Error](x: T!E, msg: str = "unexpected error") -> T` | `T!E` | `panic("<msg>: <error>")` |
 
-Both panic (a recoverable fault, catchable by `recover:`) rather than returning a carrier. They are
-free functions, not methods and not globals: import the names you use. Prefer `?`, `??`, `else:` or
+Both panic (a recoverable fault, catchable by `recover:`) rather than returning a carrier. They bind
+like a builtin: a module's own `fn unwrap` shadows the prelude one. Prefer `?`, `??`, `else:` or
 `match` for an expected failure. `else:` is a statement form, so a one-line closure body cannot hold
 it; `expect` is the expression-shaped force form there:
 
 ```chezzi
 nums := text.split_lines().map(fn(s): expect(s.to_int(), "day 1"))
 ```
+
+The split with `assert` follows what each needs: a FUNCTION when a value suffices, a STATEMENT
+(`assert`) when the caller's syntax must stay lazy, the operand text must be shown, the failure must
+carry its own span, or a test needs its distinct FAIL classification.
 
 **How a carrier prints** (`print`, interpolation, a container element, an `assert` message, a
 fault text): a present or success value prints as its payload (`5`), an absent one as `None`, an

@@ -249,9 +249,10 @@ fn worker_reads_last_of_many_globals() {
 
 #[test]
 fn globals_compile_to_stable_slots() {
-    // M19 Phase 2b: top-level bindings get compile-time slots. Collection order is fns first,
-    // then lets — so `read_b`=0, `a`=1, `b`=2 — and a fn body reads a global by its slot
-    // (`GetGlobalSlot`), never by name.
+    // M19 Phase 2b: top-level bindings get compile-time slots. Collection order is imports, then
+    // fns, then lets — the entry's implicit prelude import contributes the two universe force
+    // forms first, so `unwrap`=0, `expect`=1, `read_b`=2, `a`=3, `b`=4 — and a fn body reads a
+    // global by its slot (`GetGlobalSlot`), never by name.
     let tokens =
         lexer::tokenize("a := 1\nb := 2\nfn read_b() -> int:\n    return b\n").expect("tok");
     let module = parser::parse(tokens).expect("parse");
@@ -260,8 +261,19 @@ fn globals_compile_to_stable_slots() {
     let entry = program.modules.last().expect("the entry module");
     assert_eq!(
         entry.global_slots,
-        vec!["read_b".to_string(), "a".to_string(), "b".to_string()]
+        vec![
+            "unwrap".to_string(),
+            "expect".to_string(),
+            "read_b".to_string(),
+            "a".to_string(),
+            "b".to_string()
+        ]
     );
+    let b_slot = entry
+        .global_slots
+        .iter()
+        .position(|n| n == "b")
+        .expect("`b` holds a slot") as u32;
     let read_b = program
         .protos
         .iter()
@@ -271,8 +283,8 @@ fn globals_compile_to_stable_slots() {
         read_b
             .code
             .iter()
-            .any(|op| matches!(op, Op::GetGlobalSlot(2))),
-        "read_b should load global slot 2 (`b`): {:?}",
+            .any(|op| matches!(op, Op::GetGlobalSlot(n) if *n == b_slot)),
+        "read_b should load `b`'s slot ({b_slot}): {:?}",
         read_b.code
     );
     let top = &program.protos[entry.toplevel];
@@ -287,10 +299,21 @@ fn globals_compile_to_stable_slots() {
             }
         })
         .collect();
-    // toplevel defines the fn (slot 0 via hoist) and both lets (slots 1, 2).
+    // toplevel defines the fn (hoisted) and both lets; the two universe import slots are bound by
+    // the runtime, not here.
+    let own: Vec<u32> = ["read_b", "a", "b"]
+        .iter()
+        .map(|n| {
+            entry
+                .global_slots
+                .iter()
+                .position(|s| s == n)
+                .expect("a declared name holds a slot") as u32
+        })
+        .collect();
     assert!(
-        defines.contains(&0) && defines.contains(&1) && defines.contains(&2),
-        "toplevel defines slots 0, 1, 2: {:?}",
+        own.iter().all(|s| defines.contains(s)),
+        "toplevel defines the fn and both lets ({own:?}): {:?}",
         top.code
     );
 }
