@@ -1508,7 +1508,7 @@ fn native_math_wrong_arity_rejected() {
 
 #[test]
 fn native_math_constant_pi_is_float() {
-    entry_ok("import std.math\nfn main():\n    r: float = math.pi\n    print(r)\n");
+    entry_ok("import std.math\nfn main():\n    r: float = math.PI\n    print(r)\n");
 }
 
 #[test]

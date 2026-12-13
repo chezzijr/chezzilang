@@ -298,7 +298,7 @@ impl Checker {
                     .collect();
                 c.harvest_native_module(&lm.ast, &mut sig);
                 // Re-attach the checker-side metadata that native decls can't express (hover docs,
-                // module constants like math.pi/e, std.concurrency's
+                // module constants like math.PI/math.E, std.concurrency's
                 // `RwShared.read` closure-param sigs). Run for EVERY native module
                 // (idempotent for those it doesn't cover) so the doc/const/poly attach no longer lives
                 // in the deleted per-module arms.

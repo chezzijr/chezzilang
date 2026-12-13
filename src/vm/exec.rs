@@ -1435,7 +1435,7 @@ impl Vm {
         let Some(fuel) = &self.fuel else {
             return true;
         };
-        fuel.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |left| {
+        fuel.try_update(Ordering::Relaxed, Ordering::Relaxed, |left| {
             left.checked_sub(n)
         })
         .is_ok()

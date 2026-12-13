@@ -625,7 +625,7 @@ fn closure_and_method_bodies_read_global_declared_below() {
 #[test]
 fn fn_body_above_import_stays_rejected() {
     entry_rejects(
-        "fn f() -> float:\n    return pi\nimport pi from std.math\n",
+        "fn f() -> float:\n    return PI\nimport PI from std.math\n",
         "before its `import`",
     );
 }

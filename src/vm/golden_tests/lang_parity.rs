@@ -712,7 +712,7 @@ fn main():
     print(math.pow(2.0, 10.0))
     print(math.abs(0.0 - 3.5))
     print(math.round(2.5))
-    print(math.pi)
+    print(math.PI)
 main()";
     assert_eq!(
         golden_entry(src),

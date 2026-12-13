@@ -12,7 +12,7 @@ fn main():
     # math: plain float ops, a float constant, and abs's int->int numeric polymorphism.
     io.print("sqrt16={math.sqrt(16.0)}")
     io.print("floor97={math.floor(9.7)}")
-    io.print("floorpi={math.floor(math.pi)}")
+    io.print("floorpi={math.floor(math.PI)}")
     io.print("absneg={math.abs(-3)}")
     # os: getcwd is str! — match (don't print the nondeterministic path).
     match os.getcwd():

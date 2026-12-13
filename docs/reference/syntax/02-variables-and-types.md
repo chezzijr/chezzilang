@@ -81,7 +81,7 @@ A `const List[int]` rejects `xs += ys` too. Extend it in place with `xs.extend(y
 - **No re-declaration.** A live const cannot be re-declared in the same scope: `PI := 9.0` or a second
   `PI: float = 9.0` after `PI: const float = 3.14` is a type error (at module level:
   `variable 'PI' is already defined`). An inner-scope shadow (a nested block/fn) is fine.
-- **Across modules.** A `const` module global (and a native constant like `math.pi`/`e`/`inf`/`nan`)
+- **Across modules.** A `const` module global (and a native constant like `math.PI` or `math.MAX_INT`)
   stays const for importers: `import PI from m; PI = x` and `m.PI = x` both report *"it is declared
   const in module 'm'"*. Any imported global is read-only anyway (a from-import is a snapshot copy);
   the const mark only sharpens the message. `import PI from m; PI := 9.0` is `'PI' is already
@@ -235,7 +235,7 @@ A separately declared fn may read a later global; a read before that global's le
   - The rule is about value/callable reads only. A *type* name used above its import is fine, and an
     `import` may sit anywhere at top level if nothing above reads its binding.
   - A name that **shadows** the import (a parameter, a fn-local `:=`, a loop variable, a block local)
-    is legal anywhere: `fn circumference(pi: float, r: float)` above `import pi from std.math` is fine.
+    is legal anywhere: `fn circumference(PI: float, r: float)` above `import PI from std.math` is fine.
 - **A deferred read counts as a read.** A top-level `fn` body that reads an imported name above the
   `import` is rejected too. CPython accepts it; Go refuses it. Chezzi follows Go.
 

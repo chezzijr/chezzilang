@@ -302,7 +302,7 @@ impl Checker {
                         }
                     }
                     Ty::Unknown => {}
-                    // A module member (`math.pi = x`) is never assignable. If it is a `const`, say so
+                    // A module member (`math.PI = x`) is never assignable. If it is a `const`, say so
                     // (a wrong "call a mutator fn" cure would otherwise be implied for an immutable).
                     Ty::Module(mname)
                         if self

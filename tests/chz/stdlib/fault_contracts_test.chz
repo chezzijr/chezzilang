@@ -60,11 +60,11 @@ test fn math_number_theory_overflow():
         !e: assert e.error() == "integer overflow in abs"
 
 test fn math_trunc_faults():
-    r1 := recover: math.trunc(math.nan)
+    r1 := recover: math.trunc(math.NAN)
     match r1:
         ?_: assert false, "trunc(NaN) must fault"
         !e: assert e.error() == "trunc(): NaN is out of integer range"
-    r2 := recover: math.trunc(math.inf)
+    r2 := recover: math.trunc(math.INF)
     match r2:
         ?_: assert false, "trunc(inf) must fault"
         !e: assert e.error() == "trunc(): inf is out of integer range"
@@ -232,11 +232,11 @@ test fn channel_send_closed_faults_recv_closed_errors():
         !e: assert e.error() == "receiving on a closed channel"
 
 test fn json_stringify_faults():
-    r1 := recover: json.stringify(json.Json.Num(math.nan))
+    r1 := recover: json.stringify(json.Json.Num(math.NAN))
     match r1:
         ?_: assert false, "NaN must fault"
         !e: assert e.error() == "cannot serialize non-finite float to JSON"
-    r2 := recover: json.stringify(json.Json.Num(math.inf))
+    r2 := recover: json.stringify(json.Json.Num(math.INF))
     match r2:
         ?_: assert false, "inf must fault"
         !e: assert e.error() == "cannot serialize non-finite float to JSON"

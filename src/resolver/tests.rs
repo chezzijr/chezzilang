@@ -769,7 +769,7 @@ fn a_type_only_from_import_holds_no_slot() {
     let t = TmpDir::new();
     let main = t.write(
         "main.chz",
-        "import v, f, abs, S, E, Pr, Count, Deep, deepf from lib2\nimport exit from std.os\nimport Match from std.regex\nimport pi from std.math\nprint(1)\n",
+        "import v, f, abs, S, E, Pr, Count, Deep, deepf from lib2\nimport exit from std.os\nimport Match from std.regex\nimport PI from std.math\nprint(1)\n",
     );
     t.write(
         "lib2.chz",
@@ -787,7 +787,7 @@ fn a_type_only_from_import_holds_no_slot() {
         .position(|m| m.id == graph.entry)
         .expect("entry");
     let names: Vec<&str> = binds[entry].iter().map(|(n, _)| n.as_str()).collect();
-    for held in ["v", "f", "abs", "deepf", "exit", "pi"] {
+    for held in ["v", "f", "abs", "deepf", "exit", "PI"] {
         assert!(names.contains(&held), "{held} holds a slot: {names:?}");
     }
     for typed in ["S", "E", "Pr", "Count", "Deep", "Match"] {

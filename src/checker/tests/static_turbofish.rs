@@ -1194,7 +1194,7 @@ fn ffi_declared_types_are_the_import_surface() {
 #[test]
 fn native_module_consts_come_from_the_file() {
     let math = native_module_sig_via_graph("math");
-    for c in ["pi", "e", "inf", "nan"] {
+    for c in ["PI", "E", "INF", "NAN"] {
         let m = math
             .members
             .get(c)
@@ -1204,7 +1204,7 @@ fn native_module_consts_come_from_the_file() {
         assert!(m.certain_fn.is_none(), "math.{c} is a value");
     }
     // the i64 bounds are int consts beside the float ones
-    for c in ["max_int", "min_int"] {
+    for c in ["MAX_INT", "MIN_INT"] {
         let m = math
             .members
             .get(c)
@@ -1214,7 +1214,7 @@ fn native_module_consts_come_from_the_file() {
         assert!(m.certain_fn.is_none(), "math.{c} is a value");
     }
     rejects_entry(
-        "import std.math\nmath.pi = 1.0\n",
+        "import std.math\nmath.PI = 1.0\n",
         "it is declared const in module 'math'",
     );
 }

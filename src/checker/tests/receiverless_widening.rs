@@ -261,7 +261,7 @@ fn int_cast_on_module_is_accepted_at_check_time_ticket_021() {
 #[test]
 fn module_qualifier_positions_stay_clean_ticket_021() {
     entry_ok(
-        "import std.math\nfn main():\n    x := math.pi\n    print(x)\n    print(math.abs(-3))\n    parallel:\n        spawn math.abs(-3)\nmain()\n",
+        "import std.math\nfn main():\n    x := math.PI\n    print(x)\n    print(math.abs(-3))\n    parallel:\n        spawn math.abs(-3)\nmain()\n",
     );
 }
 
