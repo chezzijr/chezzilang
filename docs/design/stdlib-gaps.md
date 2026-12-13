@@ -220,7 +220,7 @@ the `std.os` queries. The remaining rows are the next P1 work.
 | `std.http` | **shipped 2026-12-12 (P2 Unit 2):** `serve(listener, handler)`, `Request`/`Response`, `text`/`bytes`/`json` — pure Chezzi over `std.net`. Remaining: TLS, keep-alive, chunked bodies, an HTTP client (that is `std.request`) | Go `net/http`, Python `http.server` | large: no new handles (it rides `Listener`/`Socket`) |
 | compression | **shipped 2026-12-13 (P2 Unit 4):** one-shot gzip, zlib and raw DEFLATE with a 256 MiB output cap. Remaining: zip, tar, streaming handles | Python `gzip`/`zipfile`/`tarfile`, Go `compress/*` | medium; one-shot is cheap, streaming needs handles |
 | `std.crypto` | **shipped 2026-12-13 (P2 Unit 3):** Argon2id (`argon2id`/`argon2id_verify`), PBKDF2-HMAC-SHA-256, ChaCha20-Poly1305 AEAD, constant-time `ct_eq`. Remaining: bcrypt, scrypt, HKDF, AES-GCM | Python `hashlib`/`ssl`, Go `crypto/*` | medium; the one-shot surface needs no handle |
-| `std.datetime` | timezone/tzdb, DST, `strftime`/`strptime` | Python `datetime`/`zoneinfo`, Go `time` | medium; data-heavy, no VM change |
+| `std.datetime` | **shipped 2026-12-13 (P2 Unit 5):** a pure-Chezzi TZif reader over `/usr/share/zoneinfo` — `zone(name)`, `Zone.offset_at`, `DateTime.in_zone` → `Zoned` (fields + offset + abbr), `strftime`/`strptime`. Remaining: local wall clock → zone conversion, embedded tzdata (non-Linux) | Python `datetime`/`zoneinfo`, Go `time` | medium; data-heavy, no VM change |
 
 Correctness notes after S1-S3:
 
@@ -274,9 +274,10 @@ row.
 
 After S1-S3: `std.net` breadth (UDP, Unix sockets, DNS, socket options) shipped 2026-12-12 (P2
 Unit 1), then the `std.http` server (Unit 2), the `std.crypto` password/KDF/AEAD surface (Unit 3,
-2026-12-13) and the `std.compression` one-shot codecs (Unit 4, 2026-12-13); the datetime timezone is
-next. Batches A-C landed on 2026-12-05; the old D/E/F batches are replaced by the S-slices above. OS
-signals are deferred to P2 (owner decision 2026-12-12).
+2026-12-13), the `std.compression` one-shot codecs (Unit 4, 2026-12-13) and the `std.datetime`
+timezones (Unit 5, 2026-12-13); the §4.2 tail is next. Batches A-C landed on 2026-12-05; the old
+D/E/F batches are replaced by the S-slices above. OS signals are deferred to P2 (owner decision
+2026-12-12).
 
 ## 6. Adding an item (process)
 

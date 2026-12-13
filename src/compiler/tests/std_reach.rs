@@ -97,12 +97,14 @@ const ROWS: &[Row] = &[
         kept: &["pad_left"],
         skipped: &["is_empty"],
     },
-    // a datetime fn that reaches no std.string fn
+    // a datetime fn that reaches no std.string fn — but `Zoned.to_iso8601` is a STRUCT METHOD,
+    // and a gated module's non-fn statements are roots (rule 2), so its `s.pad_left` keeps
+    // std.string's `pad_left` for any datetime import
     Row {
         src: "import std.datetime as d\nprint(d.is_leap_year(2000))\n",
         module: &["std", "string"],
-        kept: &[],
-        skipped: &["pad_left"],
+        kept: &["pad_left"],
+        skipped: &["is_empty"],
     },
     // the word names a fn of a module the program does not import: std.string stays unreached
     Row {

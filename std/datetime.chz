@@ -1,13 +1,16 @@
-# std.datetime — pure-Chezzi civil-calendar date/time on top of native std.time (clock only).
+# std.datetime — pure-Chezzi civil-calendar date/time over the native clock and the system tz database.
 #
-# A pure-Chezzi dogfood module: NO native Rust, NO seam. The only system dependency is the clock —
-# `std.time.now() -> int` (Unix epoch SECONDS, UTC). Everything else is pure integer arithmetic
+# A pure-Chezzi dogfood module: NO native Rust, NO seam. The system dependencies are the clock
+# (`std.time.now_ms()`, Unix epoch milliseconds, UTC), the zone file read (`std.io.read_bytes`) and
+# the OS name (`std.os.platform`, the Linux-only guard). Everything else is pure integer arithmetic
 # (Howard Hinnant's branch-free civil-calendar algorithms), so it is deterministic at every worker
 # count on the sole M:N engine.
 #
 # ===== CONTRACT (read this — these are load-bearing semantics) =====
-# * UTC-ONLY (v1). There is NO timezone or DST handling and NO tz database. Every DateTime is UTC.
-#   Timezones/DST are explicitly DEFERRED to a future milestone.
+# * DateTime IS UTC. A timezone is a lookup, not a field: `zone(name)` reads the system tz database
+#   (TZif v1/v2+, /usr/share/zoneinfo) and `in_zone` returns a `Zoned` (local fields + offset + abbr).
+#   `zone` is Linux-only (`os.platform() != "linux"` is a clean `!e`). A `Zoned` is a local VIEW;
+#   `DateTime` never carries an offset, so `to_iso8601(dt)` stays honest.
 # * WEEKDAY ORIGIN = Sunday=0, Monday=1, ..., Saturday=6. This is CONTRACTUAL and matches the native
 #   `std.time` civil math: epoch 0 (1970-01-01) is a Thursday == weekday 4. (NOTE: this differs from
 #   Python's `datetime.weekday()` which uses Monday=0 — chosen for consistency with std.time, not
@@ -22,6 +25,8 @@
 
 import std.time as time
 import std.string as s
+import std.io as io
+import std.os as os
 
 # ---- floor-division helpers (Chezzi /,% truncate toward zero; we need floor for negative epochs) ----
 
@@ -56,6 +61,16 @@ struct DateTime:
     second: int
     weekday: int    # 0=Sunday .. 6=Saturday (contractual)
     milli: int = 0  # 0..999, milliseconds past `second` (TICKET-163; APPENDED so 7-arg construction keeps working)
+
+    # This instant as a local wall clock in `z`: `Zoned(local fields, offset, abbreviation)`. `self` is
+    # UTC, so the instant is `to_epoch(self)` and the local fields are that instant plus the zone's
+    # offset. The result keeps `milli`.
+    fn in_zone(self, z: Zone) -> Zoned:
+        e := to_epoch(self)
+        off, abbr := _zone_at(z, e)
+        local := _from_epoch_shift(e, off)
+        local.milli = self.milli
+        return Zoned(local, off, abbr)
 
 # ---- leap year / month length ----
 
@@ -144,8 +159,20 @@ fn weekday_name(wd: int) -> str:
 
 # Decompose a Unix epoch-seconds value (UTC) into a DateTime. Negative epochs handled via floor-div.
 fn from_epoch(epoch: int) -> DateTime:
+    return _from_epoch_shift(epoch, 0)
+
+# `from_epoch` with the instant shifted `shift` seconds east (a zone offset). The split happens
+# BEFORE the shift and normalizes the shifted time-of-day back into one day, so an epoch within a day
+# of the i64 limit shifts without an `Add` overflow (a raw `epoch + shift` faults there).
+fn _from_epoch_shift(epoch: int, shift: int) -> DateTime:
     days := fdiv(epoch, 86400)
-    tod := fmod(epoch, 86400)
+    tod := fmod(epoch, 86400) + shift
+    while tod < 0:
+        tod += 86400
+        days -= 1
+    while tod >= 86400:
+        tod -= 86400
+        days += 1
     y, m, d := civil_from_days(days)
     hh := tod / 3600
     mm := (tod % 3600) / 60
@@ -168,14 +195,512 @@ fn to_epoch(dt: DateTime) -> int:
 fn to_epoch_ms(dt: DateTime) -> int:
     return to_epoch(dt) * 1000 + dt.milli
 
-# Current UTC date/time from the system clock (the only system dependency), millisecond precision.
+# Current UTC date/time from the system clock (the clock dependency), millisecond precision.
 fn now() -> DateTime:
     ms := time.now_ms()
     dt := from_epoch(fdiv(ms, 1000))
     dt.milli = fmod(ms, 1000)
     return dt
 
-# ---- fixed formatters (no strftime pattern; v1 keeps it tight) ----
+# ---- timezones: a TZif reader over the system tz database ----
+#
+# FORMAT (RFC 8536): a header ("TZif", version, 15 reserved bytes, six big-endian u32 counts), a
+# v1 data block of 4-byte transition times, and — for version 2+ — a second header + data block with
+# 8-byte times followed by a POSIX TZ footer rule for instants past the last transition.
+#
+# CONTRACT:
+# * `zone(name)` reads `/usr/share/zoneinfo/<name>`; Linux-only. The name is a relative path with no
+#   `..` component; an unknown name is a clean `!e`.
+# * `offset_at(epoch)` is seconds EAST of UTC: New York in January -18000, in July -14400. Before the
+#   first transition the first standard type applies (CPython zoneinfo's rule); after the last, the
+#   footer's POSIX rule (M/J/n day rules) when present.
+# * A `Zoned` is a VIEW (local fields + offset + abbr); `DateTime` stays UTC. `in_zone` is the way in.
+
+# Root of the system timezone database (the default `zoneinfo.TZPATH` root on Linux).
+_ZONEINFO := "/usr/share/zoneinfo/"
+
+# One transition rule from a POSIX TZ footer string.
+# kind 0 = `Mm.w.d` (month, week of month 1..5 with 5 = last, weekday 0=Sunday),
+# kind 1 = `Jn` (Julian day 1..365, February 29 never counted),
+# kind 2 = `n` (zero-based day 0..365, February 29 counted).
+struct TzRule:
+    kind: int
+    month: int
+    week: int
+    wday: int
+    day: int
+    time: int    # local seconds past midnight (default 7200 = 02:00:00)
+
+# The POSIX TZ footer: standard/DST offsets (east-positive) and the two transition rules.
+struct PosixTz:
+    std_offset: int
+    std_abbr: str
+    dst_offset: int
+    dst_abbr: str
+    has_dst: bool
+    start: TzRule
+    end: TzRule
+
+# A parsed zone: ascending transitions with the offset/abbr in effect from each, the pre-first
+# transition values, and the footer rule that governs instants after the last transition (and ALL
+# instants when the file has no transitions). `None` when the file has no footer or only a v1 block;
+# then the last transition's type (or the initial type) holds.
+struct Zone:
+    name: str
+    transitions: List[int]
+    offsets: List[int]
+    abbrs: List[str]
+    initial_offset: int
+    initial_abbr: str
+    rule: PosixTz?
+
+    # Seconds EAST of UTC in effect at `epoch`.
+    fn offset_at(self, epoch: int) -> int:
+        off, _ := _zone_at(self, epoch)
+        return off
+
+# The transition index whose type applies at `epoch`: -1 before the first transition, -2 at/after
+# the last (or with no transitions at all), else the index of the last transition <= `epoch`.
+fn _zone_index_at(z: Zone, epoch: int) -> int:
+    n := z.transitions.len()
+    if n == 0 or epoch >= z.transitions[n - 1]:
+        return -2
+    if epoch < z.transitions[0]:
+        return -1
+    lo := 0
+    hi := n - 1
+    while lo < hi:
+        mid := (lo + hi + 1) / 2
+        if z.transitions[mid] <= epoch:
+            lo = mid
+        else:
+            hi = mid - 1
+    return lo
+
+# The (offset, abbreviation) in effect at `epoch` — ONE resolver for `offset_at` and `in_zone`.
+# Past the last transition the footer rule wins; with no transitions at all the footer governs every
+# instant (RFC 8536 §3.2), and only a ruleless file falls back to its initial type.
+fn _zone_at(z: Zone, epoch: int) -> (int, str):
+    i := _zone_index_at(z, epoch)
+    if i == -1:
+        return (z.initial_offset, z.initial_abbr)
+    if i == -2:
+        match z.rule:
+            ?r:
+                if _rule_isdst(r, epoch):
+                    return (r.dst_offset, r.dst_abbr)
+                return (r.std_offset, r.std_abbr)
+            None:
+                if z.transitions.len() == 0:
+                    return (z.initial_offset, z.initial_abbr)
+                k := z.transitions.len() - 1
+                return (z.offsets[k], z.abbrs[k])
+    return (z.offsets[i], z.abbrs[i])
+
+# A local-time view of one instant: the wall-clock fields, the zone's UTC offset and abbreviation.
+# NEVER a `DateTime`, because a shifted `DateTime` would still render `to_iso8601` with `Z`.
+struct Zoned(Stringable):
+    dt: DateTime
+    offset: int    # seconds EAST of UTC (New York in July: -14400)
+    abbr: str      # "EDT"
+
+    # The instant as Unix epoch seconds (`to_epoch(dt) - offset`).
+    fn epoch(self) -> int:
+        return to_epoch(self.dt) - self.offset
+
+    # "YYYY-MM-DDTHH:MM:SS+HH:MM" (``…Z`` at offset 0), with ".SSS" only when `milli != 0` — the same
+    # fractional rule as `to_iso8601`.
+    fn to_iso8601(self) -> str:
+        frac := ""
+        if self.dt.milli != 0:
+            frac = "." + s.pad_left("{self.dt.milli}", 3, "0")
+        return to_date_string(self.dt) + "T" + to_time_string(self.dt) + frac + _offset_text(self.offset, true)
+
+    # `to_string` shape plus the abbreviation: "2026-07-01 08:00:00 EDT" (Stringable).
+    fn str(self) -> str:
+        return to_date_string(self.dt) + " " + to_time_string(self.dt) + " " + self.abbr
+
+    # `strftime` with this view's own %z/%Z.
+    fn strftime(self, fmt: str) -> str:
+        return _strftime(self.dt, fmt, self.offset, self.abbr)
+
+# The named zone from the system tz database (`"America/New_York"`, `"UTC"`, `"Etc/GMT+5"`).
+# Linux-only: another OS is a clean `!e "unsupported on <platform>"`. An absolute name or a `..`
+# component is rejected; an unknown name is `!e`.
+fn zone(name: str) -> Zone!:
+    p := os.platform()
+    if p != "linux":
+        return !("datetime.zone: unsupported on " + p)
+    if not _zone_name_ok(name):
+        return !("datetime.zone: invalid zone name '" + name + "'")
+    match io.read_bytes(_ZONEINFO + name):
+        ?b: return _parse_zone(name, b)
+        !e: return !("datetime.zone: unknown zone '" + name + "'")
+
+# A zone name is a relative path under _ZONEINFO: ASCII letters/digits plus `/ _ - + .`, non-empty,
+# not absolute, with no `..` component.
+fn _zone_name_ok(name: str) -> bool:
+    if name.len() == 0 or name.starts_with("/") or s.index_of(name, "..") >= 0:
+        return false
+    for c in name:
+        ok := (c >= "a" and c <= "z") or (c >= "A" and c <= "Z") or (c >= "0" and c <= "9")
+        if not ok and c != "/" and c != "_" and c != "-" and c != "+" and c != ".":
+            return false
+    return true
+
+fn _tz_is_digit(c: str) -> bool:
+    return c >= "0" and c <= "9"
+
+fn _tz_is_alpha(c: str) -> bool:
+    return (c >= "A" and c <= "Z") or (c >= "a" and c <= "z")
+
+# Big-endian unsigned integer of `n` bytes (n <= 4 here: every count fits).
+fn _tz_read_uint(b: bytes, o: int, n: int) -> int:
+    v := 0
+    for i in 0..n:
+        v = v * 256 + b[o + i]
+    return v
+
+# Big-endian two's-complement signed integer of 4 or 8 bytes. The 8-byte form sign-extends the top
+# byte FIRST: `1 << 63` is not representable, so a mask-subtract would fault at i64::MIN.
+fn _tz_read_int(b: bytes, o: int, n: int) -> int:
+    if n == 4:
+        v := _tz_read_uint(b, o, 4)
+        if v >= 2147483648:
+            return v - 4294967296
+        return v
+    hi := b[o]
+    v := hi
+    if hi >= 128:
+        v = hi - 256
+    for i in 1..8:
+        v = v * 256 + b[o + i]
+    return v
+
+struct TzCounts:
+    isutcnt: int
+    isstdcnt: int
+    leapcnt: int
+    timecnt: int
+    typecnt: int
+    charcnt: int
+
+fn _tz_counts(b: bytes, o: int) -> TzCounts:
+    return TzCounts(
+        _tz_read_uint(b, o + 20, 4),
+        _tz_read_uint(b, o + 24, 4),
+        _tz_read_uint(b, o + 28, 4),
+        _tz_read_uint(b, o + 32, 4),
+        _tz_read_uint(b, o + 36, 4),
+        _tz_read_uint(b, o + 40, 4),
+    )
+
+# One parsed data block (the v1 block reads with width 4, the v2+ block with width 8).
+struct TzBlock:
+    transitions: List[int]
+    offsets: List[int]
+    abbrs: List[str]
+    initial_offset: int
+    initial_abbr: str
+    end: int    # byte offset just past this block
+
+fn _tz_block(b: bytes, o: int, width: int) -> TzBlock!:
+    if o < 0 or o + 44 > b.len():
+        return !"zone file: truncated header"
+    if b[o..o + 4] != b"TZif":
+        return !"zone file: not a TZif block"
+    c := _tz_counts(b, o)
+    # Bound every count before any size arithmetic: a garbage header must be a clean error, not an
+    # overflow fault or a huge allocation.
+    if c.typecnt < 1 or c.typecnt > 10000 or c.timecnt > 1000000 or c.charcnt > 1000000:
+        return !"zone file: invalid table count"
+    if c.leapcnt > 10000 or c.isstdcnt > 10000 or c.isutcnt > 10000:
+        return !"zone file: invalid table count"
+    times_at := o + 44
+    idx_at := times_at + c.timecnt * width
+    types_at := idx_at + c.timecnt
+    chars_at := types_at + c.typecnt * 6
+    leaps_at := chars_at + c.charcnt
+    isstd_at := leaps_at + c.leapcnt * (width + 4)
+    isut_at := isstd_at + c.isstdcnt
+    end := isut_at + c.isutcnt
+    if end > b.len():
+        return !"zone file: truncated data block"
+    # local-time types: offset, DST flag, NUL-terminated abbreviation
+    type_offsets: List[int] = []
+    type_abbrs: List[str] = []
+    type_isdst: List[bool] = []
+    chars_end := chars_at + c.charcnt
+    for i in 0..c.typecnt:
+        to := types_at + i * 6
+        type_offsets.push(_tz_read_int(b, to, 4))
+        type_isdst.push(b[to + 4] != 0)
+        di := b[to + 5]
+        if di >= c.charcnt:
+            return !"zone file: abbreviation index out of range"
+        j := chars_at + di
+        a := ""
+        while j < chars_end and b[j] != 0:
+            a = a + chr(b[j])
+            j += 1
+        type_abbrs.push(a)
+    # transitions, each naming a type; RFC 8536 requires strictly ascending times
+    transitions: List[int] = []
+    offsets: List[int] = []
+    abbrs: List[str] = []
+    prev := 0
+    for i in 0..c.timecnt:
+        t := _tz_read_int(b, times_at + i * width, width)
+        if i > 0 and t <= prev:
+            return !"zone file: transitions are not ascending"
+        prev = t
+        ti := b[idx_at + i]
+        if ti >= c.typecnt:
+            return !"zone file: transition type out of range"
+        transitions.push(t)
+        offsets.push(type_offsets[ti])
+        abbrs.push(type_abbrs[ti])
+    # before the first transition: the first standard type, else type 0
+    init := 0
+    for i in 0..c.typecnt:
+        if not type_isdst[i]:
+            init = i
+            break
+    return ?TzBlock(transitions, offsets, abbrs, type_offsets[init], type_abbrs[init], end)
+
+fn _parse_zone(name: str, b: bytes) -> Zone!:
+    if b.len() < 44:
+        return !("zone file for '" + name + "' is truncated")
+    first := _tz_block(b, 0, 4)?
+    if b[4] == 0:
+        return ?Zone(name, first.transitions, first.offsets, first.abbrs, first.initial_offset, first.initial_abbr, None)
+    second := _tz_block(b, first.end, 8)?
+    rule: PosixTz? = None
+    o := second.end
+    if o < b.len():
+        if b[o] != 10:
+            return !("zone file for '" + name + "' has a malformed footer")
+        nl := -1
+        for i in (o + 1)..b.len():
+            if b[i] == 10:
+                nl = i
+                break
+        if nl < 0:
+            return !("zone file for '" + name + "' has an unterminated footer")
+        text := b[o + 1..nl].decode()?
+        if text.len() > 0:
+            match _parse_posix_tz(text):
+                ?r: rule = ?r
+                !e: return !("zone file for '" + name + "': " + e.error())
+    return ?Zone(name, second.transitions, second.offsets, second.abbrs, second.initial_offset, second.initial_abbr, rule)
+
+# Cursor over a POSIX TZ string.
+struct TzCursor:
+    s: str
+    i: int
+
+    fn at_end(self) -> bool:
+        return self.i >= self.s.len()
+
+    fn peek(self) -> str:
+        if self.i >= self.s.len():
+            return ""
+        return self.s[self.i]
+
+    fn take(self) -> str:
+        c := self.peek()
+        self.i += 1
+        return c
+
+# A zone abbreviation: `<+0330>` or 3+ ASCII letters (POSIX allows either form).
+fn _tz_ident(c: TzCursor) -> str!:
+    if c.peek() == "<":
+        c.i += 1
+        start := c.i
+        while not c.at_end() and c.peek() != ">":
+            c.i += 1
+        if c.at_end():
+            return !"zone rule: unterminated <abbreviation>"
+        name := c.s[start..c.i]
+        c.i += 1
+        return ?name
+    start := c.i
+    while not c.at_end() and _tz_is_alpha(c.peek()):
+        c.i += 1
+    if c.i - start < 3:
+        return !"zone rule: abbreviation needs 3+ letters"
+    return ?c.s[start..c.i]
+
+# `[+-]hh[:mm[:ss]]` -> seconds as written (the caller applies the POSIX sign rule).
+fn _tz_hm(c: TzCursor) -> int!:
+    sign := 1
+    if c.peek() == "-":
+        sign = -1
+        c.i += 1
+    elif c.peek() == "+":
+        c.i += 1
+    hh := _tz_int(c)?
+    mm := 0
+    ss := 0
+    if c.peek() == ":":
+        c.i += 1
+        mm = _tz_int(c)?
+        if c.peek() == ":":
+            c.i += 1
+            ss = _tz_int(c)?
+    if hh > 167 or mm > 59 or ss > 59:
+        return !"zone rule: offset out of range"
+    total := sign * (hh * 3600 + mm * 60 + ss)
+    return ?total
+
+fn _tz_int(c: TzCursor) -> int!:
+    if not _tz_is_digit(c.peek()):
+        return !"zone rule: expected a number"
+    n := 0
+    digits := 0
+    while _tz_is_digit(c.peek()):
+        # A malformed footer must be a clean error, not an `integer overflow in Mul` fault.
+        if digits >= 9:
+            return !"zone rule: number is too long"
+        n = n * 10 + (ord(c.take()) - 48)
+        digits += 1
+    return ?n
+
+# `Mm.w.d`, `Jn` or `n`, with an optional `/time` (local seconds past midnight).
+fn _tz_rule(c: TzCursor) -> TzRule!:
+    r := TzRule(0, 0, 0, 0, 0, 7200)
+    if c.peek() == "M":
+        c.i += 1
+        r.month = _tz_int(c)?
+        if c.peek() != ".":
+            return !"zone rule: M needs month.week.weekday"
+        c.i += 1
+        r.week = _tz_int(c)?
+        if c.peek() != ".":
+            return !"zone rule: M needs month.week.weekday"
+        c.i += 1
+        r.wday = _tz_int(c)?
+        if r.month < 1 or r.month > 12 or r.week < 1 or r.week > 5 or r.wday > 6:
+            return !"zone rule: M out of range"
+    elif c.peek() == "J":
+        c.i += 1
+        r.kind = 1
+        r.day = _tz_int(c)?
+        if r.day < 1 or r.day > 365:
+            return !"zone rule: J out of range"
+    else:
+        r.kind = 2
+        r.day = _tz_int(c)?
+        if r.day > 365:
+            return !"zone rule: day out of range"
+    if c.peek() == "/":
+        c.i += 1
+        # A signed time is legal (RFC 8536 §3.3.1: -167..167 hours); America/Nuuk uses `/-1`, and a
+        # negative value simply fires the rule on the previous day.
+        r.time = _tz_hm(c)?
+    return ?r
+
+# The POSIX TZ footer. POSIX offsets are west-positive, so `east = -written`.
+fn _parse_posix_tz(text: str) -> PosixTz!:
+    c := TzCursor(text, 0)
+    std_abbr := _tz_ident(c)?
+    std_offset := -_tz_hm(c)?
+    dst_abbr := ""
+    dst_offset := 0
+    has_dst := false
+    start := TzRule(0, 0, 0, 0, 0, 7200)
+    end := TzRule(0, 0, 0, 0, 0, 7200)
+    if not c.at_end() and c.peek() != ",":
+        dst_abbr = _tz_ident(c)?
+        has_dst = true
+        dst_offset = std_offset + 3600    # POSIX default: DST is one hour east of standard
+        if not c.at_end() and c.peek() != ",":
+            dst_offset = -_tz_hm(c)?
+    if has_dst:
+        if c.peek() != ",":
+            return !"zone rule: DST zone without transition rules"
+        c.i += 1
+        start = _tz_rule(c)?
+        if c.peek() != ",":
+            return !"zone rule: DST zone needs two transition rules"
+        c.i += 1
+        end = _tz_rule(c)?
+    if not c.at_end():
+        return !("zone rule: trailing text '" + c.s[c.i..] + "'")
+    return ?PosixTz(std_offset, std_abbr, dst_offset, dst_abbr, has_dst, start, end)
+
+# The UTC epoch of rule `r` in year `y`. `before` is the offset in effect just before the
+# transition (standard for the start rule, DST for the end), so `/2` is 02:00 local either way.
+fn _rule_epoch(r: TzRule, y: int, before: int) -> int:
+    day0 := 0
+    if r.kind == 0:
+        first := days_from_civil(y, r.month, 1)
+        wd := weekday_from_days(first)
+        day := 1 + fmod(r.wday - wd, 7)
+        if r.week == 5:
+            dim := days_in_month(y, r.month)
+            while day + 7 <= dim:
+                day += 7
+        else:
+            day += (r.week - 1) * 7
+        day0 = days_from_civil(y, r.month, day)
+    elif r.kind == 1:
+        # Jn: 1..365 with February 29 never counted
+        left := r.day
+        m := 1
+        while true:
+            dim := days_in_month(y, m)
+            if m == 2 and is_leap_year(y):
+                dim = 28
+            if left <= dim:
+                break
+            left -= dim
+            m += 1
+        day0 = days_from_civil(y, m, left)
+    else:
+        day0 = days_from_civil(y, 1, 1) + r.day
+    tod := r.time - before
+    # fold the last day into `tod` so a day count within a day of i64::MIN cannot overflow in `*`
+    if day0 < 0:
+        return (day0 + 1) * 86400 + (tod - 86400)
+    return day0 * 86400 + tod
+
+fn _rule_isdst(r: PosixTz, epoch: int) -> bool:
+    if not r.has_dst:
+        return false
+    y, _, _ := civil_from_days(fdiv(epoch, 86400))
+    start := _rule_epoch(r.start, y, r.std_offset)
+    end := _rule_epoch(r.end, y, r.dst_offset)
+    if start < end:
+        return epoch >= start and epoch < end
+    # southern hemisphere: DST wraps the new year
+    return epoch < end or epoch >= start
+
+# "+HH:MM" ("Z" at 0) for ISO text, or "+HHMM" ("+0000" at 0) for `%z` — CPython's shapes. A
+# sub-minute historical offset keeps its seconds ("-00:44:30" / "-004430", as CPython renders it),
+# so the text names the same instant the offset does.
+fn _offset_text(off: int, colon: bool) -> str:
+    if off == 0:
+        if colon:
+            return "Z"
+        return "+0000"
+    sign := "+"
+    a := off
+    if off < 0:
+        sign = "-"
+        a = -off
+    hh := a / 3600
+    mm := (a % 3600) / 60
+    ss := a % 60
+    sep := ""
+    if colon:
+        sep = ":"
+    text := sign + s.pad_left("{hh}", 2, "0") + sep + s.pad_left("{mm}", 2, "0")
+    if ss != 0:
+        text = text + sep + s.pad_left("{ss}", 2, "0")
+    return text
+
+# ---- fixed formatters (the strftime pattern formatter lives below) ----
 
 # ISO-8601 UTC: "YYYY-MM-DDTHH:MM:SSZ", or "YYYY-MM-DDTHH:MM:SS.SSSZ" when `milli` is non-zero (the
 # CPython `isoformat` rule), so a whole-second DateTime renders byte-identical to before milli existed.
@@ -209,6 +734,195 @@ fn to_time_string(dt: DateTime) -> str:
 # std.time.format style: "YYYY-MM-DD HH:MM:SS".
 fn to_string(dt: DateTime) -> str:
     return to_date_string(dt) + " " + to_time_string(dt)
+
+# ---- strftime / strptime (pure Chezzi; a locale-free subset of CPython's directives) ----
+#
+# strftime supports %Y %y %m %d %H %M %S %j %a %A %b %B %p %I %s %z %Z %%. `dt` is UTC, so the free
+# form emits "+0000"/"UTC" for %z/%Z; a `Zoned.strftime` emits its own offset/abbreviation. An
+# unknown directive is copied through as `%X` (CPython's behavior).
+#
+# strptime is the inverse for the NUMERIC fields: %Y %m %d %H %M %S %j and %%. Every numeric field
+# is fixed-width at what strftime emits (4/2/3 digits), so every field `f` names round-trips; a field
+# `f` omits takes its default (time 00:00:00) and `milli` has no directive. %Y plus (%m and %d) or
+# %j are required. Text directives, out-of-range fields and trailing input are clean errors, never
+# faults.
+
+# Format `dt` — UTC — with `fmt`.
+fn strftime(dt: DateTime, fmt: str) -> str:
+    return _strftime(dt, fmt, 0, "UTC")
+
+# English month name, guarded like `weekday_name` (a domain violation faults WITH the value, so
+# `%b` cannot silently wrap month 0 to "December" or panic with a bare index error).
+fn _month_name(m: int) -> str:
+    if m < 1 or m > 12:
+        panic("month_name: month out of range: {m}")
+    names := ["January", "February", "March", "April", "May", "June",
+              "July", "August", "September", "October", "November", "December"]
+    return names[m - 1]
+
+fn _strftime(dt: DateTime, fmt: str, off: int, abbr: str) -> str:
+    out := ""
+    i := 0
+    while i < fmt.len():
+        c := fmt[i]
+        if c != "%":
+            out = out + c
+            i += 1
+            continue
+        i += 1
+        if i >= fmt.len():
+            out = out + "%"
+            continue
+        d := fmt[i]
+        i += 1
+        if d == "Y":
+            out = out + pad_year(dt.year)
+        elif d == "y":
+            out = out + s.pad_left("{fmod(dt.year, 100)}", 2, "0")
+        elif d == "m":
+            out = out + s.pad_left("{dt.month}", 2, "0")
+        elif d == "d":
+            out = out + s.pad_left("{dt.day}", 2, "0")
+        elif d == "H":
+            out = out + s.pad_left("{dt.hour}", 2, "0")
+        elif d == "M":
+            out = out + s.pad_left("{dt.minute}", 2, "0")
+        elif d == "S":
+            out = out + s.pad_left("{dt.second}", 2, "0")
+        elif d == "j":
+            doy := days_from_civil(dt.year, dt.month, dt.day) - days_from_civil(dt.year, 1, 1) + 1
+            out = out + s.pad_left("{doy}", 3, "0")
+        elif d == "a":
+            out = out + weekday_name(dt.weekday)[0..3]
+        elif d == "A":
+            out = out + weekday_name(dt.weekday)
+        elif d == "b":
+            out = out + _month_name(dt.month)[0..3]
+        elif d == "B":
+            out = out + _month_name(dt.month)
+        elif d == "p":
+            if dt.hour < 12:
+                out = out + "AM"
+            else:
+                out = out + "PM"
+        elif d == "I":
+            h := dt.hour % 12
+            if h == 0:
+                h = 12
+            out = out + s.pad_left("{h}", 2, "0")
+        elif d == "s":
+            out = out + "{to_epoch(dt) - off}"
+        elif d == "z":
+            out = out + _offset_text(off, false)
+        elif d == "Z":
+            out = out + abbr
+        elif d == "%":
+            out = out + "%"
+        else:
+            out = out + "%" + d
+    return out
+
+# Exactly `width` ASCII digits at `at` -> non-negative int; never overflows for these widths.
+fn _digits_at(s: str, at: int, width: int) -> int!:
+    if at < 0 or at + width > s.len():
+        return !("strptime: field of {width} digits runs past the input")
+    n := 0
+    for i in at..at + width:
+        c := s[i]
+        if c < "0" or c > "9":
+            return !("strptime: expected a digit at index {i}")
+        n = n * 10 + (ord(c) - 48)
+    return ?n
+
+# Parse `s` with `fmt` into a UTC `DateTime` (the inverse of the numeric `strftime` directives).
+fn strptime(s: str, fmt: str) -> DateTime!:
+    si := 0
+    fi := 0
+    year := 0
+    month := 0
+    day := 0
+    hour := 0
+    minute := 0
+    second := 0
+    doy := 0
+    have_year := false
+    have_month := false
+    have_day := false
+    have_doy := false
+    while fi < fmt.len():
+        f := fmt[fi]
+        if f != "%":
+            if si >= s.len() or s[si] != f:
+                return !("strptime: expected '" + f + "' at index {si}")
+            si += 1
+            fi += 1
+            continue
+        fi += 1
+        if fi >= fmt.len():
+            return !"strptime: trailing '%' in format"
+        d := fmt[fi]
+        fi += 1
+        if d == "Y":
+            year = _digits_at(s, si, 4)?
+            si += 4
+            have_year = true
+        elif d == "m":
+            month = _digits_at(s, si, 2)?
+            si += 2
+            have_month = true
+        elif d == "d":
+            day = _digits_at(s, si, 2)?
+            si += 2
+            have_day = true
+        elif d == "H":
+            hour = _digits_at(s, si, 2)?
+            si += 2
+        elif d == "M":
+            minute = _digits_at(s, si, 2)?
+            si += 2
+        elif d == "S":
+            second = _digits_at(s, si, 2)?
+            si += 2
+        elif d == "j":
+            doy = _digits_at(s, si, 3)?
+            si += 3
+            have_doy = true
+        elif d == "%":
+            if si >= s.len() or s[si] != "%":
+                return !("strptime: expected '%' at index {si}")
+            si += 1
+        else:
+            return !("strptime: unsupported directive '%" + d + "'")
+    if si != s.len():
+        return !("strptime: trailing characters at index {si}")
+    if not have_year:
+        return !"strptime: missing %Y"
+    if have_doy and (have_month or have_day):
+        return !"strptime: %j conflicts with %m/%d"
+    if have_doy:
+        limit := 365
+        if is_leap_year(year):
+            limit = 366
+        if doy < 1 or doy > limit:
+            return !("strptime: day of year out of range: {doy}")
+        _, m2, d2 := civil_from_days(days_from_civil(year, 1, 1) + doy - 1)
+        month = m2
+        day = d2
+    elif have_month and have_day:
+        if month < 1 or month > 12:
+            return !("strptime: month out of range: {month}")
+        if day < 1 or day > days_in_month(year, month):
+            return !("strptime: day out of range: {day}")
+    else:
+        return !"strptime: missing a date (%m/%d or %j)"
+    if hour > 23:
+        return !("strptime: hour out of range: {hour}")
+    if minute > 59:
+        return !("strptime: minute out of range: {minute}")
+    if second > 59:
+        return !("strptime: second out of range: {second}")
+    wd := weekday_from_days(days_from_civil(year, month, day))
+    return ?DateTime(year, month, day, hour, minute, second, wd)
 
 # ---- ISO-8601 / RFC-3339 parsing (string -> DateTime; the inverse of to_iso8601) ----
 #

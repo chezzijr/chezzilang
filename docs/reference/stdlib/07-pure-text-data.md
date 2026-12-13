@@ -156,13 +156,21 @@ structurally, so `fs.exists(p)` takes it directly.
 > because the display is lossy. `PathLike` accepts a `Path` **directly**, so write `fs.exists(p)`. Use
 > `.str()` only to *display* a path.
 
-### `std.datetime` — civil-calendar date/time (UTC-only)
+### `std.datetime` — civil-calendar date/time (UTC + timezones)
 Pure-Chezzi civil-calendar decomposition, construction and duration arithmetic on top of the native
-`std.time` clock (`time.now_ms()` only). It uses pure integer math (Howard Hinnant's branch-free
-civil-calendar algorithms), so results are **identical across runs**. `import std.datetime` (or `as dt`).
+`std.time` clock (`time.now_ms()` only), plus a pure-Chezzi TZif reader over the system timezone
+database. It uses pure integer math (Howard Hinnant's branch-free civil-calendar algorithms), so
+results are **identical across runs**. `import std.datetime` (or `as dt`).
 
 **Contract:**
-- **UTC ONLY.** Every `DateTime` is UTC. There is **NO timezone / DST handling and NO tz database**.
+- **`DateTime` IS UTC.** It never carries an offset, so `to_iso8601(dt)` always ends in `Z` and cannot
+  lie. A timezone is a **lookup**: `zone(name)` reads the system tz database (`/usr/share/zoneinfo`:
+  the TZif v1/v2+ transition tables plus the POSIX footer rule beyond the last transition), and
+  `in_zone` returns a **`Zoned`** local view — wall-clock fields + offset + abbreviation — not a
+  shifted `DateTime`.
+- **Timezones are Linux-only.** `zone` on another OS is a clean `!e`
+  (`datetime.zone: unsupported on <platform>`); an unknown name, an absolute name or a `..` component
+  is `!e` too.
 - **WEEKDAY ORIGIN = `Sunday=0`, Monday=1, …, Saturday=6.** This matches the native `std.time` civil
   math (epoch 0 == 1970-01-01 is a **Thursday == weekday 4**). It differs from Python's
   `datetime.weekday()` (Monday=0).
@@ -182,10 +190,24 @@ struct DateTime:
     second: int
     weekday: int    # 0=Sunday .. 6=Saturday (contractual)
     milli: int = 0  # 0..999, milliseconds past `second`; APPENDED, so 7-arg construction still works
+
+struct Zoned:                # a LOCAL VIEW of one instant (not a DateTime)
+    dt: DateTime             # the wall-clock fields in the zone
+    offset: int              # seconds EAST of UTC at that instant
+    abbr: str                # "EDT", "UTC", "+05"
 ```
 
 | fn | signature | semantics |
 | --- | --- | --- |
+| `zone` | `(name: str) -> Zone!` | Parse `/usr/share/zoneinfo/<name>` (`"America/New_York"`, `"UTC"`, `"Etc/GMT+5"`). A malformed file or an unknown/suspicious name is a clean `!e`. |
+| `Zone.offset_at` | `(epoch: int) -> int` | Seconds **east** of UTC in effect at `epoch`: New York `2026-01-15` → `-18000`, `2026-07-01` → `-14400`. Before the first transition the first standard type applies (CPython `zoneinfo`); after the last, the footer's POSIX rule (`M`/`J`/day rules), which also governs a file with no transitions at all. |
+| `DateTime.in_zone` | `(z: Zone) -> Zoned` | This instant as a local view: fields shifted by the zone's offset, `milli` preserved, `offset`/`abbr` for rendering. |
+| `Zoned.epoch` | `() -> int` | The instant back as Unix epoch seconds (`to_epoch(dt) - offset`). |
+| `Zoned.to_iso8601` | `() -> str` | `"2026-07-01T08:00:00-04:00"` (``…Z`` at offset 0), `.SSS` only when `milli != 0`; a sub-minute historical offset keeps its seconds (`"-00:44:30"`). |
+| `Zoned.str` | `() -> str` | `Stringable`: `"2026-07-01 08:00:00 EDT"`. |
+| `Zoned.strftime` | `(fmt: str) -> str` | `strftime` with the zone's own `%z`/`%Z`. |
+| `strftime` | `(dt: DateTime, fmt: str) -> str` | Format a UTC `DateTime`; `%z` is `"+0000"` and `%Z` is `"UTC"`. |
+| `strptime` | `(s: str, fmt: str) -> DateTime!` | Parse back into a UTC `DateTime`; bad fields/widths/trailing text are a clean `!e`. |
 | `from_epoch` | `(epoch: int) -> DateTime` | Decompose Unix epoch-seconds (UTC) into a `DateTime`. Negative epochs floored. |
 | `to_epoch` | `(dt: DateTime) -> int` | Recompose to Unix epoch-seconds. `to_epoch(from_epoch(e)) == e`. |
 | `to_epoch_ms` | `(dt: DateTime) -> int` | Recompose to Unix epoch **milliseconds**: `to_epoch(dt) * 1000 + dt.milli`. `to_epoch` stays seconds. |
@@ -206,6 +228,29 @@ struct DateTime:
 | `diff_seconds` | `(a, b) -> int` | `a - b`. |
 | `diff_days` | `(a, b) -> int` | Whole days `b`→`a`, **floored**: `diff_days(-1, 0)` → -1. |
 
+```chezzi
+ny := dt.zone("America/New_York")?
+z := dt.from_epoch(1782907200).in_zone(ny)      # 2026-07-01T12:00:00Z
+print("{z}")                                     # 2026-07-01 08:00:00 EDT
+print("{z.offset}")                              # -14400
+print(z.strftime("%Y-%m-%d %H:%M %z"))           # 2026-07-01 08:00 -0400
+```
+
+The two DST boundaries of `America/New_York` in 2026, as `offset_at` answers them: `1772953199`
+(last EST second) → `-18000`, `1772953200` (first EDT second) → `-14400`; `1793512799` (last EDT
+second) → `-14400`, `1793512800` (first EST second) → `-18000`. Because the v2 transition table ends
+in 2037, later instants come from the footer rule (`EST5EDT,M3.2.0,M11.1.0`), which is why
+`2050-07-01` still answers `-14400`.
+
+`strftime` supports `%Y %y %m %d %H %M %S %j %a %A %b %B %p %I %s %z %Z %%`; an unknown directive is
+copied through as `%X` (CPython). `strptime` is the inverse for the **numeric** fields
+(`%Y %m %d %H %M %S %j`), at the exact widths `strftime` emits (4/2/3 digits), so every field `f`
+names round-trips; a field `f` omits takes its default (time `00:00:00`) and `milli` has no
+directive. `%Y` plus (`%m` and `%d`) or `%j` is required. Text directives
+(`%a`/`%b`/`%p`), `%e`/`%f`, locale text (`%c`/`%x`/`%X`) and `strptime` on a `Zoned` are not
+provided, and there is no local-wall-clock → `Zone` conversion (so a DST-ambiguous local time is not
+a surface at all).
+
 `parse_iso8601` parses ISO-8601 / RFC-3339, a SUBSET of Python's `datetime.fromisoformat`:
 - Date: `"YYYY-MM-DD"` **or** the ISO basic `"YYYYMMDD"` (date-only means midnight).
 - Time: `"HH:MM:SS"`, `"HH:MM"` (seconds default 0), `"HHMMSS"` or `"HHMM"`, after a `'T'` **or** `' '`.
@@ -224,9 +269,8 @@ struct DateTime:
 - Two limits under the UTC-only contract: precision below one millisecond is truncated, and a non-`Z`
   offset normalizes to a UTC epoch instead of round-tripping to itself.
 
-Not provided: `strftime`-pattern formatting and a general `strptime`/`from_string`. The `DateTime`
-struct lives in the module (`datetime.DateTime`); if your program also defines a top-level
-`struct DateTime`, use the module-qualified name.
+The `DateTime` struct lives in the module (`datetime.DateTime`); if your program also defines a
+top-level `struct DateTime`, use the module-qualified name.
 
 ### `std.collections` — generic single-threaded data structures
 Pure-Chezzi generic structs over `T` on top of the builtin `list`/`map`, with no native surface.

@@ -57,6 +57,11 @@ The core language is implemented through M24 and still evolves:
   infallible, decompression is `!e` on corrupt/truncated input (gzip CRC-32, zlib Adler-32, raw
   DEFLATE truncation only), `gunzip` decodes every concatenated member and rejects trailing garbage,
   and every decoder caps output at 256 MiB per call so a bomb is `!e`;
+- the P2 `std.datetime` timezones (2026-12-13, plan `2026-12-12-stdlib-p2`): a pure-Chezzi TZif
+  reader (v1/v2+ transition tables and the POSIX footer rule) over `/usr/share/zoneinfo`;
+  `zone(name)`, `Zone.offset_at(epoch)` (seconds east of UTC), `DateTime.in_zone` returning a
+  `Zoned` local view (fields + offset + abbreviation), and `strftime`/`strptime` over the numeric
+  directive set; Linux-only (`!e` on another platform), no new dependency;
 - packages from a local path or a git tag/commit: per-package import aliases, a `chezzi.lock` that
   pins a full commit, `chezzi add`/`fetch`/`vendor`, and a package-shipped `.so` through
   `[libraries]` (2026-12-07, plan `2026-12-07-package-manager`);

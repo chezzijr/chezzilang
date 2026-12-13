@@ -1,0 +1,151 @@
+# tests/chz/stdlib/datetime_zone_test.chz — P2 Unit 5: `std.datetime` timezones + strftime/strptime.
+#
+# Every golden offset is CPython 3.14 `zoneinfo`'s answer for the same tzdata: New York's
+# spring-forward and fall-back second, the footer rule past the last explicit transition (2037 ->
+# 2050), Sydney's wrapped southern-hemisphere rule, a fixed zone (`Etc/GMT+5`), Nuuk's negative
+# rule time, Monrovia's sub-minute historical offset, and a UTC round trip. `strftime`/`strptime`
+# round-trip both directions over the numeric directive set, a bad name/field is a clean `!e`, and a
+# caller-built out-of-range DateTime faults WITH its value.
+#
+# Run: `cargo run --bin chezzi -- test tests/chz/stdlib/datetime_zone_test.chz`.
+
+import std.datetime as dt
+
+fn expect_ok(r: None!):
+    match r:
+        ?_: pass
+        !e: assert false, e.error()
+
+fn err_text[T](r: T!) -> str:
+    match r:
+        ?_: return "returned Ok"
+        !e: return e.error()
+
+# 2026-03-08T06:59:59Z / 07:00:00Z: the last EST second and the first EDT second.
+# 2026-11-01T05:59:59Z / 06:00:00Z: the last EDT second and the first EST second.
+# 2050 is past the last explicit transition (2037-11-01): only the POSIX footer rule can answer.
+fn dst_boundaries() -> None!:
+    ny := dt.zone("America/New_York")?
+    assert ny.offset_at(1772953199) == -18000
+    assert ny.offset_at(1772953200) == -14400
+    assert ny.offset_at(1793512799) == -14400
+    assert ny.offset_at(1793512800) == -18000
+    assert ny.offset_at(2525860800) == -18000    # 2050-01-15T12:00:00Z, EST
+    assert ny.offset_at(2540289600) == -14400    # 2050-07-01T12:00:00Z, EDT
+
+fn in_zone_is_a_local_view() -> None!:
+    ny := dt.zone("America/New_York")?
+    z := dt.from_epoch(1782907200).in_zone(ny)    # 2026-07-01T12:00:00Z
+    assert z.dt.hour == 8
+    assert z.dt.minute == 0
+    assert z.offset == -14400
+    assert z.abbr == "EDT"
+    assert z.epoch() == 1782907200
+    assert z.to_iso8601() == "2026-07-01T08:00:00-04:00"
+    assert z.str() == "2026-07-01 08:00:00 EDT"
+    assert z.strftime("%Y-%m-%d %H:%M:%S %z %Z") == "2026-07-01 08:00:00 -0400 EDT"
+    # milli survives the shift, and the Zoned ISO text carries the real offset (not "Z").
+    m := dt.from_epoch(1782907200)
+    m.milli = 789
+    assert m.in_zone(ny).to_iso8601() == "2026-07-01T08:00:00.789-04:00"
+
+fn utc_round_trip() -> None!:
+    u := dt.zone("UTC")?
+    for e in [0, 1782907200, -1]:
+        z := dt.from_epoch(e).in_zone(u)
+        assert z.offset == 0
+        assert z.abbr == "UTC"
+        assert z.epoch() == e
+        assert dt.to_epoch(z.dt) == e
+    assert dt.from_epoch(0).in_zone(u).to_iso8601() == "1970-01-01T00:00:00Z"
+
+fn other_zones() -> None!:
+    syd := dt.zone("Australia/Sydney")?
+    assert syd.offset_at(1768478400) == 39600    # 2026-01-15, AEDT (southern summer)
+    assert syd.offset_at(1784116800) == 36000    # 2026-07-15, AEST
+    gmt := dt.zone("Etc/GMT+5")?
+    assert gmt.offset_at(1782907200) == -18000   # POSIX's inverted sign: GMT+5 is UTC-5
+    # America/Nuuk's footer uses a NEGATIVE rule time (`M3.5.0/-1`), legal since RFC 8536 v3.
+    nuuk := dt.zone("America/Nuuk")?
+    assert nuuk.offset_at(2525860800) == -7200    # 2050-01-15T12:00:00Z, -02
+    assert nuuk.offset_at(2540289600) == -3600    # 2050-07-01T12:00:00Z, -01
+
+# A pre-1900 local-mean-time offset is not a whole number of minutes: Monrovia was -2670 s
+# (-00:44:30). The rendered offset must keep the seconds or it names a different instant.
+fn sub_minute_offsets() -> None!:
+    mon := dt.zone("Africa/Monrovia")?
+    z := dt.from_epoch(13089600).in_zone(mon)    # 1970-06-01T12:00:00Z
+    assert z.offset == -2670
+    assert z.to_iso8601() == "1970-06-01T11:15:30-00:44:30"
+    assert z.strftime("%z") == "-004430"
+
+fn name_errors() -> None!:
+    assert err_text(dt.zone("No/Such_Zone")) != "returned Ok"
+    assert err_text(dt.zone("")) != "returned Ok"
+    assert err_text(dt.zone("/etc/passwd")) != "returned Ok"
+    assert err_text(dt.zone("America/../../etc/passwd")) != "returned Ok"
+
+fn format_round_trip() -> None!:
+    d := dt.DateTime(2026, 7, 1, 12, 34, 56, 3)    # 2026-07-01 is a Wednesday (weekday 3)
+    assert dt.strftime(d, "%Y-%m-%d %H:%M:%S") == "2026-07-01 12:34:56"
+    assert dt.strftime(d, "%a %A %b %B") == "Wed Wednesday Jul July"
+    assert dt.strftime(d, "%j %I %p %y") == "182 12 PM 26"
+    assert dt.strftime(d, "%z %Z %%") == "+0000 UTC %"
+    assert dt.strftime(d, "%Q") == "%Q"    # unknown directive is copied through (CPython)
+    assert dt.strptime("2026-07-01 12:34:56", "%Y-%m-%d %H:%M:%S")? == d
+    s := "1999-12-31 23:59:59"
+    assert dt.strftime(dt.strptime(s, "%Y-%m-%d %H:%M:%S")?, "%Y-%m-%d %H:%M:%S") == s
+    assert dt.strptime("2026-182", "%Y-%j")? == dt.DateTime(2026, 7, 1, 0, 0, 0, 3)
+    assert dt.strptime("2024-366", "%Y-%j")? == dt.DateTime(2024, 12, 31, 0, 0, 0, 2)
+
+fn parse_errors() -> None!:
+    assert err_text(dt.strptime("2026-13-01", "%Y-%m-%d")) != "returned Ok"
+    assert err_text(dt.strptime("2026-02-30", "%Y-%m-%d")) != "returned Ok"
+    assert err_text(dt.strptime("2026-07-01x", "%Y-%m-%d")) != "returned Ok"
+    assert err_text(dt.strptime("2026-07-01", "%Y-%m-%d %H:%M")) != "returned Ok"
+    assert err_text(dt.strptime("2026-07-01", "%Y-%m-%d %Q")) != "returned Ok"
+    assert err_text(dt.strptime("2023-366", "%Y-%j")) != "returned Ok"
+
+# A caller-built DateTime can carry an out-of-range month/weekday; the name directives fault WITH the
+# value (never a silent wrap or a bare index error).
+fn out_of_range_month() -> None:
+    r := recover: dt.strftime(dt.DateTime(2026, 0, 1, 0, 0, 0, 4), "%b")
+    match r:
+        ?_: assert false, "month 0 must fault"
+        !e: assert e.error() == "month_name: month out of range: 0", e.error()
+
+fn out_of_range_weekday() -> None:
+    r := recover: dt.strftime(dt.DateTime(2026, 7, 1, 0, 0, 0, 9), "%a")
+    match r:
+        ?_: assert false, "weekday 9 must fault"
+        !e: assert e.error() == "weekday_name: wd must be 0..6 (0=Sunday), got 9", e.error()
+
+test fn dst_boundaries_match_cpython():
+    expect_ok(dst_boundaries())
+
+test fn in_zone_reports_local_fields_offset_and_abbreviation():
+    expect_ok(in_zone_is_a_local_view())
+
+test fn utc_zone_round_trips_epochs():
+    expect_ok(utc_round_trip())
+
+test fn fixed_and_southern_hemisphere_zones():
+    expect_ok(other_zones())
+
+test fn sub_minute_offsets_render_their_seconds():
+    expect_ok(sub_minute_offsets())
+
+test fn unknown_and_traversal_zone_names_are_errors():
+    expect_ok(name_errors())
+
+test fn strftime_and_strptime_round_trip_both_directions():
+    expect_ok(format_round_trip())
+
+test fn malformed_input_to_strptime_is_a_clean_error():
+    expect_ok(parse_errors())
+
+test fn out_of_range_month_faults_with_the_value():
+    out_of_range_month()
+
+test fn out_of_range_weekday_faults_with_the_value():
+    out_of_range_weekday()
