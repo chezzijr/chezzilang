@@ -9,7 +9,7 @@ The library surface (global builtins, methods on the built-in types, the runtime
   `m.get()`, `set.insert()`).
 - **Native modules** bind Rust functions through the FFI seam (see [Native FFI](#native-ffi)):
   `std.math`, `std.io`, `std.os`, `std.fs`, `std.time`, `std.process`, `std.rand`, `std.regex`,
-  `std.request`, `std.net`, `std.ffi`, `std.encoding`, `std.crypto`, `std.uuid`.
+  `std.request`, `std.net`, `std.ffi`, `std.encoding`, `std.crypto`, `std.compression`, `std.uuid`.
 - **Pure-Chezzi modules** are `.chz` files under `std/`: `std.string`, `std.csv`, `std.path`,
   `std.datetime`, `std.collections`, `std.concurrency.*`, `std.cmp`, `std.bisect`, `std.memoize`,
   `std.duration`, `std.flag`, `std.log`, `std.iter`, `std.json`, `std.cancel`.

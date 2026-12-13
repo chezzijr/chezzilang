@@ -435,14 +435,15 @@ fn std_regex_is_file_backed_with_native_marker() {
     assert_eq!(graph.modules.last().unwrap().id, graph.entry);
 }
 
-// Phase 4e — std.encoding/crypto/uuid/time are FILE-BACKED like std.regex: the resolver KEEPS the
-// `native` marker (runtime dispatch stays name-keyed via `native_members`) but loads the REAL
-// `std/<M>.chz` AST, whose bodyless `native fn` decls are the checker's sig source.
+// Phase 4e — std.encoding/crypto/compression/uuid/time are FILE-BACKED like std.regex: the resolver
+// KEEPS the `native` marker (runtime dispatch stays name-keyed via `native_members`) but loads the
+// REAL `std/<M>.chz` AST, whose bodyless `native fn` decls are the checker's sig source.
 #[test]
 fn enc_crypto_uuid_time_are_file_backed_with_native_marker() {
     for (imp, label, a_fn) in [
         ("std.encoding", "std.encoding", "base64_encode"),
         ("std.crypto", "std.crypto", "sha256"),
+        ("std.compression", "std.compression", "gzip"),
         ("std.uuid", "std.uuid", "v4"),
         ("std.time", "std.time", "now"),
     ] {

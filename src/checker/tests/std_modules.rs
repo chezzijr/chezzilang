@@ -1614,6 +1614,31 @@ fn crypto_fn_sigs_exact() {
 }
 
 #[test]
+fn compression_fn_sigs_exact() {
+    let sig = native_module_sig_via_graph("compression");
+    let expected: Vec<(&str, Vec<Ty>, Ty)> = vec![
+        ("gzip", vec![Ty::Bytes], Ty::Bytes),
+        ("gunzip", vec![Ty::Bytes], Ty::result(Ty::Bytes)),
+        ("zlib", vec![Ty::Bytes], Ty::Bytes),
+        ("unzlib", vec![Ty::Bytes], Ty::result(Ty::Bytes)),
+        ("deflate", vec![Ty::Bytes], Ty::Bytes),
+        ("inflate", vec![Ty::Bytes], Ty::result(Ty::Bytes)),
+    ];
+    assert_eq!(
+        sig.fns().count(),
+        expected.len(),
+        "std.compression fn count"
+    );
+    for (name, params, ret) in &expected {
+        let fs = sig
+            .certain_fn(name)
+            .unwrap_or_else(|| panic!("std.compression missing fn '{name}'"));
+        assert_eq!(&fs.params, params, "fn '{name}' params drifted");
+        assert_eq!(&fs.ret, ret, "fn '{name}' return drifted");
+    }
+}
+
+#[test]
 fn uuid_fn_sigs_exact() {
     let sig = native_module_sig_via_graph("uuid");
     let expected: Vec<(&str, Vec<Ty>, Ty)> = vec![

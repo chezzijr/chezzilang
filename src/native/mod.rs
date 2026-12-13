@@ -19,6 +19,7 @@
 // only reached on unix. All supported Chezzi targets are unix; non-unix is unsupported by design.
 #[cfg(unix)]
 pub mod cffi;
+pub mod compression;
 pub mod concurrency;
 pub mod crypto;
 pub mod encoding;
@@ -723,6 +724,7 @@ pub const MODULES: &[(&str, &[Member])] = &[
     ("std.ffi", ffi::MEMBERS),
     ("std.encoding", encoding::MEMBERS),
     ("std.crypto", crypto::MEMBERS),
+    ("std.compression", compression::MEMBERS),
     ("std.uuid", uuid::MEMBERS),
     ("std.concurrency", concurrency::MEMBERS),
 ];
@@ -1042,6 +1044,23 @@ mod tests {
         assert_eq!(uid, ["v4", "uuid_seed"]);
     }
 
+    /// `std.compression` is a native (virtual) module: one-shot gzip/zlib/raw DEFLATE, all inline.
+    #[test]
+    fn native_compression_module_is_wired() {
+        assert_eq!(
+            native_name(&["std".into(), "compression".into()]),
+            Some("std.compression")
+        );
+        let comp: Vec<&str> = native_members("std.compression")
+            .iter()
+            .map(|(n, _, _)| *n)
+            .collect();
+        assert_eq!(
+            comp,
+            ["gzip", "gunzip", "zlib", "unzlib", "deflate", "inflate"]
+        );
+    }
+
     #[test]
     fn native_name_recognizes_the_three_native_modules() {
         assert_eq!(
@@ -1172,15 +1191,17 @@ mod tests {
     }
 
     /// Fast / pure / host-I/O natives must NOT be offloaded: pure CPU transforms (math, crypto,
-    /// encoding, regex, ffi, the RNG draws) are cheap, and most `std.os` members touch process state
-    /// the off-heap host cannot serve. Mislabeling one as blocking would bounce it through the pool
-    /// for nothing — or, for a host-state member, reach an `unreachable!` on the off-heap host. The
-    /// two unbounded-syscall `std.os` members (`_which`, `username`) are the named exception below.
+    /// compression, encoding, regex, ffi, the RNG draws) are cheap, and most `std.os` members touch
+    /// process state the off-heap host cannot serve. Mislabeling one as blocking would bounce it
+    /// through the pool for nothing — or, for a host-state member, reach an `unreachable!` on the
+    /// off-heap host. The two unbounded-syscall `std.os` members (`_which`, `username`) are the
+    /// named exception below.
     #[test]
     fn every_pure_and_host_state_module_member_is_inline() {
         for module in [
             "std.math",
             "std.crypto",
+            "std.compression",
             "std.encoding",
             "std.uuid",
             "std.rand",

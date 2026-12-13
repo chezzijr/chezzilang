@@ -346,6 +346,24 @@ and `argon2id` are deliberately slow by design; the combined work caps bound the
 seconds (not minutes or days), and a cancelled task does not interrupt the derivation (the call is
 not a cancellation point).
 
+### `std.compression`
+One-shot gzip (RFC 1952), zlib (RFC 1950) and raw DEFLATE (RFC 1951), backed by the owner-approved
+`flate2` crate (pure-Rust `miniz_oxide` backend, pinned in `crates/chezzi-native/Cargo.toml`) at the
+default compression level (6):
+- `gzip(data: bytes) -> bytes` / `gunzip(data: bytes) -> bytes!`
+- `zlib(data: bytes) -> bytes` / `unzlib(data: bytes) -> bytes!`
+- `deflate(data: bytes) -> bytes` / `inflate(data: bytes) -> bytes!`
+
+Compression is infallible (the sink is a `Vec`); decompression is `!e` on corrupt or truncated input,
+never a panic. `gunzip` decodes **every concatenated gzip member** (RFC 1952) and rejects trailing
+bytes that are not another member; gzip verifies CRC-32 + ISIZE, zlib verifies Adler-32; raw DEFLATE
+carries no checksum, so a flipped byte there can decode to different data and only a truncated stream
+is a reliable `!e`. Every decompressor caps its output at **256 MiB**: a small compressed bomb is a
+`!e`, not an unbounded allocation. The cap is **per call** — there is no process-wide decompression
+budget, so N concurrent calls can hold N × 256 MiB, and a host allocation failure aborts the process
+rather than becoming a `!e`. There is no streaming handle (read the whole payload with
+`io.read_bytes`); there is no zip or tar.
+
 ### `std.uuid`
 RFC 4122 version-4 (random) UUIDs. `v4() -> str` returns a fresh random UUID as the canonical 36-char
 `8-4-4-4-12` lowercase-hex string (version nibble `4`, variant in `8/9/a/b`).

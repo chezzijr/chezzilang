@@ -1,0 +1,34 @@
+# std.compression — one-shot gzip / zlib / raw DEFLATE (P2 Unit 4).
+#
+# FILE-BACKED, IMPORT-GATED native module (same pattern as std/crypto.chz). Its functions are in
+# scope ONLY after `import std.compression` (or an `import … from std.compression`). The resolver
+# loads this real file (keeping the `native` marker), and the checker harvests the `native fn`
+# declarations below as the module's SIGNATURE source.
+#
+# Every declaration is BODY-LESS: the implementations stay native (name-keyed in
+# `src/native/compression.rs`, dispatched via `native_members("std.compression")`). They are backed
+# by the owner-approved `flate2` crate (pure-Rust miniz_oxide backend, pinned in
+# `crates/chezzi-native/Cargo.toml`).
+#
+# A COMPRESSOR is infallible (`-> bytes`): its sink is a `Vec`, which cannot fail to write. A
+# DECOMPRESSOR is `-> bytes!`: a corrupt or truncated stream is a recoverable error, never a panic.
+# gzip verifies CRC-32 + ISIZE and zlib verifies Adler-32; raw DEFLATE has NO checksum, so a flipped
+# byte there can decode to different data and only a truncated stream is a reliable `!e`.
+#
+# The output of every decompressor is capped at 256 MiB PER CALL: a small compressed "bomb" must
+# not allocate without bound, but N concurrent calls can hold N x 256 MiB (there is no process-wide
+# budget). There is no streaming handle; for a file use `io.read_bytes` / `io.write_bytes`.
+
+# gzip (RFC 1952) compression at the default level (6)
+native fn gzip(data: bytes) -> bytes
+# decompress a gzip stream, all concatenated members included; verifies each member's CRC-32
+# and length, and rejects trailing non-member bytes (`!e` on corrupt/truncated input)
+native fn gunzip(data: bytes) -> bytes!
+# zlib (RFC 1950) compression at the default level (6)
+native fn zlib(data: bytes) -> bytes
+# decompress one zlib stream, verifying its Adler-32 (`!e` on corrupt/truncated input)
+native fn unzlib(data: bytes) -> bytes!
+# raw DEFLATE (RFC 1951) compression at the default level (6)
+native fn deflate(data: bytes) -> bytes
+# decompress raw DEFLATE (`!e` on a truncated stream; it carries no checksum)
+native fn inflate(data: bytes) -> bytes!

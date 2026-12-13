@@ -14,6 +14,9 @@ argon2 = { version = "=0.6.0", default-features = false, features = ["alloc"] }
 chacha20poly1305 = { version = "=0.11.0", default-features = false, features = ["alloc"] }
 pbkdf2 = { version = "=0.13.0", features = ["sha2"] }
 subtle = "=2.6.1"
+# P2 Unit 4 — `std.compression` one-shot gzip/zlib/raw DEFLATE (owner-approved `flate2`, pure-Rust
+# miniz_oxide backend by default).
+flate2 = "=1.1.11"
 libc = "0.2.186"
 libffi = "3"
 libloading = "0.8"

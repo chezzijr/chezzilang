@@ -52,6 +52,11 @@ The core language is implemented through M24 and still evolves:
   `aead_seal`/`aead_open` (ChaCha20-Poly1305) and constant-time `ct_eq`, on the owner-approved
   RustCrypto crates pinned in `crates/chezzi-native/Cargo.toml`; every invalid parameter is a
   recoverable `!e` (PBKDF2 ≤ 10M iters / 1 MiB / 2M total work, Argon2 m ≤ 256 MiB / t ≤ 1024 / p ≤ 256 / m*t ≤ 2^20);
+- the P2 `std.compression` one-shot codecs (2026-12-13, plan `2026-12-12-stdlib-p2`):
+  `gzip`/`gunzip`, `zlib`/`unzlib` and `deflate`/`inflate` on the pinned `flate2`; compression is
+  infallible, decompression is `!e` on corrupt/truncated input (gzip CRC-32, zlib Adler-32, raw
+  DEFLATE truncation only), `gunzip` decodes every concatenated member and rejects trailing garbage,
+  and every decoder caps output at 256 MiB per call so a bomb is `!e`;
 - packages from a local path or a git tag/commit: per-package import aliases, a `chezzi.lock` that
   pins a full commit, `chezzi add`/`fetch`/`vendor`, and a package-shipped `.so` through
   `[libraries]` (2026-12-07, plan `2026-12-07-package-manager`);

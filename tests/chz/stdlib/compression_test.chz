@@ -1,0 +1,61 @@
+# tests/chz/stdlib/compression_test.chz — P2 Unit 4: `std.compression` one-shot gzip/zlib/deflate.
+#
+# Every format round-trips the empty payload, text and all 256 byte values (so non-UTF-8 binary is
+# covered). A corrupt or truncated stream is a recoverable `!e`, never a panic. The 256 MiB output
+# cap is exercised in `src/native/compression.rs` with a tiny limit, so this suite stays cheap.
+#
+# Run: `cargo run --bin chezzi -- test tests/chz/stdlib/compression_test.chz`.
+
+import std.compression
+import std.binary as bin
+
+fn expect_ok(r: None!):
+    match r:
+        ?_: pass
+        !e: assert false, e.error()
+
+fn err_text[T](r: T!) -> str:
+    match r:
+        ?_: return "returned Ok"
+        !e: return e.error()
+
+fn round_trips() -> None!:
+    binary := bytes.from_iter(0..256)
+    for payload in [b"", b"the quick brown fox jumps over the lazy dog\n", binary]:
+        gz := compression.gzip(payload)
+        assert gz.len() > 0, "gzip produced no bytes"
+        assert compression.gunzip(gz)? == payload
+        z := compression.zlib(payload)
+        assert compression.unzlib(z)? == payload
+        d := compression.deflate(payload)
+        assert compression.inflate(d)? == payload
+
+fn corrupt_streams_fault() -> None!:
+    text := b"compression round trip payload"
+    gz := compression.gzip(text)
+    # A flipped byte in the deflate body breaks the gzip CRC-32.
+    ba := bytearray.from_iter(gz)
+    ba[12] = ba[12] ^ 0xff
+    assert err_text(compression.gunzip(bytes.from_iter(ba))) != "returned Ok"
+    # A truncated member is an error, not a short success.
+    assert err_text(compression.gunzip(gz[0..gz.len() / 2])) != "returned Ok"
+
+    z := compression.zlib(text)
+    assert err_text(compression.unzlib(z[0..z.len() - 1])) != "returned Ok"
+
+    d := compression.deflate(text)
+    assert err_text(compression.inflate(d[0..d.len() - 1])) != "returned Ok"
+
+    # A stream in the wrong container is an error, not a panic.
+    assert err_text(compression.gunzip(z)) != "returned Ok"
+
+    # RFC 1952: a gzip file may be a series of members. All decode; trailing garbage is an error.
+    both := bin.join([compression.gzip(b"AAAA"), compression.gzip(b"BBBB")], b"")
+    assert compression.gunzip(both)? == b"AAAABBBB"
+    assert err_text(compression.gunzip(bin.join([compression.gzip(b"AAAA"), b"garbage"], b""))) != "returned Ok"
+
+test fn every_format_round_trips_empty_text_and_binary():
+    expect_ok(round_trips())
+
+test fn corrupt_or_truncated_streams_are_recoverable_errors():
+    expect_ok(corrupt_streams_fault())
