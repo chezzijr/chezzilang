@@ -27,11 +27,16 @@ impl Parser {
     }
 
     pub(super) fn parse_expr(&mut self) -> PResult<Expr> {
-        self.parse_bp(0)
+        // A chain may continue on the next line only when this expression is a whole value: a
+        // binary operator's right operand passes `false` (see `parse_bp`), so `a + b` newline
+        // `.foo` still ends the statement.
+        self.parse_bp(0, true)
     }
 
     /// Precedence-climbing core. `min_bp` is the minimum left binding power that may bind here.
-    fn parse_bp(&mut self, min_bp: u8) -> PResult<Expr> {
+    /// `allow_newline` lets the first operand's postfix chain continue onto a deeper next line; a
+    /// binary operator's operand clears it, so a continuation never crosses an operator.
+    fn parse_bp(&mut self, min_bp: u8, allow_newline: bool) -> PResult<Expr> {
         self.depth += 1;
         if self.depth > MAX_DEPTH {
             return Err(self.too_deep());
@@ -49,7 +54,7 @@ impl Parser {
         let mut lhs = if matches!(self.peek(), Token::Not) && min_bp <= NOT_BP {
             let not_span = self.cur_span();
             self.advance();
-            let expr = self.parse_bp(NOT_BP)?;
+            let expr = self.parse_bp(NOT_BP, allow_newline)?;
             Expr {
                 id: crate::ast::NodeId::fresh(),
                 kind: ExprKind::Unary {
@@ -74,7 +79,7 @@ impl Parser {
                 span,
             }
         } else {
-            self.parse_unary()?
+            self.parse_unary(allow_newline)?
         };
         let mut chain = 0usize;
         while let Some((op, l_bp, r_bp)) = infix_op(self.peek()) {
@@ -109,7 +114,7 @@ impl Parser {
                 };
                 continue;
             }
-            let rhs = self.parse_bp(r_bp)?;
+            let rhs = self.parse_bp(r_bp, false)?;
             let span = lhs.span;
             lhs = match op {
                 // TICKET-077: a comparison operator CHAINS with any further comparison at the same
@@ -129,7 +134,7 @@ impl Parser {
                             return Err(self.too_deep());
                         }
                         self.advance();
-                        let next_rhs = self.parse_bp(next_r)?;
+                        let next_rhs = self.parse_bp(next_r, false)?;
                         operands.push(next_rhs);
                         ops.push(next_op);
                     }
@@ -179,7 +184,7 @@ impl Parser {
 
     /// Prefix unary operators (`-`, `!` error value, `?` present/success value), then a postfix
     /// chain. `not` is parsed one level up.
-    fn parse_unary(&mut self) -> PResult<Expr> {
+    fn parse_unary(&mut self, allow_newline: bool) -> PResult<Expr> {
         self.depth += 1;
         if self.depth > MAX_DEPTH {
             return Err(self.too_deep());
@@ -296,7 +301,7 @@ impl Parser {
                     span,
                 })
             } else {
-                let expr = self.parse_unary()?;
+                let expr = self.parse_unary(allow_newline)?;
                 Ok(Expr {
                     id: crate::ast::NodeId::fresh(),
                     kind: ExprKind::Unary {
@@ -307,14 +312,14 @@ impl Parser {
                 })
             }
         } else {
-            self.parse_postfix()
+            self.parse_postfix(allow_newline)
         };
         self.depth -= 1;
         result
     }
 
     /// A primary expression followed by any chain of `(call)`, `.field`, `[index]`, `?`.
-    fn parse_postfix(&mut self) -> PResult<Expr> {
+    fn parse_postfix(&mut self, allow_newline: bool) -> PResult<Expr> {
         // Same accounting as the infix loop in `parse_bp`: `x.f.f…` / `a[0][0]…` / `f().g()…` build a
         // left-leaning AST the walkers descend, and this loop never bumps `self.depth`. Count every
         // iteration (incl. the turbofish `continue` and the final non-folding one — an overcount of
@@ -333,6 +338,15 @@ impl Parser {
                 break;
             }
             e = match self.peek() {
+                // A dot that OPENS its line is a continuation the lexer spliced in (no Newline
+                // precedes it). It may continue the chain only when this postfix chain is a whole
+                // value; as a binary operand (`a + b` newline `.foo`) it ends the operand, so the
+                // statement ends at `b` and the dot line is a syntax error.
+                Token::Dot | Token::QuestionDot
+                    if !allow_newline && self.toks[self.pos].indent.is_some() =>
+                {
+                    break;
+                }
                 Token::LParen => {
                     self.advance();
                     let (args, named) = self.parse_call_args()?;
@@ -565,7 +579,7 @@ impl Parser {
             }
             return Ok(None);
         }
-        Ok(Some(Box::new(self.parse_bp(RANGE_BP + 1)?)))
+        Ok(Some(Box::new(self.parse_bp(RANGE_BP + 1, false)?)))
     }
 
     /// Parse the inside of a subscript `[ ... ]` (the `[` already consumed) and the closing `]`,

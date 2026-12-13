@@ -1876,3 +1876,97 @@ fn question_run_position_grid() {
         red.join("\n")
     );
 }
+
+// ===== multi-line method chains: `.` / `?.` continue across a newline =====
+
+/// The outermost postfix link's member name when `e` is `… .name` or `… ?.name` (with or without a
+/// call), so a chain test reads one line.
+fn last_link(e: &Expr) -> (String, bool) {
+    match &e.kind {
+        ExprKind::Call { callee, .. } => {
+            let (name, opt) = last_link(callee);
+            (name, opt)
+        }
+        // `?x` wraps the value (`?1?.to_float()`): the link is inside.
+        ExprKind::Unary { expr, .. } => last_link(expr),
+        ExprKind::Field { name, .. } => (name.clone(), false),
+        ExprKind::OptChain { name, .. } => (name.clone(), true),
+        other => panic!("expected a member link, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_leading_dot_continues_the_chain_on_a_deeper_line() {
+    let src = "xs := [1]\n    .map(fn(x: int) -> int: x)\n";
+    let e = let_value(src);
+    assert_eq!(last_link(&e), ("map".to_string(), false));
+}
+
+#[test]
+fn a_trailing_dot_continues_the_chain_on_a_deeper_line() {
+    let src = "xs := [1].\n    map(fn(x: int) -> int: x)\n";
+    let e = let_value(src);
+    assert_eq!(last_link(&e), ("map".to_string(), false));
+}
+
+#[test]
+fn an_optional_chain_continues_with_either_dot_form() {
+    let leading = "x := ?1\n    ?.to_float()\n";
+    assert_eq!(
+        last_link(&let_value(leading)),
+        ("to_float".to_string(), true)
+    );
+    let trailing = "x := ?1?.\n    to_float()\n";
+    assert_eq!(
+        last_link(&let_value(trailing)),
+        ("to_float".to_string(), true)
+    );
+}
+
+#[test]
+fn a_chain_continues_after_a_block_bodied_closure_argument() {
+    let src = "xs := [1]\nys := xs.map(fn(x: int) -> int:\n    return x\n)\n    .filter(fn(x: int) -> bool:\n        return x > 0\n    )\n";
+    let e = let_value(&src.replace("xs := [1]\n", ""));
+    assert_eq!(last_link(&e), ("filter".to_string(), false));
+}
+
+#[test]
+fn a_same_indent_leading_dot_is_not_a_continuation() {
+    let e = parse_err("fn f():\n    xs := [1]\n    ys := xs\n    .map(fn(x: int) -> int: x)\n");
+    assert!(e.message.contains("unexpected '.'"), "got: {e}");
+}
+
+#[test]
+fn a_dedented_leading_dot_is_not_a_continuation() {
+    let e = parse_err("fn f():\n    xs := [1]\n    ys := xs\n.map(fn(x: int) -> int: x)\n");
+    assert!(e.message.contains("unexpected '.'"), "got: {e}");
+}
+
+#[test]
+fn a_binary_operand_does_not_continue_the_chain() {
+    // `a + b` then a deeper `.to_float()` ends the statement at `b`; the dot starts a statement.
+    let e = parse_err("a := 1\nb := 2\nc := a + b\n    .to_float()\n");
+    assert!(e.message.contains("expected end of line"), "got: {e}");
+}
+
+#[test]
+fn a_leading_dot_five_is_not_a_continuation() {
+    let e = parse_err("xs := [1]\nys := xs\n    .5\n");
+    assert!(
+        e.message.contains("indented block") || e.message.contains("unexpected '.'"),
+        "got: {e}"
+    );
+}
+
+#[test]
+fn a_trailing_dot_needs_a_deeper_member_line() {
+    let e = parse_err("x := 1.\nprint(x)\n");
+    assert!(e.message.contains("expected identifier"), "got: {e}");
+}
+
+#[test]
+fn int_then_dot_keeps_its_chain_meaning() {
+    // `1.to_float()` is Int, Dot, Ident (the lexer does not eat a dot without a digit).
+    let e = let_value("x := 1.to_float()\n");
+    assert_eq!(last_link(&e), ("to_float".to_string(), false));
+}

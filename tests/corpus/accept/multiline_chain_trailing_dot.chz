@@ -1,0 +1,8 @@
+# rule: postfix, plainLet
+# The trailing-dot form: `expr.` ends its line and the member name opens a deeper line (the lexer
+# suppresses that line's layout, so the token stream is `<postfix> DOT NEWLINE <memberName> …`).
+xs := [1, 2, 3]
+ys := xs.
+    map(fn(x: int) -> int: x + 1)
+z := ?4?.
+    to_float()

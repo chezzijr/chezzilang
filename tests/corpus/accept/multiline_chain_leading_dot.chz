@@ -1,0 +1,8 @@
+# rule: postfix, plainLet
+# A method chain continues on a deeper line that opens with `.` (the lexer suppresses that line's
+# layout, so the token stream is `<postfix> NEWLINE DOT <memberName> …`). The indentation rule
+# itself is a parser check the BNF cannot state.
+xs := [1, 2, 3]
+ys := xs
+    .map(fn(x: int) -> int: x * 2)
+    .filter(fn(x: int) -> bool: x > 2)

@@ -51,6 +51,11 @@ struct Point:
   and bytes literals too, as in CPython, Go and Rust; a lone `\r` is not a newline. Blank / comment-only lines are ignored. A struct, enum, protocol
   or native body takes one declaration per logical line: two fields, two variants, or a variant and a
   method on one line is a parse error.
+- **A method chain continues a logical line across a newline** when the next content line is indented
+  deeper and either it opens with `.` / `?.` or the line before ends with `.` / `?.`. Those lines emit
+  no NEWLINE / INDENT / DEDENT: the chain is one logical line. Any other next line ends the statement.
+  A same-indent or dedented dot stays a syntax error. See
+  [operators](03-operators.md#4-operators--precedence).
 - **Identifiers:** letter or `_`, then letters/digits/`_`. Case-sensitive.
 - **Doc-comments:** the plain `#` lines *immediately above* a declaration (`fn`/method, `struct`,
   `enum`, `protocol`, `type` alias, top-level binding) are its doc.

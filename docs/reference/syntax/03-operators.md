@@ -23,6 +23,25 @@ Highest → lowest. Same row = same precedence, left-associative unless noted.
 The relative order follows Python (comparison looser than `..` < `|` < `^` < `&` < shifts).
 `0..1 << 2` is `0..4`; `x in 0..3` and `0..3 == 0..3` need no parentheses.
 
+**A method chain may continue on the next line.** Only `.` and `?.` continue a chain, in either
+form: a leading dot on a deeper-indented line, or a dot at the end of a line.
+
+```chezzi
+xs
+    .map(fn(x: int) -> int: x * 2)
+    .filter(fn(x: int) -> bool: x > 2)
+
+xs.
+    map(fn(x: int) -> int: x * 2)
+```
+
+The continuation line must be indented deeper than the line the chain started on; a same-indent or
+dedented dot is a syntax error, as in Python. No binary operator continues: `a + b` newline `.foo`
+ends the statement at `b`. The lexer joins the lines into ONE logical line (the `tokens` view shows
+no Newline between them), so the chain is an ordinary postfix chain and the AST, checker and engine
+are unchanged. `1.` is Int then Dot, so `1.to_float()` stays a method call and a leading `.5` is
+never a continuation.
+
 **Shifts and overflow.**
 
 - A shift amount outside `0..64` is a runtime error. A constant one (`x << 64`, `x >>= -1`) is a type

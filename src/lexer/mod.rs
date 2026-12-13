@@ -823,6 +823,13 @@ pub struct Lexer {
     /// Whether the last emitted token ends an operand ([`ends_operand`]): a `??` after one can
     /// be the coalesce, a `??` after anything else is two prefix `?` ([`Lexer::question`]).
     after_operand: bool,
+    /// The last non-layout token was `.` / `?.`: the line just ended mid-chain, so the NEXT line
+    /// continues the same logical line (see [`Lexer::chain_continues`]).
+    after_dot: bool,
+    /// The leading-space width of the current content line. A chain continuation line must be
+    /// deeper than the line the chain started on, and this stays at that start across the
+    /// suppressed continuation lines.
+    line_width: usize,
 }
 
 impl Lexer {
@@ -848,6 +855,8 @@ impl Lexer {
             hole_comment: None,
             doc_comments: Vec::new(),
             after_operand: false,
+            after_dot: false,
+            line_width: 0,
         }
     }
 
@@ -1128,6 +1137,14 @@ impl Lexer {
                     // is frozen. Forward progress is guaranteed: we already advance()d past '\n'.
                     continue 'scan;
                 }
+                if self.chain_continues() {
+                    // IMPLICIT CHAIN CONTINUATION (multi-line method chains): the line just ended
+                    // mid-chain (`.`) or the next content line opens with `.` / `?.` at a deeper
+                    // indent, so the two are ONE logical line. Suppress the Newline exactly as the
+                    // bracket rule does: no layout, spans stay honest, and the parser sees an
+                    // ordinary postfix chain. `continue` (not recurse) keeps a long chain flat.
+                    continue 'scan;
+                }
                 self.at_line_start = true;
                 return Ok(Tok {
                     kind: Token::Newline,
@@ -1359,6 +1376,7 @@ impl Lexer {
                     return Err(self.error_at(start, &format!("unexpected character {other:?}")));
                 }
             };
+            self.after_dot = matches!(kind, Token::Dot | Token::QuestionDot);
             return Ok(Tok { kind, span, indent });
         }
     }
@@ -1399,6 +1417,62 @@ impl Lexer {
             line: span.line as usize,
             col: span.col as usize,
             message: message.to_string(),
+        }
+    }
+
+    /// Does the logical line continue past the newline just consumed? Multi-line method chains:
+    /// only `.` / `?.` continue a chain. Two forms:
+    ///   - a TRAILING dot: the last real token was `.` / `?.`, and the next content line starts
+    ///     with a member name (a word char — `1.` then `5` is not a chain);
+    ///   - a LEADING dot: the next content line starts with `.` / `?.` (not `..` / `?..`) and a
+    ///     member name follows it (a leading `.5` is not a chain).
+    ///
+    /// Either way the continuation line must be indented DEEPER than the line the chain started on
+    /// (`line_width`, unchanged across suppressed lines), as in Python; a same-indent or dedented
+    /// dot keeps normal layout and stays a syntax error. Blank and comment-only lines between are
+    /// skipped. A tab in the continuation's indentation is not a chain: `scan_indentation` rejects
+    /// it with its own message.
+    fn chain_continues(&self) -> bool {
+        let mut i = self.pos;
+        loop {
+            let mut width = 0;
+            while self.chars.get(i) == Some(&' ') {
+                i += 1;
+                width += 1;
+            }
+            match self.chars.get(i) {
+                None => return false,
+                Some('\n') => {
+                    i += 1;
+                    continue;
+                }
+                Some('#') => {
+                    while !matches!(self.chars.get(i), None | Some('\n')) {
+                        i += 1;
+                    }
+                    continue;
+                }
+                Some(_) => {
+                    if width <= self.line_width || self.chars.get(i) == Some(&'\t') {
+                        return false;
+                    }
+                    let at = |j: usize| self.chars.get(j).copied();
+                    // A member name starts like an identifier (letter or `_`), never a digit:
+                    // `.5` is not a chain.
+                    let name_after =
+                        |j: usize| at(j).is_some_and(|c| c.is_alphabetic() || c == '_');
+                    if self.after_dot {
+                        return name_after(i);
+                    }
+                    return match (at(i), at(i + 1), at(i + 2)) {
+                        (Some('.'), Some('.'), _) => false,
+                        (Some('.'), _, _) => name_after(i + 1),
+                        (Some('?'), Some('.'), Some('.')) => false,
+                        (Some('?'), Some('.'), _) => name_after(i + 2),
+                        _ => false,
+                    };
+                }
+            }
         }
     }
 
@@ -1471,6 +1545,7 @@ impl Lexer {
 
             // 5. a real content line at column `width` — compare against the indent stack
             let span = self.span_at(self.pos);
+            self.line_width = width;
             return match indent_step(&mut self.indents, width) {
                 Ok(layout) => Ok(Some(
                     layout
