@@ -165,8 +165,9 @@ impl Checker {
     /// Does the method `method` on receiver type `recv_ty` declare its OWN `[U]` type params? Only a
     /// user struct/enum method can; a builtin (`str`/`list`/…) member never does. Used to gate
     /// the member-level turbofish (`obj.method[A](x)`): a turbofish on anything else is an arity error.
-    /// `None` when the receiver is a module with no member (and no type) `method`: a miss, which the
-    /// module arm reports as one before any turbofish arity.
+    /// `None` when the receiver has no member `method` at all: the call is a miss, and the caller
+    /// must fall through to the ONE missing-method diagnostic — never report a turbofish arity error
+    /// for a method that does not exist (`s.into[int]()` said "takes no type argument(s)").
     pub(super) fn member_own_type_params(&self, recv_ty: &Ty, method: &str) -> Option<bool> {
         if let Ty::Module(mname) = recv_ty
             && let Some(sig) = self
@@ -178,30 +179,43 @@ impl Checker {
         {
             return None;
         }
-        Some(self.method_own_type_params(recv_ty, method))
+        self.method_own_type_params(recv_ty, method)
     }
 
-    fn method_own_type_params(&self, recv_ty: &Ty, method: &str) -> bool {
+    fn method_own_type_params(&self, recv_ty: &Ty, method: &str) -> Option<bool> {
+        // A member the type inherits from a protocol (Eq's `ne`, Sized's `is_empty`) is still a
+        // member: a turbofish on it is an arity error, not a miss. Read it from the ONE method set.
+        let exists_intrinsic = || self.intrinsic_method(recv_ty, method).is_some();
         match recv_ty {
-            Ty::Struct(sname, _) => self
-                .structs
-                .get(sname)
-                .and_then(|info| info.methods.get(method))
-                .is_some_and(|sig| !sig.type_params.is_empty()),
-            Ty::Enum(ename, _) => self
-                .enum_methods
-                .get(ename)
-                .and_then(|ms| ms.get(method))
-                .is_some_and(|sig| !sig.type_params.is_empty()),
+            Ty::Struct(sname, _) => {
+                let own = self
+                    .structs
+                    .get(sname)
+                    .and_then(|info| info.methods.get(method))
+                    .map(|sig| !sig.type_params.is_empty());
+                own.or_else(|| exists_intrinsic().then_some(false))
+            }
+            Ty::Enum(ename, _) => {
+                let own = self
+                    .enum_methods
+                    .get(ename)
+                    .and_then(|ms| ms.get(method))
+                    .map(|sig| !sig.type_params.is_empty());
+                own.or_else(|| exists_intrinsic().then_some(false))
+            }
             // A module-qualified fn (`geo.empty_list[int]()`): the module's own fns live in the
             // module sig, not in `structs`/`enums` — without this arm a generic module fn was told it
             // "declares no own type parameters" and its turbofish was an unreachable feature.
-            Ty::Module(mname) => self
-                .imported_modules
-                .get(mname)
-                .and_then(|id| self.module_sigs.get(id))
-                .and_then(|s| s.certain_fn(method))
-                .is_some_and(|sig| !sig.type_params.is_empty()),
+            Ty::Module(mname) => {
+                let sig = self
+                    .imported_modules
+                    .get(mname)
+                    .and_then(|id| self.module_sigs.get(id));
+                sig.map(|s| {
+                    s.certain_fn(method)
+                        .is_some_and(|f| !f.type_params.is_empty())
+                })
+            }
             // Reserved built-in receiver types: their harvested methods live in the re-seeded bare
             // `structs` tables (setup.rs phases 4c/5a), same as a user struct. Without these arms a
             // shipped generic method (`[1,2,3].map[int](...)`, `ex.submit[T](...)`) was told it
@@ -220,19 +234,30 @@ impl Checker {
             | Ty::Reader
             | Ty::Child => {
                 let bare = BuiltinType::of(recv_ty).map_or("", BuiltinType::name);
-                self.structs
+                // A reserved receiver has methods the arm dispatchers provide without a table
+                // row (`RwShared.len`, `List.iter`, `contains`), so a table miss cannot mean
+                // "absent" here. Keep the old arity answer; the nominal types below answer
+                // "absent" from the table they own.
+                Some(
+                    self.structs
+                        .get(bare)
+                        .and_then(|info| info.methods.get(method))
+                        .is_some_and(|sig| !sig.type_params.is_empty()),
+                )
+            }
+            Ty::Int | Ty::Float | Ty::Bool | Ty::Str | Ty::Bytes | Ty::ByteArray | Ty::Nil => {
+                // Scalars keep their harvested methods in `structs`; a protocol default or an
+                // intrinsic row is the other way a member exists. No member -> `None`, so the ONE
+                // missing-method diagnostic answers instead of a turbofish arity error.
+                let bare = BuiltinType::of(recv_ty).map_or("", BuiltinType::name);
+                let own = self
+                    .structs
                     .get(bare)
                     .and_then(|info| info.methods.get(method))
-                    .is_some_and(|sig| !sig.type_params.is_empty())
+                    .map(|sig| !sig.type_params.is_empty());
+                own.or_else(|| exists_intrinsic().then_some(false))
             }
-            Ty::Int
-            | Ty::Float
-            | Ty::Bool
-            | Ty::Str
-            | Ty::Bytes
-            | Ty::ByteArray
-            | Ty::Nil
-            | Ty::Func { .. }
+            Ty::Func { .. }
             | Ty::Tuple(_)
             | Ty::Param(_)
             | Ty::Result(..)
@@ -242,7 +267,7 @@ impl Checker {
             | Ty::Width(_)
             | Ty::Protocol(..)
             | Ty::Unknown
-            | Ty::Var(_) => false,
+            | Ty::Var(_) => Some(false),
         }
     }
 

@@ -772,10 +772,33 @@ fn completion_none_outside_member_context() {
 }
 
 #[test]
-fn completion_none_after_call_receiver() {
-    // Documented limit: a receiver ending in `)` or `]` has no token to probe.
-    assert!(comp("fn f() -> List[int]:\n    return []\nf().\n", 2, 4).is_empty());
-    assert!(comp("xs := [1]\nxs[0].\n", 1, 6).is_empty());
+fn completion_after_call_and_index_receivers() {
+    // A call receiver: the binder probe asks for the call's RESULT type (`List[int]`), not the
+    // method-name token's signature.
+    let src = "fn f() -> List[int]:\n    return [1]\nf().\n";
+    let names = comp(src, 2, 4);
+    assert!(names.contains(&"push".to_string()), "got: {names:?}");
+
+    // An index receiver.
+    let src = "xs := [[1]]\nxs[0].\n";
+    let names = comp(src, 1, 6);
+    assert!(names.contains(&"push".to_string()), "got: {names:?}");
+
+    // A method-call receiver inside a longer chain.
+    let line = "xs.map(fn(x: int) -> int: x).";
+    let src = format!("xs := [1]\n{line}\n");
+    let names = comp(&src, 1, line.chars().count() as u32);
+    assert!(names.contains(&"push".to_string()), "got: {names:?}");
+
+    // A literal receiver.
+    let src = "\"x\".\n";
+    let names = comp(src, 0, 4);
+    assert!(names.contains(&"upper".to_string()), "got: {names:?}");
+
+    // A `)` inside a string argument is not a closer: the receiver is read from lexer tokens.
+    let src = "fn f(s: str) -> List[int]:\n    return [1]\nf(\")\").\n";
+    let names = comp(src, 2, 7);
+    assert!(names.contains(&"push".to_string()), "got: {names:?}");
 }
 
 #[test]
