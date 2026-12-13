@@ -808,6 +808,61 @@ fn completion_self_members_inside_a_method() {
     assert_eq!(names, ["name"]);
 }
 
+// ===== a half-typed line BELOW the cursor must not take hover/completion down =====
+
+/// An unterminated `"` after the cursor line: the probe trims it, so completion still answers and a
+/// hover on an earlier line still shows the type.
+#[test]
+fn unterminated_string_after_the_cursor_keeps_completion_and_hover() {
+    let src = "fn f():\n    xs := [1]\n    xs.\n\"unclosed\n";
+    let names = comp(src, 2, 7);
+    assert!(names.contains(&"push".to_string()), "got: {names:?}");
+    let h = hov(src, 1, 4).expect("hover on xs above the broken line");
+    assert_eq!(h.display, "List[int]");
+}
+
+/// The same buffer with the unterminated `"` on the line BEFORE the cursor: the probe would be
+/// inside the broken text, so both answer nothing rather than guess.
+#[test]
+fn unterminated_string_before_the_cursor_fails_honestly() {
+    let src = "fn f():\n    \"unclosed\n    xs := [1]\n    xs.\n";
+    assert!(comp(src, 3, 7).is_empty());
+    assert!(hov(&src.replace("    xs.\n", ""), 2, 4).is_none());
+}
+
+/// An unclosed `(` after the cursor is a PARSE error (the lexer succeeds), so the repair drops it
+/// and completion still answers. `diagnostics` never sees the repair: it reports the raw buffer's
+/// first real error, at its real span.
+#[test]
+fn unclosed_paren_after_the_cursor_keeps_completion() {
+    let src = "fn f():\n    xs := [1]\n    xs.\nf(\n";
+    let names = comp(src, 2, 7);
+    assert!(names.contains(&"push".to_string()), "got: {names:?}");
+    let ds = diag(src);
+    assert!(
+        !ds.is_empty(),
+        "diagnostics must still report the raw buffer"
+    );
+    assert_eq!(ds[0].line, 2, "the first raw error is the half-typed `xs.`");
+}
+
+/// A probe line inside a bracket opened above it: the kept prefix is still unclosed, so the repair
+/// appends the missing `]` and the probe runs.
+#[test]
+fn repair_appends_the_closers_open_on_the_kept_prefix() {
+    let src = "xs := [1]\nys := [\n  xs.\n]\n";
+    let names = comp(src, 2, 5);
+    assert!(names.contains(&"push".to_string()), "got: {names:?}");
+}
+
+/// A valid buffer takes the ordinary path: no truncation, the normal probe.
+#[test]
+fn valid_buffer_probe_is_unchanged() {
+    let src = "fn f():\n    xs := [1]\n    xs\n";
+    assert_eq!(hov(src, 1, 4).expect("hover on xs").display, "List[int]");
+    assert!(comp(src, 2, 7).is_empty(), "no dot, no member context");
+}
+
 #[test]
 fn completion_none_inside_a_string_or_a_comment() {
     // The dot must be a lexer `Dot` token: prose in a string literal or a comment is not a member

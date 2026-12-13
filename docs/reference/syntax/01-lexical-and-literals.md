@@ -67,6 +67,12 @@ struct Point:
     broken text still highlights, so a buffer mid-edit keeps its colors. An unterminated `"`, `b"` or
     triple-quoted literal only leaves its own text, to EOF, unhighlighted. Diagnostics still report
     the real error at its real span.
+  - Hover and completion are best effort on a buffer mid-edit. When the first lex/parse error sits
+    strictly BELOW the line being probed, the probe runs on a copy that keeps everything through
+    that line, drops the rest, and appends the `)` / `]` / `}` still open on the kept prefix. An
+    error on or above the probed line answers nothing (the probed code is inside the broken text),
+    and a hover or completion on the buffer being repaired never changes the diagnostics: they
+    always describe the real buffer.
   - A hover on a DECLARED function, method or struct constructor also lists its parameter names
     (`fn(a: int, b: str) -> bool`), including a variadic slot (`...xs: T`) and keyword-only
     parameters. A synthetic builtin constructor with no named parameters (`Shared(0)`) shows only

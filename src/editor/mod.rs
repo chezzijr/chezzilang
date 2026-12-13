@@ -271,10 +271,12 @@ pub struct HoverInfo {
 /// `span_diag` / `push_utf16_tokens`). Reverses the UTF-16 → char-column conversion, finds the lexer
 /// token under the cursor, then runs the SAME resolve → desugar → check pipeline as [`diagnostics`]
 /// over the live `source` and returns the type the checker inferred for the smallest expression /
-/// binding / field-name at that token. `None` when the cursor is off any symbol, the program fails
-/// to resolve (a lex/parse error, so there is no graph), or the position carries no recorded type
-/// (operators, keywords, desugared `?.`/`??`). A TYPE error elsewhere does NOT return `None`: the
-/// symbol under the cursor still reports the type inference got for it.
+/// binding / field-name at that token. `None` when the cursor is off any symbol, the program does
+/// not resolve on or before the cursor's line, or the position carries no recorded type (operators,
+/// keywords, desugared `?.`/`??`). A TYPE error elsewhere does NOT return `None`: the symbol under
+/// the cursor still reports the type inference got for it. A lex/parse error strictly BELOW the
+/// cursor line is repaired away by [`repair_through`], so a half-typed later line does not blank
+/// hover; the code being hovered must itself be inside the valid prefix.
 pub fn hover(path: &Path, source: &str, line: u32, character: u32) -> Option<HoverInfo> {
     let source = crate::lexer::strip_bom(source);
     // Reverse the UTF-16 column to a char column on the cursor's line.
@@ -294,7 +296,7 @@ pub fn hover(path: &Path, source: &str, line: u32, character: u32) -> Option<Hov
 
 fn hover_inner(path: &Path, source: &str, l1: u32, c1: u32) -> Option<HoverInfo> {
     use crate::checker;
-    let graph = editor_graph(path, source).ok()?;
+    let graph = probe_graph(path, source, (l1 - 1) as usize)?;
     let hit = checker::hover_type(&graph, l1, c1)?;
     Some(HoverInfo {
         display: hit.display,
@@ -302,6 +304,76 @@ fn hover_inner(path: &Path, source: &str, l1: u32, c1: u32) -> Option<HoverInfo>
         doc: hit.doc,
         members: hit.members,
     })
+}
+
+/// The graph a hover/completion probe runs on. The live buffer is usually mid-edit, and the one
+/// place that legitimately breaks it is BELOW the line being probed (an unterminated literal, an
+/// unclosed bracket on a later line). When the first resolve/lex/parse error sits after
+/// `probe_line0`, retry [`editor_graph`] on [`repair_after`]'s copy; when it sits on or before that
+/// line the probe is inside the broken text, and the caller answers nothing (honest failure). An
+/// error in an IMPORTED module is never repaired: only the entry buffer's text is ours to rewrite.
+fn probe_graph(
+    path: &Path,
+    source: &str,
+    probe_line0: usize,
+) -> Option<crate::resolver::ModuleGraph> {
+    use crate::resolver;
+    match editor_graph(path, source) {
+        Ok(graph) => Some(graph),
+        Err(e) => {
+            if e.path
+                .as_deref()
+                .is_some_and(|p| resolver::canonical_or_abs(p) != resolver::canonical_or_abs(path))
+            {
+                return None;
+            }
+            let err_line0 = e.span.line.checked_sub(1)? as usize;
+            if err_line0 <= probe_line0 {
+                return None;
+            }
+            editor_graph(path, &repair_through(source, probe_line0)).ok()
+        }
+    }
+}
+
+/// The probe's best-effort copy of a mid-edit buffer: keep everything through `probe_line0` and drop
+/// the rest, then append the closers still open on the kept prefix. Later lines cannot name anything
+/// the probe needs, and dropping them removes BOTH the first error and any breakage it masked (a lex
+/// error stops the lexer before the parser sees an earlier parse error). The prefix's own token
+/// stream (never a char scan, so a bracket inside a string or comment does not count) supplies the
+/// closers; a prefix that does not even lex, or closes a bracket it did not open, is returned
+/// unclosed, and the caller's `.ok()` fails it. An unterminated literal needs no closer here: its
+/// error span points at the opener, which lies on or before the probe line, so the gate refuses it.
+fn repair_through(source: &str, probe_line0: usize) -> String {
+    let mut repaired: String = source
+        .lines()
+        .take(probe_line0 + 1)
+        .collect::<Vec<_>>()
+        .join("\n");
+    let (toks, err) = crate::lexer::tokenize_lossy(&repaired);
+    // Only a prefix that lexes cleanly can be trusted to report its own open brackets.
+    let mut open: Vec<&'static str> = Vec::new();
+    if err.is_none() {
+        for tok in &toks {
+            // Match on the punctuation itself, so no wildcard arm is needed on the token enum.
+            match tok.kind.lexeme() {
+                Some("(") => open.push(")"),
+                Some("[") => open.push("]"),
+                Some("{") => open.push("}"),
+                Some(")") if open.pop() != Some(")") => return repaired,
+                Some("]") if open.pop() != Some("]") => return repaired,
+                Some("}") if open.pop() != Some("}") => return repaired,
+                _ => {}
+            }
+        }
+    }
+    if !open.is_empty() {
+        repaired.push('\n');
+        for closer in open.iter().rev() {
+            repaired.push_str(closer);
+        }
+    }
+    repaired
 }
 
 /// Reverse of the `to_utf16` mapping in `span_diag`: given a line and a 0-based UTF-16 column, return
@@ -328,12 +400,14 @@ fn utf16_to_char_col(line: &str, utf16_col: u32) -> usize {
 /// its **1-based** `(line, col)` start (the key the checker's hover probe matches). Each token's char
 /// length reuses the exact per-kind logic from [`semantic_tokens`] (Ident → `chars().count()`,
 /// numbers → [`measure_number`], strings → [`measure_string`], else the lexeme length); layout tokens
-/// (Newline/Indent/Dedent/Eof) and a lex error yield `None`.
+/// (Newline/Indent/Dedent/Eof) yield `None`. The lossy stream is read: a lex error BELOW the cursor
+/// (a half-typed literal on a later line) leaves every token above it intact, and the probe's own
+/// repair decides whether the buffer is usable.
 fn token_at(source: &str, line0: usize, char_col: usize) -> Option<(u32, u32)> {
     use crate::lexer::{self, Token};
     let chars: Vec<char> = crate::lexer::source_chars(source);
     let line_starts = line_start_offsets(&chars);
-    let toks = lexer::tokenize(source).ok()?;
+    let (toks, _) = lexer::tokenize_lossy(source);
     let target_line = (line0 + 1) as u32; // tokens use 1-based lines
     for tok in &toks {
         if tok.span.line != target_line {

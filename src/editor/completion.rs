@@ -4,7 +4,9 @@
 //! member table (`Checker::members_of_ty` is the one enumerator).
 //!
 //! The buffer is incomplete by definition (`xs.` does not parse), so the cursor's line is rewritten
-//! at the same indent: a valid statement in the same block, keeping locals in scope.
+//! at the same indent: a valid statement in the same block, keeping locals in scope. A separate
+//! breakage BELOW the cursor line (an unterminated literal or an unclosed bracket) is dropped by the
+//! hover probe's own `repair_through`, so the two repairs compose without a second copy.
 //!
 //! Two probes, because the checker anchors a hover on a NAME token:
 //! - A receiver that is a name chain (`xs`, `self.cfg`, `m`) is probed as `print(<receiver>)` and the
@@ -158,7 +160,8 @@ fn member_context(chars: &[char], char_col: usize) -> Option<(String, String, us
 /// `None` when the expression starts on another line (a documented one-line limit).
 fn tokens_before_dot(source: &str, line0: usize, dot_col: usize) -> Option<String> {
     use crate::lexer::{self, Token};
-    let toks = lexer::tokenize(source).ok()?;
+    // Lossy: the dot is above any half-typed line below it, so the tokens before the error suffice.
+    let (toks, _) = lexer::tokenize_lossy(source);
     let target_line = line0 as u32 + 1;
     let dot_idx = toks.iter().position(|t| {
         t.span.line == target_line && t.span.col as usize == dot_col + 1 && t.kind == Token::Dot
