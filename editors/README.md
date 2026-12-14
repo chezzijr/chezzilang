@@ -26,6 +26,12 @@ module's functions/consts/types (`math.`), and a builtin receiver's method table
 shows its declared signature and doc. A receiver that ends in `)` or `]` (`f().`, `xs[0].`) has no
 token to probe and completes nothing.
 
+Completion also covers **import paths** (`import ` and `import x from ` list project modules,
+dependency aliases and every `std.*` module; `import std.` lists the std ones) and **bare names**
+(locals, params, module fns, types, imported modules/values, variants, builtins and keywords),
+filtered by the typed prefix. An import item replaces the whole dotted path, not just its last
+segment.
+
 **Go to definition** (`textDocument/definition`, Neovim's `gd`) jumps to the declaration of the
 symbol under the cursor: a local, parameter, loop/pattern binding, top-level `let`/`const`, free
 function, struct, enum, variant, module member or import binding, across modules (the target module

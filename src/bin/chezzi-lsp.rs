@@ -345,10 +345,11 @@ impl LanguageServer for Backend {
         })))
     }
 
-    /// `textDocument/completion`: the members of the expression before the `.` under the cursor.
-    /// All real work is `chezzi::editor::completion` (hover on the repaired buffer + the checker's
-    /// one member enumerator); this maps its rows to protocol items, including the same Markdown
-    /// rendering hover uses (a std doc may carry a fence or a bare `Heap[T]`).
+    /// `textDocument/completion`: import paths (`import `, `import std.`, `import x from `), the
+    /// members of an expression before a `.`, or the bare names visible at the cursor. All real
+    /// work is `chezzi::editor::completions`; this maps its rows to protocol items, including the
+    /// same Markdown rendering hover uses (a std doc may carry a fence or a bare `Heap[T]`) and a
+    /// `textEdit` for an import path (so the whole dotted path is replaced, not its last segment).
     async fn completion(&self, params: CompletionParams) -> Result<Option<CompletionResponse>> {
         let uri = params.text_document_position.text_document.uri;
         let pos = params.text_document_position.position;
@@ -363,29 +364,42 @@ impl LanguageServer for Backend {
             .to_file_path()
             .unwrap_or_else(|_| std::path::PathBuf::from(uri.path()));
         let items: Vec<CompletionItem> =
-            chezzi::editor::completion(&path, &text, pos.line, pos.character)
+            chezzi::editor::completions(&path, &text, pos.line, pos.character)
                 .into_iter()
-                .map(|m| CompletionItem {
-                    label: m.name,
-                    kind: Some(match m.kind {
-                        chezzi::checker::MemberKind::Field => CompletionItemKind::FIELD,
-                        chezzi::checker::MemberKind::Method => CompletionItemKind::METHOD,
-                        chezzi::checker::MemberKind::Static | chezzi::checker::MemberKind::Fn => {
-                            CompletionItemKind::FUNCTION
-                        }
-                        chezzi::checker::MemberKind::Variant => CompletionItemKind::ENUM_MEMBER,
-                        chezzi::checker::MemberKind::Value => CompletionItemKind::VARIABLE,
-                        chezzi::checker::MemberKind::Const => CompletionItemKind::CONSTANT,
-                        chezzi::checker::MemberKind::Type => CompletionItemKind::STRUCT,
-                    }),
-                    detail: (!m.display.is_empty()).then_some(m.display),
-                    documentation: m.doc.map(|d| {
-                        Documentation::MarkupContent(MarkupContent {
-                            kind: MarkupKind::Markdown,
-                            value: escape_brackets_outside_code(&untag_fences(&d)),
+                .map(|c| {
+                    let kind = match c.kind {
+                        chezzi::editor::CompletionKind::Field => CompletionItemKind::FIELD,
+                        chezzi::editor::CompletionKind::Method => CompletionItemKind::METHOD,
+                        chezzi::editor::CompletionKind::Function => CompletionItemKind::FUNCTION,
+                        chezzi::editor::CompletionKind::Variant => CompletionItemKind::ENUM_MEMBER,
+                        chezzi::editor::CompletionKind::Value => CompletionItemKind::VARIABLE,
+                        chezzi::editor::CompletionKind::Const => CompletionItemKind::CONSTANT,
+                        chezzi::editor::CompletionKind::Type => CompletionItemKind::STRUCT,
+                        chezzi::editor::CompletionKind::Module => CompletionItemKind::MODULE,
+                        chezzi::editor::CompletionKind::Keyword => CompletionItemKind::KEYWORD,
+                    };
+                    let text_edit = c.replace.map(|(start, end)| {
+                        CompletionTextEdit::Edit(TextEdit {
+                            range: Range {
+                                start: Position::new(pos.line, start),
+                                end: Position::new(pos.line, end),
+                            },
+                            new_text: c.insert_text.unwrap_or_default(),
                         })
-                    }),
-                    ..Default::default()
+                    });
+                    CompletionItem {
+                        label: c.label,
+                        kind: Some(kind),
+                        detail: c.detail,
+                        documentation: c.doc.map(|d| {
+                            Documentation::MarkupContent(MarkupContent {
+                                kind: MarkupKind::Markdown,
+                                value: escape_brackets_outside_code(&untag_fences(&d)),
+                            })
+                        }),
+                        text_edit,
+                        ..Default::default()
+                    }
                 })
                 .collect();
         Ok(Some(CompletionResponse::Array(items)))

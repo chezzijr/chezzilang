@@ -527,6 +527,40 @@ fn module_file_span(graph: &ModuleGraph, idx: usize) -> Option<Span> {
     })
 }
 
+/// What a bare-name completion offers: the name, its kind (mapped to an LSP item kind), and a
+/// display string (a local's inferred type, empty when there is nothing useful to show).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NameHit {
+    pub name: String,
+    pub kind: NameKind,
+    pub display: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NameKind {
+    Local,
+    Fn,
+    Type,
+    Variant,
+    Module,
+    Keyword,
+}
+
+/// Editor-tooling introspection (LSP bare-name completion): every name visible at the 1-based
+/// `(line, col)` of a synthetic binder, gathered from the checker's own scope and module tables
+/// (locals, params, fns, types, imported modules/values, variants, builtins, keywords). Sorted and
+/// deduped. Runs the same deps-first pass as [`hover_type`], on the dedicated front-end stack.
+#[allow(dead_code)]
+pub fn names_at(graph: &ModuleGraph, line: u32, col: u32) -> Vec<NameHit> {
+    crate::on_frontend_stack_scoped(move || {
+        let mut c = Checker::new();
+        c.names_probe = Some((line, col));
+        c.names_entry = Some(graph.entry.clone());
+        c.run_graph_pass(graph, false);
+        c.names_result.take().unwrap_or_default()
+    })
+}
+
 /// FFI ROOT FIX (fix4): resolve the fully-resolved, width-bearing C signature of every `extern` fn
 /// in the graph, each in its DEFINING module's import/alias scope — the SINGLE resolver both backends
 /// consume so every alias spelling (local chain, named-import hop, qualified hop, mixed) resolves

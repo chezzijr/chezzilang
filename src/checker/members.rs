@@ -159,6 +159,73 @@ impl Checker {
         out
     }
 
+    /// Every name visible at the current point, for bare-name completion: locals and globals from
+    /// the scope stack, then the module's fns/types/aliases/protocols, imported modules/values/
+    /// variants, builtin fns/types and keywords. Sorted and deduped. The `display` is a local's
+    /// inferred type; names from the module tables carry none.
+    pub(super) fn visible_names(&self) -> Vec<NameHit> {
+        let mut out: Vec<NameHit> = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        let mut push = |name: &str, kind: NameKind, display: String| {
+            if name.is_empty()
+                || name.starts_with('$')
+                || name.starts_with("chezzi_")
+                || crate::ast::CarrierTemp::of(name).is_some()
+            {
+                return;
+            }
+            if seen.insert(name.to_string()) {
+                out.push(NameHit {
+                    name: name.to_string(),
+                    kind,
+                    display,
+                });
+            }
+        };
+        for scope in &self.scopes {
+            for (name, ty) in scope {
+                let kind = if matches!(ty, Ty::Module(_)) {
+                    NameKind::Module
+                } else {
+                    NameKind::Local
+                };
+                push(name, kind, ty.hover_display());
+            }
+        }
+        for name in self.functions.keys() {
+            push(name, NameKind::Fn, String::new());
+        }
+        for name in self.structs.keys() {
+            push(name, NameKind::Type, String::new());
+        }
+        for name in self.enums.keys() {
+            push(name, NameKind::Type, String::new());
+        }
+        for name in self.protocols.keys() {
+            push(name, NameKind::Type, String::new());
+        }
+        for name in self.aliases.keys() {
+            push(name, NameKind::Type, String::new());
+        }
+        for name in self.imported_modules.keys() {
+            push(name, NameKind::Module, String::new());
+        }
+        for name in self.imported_variants.keys() {
+            push(name, NameKind::Variant, String::new());
+        }
+        for b in crate::base::builtin::Builtin::ALL {
+            push(b.name(), NameKind::Fn, String::new());
+        }
+        for b in BuiltinType::ALL {
+            push(b.name(), NameKind::Type, String::new());
+        }
+        for (kw, _) in crate::lexer::KEYWORDS {
+            push(kw, NameKind::Keyword, String::new());
+        }
+        out.sort_by(|a, b| a.name.cmp(&b.name));
+        out
+    }
+
     /// A module's published surface: every exported slot (fn / value / const) and type.
     fn module_members(&self, name: &str, out: &mut Vec<Member>) {
         let Some(sig) = self

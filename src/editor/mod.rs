@@ -1696,3 +1696,5 @@ mod tests;
 
 mod completion;
 pub use completion::completion;
+mod completion_names;
+pub use completion_names::{Completion, CompletionKind, completions};

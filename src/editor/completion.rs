@@ -112,6 +112,20 @@ pub fn completion(path: &Path, source: &str, line: u32, character: u32) -> Vec<M
         .collect()
 }
 
+/// Whether the cursor sits in a `.`/member context (the dot is a real lexer token at exactly the
+/// prefix start). Used by the unified `completions` entry point to choose the member path even when
+/// the receiver's type has no members.
+pub(super) fn in_member_context(source: &str, line0: usize, char_col: usize) -> bool {
+    let Some(line_str) = source.lines().nth(line0) else {
+        return false;
+    };
+    let chars: Vec<char> = line_str.chars().collect();
+    let Some((_, dot_col)) = cursor_prefix(&chars, char_col) else {
+        return false;
+    };
+    super::token_at(source, line0, dot_col) == Some(((line0 + 1) as u32, dot_col as u32 + 1))
+}
+
 /// The identifier prefix typed before the cursor, and the `.` that opens the member context.
 /// `char_col` is a 0-based char index into `chars`. `None` outside a member context (including a
 /// range `..`).

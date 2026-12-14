@@ -368,7 +368,7 @@ fn completion_round_trip() {
 /// Outside a member context the same request answers an EMPTY array (never an error), so a client
 /// that fires completion on every keystroke keeps working.
 #[test]
-fn completion_outside_a_member_context_is_empty() {
+fn completion_outside_a_member_context_lists_bare_names() {
     let (mut stdin, rx, _guard, _init_resp) = start_server();
     send(
         &mut stdin,
@@ -386,8 +386,8 @@ fn completion_outside_a_member_context_is_empty() {
             Ok(msg) => {
                 if msg.contains("\"id\":2") {
                     assert!(
-                        msg.contains("\"result\":[]") && !msg.contains("\"error\""),
-                        "expected an empty array result: {msg}"
+                        msg.contains("print") && !msg.contains("\"error\""),
+                        "outside a member context, completion lists bare names: {msg}"
                     );
                     saw = true;
                     break;
@@ -986,4 +986,69 @@ fn document_highlight_round_trip() {
         }
     }
     assert!(saw, "never received a documentHighlight response for id 3");
+}
+
+/// `textDocument/completion` after `import std.` must list std modules, and the item must carry a
+/// `textEdit` replacing the whole dotted path.
+#[test]
+fn completion_import_std_round_trip() {
+    let (mut stdin, rx, _guard, _init_resp) = start_server();
+    send(
+        &mut stdin,
+        r#"{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file:///tmp/chezzi_lsp_import.chz","languageId":"chezzi","version":1,"text":"import std.\n"}}}"#,
+    );
+    send(
+        &mut stdin,
+        r#"{"jsonrpc":"2.0","id":4,"method":"textDocument/completion","params":{"textDocument":{"uri":"file:///tmp/chezzi_lsp_import.chz"},"position":{"line":0,"character":11}}}"#,
+    );
+
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    let mut saw = false;
+    while std::time::Instant::now() < deadline {
+        match rx.recv_timeout(Duration::from_secs(5)) {
+            Ok(msg) => {
+                if msg.contains("\"id\":4") {
+                    assert!(msg.contains("std.math"), "missing std.math: {msg}");
+                    assert!(
+                        msg.contains("textEdit"),
+                        "import item must carry a textEdit: {msg}"
+                    );
+                    saw = true;
+                    break;
+                }
+            }
+            Err(_) => break,
+        }
+    }
+    assert!(saw, "never received a completion response for id 4");
+}
+
+/// Bare-name completion lists a visible local.
+#[test]
+fn completion_bare_name_round_trip() {
+    let (mut stdin, rx, _guard, _init_resp) = start_server();
+    send(
+        &mut stdin,
+        r#"{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file:///tmp/chezzi_lsp_names.chz","languageId":"chezzi","version":1,"text":"alpha := 1\nal\n"}}}"#,
+    );
+    send(
+        &mut stdin,
+        r#"{"jsonrpc":"2.0","id":5,"method":"textDocument/completion","params":{"textDocument":{"uri":"file:///tmp/chezzi_lsp_names.chz"},"position":{"line":1,"character":2}}}"#,
+    );
+
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    let mut saw = false;
+    while std::time::Instant::now() < deadline {
+        match rx.recv_timeout(Duration::from_secs(5)) {
+            Ok(msg) => {
+                if msg.contains("\"id\":5") {
+                    assert!(msg.contains("alpha"), "missing the visible local: {msg}");
+                    saw = true;
+                    break;
+                }
+            }
+            Err(_) => break,
+        }
+    }
+    assert!(saw, "never received a completion response for id 5");
 }

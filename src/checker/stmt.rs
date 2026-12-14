@@ -74,6 +74,11 @@ impl Checker {
                 if refined {
                     declared = self.scopes[0][name].clone();
                 }
+                // EDITOR COMPLETION: the bare-name probe rides the same binder span. It records
+                // the names visible BEFORE the binder is declared (so the binder is not offered).
+                if self.names_probe.is_some() {
+                    self.names_record_at(span);
+                }
                 // EDITOR HOVER: the let-binding target (`x` in `x := …`) is a NAME, not an `Expr` the
                 // probe visits during `infer`; record it here. The statement span starts at the first
                 // binding name, so it is that token's position (single-name let — the common case).

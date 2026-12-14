@@ -636,6 +636,20 @@ impl Checker {
         }
     }
 
+    /// Record the visible names for a bare-name completion probe at the synthetic binder `span`.
+    /// Probe-gated (first hit wins, entry module only); off probe this is a single `None` check.
+    pub(super) fn names_record_at(&mut self, span: Span) {
+        let Some((pl, pc)) = self.names_probe else {
+            return;
+        };
+        if self.names_result.is_some() || self.current_module_id != self.names_entry {
+            return;
+        }
+        if span.line == pl && span.col == pc {
+            self.names_result = Some(self.visible_names());
+        }
+    }
+
     /// The DISPLAY-only constructor signature of a struct: `fn(field: T, …) -> Struct[T…]`, each
     /// field's name as its label. The ONE builder for both spellings' hover — bare (`Point(…)`)
     /// and module-qualified (`lib.Point(…)`) — so they cannot disagree.

@@ -1912,3 +1912,103 @@ fn definition_or_pattern_binder_jumps_to_first_alternative() {
     let loc = def(src, 6, 18).expect("definition on an or-pattern binder use");
     assert_eq!((loc.line, loc.col, loc.end_col), (5, 12, 13));
 }
+
+// ---------------------------------------------------------------------------
+// Completion: import paths, std modules, bare names.
+// ---------------------------------------------------------------------------
+
+fn comp_all(src: &str, line: u32, ch: u32) -> Vec<Completion> {
+    completions(
+        Path::new("/nonexistent/chezzi_editor/buf.chz"),
+        src,
+        line,
+        ch,
+    )
+}
+
+fn comp_labels(items: &[Completion]) -> Vec<&str> {
+    items.iter().map(|c| c.label.as_str()).collect()
+}
+
+#[test]
+fn completion_import_std_lists_std_modules() {
+    let items = comp_all("import std.\n", 0, 11);
+    let names = comp_labels(&items);
+    assert!(names.contains(&"std.math"), "got: {names:?}");
+    assert!(names.contains(&"std.string"), "got: {names:?}");
+    assert!(
+        names.contains(&"std.concurrency.collection"),
+        "got: {names:?}"
+    );
+}
+
+#[test]
+fn completion_from_import_lists_std_modules() {
+    let items = comp_all("import sqrt from std.\n", 0, 21);
+    let names = comp_labels(&items);
+    assert!(names.contains(&"std.math"), "got: {names:?}");
+}
+
+#[test]
+fn completion_import_lists_project_modules() {
+    let dir = std::env::temp_dir().join(format!(
+        "chezzi_comp_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let main = dir.join("main.chz");
+    std::fs::write(&main, "").unwrap();
+    std::fs::write(dir.join("lib.chz"), "").unwrap();
+    std::fs::create_dir_all(dir.join("core")).unwrap();
+    std::fs::write(dir.join("core").join("db.chz"), "").unwrap();
+    let items = completions(&main, "import \n", 0, 7);
+    let names = comp_labels(&items);
+    assert!(names.contains(&"lib"), "got: {names:?}");
+    assert!(names.contains(&"core.db"), "got: {names:?}");
+    assert!(names.contains(&"std.math"), "got: {names:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn completion_bare_name_lists_a_local() {
+    let items = comp_all("alpha := 1\nal\n", 1, 2);
+    assert!(
+        comp_labels(&items).contains(&"alpha"),
+        "got: {:?}",
+        comp_labels(&items)
+    );
+}
+
+#[test]
+fn completion_bare_name_lists_a_builtin() {
+    let items = comp_all("pr\n", 0, 2);
+    assert!(
+        comp_labels(&items).contains(&"print"),
+        "got: {:?}",
+        comp_labels(&items)
+    );
+}
+
+#[test]
+fn completion_bare_name_lists_a_param() {
+    let items = comp_all("fn f(beta: int):\n    be\n", 1, 6);
+    assert!(
+        comp_labels(&items).contains(&"beta"),
+        "got: {:?}",
+        comp_labels(&items)
+    );
+}
+
+#[test]
+fn completion_member_context_still_works() {
+    let items = comp_all("struct P:\n    x: int\np := P(1)\np.\n", 3, 2);
+    assert!(
+        comp_labels(&items).contains(&"x"),
+        "got: {:?}",
+        comp_labels(&items)
+    );
+}

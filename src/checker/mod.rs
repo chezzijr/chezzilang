@@ -1517,6 +1517,13 @@ struct Checker {
     /// scope tables store types only, so this is the one place a local's source location lives; it
     /// drains with its scope (`pop_scope`).
     local_decls: HashMap<(usize, usize, String), Span>,
+    /// EDITOR COMPLETION (LSP): a single-position probe at the synthetic binder of a bare-name
+    /// completion request (`None` for an ordinary check — zero overhead). See [`names_at`].
+    names_probe: Option<(u32, u32)>,
+    /// The entry module the names probe applies to (same gate as `hover_entry`).
+    names_entry: Option<ModuleId>,
+    /// First names-probe hit: the visible names at the binder, sorted.
+    names_result: Option<Vec<NameHit>>,
     /// TICKET-139 (W14-2) — bindings CERTAIN to hold one known function: an unannotated single-name
     /// `:=` of a top-level user fn or a closure literal, or a nested `fn`'s own name. Only a
     /// keyword call through such a binding is legal (labels are surface-only, so any other callee
