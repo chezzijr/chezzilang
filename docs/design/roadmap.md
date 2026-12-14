@@ -71,9 +71,9 @@ signature, `Error.origin` is one, and the std set is `Sized.is_empty` and `Eq.ne
 - **REPL.** Large value for scripting iteration. No `chezzi repl` subcommand exists.
 - **Formatter.** No `chezzi fmt` subcommand exists.
 - **Editor tooling** (`chezzi-lsp`; 2026-12-14: diagnostics, semantic tokens, hover, completion
-  (members, import paths, `std.*`, bare names), go-to-definition, and document highlight). Still
-  open: find references/rename, signature help, document symbols, auto-import code actions, and
-  definition for a field/method reached through a value receiver.
+  (members, import paths, `std.*`, bare names), go-to-definition, document highlight, signature
+  help, and parameter-name inlay hints). Still open: find references/rename, document symbols,
+  auto-import code actions, and definition for a field/method reached through a value receiver.
 
 **Closed or declined (one line each; the reasoning is in the history record):**
 

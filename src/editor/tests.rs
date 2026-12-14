@@ -2164,3 +2164,124 @@ fn completion_import_lists_only_direct_dependencies() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+// ---------------------------------------------------------------------------
+// Signature help and parameter-name inlay hints.
+// ---------------------------------------------------------------------------
+
+fn sig(src: &str, line: u32, ch: u32) -> Option<Signature> {
+    signature_help(
+        Path::new("/nonexistent/chezzi_editor/buf.chz"),
+        src,
+        line,
+        ch,
+    )
+}
+
+fn hints(src: &str) -> Vec<InlayHint> {
+    inlay_hints(Path::new("/nonexistent/chezzi_editor/buf.chz"), src)
+}
+
+#[test]
+fn signature_help_lists_a_direct_call() {
+    let src = "fn add(a: int, b: str) -> bool:\n    return true\nx := add(\n";
+    let s = sig(src, 2, 9).expect("cursor in the argument list");
+    assert_eq!(s.signature, "fn(a: int, b: str) -> bool");
+    assert_eq!(s.params, ["a: int", "b: str"]);
+    assert_eq!(s.active, 0);
+}
+
+#[test]
+fn signature_help_tracks_the_active_parameter() {
+    let src = "fn add(a: int, b: str) -> bool:\n    return true\nx := add(1, \n";
+    assert_eq!(sig(src, 2, 12).expect("second argument").active, 1);
+    // The outermost call wins: the inner one is closed.
+    let src = "fn add(a: int, b: int) -> int:\n    return a\nx := add(add(1, 2), \n";
+    assert_eq!(sig(src, 2, 20).expect("outer call").active, 1);
+}
+
+#[test]
+fn signature_help_reports_a_method_without_the_receiver() {
+    let src = "struct P:\n    n: int\n    fn bump(self, by: int) -> int:\n        return by\np := P(1)\np.bump(\n";
+    let s = sig(src, 5, 8).expect("cursor in the method's argument list");
+    assert_eq!(s.signature, "fn(by: int) -> int");
+    assert_eq!(s.params, ["by: int"]);
+}
+
+#[test]
+fn signature_help_none_outside_a_call() {
+    assert_eq!(sig("x := 1\n", 0, 6), None);
+    // A `(` inside a string is not a call.
+    assert_eq!(sig("s := \"add(1, \"\n", 0, 12), None);
+    // A call of a call result has no signature to show.
+    assert_eq!(sig("x := f()(\n", 0, 9), None);
+}
+
+#[test]
+fn inlay_hints_name_each_argument() {
+    let src = "fn add(a: int, b: str) -> bool:\n    return true\nx := add(1, \"s\")\n";
+    assert_eq!(
+        hints(src),
+        vec![
+            InlayHint {
+                line: 2,
+                col: 9,
+                label: "a:".into()
+            },
+            InlayHint {
+                line: 2,
+                col: 12,
+                label: "b:".into()
+            },
+        ]
+    );
+}
+
+#[test]
+fn inlay_hints_skip_a_keyword_argument() {
+    let src = "fn add(a: int, b: str) -> bool:\n    return true\nx := add(a=1, b=\"s\")\n";
+    assert_eq!(hints(src), Vec::new());
+    // A mixed call labels only the positional argument.
+    let src = "fn add(a: int, b: str) -> bool:\n    return true\nx := add(1, b=\"s\")\n";
+    assert_eq!(
+        hints(src),
+        vec![InlayHint {
+            line: 2,
+            col: 9,
+            label: "a:".into()
+        }]
+    );
+}
+
+#[test]
+fn inlay_hints_skip_a_defaulted_slot() {
+    let src = "fn f(a: int, b: int = 2) -> int:\n    return a\nx := f(1)\n";
+    assert_eq!(
+        hints(src),
+        vec![InlayHint {
+            line: 2,
+            col: 7,
+            label: "a:".into()
+        }]
+    );
+}
+
+#[test]
+fn inlay_hints_ignore_commas_inside_a_string() {
+    let src = "fn f(a: str, b: str) -> None:\n    pass\nf(\"x, y\", \"z\")\n";
+    assert_eq!(
+        hints(src),
+        vec![
+            InlayHint {
+                line: 2,
+                col: 2,
+                label: "a:".into()
+            },
+            InlayHint {
+                line: 2,
+                col: 10,
+                label: "b:".into()
+            },
+        ]
+    );
+}

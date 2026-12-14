@@ -1710,3 +1710,7 @@ mod completion;
 pub use completion::completion;
 mod completion_names;
 pub use completion_names::{Completion, CompletionKind, completions};
+mod signature;
+pub use signature::{Signature, signature_help};
+mod inlay;
+pub use inlay::{InlayHint, inlay_hints};

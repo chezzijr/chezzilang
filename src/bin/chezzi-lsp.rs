@@ -8,6 +8,10 @@
 //!   * **semantic tokens** — `textDocument/semanticTokens/full` classifies the lexer's token stream
 //!     (`chezzi::editor::semantic_tokens`), so a new keyword in the lexer highlights with no extra
 //!     grammar to maintain.
+//!   * **completion / hover / definition / highlights** — `chezzi::editor`'s checker probes.
+//!   * **signature help** (`textDocument/signatureHelp`) and **parameter-name inlay hints**
+//!     (`textDocument/inlayHint`) — the same function type hover renders, and the checker's own
+//!     argument check.
 //!
 //! Built only with the `lsp` feature (`cargo build --features lsp --bin chezzi-lsp`); the heavy async
 //! deps (tower-lsp + tokio) never touch the default build.
@@ -231,6 +235,14 @@ impl LanguageServer for Backend {
                 ),
                 // Hover (`K`): show the checker-inferred type of the symbol under the cursor.
                 hover_provider: Some(HoverProviderCapability::Simple(true)),
+                // Signature help: the call whose argument list the cursor is in (`(` and `,` retrigger).
+                signature_help_provider: Some(SignatureHelpOptions {
+                    trigger_characters: Some(vec!["(".to_string(), ",".to_string()]),
+                    retrigger_characters: Some(vec![",".to_string()]),
+                    work_done_progress_options: Default::default(),
+                }),
+                // Parameter-name inlay hints inside call arguments.
+                inlay_hint_provider: Some(OneOf::Left(true)),
                 // Go to definition (`gd`): the declaration of the symbol under the cursor.
                 definition_provider: Some(OneOf::Left(true)),
                 // Document highlight: every occurrence of the symbol under the cursor in the file.
@@ -446,6 +458,77 @@ impl LanguageServer for Backend {
             }),
             range: None,
         }))
+    }
+
+    /// `textDocument/signatureHelp`: the call whose argument list the cursor sits in, its declared
+    /// signature, and the active parameter. All work is `chezzi::editor::signature_help`; the
+    /// signature is the same function type a hover of the callee renders.
+    async fn signature_help(&self, params: SignatureHelpParams) -> Result<Option<SignatureHelp>> {
+        let uri = params.text_document_position_params.text_document.uri;
+        let pos = params.text_document_position_params.position;
+        let text = self
+            .docs
+            .lock()
+            .await
+            .get(&uri)
+            .cloned()
+            .unwrap_or_default();
+        let path = uri
+            .to_file_path()
+            .unwrap_or_else(|_| std::path::PathBuf::from(uri.path()));
+        let Some(sig) = chezzi::editor::signature_help(&path, &text, pos.line, pos.character)
+        else {
+            return Ok(None);
+        };
+        let parameters: Vec<ParameterInformation> = sig
+            .params
+            .iter()
+            .map(|p| ParameterInformation {
+                label: ParameterLabel::Simple(p.clone()),
+                documentation: None,
+            })
+            .collect();
+        Ok(Some(SignatureHelp {
+            signatures: vec![SignatureInformation {
+                label: sig.signature,
+                documentation: None,
+                parameters: Some(parameters),
+                active_parameter: Some(sig.active),
+            }],
+            active_signature: Some(0),
+            active_parameter: Some(sig.active),
+        }))
+    }
+
+    /// `textDocument/inlayHint`: the declared parameter name to show before each call argument.
+    /// `chezzi::editor::inlay_hints` supplies 0-based rows; the requested range is ignored (the list
+    /// is one per-argument row and the client filters it).
+    async fn inlay_hint(&self, params: InlayHintParams) -> Result<Option<Vec<InlayHint>>> {
+        let uri = params.text_document.uri;
+        let text = self
+            .docs
+            .lock()
+            .await
+            .get(&uri)
+            .cloned()
+            .unwrap_or_default();
+        let path = uri
+            .to_file_path()
+            .unwrap_or_else(|_| std::path::PathBuf::from(uri.path()));
+        let hints: Vec<InlayHint> = chezzi::editor::inlay_hints(&path, &text)
+            .into_iter()
+            .map(|h| InlayHint {
+                position: Position::new(h.line, h.col),
+                label: InlayHintLabel::String(h.label),
+                kind: Some(InlayHintKind::PARAMETER),
+                text_edits: None,
+                tooltip: None,
+                padding_left: Some(false),
+                padding_right: Some(true),
+                data: None,
+            })
+            .collect();
+        Ok(Some(hints))
     }
 
     /// `textDocument/definition` (`gd`): the declaration of the symbol under the cursor. All work is

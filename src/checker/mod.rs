@@ -1524,6 +1524,13 @@ struct Checker {
     names_entry: Option<ModuleId>,
     /// First names-probe hit: the visible names at the binder, sorted.
     names_result: Option<Vec<NameHit>>,
+    /// EDITOR INLAY HINTS (LSP): collect each call argument's declared parameter name (`false` for an
+    /// ordinary check — zero overhead). See [`inlay_hints`].
+    inlay_probe: bool,
+    /// The entry module the inlay probe applies to (same gate as `hover_entry`).
+    inlay_entry: Option<ModuleId>,
+    /// Collected parameter-name hints, deduped by `(line, col)` when the pass ends.
+    inlay_result: Vec<ParamHint>,
     /// TICKET-139 (W14-2) — bindings CERTAIN to hold one known function: an unannotated single-name
     /// `:=` of a top-level user fn or a closure literal, or a nested `fn`'s own name. Only a
     /// keyword call through such a binding is legal (labels are surface-only, so any other callee
@@ -1630,7 +1637,7 @@ mod witness_sig;
 mod writes;
 pub use entry::*;
 mod tables;
-pub use members::{HoverHit, Member, MemberKind, PROBE_BINDER};
+pub use members::{CallSig, HoverHit, Member, MemberKind, PROBE_BINDER, ParamHint};
 pub use tables::*;
 mod graph_pass;
 mod ty_util;

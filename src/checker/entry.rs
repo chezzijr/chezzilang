@@ -561,6 +561,24 @@ pub fn names_at(graph: &ModuleGraph, line: u32, col: u32) -> Vec<NameHit> {
     })
 }
 
+/// Editor-tooling introspection (LSP inlay hints): every call argument in the ENTRY module whose
+/// declaration carries a parameter name, at the argument's 1-based source position. Runs the same
+/// deps-first pass as [`hover_type`], on the dedicated front-end stack; the hints are deduped because
+/// an unannotated body can be inferred more than once. Empty for a buffer that does not resolve.
+#[allow(dead_code)]
+pub fn inlay_hints(graph: &ModuleGraph) -> Vec<ParamHint> {
+    crate::on_frontend_stack_scoped(move || {
+        let mut c = Checker::new();
+        c.inlay_probe = true;
+        c.inlay_entry = Some(graph.entry.clone());
+        c.run_graph_pass(graph, false);
+        let mut hits = std::mem::take(&mut c.inlay_result);
+        hits.sort_by_key(|h| (h.line, h.col));
+        hits.dedup_by_key(|h| (h.line, h.col));
+        hits
+    })
+}
+
 /// FFI ROOT FIX (fix4): resolve the fully-resolved, width-bearing C signature of every `extern` fn
 /// in the graph, each in its DEFINING module's import/alias scope — the SINGLE resolver both backends
 /// consume so every alias spelling (local chain, named-import hop, qualified hop, mixed) resolves

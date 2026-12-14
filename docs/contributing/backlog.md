@@ -51,9 +51,9 @@ From a fresh-dev audit (2026-06-23). None of these blocks an app, but each is a 
 No `chezzi repl`, no `chezzi fmt`, no registry (packages come from git upstream), no debugger, no
 docgen. Doc comments exist and are the hover text in the editor (a decl's `#` line, including every
 `native fn` in `std/*.chz`); the LSP (`src/bin/chezzi-lsp.rs`) does completion (members, import
-paths, `std.*` modules, bare names), go-to-definition, and document highlight. Still open: find
-references/rename, signature help, document symbols, and auto-import code actions. Details:
-[`roadmap.md` §3](../design/roadmap.md#3-language-and-tooling-gaps).
+paths, `std.*` modules, bare names), go-to-definition, document highlight, signature help, and
+parameter-name inlay hints. Still open: find references/rename, document symbols, and auto-import
+code actions. Details: [`roadmap.md` §3](../design/roadmap.md#3-language-and-tooling-gaps).
 
 ## Performance
 

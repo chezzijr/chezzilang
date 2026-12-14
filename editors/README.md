@@ -4,7 +4,7 @@ Two layers, both single-sourced from the compiler so language changes flow throu
 
 | Layer | What it does | Source of truth |
 | --- | --- | --- |
-| `chezzi-lsp` (LSP server) | Diagnostics + semantic-token highlighting + hover types (`K`) + member completion after `.` + go-to-definition (`gd`) + document highlight in any LSP editor (neovim, VSCode, …) | The compiler front-end (lexer / parser / checker). A new keyword in the lexer highlights with **no** extra config. |
+| `chezzi-lsp` (LSP server) | Diagnostics + semantic-token highlighting + hover types (`K`) + completion (members, imports, bare names) + go-to-definition (`gd`) + document highlight + signature help + parameter-name inlay hints in any LSP editor (neovim, VSCode, …) | The compiler front-end (lexer / parser / checker). A new keyword in the lexer highlights with **no** extra config. |
 | `vscode/syntaxes/chezzi.tmLanguage.json` (TextMate grammar) | Static syntax highlighting in VSCode (works with no server) | Generated from the lexer's `KEYWORDS` / `PUNCTUATION` tables — **never hand-edit it.** |
 
 The LSP is the primary, auto-extending path; the TextMate grammar is a static fallback for VSCode.
@@ -45,8 +45,17 @@ under the cursor in the same buffer, including its declaration. It is token-base
 spelling inside a string literal or a comment never matches. It is spelling-based, so a same-named
 shadow also highlights.
 
-Not yet: find references, rename, signature help, inlay hints, document symbols, folding, code
-actions.
+**Signature help** (`textDocument/signatureHelp`) shows a call's declared signature while the
+cursor is inside its argument list, with the active parameter tracked by top-level commas. The
+signature is the same function type hover renders, so a method's receiver is stripped and a
+builtin's native signature is shown. It answers nothing for a call of a call result (`f()(`) or a
+call opened on an earlier line.
+
+**Parameter-name inlay hints** (`textDocument/inlayHint`) show the declared parameter name before
+each call argument (`add(1, "x")` renders `add(a: 1, b: "x")`). An argument the user already wrote
+as `name=value`, a defaulted slot the callee fills itself, and a variadic pack produce no hint.
+
+Not yet: find references, rename, document symbols, folding, code actions.
 
 ### 1. Build the server
 

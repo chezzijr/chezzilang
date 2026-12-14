@@ -1052,3 +1052,86 @@ fn completion_bare_name_round_trip() {
     }
     assert!(saw, "never received a completion response for id 5");
 }
+
+/// Signature help in a call's argument list: the server advertises it, then answers with the
+/// declared signature and the active parameter.
+#[test]
+fn signature_help_round_trip() {
+    let (mut stdin, rx, _guard, init_resp) = start_server();
+    assert!(
+        init_resp.contains("signatureHelpProvider"),
+        "initialize did not advertise signatureHelpProvider: {init_resp}"
+    );
+    let text = "fn add(a: int, b: str) -> bool:\\n    return true\\nx := add(1, \\n";
+    send(
+        &mut stdin,
+        &format!(
+            r#"{{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{{"textDocument":{{"uri":"file:///tmp/chezzi_lsp_sig.chz","languageId":"chezzi","version":1,"text":"{text}"}}}}}}"#
+        ),
+    );
+    send(
+        &mut stdin,
+        r#"{"jsonrpc":"2.0","id":6,"method":"textDocument/signatureHelp","params":{"textDocument":{"uri":"file:///tmp/chezzi_lsp_sig.chz"},"position":{"line":2,"character":12}}}"#,
+    );
+
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    let mut saw = false;
+    while std::time::Instant::now() < deadline {
+        match rx.recv_timeout(Duration::from_secs(5)) {
+            Ok(msg) => {
+                if msg.contains("\"id\":6") {
+                    assert!(
+                        msg.contains("fn(a: int, b: str) -> bool"),
+                        "missing the declared signature: {msg}"
+                    );
+                    assert!(
+                        msg.contains("\"activeParameter\":1"),
+                        "wrong active parameter: {msg}"
+                    );
+                    saw = true;
+                    break;
+                }
+            }
+            Err(_) => break,
+        }
+    }
+    assert!(saw, "never received a signature-help response for id 6");
+}
+
+/// Parameter-name inlay hints over a call's arguments.
+#[test]
+fn inlay_hint_round_trip() {
+    let (mut stdin, rx, _guard, init_resp) = start_server();
+    assert!(
+        init_resp.contains("inlayHintProvider"),
+        "initialize did not advertise inlayHintProvider: {init_resp}"
+    );
+    let text = "fn add(a: int, b: int) -> bool:\\n    return true\\ns := add(1, 2)\\n";
+    send(
+        &mut stdin,
+        &format!(
+            r#"{{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{{"textDocument":{{"uri":"file:///tmp/chezzi_lsp_inlay.chz","languageId":"chezzi","version":1,"text":"{text}"}}}}}}"#
+        ),
+    );
+    send(
+        &mut stdin,
+        r#"{"jsonrpc":"2.0","id":7,"method":"textDocument/inlayHint","params":{"textDocument":{"uri":"file:///tmp/chezzi_lsp_inlay.chz"},"range":{"start":{"line":0,"character":0},"end":{"line":9,"character":0}}}}"#,
+    );
+
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    let mut saw = false;
+    while std::time::Instant::now() < deadline {
+        match rx.recv_timeout(Duration::from_secs(5)) {
+            Ok(msg) => {
+                if msg.contains("\"id\":7") {
+                    assert!(msg.contains("\"a:\""), "missing the `a:` hint: {msg}");
+                    assert!(msg.contains("\"b:\""), "missing the `b:` hint: {msg}");
+                    saw = true;
+                    break;
+                }
+            }
+            Err(_) => break,
+        }
+    }
+    assert!(saw, "never received an inlay-hint response for id 7");
+}

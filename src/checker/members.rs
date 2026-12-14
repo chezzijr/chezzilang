@@ -57,6 +57,56 @@ pub struct HoverHit {
     pub kind: HoverKind,
     pub doc: Option<String>,
     pub members: Vec<Member>,
+    /// The call structure when the hit is a function value (signature help), `None` otherwise.
+    pub call: Option<CallSig>,
+}
+
+/// A function type's parameters split for signature help: each parameter rendered `name: type` (the
+/// declaration's surface name when it has one), plus the return type. Built from the SAME `Ty` the
+/// hover display renders, so the two can never disagree.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CallSig {
+    /// One entry per parameter, in declaration order.
+    pub params: Vec<String>,
+    /// The return type, rendered for display.
+    pub ret: String,
+}
+
+impl CallSig {
+    /// The signature of a bare `Ty::Func`, or `None` for anything else (a non-callable value).
+    pub(super) fn of(ty: &Ty) -> Option<CallSig> {
+        let Ty::Func {
+            params,
+            ret,
+            labels,
+            ..
+        } = ty
+        else {
+            return None;
+        };
+        Some(CallSig {
+            params: params
+                .iter()
+                .enumerate()
+                .map(
+                    |(i, p)| match labels.names.get(i).and_then(Option::as_ref) {
+                        Some(name) => format!("{name}: {}", p.hover_display()),
+                        None => p.hover_display(),
+                    },
+                )
+                .collect(),
+            ret: ret.hover_display(),
+        })
+    }
+}
+
+/// One parameter-name inlay hint: the argument's source position (1-based, as the checker records
+/// spans) and the label (`name:`) the editor inserts before it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParamHint {
+    pub line: u32,
+    pub col: u32,
+    pub label: String,
 }
 
 impl Checker {

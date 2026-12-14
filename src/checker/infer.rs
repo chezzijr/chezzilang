@@ -632,6 +632,7 @@ impl Checker {
                 kind,
                 doc,
                 members: self.members_of_ty(ty),
+                call: CallSig::of(ty),
             });
         }
     }

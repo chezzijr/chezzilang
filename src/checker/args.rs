@@ -65,6 +65,29 @@ impl Checker {
         }
     }
 
+    /// Editor inlay hint (probe-gated no-op): record `label` for the argument `arg` at its own
+    /// source position. Skipped when the position is synthesized (a default spliced by `desugar`
+    /// has `line == 0`), when the argument is the variadic pack (a `List` whose origin is the call
+    /// span — its span is not an argument's text), and when no label is known (a builtin or
+    /// receiverless slot). The editor drops a `name=` keyword argument by looking at the text before
+    /// the position; here every bound argument is positional, so the label is always the right one.
+    pub(super) fn record_param_hint(&mut self, label: Option<&str>, arg: &Expr) {
+        if !self.inlay_probe || self.current_module_id != self.inlay_entry {
+            return;
+        }
+        let Some(name) = label else {
+            return;
+        };
+        if arg.span.line == 0 || matches!(&arg.kind, ExprKind::List(_, Some(_))) {
+            return;
+        }
+        self.inlay_result.push(ParamHint {
+            line: arg.span.line,
+            col: arg.span.col,
+            label: format!("{name}:"),
+        });
+    }
+
     /// Check argument count and each argument's type against a known parameter list. STRICT — an int
     /// never widens into a `float` slot (D3, TICKET-138).
     pub(super) fn check_args(&mut self, name: &str, params: &[Ty], args: &[Expr], span: Span) {
@@ -83,14 +106,23 @@ impl Checker {
         args: &[Expr],
         span: Span,
     ) {
-        self.check_args_range_decl(name, params, min_params, args, span, false);
+        self.check_args_range_decl(name, params, min_params, args, span, false, None);
     }
 
     /// [`Checker::check_args_range`] for a declared signature: the arity minimum comes from the
     /// sig, read from its slots' own defaults, so a witness or variadic inflation of `min_params`
-    /// does not mark a defaulted slot required.
+    /// does not mark a defaulted slot required. The sig's parameter labels ride along as the one
+    /// source of the editor's parameter-name inlay hints.
     pub(super) fn check_args_sig(&mut self, name: &str, sig: &FnSig, args: &[Expr], span: Span) {
-        self.check_args_range_decl(name, &sig.params, sig.min_params, args, span, false);
+        self.check_args_range_decl(
+            name,
+            &sig.params,
+            sig.min_params,
+            args,
+            span,
+            false,
+            Some(&sig.labels),
+        );
     }
 
     /// [`Checker::check_args_sig`] for a List/Set COLLECTION mutator receiver.
@@ -101,13 +133,21 @@ impl Checker {
         args: &[Expr],
         span: Span,
     ) {
-        self.check_args_range_decl(name, &sig.params, sig.min_params, args, span, true);
+        self.check_args_range_decl(
+            name,
+            &sig.params,
+            sig.min_params,
+            args,
+            span,
+            true,
+            Some(&sig.labels),
+        );
     }
 
     /// [`Checker::check_args`] for a call whose defaults the binder already spliced in (a struct
     /// ctor, a static method): the arity is exact.
     pub(super) fn check_args_opt(&mut self, name: &str, params: &[Ty], args: &[Expr], span: Span) {
-        self.check_args_range_decl(name, params, params.len(), args, span, false);
+        self.check_args_range_decl(name, params, params.len(), args, span, false, None);
     }
 
     /// The arg check for a call to a C variadic `extern` fn (`fn printf(fmt: str, ...)`): the fixed
@@ -504,11 +544,13 @@ impl Checker {
         span: Span,
     ) {
         let min_params = min_params.min(params.len());
-        self.check_args_range_decl(name, params, min_params, args, span, false);
+        self.check_args_range_decl(name, params, min_params, args, span, false, None);
     }
 
     /// The one argument check: the arg count in `min_params..=params.len()`, and each argument
-    /// against its parameter.
+    /// against its parameter. `labels` is the declaration's parameter names, parallel to `params`,
+    /// when the caller has them — the one source of the editor's parameter-name inlay hints.
+    #[allow(clippy::too_many_arguments)] // name, params, arity, args, span, collection, labels
     fn check_args_range_decl(
         &mut self,
         name: &str,
@@ -517,6 +559,7 @@ impl Checker {
         args: &[Expr],
         span: Span,
         is_collection: bool,
+        labels: Option<&[Option<String>]>,
     ) {
         if !(min_params..=params.len()).contains(&args.len()) {
             let want = if min_params == params.len() {
@@ -530,6 +573,10 @@ impl Checker {
             );
         }
         for (i, arg) in args.iter().enumerate() {
+            self.record_param_hint(
+                labels.and_then(|l| l.get(i)).and_then(|n| n.as_deref()),
+                arg,
+            );
             let at = self.infer_arg_at(arg, params.get(i));
             if let Some(pt) = params.get(i)
                 && !self.assignable(pt, &at)
