@@ -2012,3 +2012,155 @@ fn completion_member_context_still_works() {
         comp_labels(&items)
     );
 }
+
+/// Adversarial-review regression (critical): the import branch sliced `chars[start..char_col]` with
+/// `start` past the cursor for a cursor at or inside the `import` keyword, panicking the whole
+/// language-server process (`slice index starts at 6 but ends at 0`). No completion request may
+/// panic, whatever column the client asks about.
+#[test]
+fn completion_import_at_a_column_before_the_keyword_does_not_panic() {
+    for ch in 0..6 {
+        let _ = comp_all("import std.math\n", 0, ch);
+    }
+}
+
+/// Adversarial-review regression (high): the `textEdit` range ended at the cursor, so accepting a
+/// module with the cursor inside the path produced `import std.mathstd.math`. It must cover the
+/// whole typed dotted path.
+#[test]
+fn completion_import_text_edit_covers_the_whole_typed_path() {
+    let items = comp_all("import std.math\n", 0, 7);
+    let item = items
+        .iter()
+        .find(|c| c.label == "std.math")
+        .expect("std.math offered with the cursor right after `import `");
+    assert_eq!(
+        item.replace,
+        Some((7, 15)),
+        "replace must cover `std.math`, not stop at the cursor"
+    );
+    let item = comp_all("import std.math\n", 0, 10)
+        .into_iter()
+        .find(|c| c.label == "std.math")
+        .expect("std.math offered with the cursor inside the path");
+    assert_eq!(item.replace, Some((7, 15)));
+}
+
+/// Adversarial-review regression: `find_word` scanned the whole line, so a later word `from` in a
+/// trailing comment was read as the import's `from` and completion answered nothing.
+#[test]
+fn completion_import_ignores_from_inside_a_comment() {
+    let items = comp_all("import std.  # from the docs\n", 0, 11);
+    assert!(
+        comp_labels(&items).contains(&"std.math"),
+        "got: {:?}",
+        comp_labels(&items)
+    );
+}
+
+/// Adversarial-review regression: import detection was a char scan, so a line inside a raw string
+/// was treated as an import and the item rewrote the string's text. Only a real `import` token
+/// opens the module-path context.
+#[test]
+fn completion_import_inside_a_raw_string_is_not_a_module_path() {
+    let items = comp_all("s := r\"\"\"\nimport std.\n\"\"\"\n", 1, 11);
+    assert!(
+        !comp_labels(&items).iter().any(|l| l.starts_with("std.")),
+        "got: {:?}",
+        comp_labels(&items)
+    );
+}
+
+/// Adversarial-review regression: `str::lines` drops the empty line after a trailing newline, so a
+/// cursor on the fresh last line (the usual place to start one) answered nothing.
+#[test]
+fn completion_on_the_fresh_last_line_lists_bare_names() {
+    for (src, line) in [("alpha := 1\n", 1), ("", 0)] {
+        let items = comp_all(src, line, 0);
+        assert!(
+            comp_labels(&items).contains(&"print"),
+            "src {src:?} line {line}: got {:?}",
+            comp_labels(&items)
+        );
+    }
+}
+
+/// Adversarial-review regression: every builtin type was offered, including the ones whose std
+/// module must be imported first (`Socket` is `std.net`), so accepting the item produced an
+/// `unknown type` error.
+#[test]
+fn completion_bare_names_skip_module_owned_builtin_types() {
+    let items = comp_all("x := 1\n", 1, 0);
+    let names = comp_labels(&items);
+    for gated in ["Socket", "Writer", "Shared", "ptr"] {
+        assert!(
+            !names.contains(&gated),
+            "{gated} is import-gated: {names:?}"
+        );
+    }
+    for global in ["int", "List", "print"] {
+        assert!(names.contains(&global), "missing {global}: {names:?}");
+    }
+}
+
+/// Adversarial-review regression: the probe-binder filter hid every user name with that prefix.
+#[test]
+fn completion_bare_names_keep_a_chezzi_prefixed_binding() {
+    let items = comp_all("chezzi_data := 1\nchez\n", 1, 4);
+    assert!(
+        comp_labels(&items).contains(&"chezzi_data"),
+        "got: {:?}",
+        comp_labels(&items)
+    );
+}
+
+/// Adversarial-review regression: the index walked every package in the set, listing a transitive
+/// dependency under an alias the resolver rejects (`'tool' is not a direct dependency`). Only the
+/// entry package's own modules and its DIRECT dependencies are importable.
+#[test]
+fn completion_import_lists_only_direct_dependencies() {
+    let dir = std::env::temp_dir().join(format!(
+        "chezzi_compdeps_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    ));
+    let app = dir.join("app");
+    let hello = app.join("deps").join("hello");
+    let tool = hello.join("deps").join("tool");
+    for d in [&app, &hello, &tool] {
+        std::fs::create_dir_all(d).unwrap();
+        std::fs::write(d.join("chezzi.toml"), "[project]\nname = \"p\"\n").unwrap();
+    }
+    std::fs::write(
+        app.join("chezzi.toml"),
+        "[project]\nname = \"app\"\n\n[dependencies]\nhello = { path = \"deps/hello\" }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        hello.join("chezzi.toml"),
+        "[project]\nname = \"hello\"\n\n[dependencies]\ntool = { path = \"deps/tool\" }\n",
+    )
+    .unwrap();
+    std::fs::write(app.join("lib.chz"), "").unwrap();
+    std::fs::write(hello.join("hello.chz"), "").unwrap();
+    std::fs::write(tool.join("thing.chz"), "").unwrap();
+    let main = app.join("main.chz");
+    std::fs::write(&main, "").unwrap();
+
+    let items = completions(&main, "import \n", 0, 7);
+    let names = comp_labels(&items);
+    assert!(names.contains(&"lib"), "got: {names:?}");
+    assert!(names.contains(&"hello.hello"), "got: {names:?}");
+    assert!(
+        !names.contains(&"hello"),
+        "a dependency's own modules are not importable unprefixed: {names:?}"
+    );
+    assert!(
+        !names.contains(&"tool.thing") && !names.contains(&"thing"),
+        "a transitive dependency is not importable: {names:?}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

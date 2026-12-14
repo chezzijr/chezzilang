@@ -1630,7 +1630,7 @@ mod witness_sig;
 mod writes;
 pub use entry::*;
 mod tables;
-pub use members::{HoverHit, Member, MemberKind};
+pub use members::{HoverHit, Member, MemberKind, PROBE_BINDER};
 pub use tables::*;
 mod graph_pass;
 mod ty_util;

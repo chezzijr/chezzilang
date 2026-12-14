@@ -28,6 +28,11 @@ pub enum MemberKind {
     Type,
 }
 
+/// The synthetic binder the editor's bare-name completion probe inserts (see
+/// [`crate::editor`]'s completion module). It is the ONE name hidden from the probe's own list: a
+/// user binding that merely starts with the same prefix is legal and must be offered.
+pub const PROBE_BINDER: &str = "chezzi_completion";
+
 /// One name that may follow `.`, as completion shows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Member {
@@ -163,13 +168,18 @@ impl Checker {
     /// the scope stack, then the module's fns/types/aliases/protocols, imported modules/values/
     /// variants, builtin fns/types and keywords. Sorted and deduped. The `display` is a local's
     /// inferred type; names from the module tables carry none.
+    ///
+    /// A builtin type is listed only where the checker would resolve a bare use: the global ones
+    /// ([`BuiltinType::global`]) plus the module-owned ones this module imported
+    /// (`builtin_binds`). Listing every `ALL` entry offered `Socket`/`Shared`/`ptr` with no import,
+    /// and accepting one produced an `unknown type; import it from std.net` error.
     pub(super) fn visible_names(&self) -> Vec<NameHit> {
         let mut out: Vec<NameHit> = Vec::new();
         let mut seen = std::collections::HashSet::new();
         let mut push = |name: &str, kind: NameKind, display: String| {
             if name.is_empty()
                 || name.starts_with('$')
-                || name.starts_with("chezzi_")
+                || name == PROBE_BINDER
                 || crate::ast::CarrierTemp::of(name).is_some()
             {
                 return;
@@ -214,10 +224,22 @@ impl Checker {
             push(name, NameKind::Variant, String::new());
         }
         for b in crate::base::builtin::Builtin::ALL {
-            push(b.name(), NameKind::Fn, String::new());
+            // A module-owned builtin TYPE's constructor (`Shared`, `Atomic`, …) is not in scope
+            // without its import; the global ones (`print`, `chr`, `List`, …) are.
+            let owned = BuiltinType::from_name(b.name()).is_some_and(|t| t.owner().is_some());
+            if !owned {
+                push(b.name(), NameKind::Fn, String::new());
+            }
         }
         for b in BuiltinType::ALL {
-            push(b.name(), NameKind::Type, String::new());
+            if b.owner().is_none() {
+                push(b.name(), NameKind::Type, String::new());
+            }
+        }
+        // A module-owned builtin type this module imported, under the name it was bound to
+        // (`import Shared as S from std.concurrency` offers `S`, not `Shared`).
+        for bind in self.builtin_binds.keys() {
+            push(bind, NameKind::Type, String::new());
         }
         for (kw, _) in crate::lexer::KEYWORDS {
             push(kw, NameKind::Keyword, String::new());

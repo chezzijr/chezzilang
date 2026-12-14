@@ -225,6 +225,18 @@ fn span_diag(source: &str, line1: usize, col1: usize, message: String, severity:
     }
 }
 
+/// The 0-based `line`'s text. `str::lines` drops the empty line after a buffer's trailing newline
+/// (and yields nothing for an empty buffer), yet a client asks for completion on that fresh last
+/// line as soon as the user presses Enter. Answer `""` there, and `None` past the end.
+fn line_at(source: &str, line: u32) -> Option<&str> {
+    let i = line as usize;
+    if let Some(l) = source.lines().nth(i) {
+        return Some(l);
+    }
+    ((i == 0 && source.is_empty()) || (source.ends_with('\n') && i == source.lines().count()))
+        .then_some("")
+}
+
 /// 1-based `(line, col)` over an identifier word → 0-based half-open UTF-16 range. The ONE
 /// conversion shared by diagnostics and go-to-definition.
 fn span_range(source: &str, line1: u32, col1: u32) -> (u32, u32, u32, u32) {

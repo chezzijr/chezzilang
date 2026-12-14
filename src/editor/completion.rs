@@ -24,16 +24,17 @@ use std::path::Path;
 
 use crate::checker::Member;
 
-/// The binder the call/index probe hovers. Any valid local name works; it is inserted only into the
-/// repaired copy of the buffer and never reaches the user's text.
-const PROBE_BINDER: &str = "chezzi_completion";
+/// The binder the call/index probe hovers (see [`PROBE_BINDER`](crate::checker::PROBE_BINDER)): any
+/// valid local name works; it is inserted only into the repaired copy of the buffer and never
+/// reaches the user's text. The checker hides this exact name from its own visible-name list.
+use crate::checker::PROBE_BINDER;
 
 /// The members of the expression before the `.` under the cursor, filtered by the identifier prefix
 /// already typed and sorted by name (the checker's list is already sorted). Empty when the cursor is
 /// not in a member context, the receiver cannot be probed, or the receiver's type has no members.
 pub fn completion(path: &Path, source: &str, line: u32, character: u32) -> Vec<Member> {
     let source = crate::lexer::strip_bom(source);
-    let Some(line_str) = source.lines().nth(line as usize) else {
+    let Some(line_str) = super::line_at(source, line) else {
         return Vec::new();
     };
     let char_col = super::utf16_to_char_col(line_str, character);

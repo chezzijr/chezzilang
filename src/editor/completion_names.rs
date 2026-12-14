@@ -15,7 +15,7 @@
 
 use std::path::Path;
 
-use crate::checker::{Member, MemberKind, NameHit, NameKind};
+use crate::checker::{Member, MemberKind, NameHit, NameKind, PROBE_BINDER};
 
 /// What a completion item denotes. The LSP server maps this to a `CompletionItemKind`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -89,11 +89,11 @@ impl Completion {
 /// context, else bare names. Empty when the line cannot be read or the buffer does not parse.
 pub fn completions(path: &Path, source: &str, line: u32, character: u32) -> Vec<Completion> {
     let source = crate::lexer::strip_bom(source);
-    let Some(line_str) = source.lines().nth(line as usize) else {
+    let Some(line_str) = super::line_at(source, line) else {
         return Vec::new();
     };
     let char_col = super::utf16_to_char_col(line_str, character);
-    if let Some(items) = import_completions(path, line_str, char_col) {
+    if let Some(items) = import_completions(path, source, line as usize, line_str, char_col) {
         return items;
     }
     if super::completion::in_member_context(source, line as usize, char_col) {
@@ -105,46 +105,57 @@ pub fn completions(path: &Path, source: &str, line: u32, character: u32) -> Vec<
     name_completions(path, source, line, character)
 }
 
-/// Module-path completion when the cursor is in an `import` line's module position. `None` when
-/// the cursor is elsewhere (the caller then tries member/bare-name completion).
-fn import_completions(entry: &Path, line_str: &str, char_col: usize) -> Option<Vec<Completion>> {
+/// Module-path completion when the cursor is in the module position of an `import` statement.
+/// `None` when the cursor is elsewhere (the caller then tries member/bare-name completion).
+///
+/// The line must START with the lexer's own `Import` token: a char scan would also treat a line
+/// inside a raw string as an import (and the item would rewrite the string's text), and would read
+/// a `from` in a trailing comment as the import's `from`.
+fn import_completions(
+    entry: &Path,
+    source: &str,
+    line0: usize,
+    line_str: &str,
+    char_col: usize,
+) -> Option<Vec<Completion>> {
+    use crate::lexer::{self, Token};
+    let toks = lexer::tokenize_lossy(source).0;
+    let mut line_toks = toks.iter().filter(|t| {
+        t.span.line as usize == line0 + 1
+            && !matches!(
+                t.kind,
+                Token::Newline | Token::Indent | Token::Dedent | Token::Eof
+            )
+    });
+    let kw_tok = line_toks.next()?;
+    if kw_tok.kind != Token::Import {
+        return None;
+    }
     let chars: Vec<char> = line_str.chars().collect();
     let char_col = char_col.min(chars.len());
-    // The first non-whitespace word must be `import`.
-    let kw = chars.iter().position(|c| !c.is_whitespace())?;
-    if !chars[kw..].starts_with(&['i', 'm', 'p', 'o', 'r', 't']) {
-        return None;
-    }
-    let after_kw = kw + "import".len();
-    if chars.get(after_kw).is_some_and(|c| !c.is_whitespace()) {
-        return None;
-    }
-    // A `from` after the cursor means the cursor is in the imported-name list, not a module path.
-    let mod_start = match find_word(&chars, "from", after_kw) {
-        Some(f) => {
-            let mut s = f + "from".len();
-            while s < chars.len() && chars[s].is_whitespace() {
-                s += 1;
-            }
-            if char_col < s {
-                return None;
-            }
-            s
-        }
-        None => after_kw,
+    // `import std.` completes from just after the keyword; `import x from std.` from just after
+    // `from`. A cursor before that point is in the imported-name list, not the module path.
+    let mod_start = match line_toks.find(|t| t.kind == Token::From) {
+        Some(f) => f.span.col as usize - 1 + "from".len(),
+        None => kw_tok.span.col as usize - 1 + "import".len(),
     };
-    let mut start = mod_start;
-    while start < char_col && chars[start].is_whitespace() {
-        start += 1;
+    if char_col < mod_start {
+        return None;
+    }
+    // The typed dotted path AROUND the cursor. Replacing exactly this run keeps `std.` from
+    // becoming `std.std.math` and stops `std.math|` from becoming `std.mathstd.math`: the range
+    // ends at the run's end, not at the cursor.
+    let is_path = |c: char| c.is_alphanumeric() || c == '_' || c == '.';
+    let mut start = char_col;
+    while start > mod_start && is_path(chars[start - 1]) {
+        start -= 1;
+    }
+    let mut end = char_col;
+    while end < chars.len() && is_path(chars[end]) {
+        end += 1;
     }
     let prefix: String = chars[start..char_col].iter().collect();
-    if !prefix
-        .chars()
-        .all(|c| c.is_alphanumeric() || c == '_' || c == '.')
-    {
-        return None;
-    }
-    let replace = (utf16_at(&chars, start), utf16_at(&chars, char_col));
+    let replace = (utf16_at(&chars, start), utf16_at(&chars, end));
     let items = module_index(entry)
         .into_iter()
         .filter(|m| m.starts_with(&prefix))
@@ -163,16 +174,22 @@ fn import_completions(entry: &Path, line_str: &str, char_col: usize) -> Option<V
 /// Bare-name completion: rewrite the cursor line into a valid binder at the same indent, ask the
 /// checker for the names visible there, and filter by the typed prefix.
 fn name_completions(entry: &Path, source: &str, line: u32, character: u32) -> Vec<Completion> {
-    let Some(line_str) = source.lines().nth(line as usize) else {
+    let Some(line_str) = super::line_at(source, line) else {
         return Vec::new();
     };
     let char_col = super::utf16_to_char_col(line_str, character);
     let chars: Vec<char> = line_str.chars().collect();
     let (prefix, _) = name_prefix(&chars, char_col);
     let indent: String = chars.iter().take_while(|c| c.is_whitespace()).collect();
-    let repaired_line = format!("{indent}chezzi_completion := 0");
-    let repaired: String = source
-        .lines()
+    let repaired_line = format!("{indent}{PROBE_BINDER} := 0");
+    let mut lines: Vec<&str> = source.lines().collect();
+    // A cursor on the fresh last line (after a trailing newline) has no entry in `lines()`; add it
+    // so the probe binder lands where the user is editing.
+    if line as usize >= lines.len() {
+        lines.push("");
+    }
+    let repaired: String = lines
+        .into_iter()
         .enumerate()
         .map(|(i, l)| {
             if i == line as usize {
@@ -213,28 +230,23 @@ fn name_prefix(chars: &[char], char_col: usize) -> (String, usize) {
     )
 }
 
-/// The char index of the whole word `word` in `chars`, starting at `from`.
-fn find_word(chars: &[char], word: &str, from: usize) -> Option<usize> {
-    let needle: Vec<char> = word.chars().collect();
-    if needle.is_empty() || from > chars.len() {
-        return None;
-    }
-    let is_ident = crate::lexer::is_word;
-    (from..=chars.len().saturating_sub(needle.len())).find(|&i| {
-        chars[i..].starts_with(&needle)
-            && (i == 0 || !is_ident(chars[i - 1]))
-            && chars.get(i + needle.len()).is_none_or(|c| !is_ident(*c))
-    })
-}
-
+/// The UTF-16 code-unit offset of char index `idx` on this line.
 fn utf16_at(chars: &[char], idx: usize) -> u32 {
     chars.iter().take(idx).map(|c| c.len_utf16() as u32).sum()
 }
 
-/// Every importable module path: embedded `std.*`, native std names, project `.chz` files, and
-/// each dependency's modules under its alias. Sorted.
+/// The most directory entries one completion request may visit. A buffer opened inside a huge
+/// tree (a scratch script in `$HOME`, no manifest) would otherwise walk every directory there and
+/// stall the server for seconds; past the cap the list is partial but the request stays bounded.
+const MAX_INDEX_ENTRIES: usize = 20_000;
+
+/// Every importable module path: embedded `std.*`, native std names, the ENTRY package's `.chz`
+/// files, and each of its DIRECT dependencies' modules under the dependency's alias. A dependency's
+/// own modules and a transitive dependency are not importable by this package, so listing them
+/// (as walking every package did) offered paths `chezzi check` rejects.
 fn module_index(entry: &Path) -> Vec<String> {
     let mut out = std::collections::BTreeSet::new();
+    let mut budget = MAX_INDEX_ENTRIES;
     for (rel, _) in crate::native::std_embed::STD_FILES {
         if let Some(stem) = rel.strip_suffix(".chz") {
             out.insert(format!("std.{}", stem.replace('/', ".")));
@@ -244,27 +256,36 @@ fn module_index(entry: &Path) -> Vec<String> {
         out.insert((*name).to_string());
     }
     let root = crate::resolver::find_root(entry);
-    match crate::packages::load_project(&root).ok().flatten() {
-        Some(set) => {
-            for pkg in &set.packages {
-                collect_modules(&pkg.root, "", &mut out);
-                for (alias, dep_root) in &pkg.deps {
-                    collect_modules(dep_root, alias, &mut out);
-                }
+    match crate::packages::load_project(&root) {
+        Ok(Some(set)) => {
+            let pkg = set.of(&root);
+            collect_modules(&pkg.root, "", &mut out, &mut budget);
+            for (alias, dep_root) in &pkg.deps {
+                collect_modules(dep_root, alias, &mut out, &mut budget);
             }
         }
-        None => collect_modules(&root, "", &mut out),
+        // A manifest-less script: its directory is the root the resolver uses.
+        _ => collect_modules(&root, "", &mut out, &mut budget),
     }
     out.into_iter().collect()
 }
 
-/// Add every `.chz` file under `dir` to `out`, dotted and prefixed. Skips hidden and generated
-/// directories (`target`, `.worktrees`, `vendor`, `node_modules`).
-fn collect_modules(dir: &Path, prefix: &str, out: &mut std::collections::BTreeSet<String>) {
+/// Add every `.chz` file under `dir` to `out`, dotted and prefixed, until `budget` runs out. Skips
+/// hidden and generated directories (`target`, `.worktrees`, `vendor`, `node_modules`).
+fn collect_modules(
+    dir: &Path,
+    prefix: &str,
+    out: &mut std::collections::BTreeSet<String>,
+    budget: &mut usize,
+) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
     for entry in entries.flatten() {
+        if *budget == 0 {
+            return;
+        }
+        *budget -= 1;
         let path = entry.path();
         let name = entry.file_name();
         let name = name.to_string_lossy();
@@ -279,7 +300,7 @@ fn collect_modules(dir: &Path, prefix: &str, out: &mut std::collections::BTreeSe
             } else {
                 format!("{prefix}.{name}")
             };
-            collect_modules(&path, &next, out);
+            collect_modules(&path, &next, out, budget);
         } else if let Some(stem) = name.strip_suffix(".chz") {
             let dotted = if prefix.is_empty() {
                 stem.to_string()

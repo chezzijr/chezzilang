@@ -365,8 +365,8 @@ fn completion_round_trip() {
     assert!(saw, "never received a completion response for id 2");
 }
 
-/// Outside a member context the same request answers an EMPTY array (never an error), so a client
-/// that fires completion on every keystroke keeps working.
+/// Outside a member context the same request answers the visible bare names (never an error), so a
+/// client that fires completion on every keystroke keeps working.
 #[test]
 fn completion_outside_a_member_context_lists_bare_names() {
     let (mut stdin, rx, _guard, _init_resp) = start_server();
