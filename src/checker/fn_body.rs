@@ -716,7 +716,7 @@ impl Checker {
             // annotation the signature already rejected (`x: List[None]`), so it is not judged
             // again (TICKET-238). `infer_inline_fn_ret` declares the same params through the
             // checked `declare`: that walk is rolled back, so its check reports nothing.
-            self.declare_unchecked(&param.name, ty);
+            self.declare_unchecked_with_span(&param.name, ty, param.name_span);
         }
         // An inline-expr body (`fn a() -> T: <expr>`) implicitly returns its single expression,
         // exactly as a `return <expr>` would. We infer that expr ONCE here and validate it against

@@ -70,15 +70,25 @@ impl Checker {
     /// Probe-gated so off-probe checks pay nothing; gated on `!generic_arg_prepass` so the
     /// generic-arg unification prepass cannot first-hit-wins latch an incomplete type.
     fn record_type_hover(&mut self, n: &str, at: Span, resolved: &Ty, doc: TypeDoc) {
-        if self.hover_probe.is_none() || self.generic_arg_prepass {
+        if self.generic_arg_prepass {
             return;
         }
-        let doc = match doc {
-            TypeDoc::Builtin(b) => builtin_type_doc(b.name()),
-            TypeDoc::Decl => self.name_docs.get(n).cloned(),
-            TypeDoc::NoDoc => None,
-        };
-        self.hover_record_at(at, resolved, HoverKind::Type, doc);
+        if self.hover_probe.is_some() {
+            let doc = match doc {
+                TypeDoc::Builtin(b) => builtin_type_doc(b.name()),
+                TypeDoc::Decl => self.name_docs.get(n).cloned(),
+                TypeDoc::NoDoc => None,
+            };
+            self.hover_record_at(at, resolved, HoverKind::Type, doc);
+        }
+        // The definition probe shares this declaration-name site: a type name in an annotation is
+        // the same token a hover lands on. Probe-gated, first hit wins, entry module only.
+        if self.definition_probe == Some((at.line, at.col))
+            && self.definition_result.is_none()
+            && self.current_module_id == self.definition_entry
+        {
+            self.definition_result = Some(DefinitionHit::Type(resolved.clone()));
+        }
     }
 
     /// TICKET-281 — the one answer to "which arm does the bare type name `n` take here". Both type

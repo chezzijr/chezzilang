@@ -238,6 +238,295 @@ pub fn hover_type(graph: &ModuleGraph, line: u32, col: u32) -> Option<HoverHit> 
     })
 }
 
+/// A definition-probe hit (see [`definition`]): what the token under the cursor names.
+pub enum DefinitionHit {
+    /// A value path (`resolve_path`): a `Local` carries the binder's own span (the scope tables
+    /// store types only, so the span comes from `local_decls`); every other variant is resolved to
+    /// its declaration after the pass by walking the graph AST.
+    Path {
+        resolution: Resolution,
+        local: Option<Span>,
+    },
+    /// A type name in an annotation (`resolve_type`): resolved to a struct/enum declaration.
+    Type(Ty),
+}
+
+/// Editor-tooling introspection (LSP go-to-definition): the declaration `Span` of the symbol whose
+/// token starts at the 1-based `(line, col)`, or `None` when the cursor is off a symbol or the
+/// symbol has no source declaration (a builtin, a synthesized node). `span.file` names the module
+/// the declaration lives in (the editor maps it to a path exactly as `diagnostics` does).
+///
+/// Runs the SAME deps-first pass as [`hover_type`] with the definition probe armed on the entry
+/// module, on the dedicated front-end stack for the same reason.
+#[allow(dead_code)]
+pub fn definition(graph: &ModuleGraph, line: u32, col: u32) -> Option<Span> {
+    crate::on_frontend_stack_scoped(move || {
+        let mut c = Checker::new();
+        c.definition_probe = Some((line, col));
+        c.definition_entry = Some(graph.entry.clone());
+        c.run_graph_pass(graph, false);
+        let hit = c.definition_result.take()?;
+        resolve_definition(graph, hit)
+    })
+}
+
+/// A `Span` a caller can navigate to: a synthesized position (`Span::default()` / `Span::NOWHERE`)
+/// is not a declaration.
+fn real_span(span: Span) -> Option<Span> {
+    (span.line != 0 && span.line != u32::MAX).then_some(span)
+}
+
+/// Map a probe hit to the declaration span it names. `None` when the symbol has no source
+/// declaration (a builtin, a synthesized binding, an unsupported target).
+fn resolve_definition(graph: &ModuleGraph, hit: DefinitionHit) -> Option<Span> {
+    match hit {
+        DefinitionHit::Path { resolution, local } => {
+            if let Some(span) = local {
+                return real_span(span);
+            }
+            resolution_decl_span(graph, &resolution)
+        }
+        DefinitionHit::Type(ty) => type_decl_span(graph, &ty),
+    }
+}
+
+/// The declaration span a value path's [`Resolution`] names. Every `Resolution` arm is listed (no
+/// wildcard): the ones with no navigable source declaration answer `None`.
+fn resolution_decl_span(graph: &ModuleGraph, r: &Resolution) -> Option<Span> {
+    match r {
+        Resolution::Local => None,
+        Resolution::Global { module, name } | Resolution::Fn { module, name } => {
+            module_named_span(graph, *module, name)
+        }
+        Resolution::StructCtor(key) => type_key_span(graph, key),
+        Resolution::Variant { enum_key, variant } | Resolution::VariantFn { enum_key, variant } => {
+            variant_key_span(graph, enum_key, variant)
+        }
+        Resolution::MethodFn { type_key, method } => method_key_span(graph, type_key, method),
+        Resolution::ModuleMember { module, name } => module_named_span(graph, *module, name),
+        Resolution::Module(idx) => module_file_span(graph, *idx),
+        Resolution::Builtin(_)
+        | Resolution::Provider
+        | Resolution::ParamMethodFn { .. }
+        | Resolution::IndexCall
+        | Resolution::TypeArgsCall
+        | Resolution::NativeStatic(_)
+        | Resolution::WitnessStatic(_)
+        | Resolution::Member
+        | Resolution::PatBinding
+        | Resolution::PatStruct(_)
+        | Resolution::ProtocolMember { .. }
+        | Resolution::Decode(_) => None,
+    }
+}
+
+/// A struct/enum type name resolved from an annotation → its declaration span. An alias resolves
+/// to its TARGET type, so the `Ty` here never carries the alias name; a builtin/native type key
+/// has no `::` module prefix and answers `None`.
+fn type_decl_span(graph: &ModuleGraph, ty: &Ty) -> Option<Span> {
+    if let Ty::Struct(key, _) = ty {
+        return type_key_span(graph, key);
+    }
+    if let Ty::Enum(key, _) = ty {
+        return type_key_span(graph, key);
+    }
+    None
+}
+
+/// The module a runtime type key (`<module-key>::<Name>`) belongs to, and the declared name.
+fn split_type_key<'a>(graph: &ModuleGraph, key: &'a str) -> Option<(usize, &'a str)> {
+    let (mkey, name) = key.rsplit_once("::")?;
+    let keys = crate::resolver::module_keys(graph);
+    let idx = keys.iter().position(|k| k == mkey)?;
+    Some((idx, name))
+}
+
+/// A user struct's declaration span, from its runtime key.
+fn type_key_span(graph: &ModuleGraph, key: &str) -> Option<Span> {
+    let (idx, name) = split_type_key(graph, key)?;
+    for s in &graph.modules.get(idx)?.ast.stmts {
+        if let StmtKind::Struct {
+            name: n, name_span, ..
+        } = &s.kind
+            && n.as_str() == name
+        {
+            return real_span(*name_span);
+        }
+        if let StmtKind::Enum {
+            name: n, name_span, ..
+        } = &s.kind
+            && n.as_str() == name
+        {
+            return real_span(*name_span);
+        }
+    }
+    None
+}
+
+/// A variant's declaration span, from its enum's runtime key.
+fn variant_key_span(graph: &ModuleGraph, enum_key: &str, variant: &str) -> Option<Span> {
+    let (idx, name) = split_type_key(graph, enum_key)?;
+    for s in &graph.modules.get(idx)?.ast.stmts {
+        if let StmtKind::Enum {
+            name: n, variants, ..
+        } = &s.kind
+            && n.as_str() == name
+        {
+            return variants
+                .iter()
+                .find(|v| v.name.as_str() == variant)
+                .and_then(|v| real_span(v.name_span));
+        }
+    }
+    None
+}
+
+/// A struct/enum method's declaration span, from its type's runtime key.
+fn method_key_span(graph: &ModuleGraph, type_key: &str, method: &str) -> Option<Span> {
+    let (idx, name) = split_type_key(graph, type_key)?;
+    for s in &graph.modules.get(idx)?.ast.stmts {
+        if let StmtKind::Struct {
+            name: n, methods, ..
+        } = &s.kind
+            && n.as_str() == name
+        {
+            return methods
+                .iter()
+                .find(|m| m.name.as_str() == method)
+                .and_then(|m| real_span(m.name_span));
+        }
+        if let StmtKind::Enum {
+            name: n, methods, ..
+        } = &s.kind
+            && n.as_str() == name
+        {
+            return methods
+                .iter()
+                .find(|m| m.name.as_str() == method)
+                .and_then(|m| real_span(m.name_span));
+        }
+    }
+    None
+}
+
+/// A top-level declaration (fn, type, `let` binder, import binding) named `name` in graph module
+/// `idx`.
+fn module_named_span(graph: &ModuleGraph, idx: usize, name: &str) -> Option<Span> {
+    let m = graph.modules.get(idx)?;
+    for s in &m.ast.stmts {
+        if let StmtKind::Fn(d) = &s.kind
+            && d.name.as_str() == name
+        {
+            return real_span(d.name_span);
+        }
+        if let StmtKind::Struct {
+            name: n, name_span, ..
+        } = &s.kind
+            && n.as_str() == name
+        {
+            return real_span(*name_span);
+        }
+        if let StmtKind::Enum {
+            name: n, name_span, ..
+        } = &s.kind
+            && n.as_str() == name
+        {
+            return real_span(*name_span);
+        }
+        if let StmtKind::Protocol {
+            name: n, name_span, ..
+        } = &s.kind
+            && n.as_str() == name
+        {
+            return real_span(*name_span);
+        }
+        if let StmtKind::TypeAlias {
+            name: n, name_span, ..
+        } = &s.kind
+            && n.as_str() == name
+        {
+            return real_span(*name_span);
+        }
+        if let StmtKind::NativeStruct {
+            name: n, name_span, ..
+        } = &s.kind
+            && n.as_str() == name
+        {
+            return real_span(*name_span);
+        }
+        if let StmtKind::NativeEnum {
+            name: n, name_span, ..
+        } = &s.kind
+            && n.as_str() == name
+        {
+            return real_span(*name_span);
+        }
+        if let StmtKind::NativeType {
+            name: n, name_span, ..
+        } = &s.kind
+            && n.as_str() == name
+        {
+            return real_span(*name_span);
+        }
+        if let StmtKind::Native(d) = &s.kind
+            && d.name.as_str() == name
+        {
+            return real_span(d.name_span);
+        }
+        if let StmtKind::Let { target, .. } = &s.kind
+            && let Some((_, span)) = target.binders().into_iter().find(|(n, _)| *n == name)
+        {
+            return real_span(span);
+        }
+        if let StmtKind::Import(imp) = &s.kind
+            && let Some(span) = import_bind_span(imp, name)
+        {
+            return real_span(span);
+        }
+    }
+    None
+}
+
+/// The span of the name `name` an import binds (module alias, from-import binding, variant binding).
+fn import_bind_span(imp: &crate::ast::Import, name: &str) -> Option<Span> {
+    match imp {
+        crate::ast::Import::Module {
+            path,
+            alias,
+            name_span,
+        } => {
+            let bound = alias
+                .as_deref()
+                .or_else(|| path.last().map(String::as_str))?;
+            (bound == name).then_some(*name_span)
+        }
+        crate::ast::Import::From {
+            names, name_spans, ..
+        }
+        | crate::ast::Import::Variants {
+            names, name_spans, ..
+        } => names
+            .iter()
+            .zip(name_spans)
+            .find(|((n, alias), _)| alias.as_deref().unwrap_or(n.as_str()) == name)
+            .map(|(_, span)| *span),
+    }
+}
+
+/// The start of a file-backed module (jumping to a module alias lands at the top of its file). A
+/// native module has no source file, so it answers `None`.
+fn module_file_span(graph: &ModuleGraph, idx: usize) -> Option<Span> {
+    let m = graph.modules.get(idx)?;
+    if m.native.is_some() {
+        return None;
+    }
+    real_span(Span {
+        line: 1,
+        col: 1,
+        file: m.file,
+    })
+}
+
 /// FFI ROOT FIX (fix4): resolve the fully-resolved, width-bearing C signature of every `extern` fn
 /// in the graph, each in its DEFINING module's import/alias scope — the SINGLE resolver both backends
 /// consume so every alias spelling (local chain, named-import hop, qualified hop, mixed) resolves

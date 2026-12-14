@@ -50,9 +50,9 @@ From a fresh-dev audit (2026-06-23). None of these blocks an app, but each is a 
 
 No `chezzi repl`, no `chezzi fmt`, no registry (packages come from git upstream), no debugger, no
 docgen. Doc comments exist and are the hover text in the editor (a decl's `#` line, including every
-`native fn` in `std/*.chz`); the LSP (`src/bin/chezzi-lsp.rs`) also does completion after `.`.
-Still open: go-to-definition/references/rename, signature help, document symbols, and bare-name
-completion. Details: [`roadmap.md` §3](../design/roadmap.md#3-language-and-tooling-gaps).
+`native fn` in `std/*.chz`); the LSP (`src/bin/chezzi-lsp.rs`) does completion after `.`,
+go-to-definition, and document highlight. Still open: find references/rename, signature help,
+document symbols, and bare-name completion. Details: [`roadmap.md` §3](../design/roadmap.md#3-language-and-tooling-gaps).
 
 ## Performance
 

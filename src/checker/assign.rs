@@ -47,7 +47,7 @@ impl Checker {
             if refines[i] && self.refine_first_let(name, ty.clone(), stmt_span, BindSite::Other) {
                 continue;
             }
-            self.declare(name, ty.clone());
+            self.declare_with_span(name, ty.clone(), BindSite::Other, *name_span);
         }
     }
 

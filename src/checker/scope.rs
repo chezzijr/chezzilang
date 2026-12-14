@@ -216,6 +216,9 @@ impl Checker {
         }
         self.kw_certain.retain(|k, _| k.0 < top);
         self.kw_written.retain(|k| k.0 < top);
+        // The definition probe's local binder spans are keyed by this same scope index, so they
+        // drain here too (off probe the map is empty and this is a no-op).
+        self.local_decls.retain(|k, _| k.1 < top);
         self.scopes.pop();
         self.loop_vars.pop();
         self.const_decls.pop();
@@ -280,6 +283,31 @@ impl Checker {
         self.declare_unchecked(name, ty);
         if poisoned && let Some(set) = self.hole_rejected.last_mut() {
             set.insert(name.to_string());
+        }
+    }
+    /// [`declare_at`] plus the binder's own source span, recorded for the definition probe only
+    /// (off probe this is exactly `declare_at`). The scope tables store types, not positions, so
+    /// `local_decls` is the one place a local's declaration location lives; a same-scope
+    /// re-declaration overwrites it, matching the latest-binding-wins scope rule.
+    pub(super) fn declare_with_span(&mut self, name: &str, ty: Ty, site: BindSite, span: Span) {
+        self.declare_at(name, ty, site);
+        self.note_binder_span(name, span);
+    }
+    /// [`declare_unchecked`] plus the binder's source span, for a signature-owned binding (a
+    /// nested `fn`'s own name) whose type the hole check must not re-judge. Probe-gated like
+    /// [`declare_with_span`].
+    pub(super) fn declare_unchecked_with_span(&mut self, name: &str, ty: Ty, span: Span) {
+        self.declare_unchecked(name, ty);
+        self.note_binder_span(name, span);
+    }
+    /// Record the binder's span for the definition probe, keyed by the scope it just landed in.
+    /// Off probe this is a no-op; the scope tables store types only, so this is the one place a
+    /// local's declaration location lives.
+    fn note_binder_span(&mut self, name: &str, span: Span) {
+        if self.definition_probe.is_some() {
+            let scope = self.scopes.len().saturating_sub(1);
+            self.local_decls
+                .insert((self.graph_module_idx, scope, name.to_string()), span);
         }
     }
     /// `declare` without the hole check, for a name whose type a signature owns: the nested `fn`

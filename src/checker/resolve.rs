@@ -54,13 +54,58 @@ impl Checker {
     /// path's miss, std.json's decode); nothing is written then. Every reader matches on the answer.
     pub(super) fn resolve_path(&mut self, e: &Expr) -> Option<Resolution> {
         if self.records_node(e.id)
-            && let Some(r) = self.resolutions.get(&(self.graph_module_idx, e.id.0))
+            && let Some(r) = self
+                .resolutions
+                .get(&(self.graph_module_idx, e.id.0))
+                .cloned()
         {
-            return Some(r.clone());
+            self.note_definition_path(e, &r);
+            return Some(r);
         }
         let r = self.classify_path(e)?;
         self.commit_resolution(e.id, r.clone(), e.span);
+        self.note_definition_path(e, &r);
         Some(r)
+    }
+
+    /// Record the definition-probe hit for the value path `e` when its token is the cursor's
+    /// (probe-gated; first hit wins). The anchor is the NAME token: `e.span` for an `Ident`,
+    /// `name_span` for a `Field` (`m.x` hovers/jumps on `x`, not on `m`). A `Local` carries the
+    /// binder's span from the probe-only `local_decls` map; every other `Resolution` is resolved
+    /// after the pass.
+    fn note_definition_path(&mut self, e: &Expr, r: &Resolution) {
+        let Some(probe) = self.definition_probe else {
+            return;
+        };
+        if self.definition_result.is_some() || self.current_module_id != self.definition_entry {
+            return;
+        }
+        let (anchor, name) = if let ExprKind::Ident(n) = &e.kind {
+            (e.span, n.as_str())
+        } else if let ExprKind::Field {
+            name, name_span, ..
+        } = &e.kind
+        {
+            (*name_span, name.as_str())
+        } else {
+            return;
+        };
+        if (anchor.line, anchor.col) != probe {
+            return;
+        }
+        let local = if matches!(r, Resolution::Local) {
+            self.owning_scope(name).and_then(|scope| {
+                self.local_decls
+                    .get(&(self.graph_module_idx, scope, name.to_string()))
+                    .copied()
+            })
+        } else {
+            None
+        };
+        self.definition_result = Some(DefinitionHit::Path {
+            resolution: r.clone(),
+            local,
+        });
     }
 
     /// THE rule table: what the path `e` names. Only an `Ident` or a non-tuple `Field` is a path;

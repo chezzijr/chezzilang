@@ -1,8 +1,18 @@
 // checker::pattern — split out of checker/mod.rs. `super::*` == the `checker` module.
 // Pattern / match-arm binding and or-pattern consistency.
 
+use super::setup::BindSite;
 use super::*;
 use crate::ast::CarrierTag;
+
+/// One or-pattern alternative's snapshot: `(alternative index, name → unified type, name → binder
+/// span)`. The span map is empty off the definition probe; it lets the agreed set re-declared into
+/// the real arm scope keep the first alternative's binder positions.
+type OrBinder = (
+    usize,
+    std::collections::BTreeMap<String, Ty>,
+    std::collections::HashMap<String, Span>,
+);
 
 /// Where `bind_subpattern` sends the names a pattern binds. `Match` declares them in the current
 /// scope under a refutable `match` pattern (a bare name may be a variant or a `const`). `Target`
@@ -168,9 +178,9 @@ impl Checker {
     /// arm body does not cascade into `unknown name` errors.
     fn declare_pattern_names_unknown(&mut self, pattern: &Pattern) {
         match pattern {
-            Pattern::Ident(name, _, _) => {
+            Pattern::Ident(name, span, _) => {
                 if matches!(self.bare_pattern_name(name), BareName::Binder) {
-                    self.declare(name, Ty::Unknown);
+                    self.declare_with_span(name, Ty::Unknown, BindSite::Other, *span);
                 }
             }
             Pattern::Variant { bindings: subs, .. } | Pattern::Tuple(subs) | Pattern::Or(subs) => {
@@ -207,7 +217,7 @@ impl Checker {
             self.hover_record_at(h, &ty, HoverKind::Local, None);
         }
         self.record_pattern_head(id, Resolution::PatBinding, span);
-        self.declare(name, ty);
+        self.declare_with_span(name, ty, BindSite::Other, hover.unwrap_or(span));
         true
     }
 
@@ -615,9 +625,10 @@ impl Checker {
         // An or-pattern is irrefutable iff ANY alternative is irrefutable (one alt that always
         // matches makes the whole or-pattern always match) — OR, not AND.
         let mut irref = false;
-        let mut binders: Vec<(usize, std::collections::BTreeMap<String, Ty>)> = Vec::new();
+        let mut binders: Vec<OrBinder> = Vec::new();
         for (i, alt) in alts.iter().enumerate() {
             self.push_scope();
+            let scratch = self.scopes.len() - 1;
             let alt_irref = self.bind_subpattern(alt, ty, span, &mut BindMode::Match);
             irref |= alt_irref;
             // Snapshot the names this alternative introduced (its scratch scope's top frame).
@@ -628,27 +639,48 @@ impl Checker {
                 .unwrap_or_default()
                 .into_iter()
                 .collect();
+            // The binder spans live in `local_decls` only while the probe is armed; capture them
+            // BEFORE the scratch scope is popped and drained, so the re-declared agreed set below
+            // still points at the first alternative's real binder tokens.
+            let spans = self.probe_binder_spans(scratch, snap.keys());
             self.pop_scope();
-            binders.push((i, snap));
+            binders.push((i, snap, spans));
         }
         self.enforce_or_consistency(&binders, span);
         irref
+    }
+
+    /// The definition probe's binder spans for `names` in `scope`, empty off probe. The one helper
+    /// that lets or-pattern's scratch scopes hand their spans to the real arm scope before drain.
+    fn probe_binder_spans<'a>(
+        &self,
+        scope: usize,
+        names: impl Iterator<Item = &'a String>,
+    ) -> std::collections::HashMap<String, Span> {
+        let mut out = std::collections::HashMap::new();
+        if self.definition_probe.is_some() {
+            for name in names {
+                if let Some(span) =
+                    self.local_decls
+                        .get(&(self.graph_module_idx, scope, name.clone()))
+                {
+                    out.insert(name.clone(), *span);
+                }
+            }
+        }
+        out
     }
 
     /// Enforce that all alternatives' binder snapshots agree on the bound-name set + unifiable types,
     /// then declare the agreed names once into the current (real) scope. `binders[0]` is the
     /// reference set; mismatches are reported once, clearly, and the first set is still declared so
     /// the arm body type-checks (no cascading "unknown name" errors).
-    pub(super) fn enforce_or_consistency(
-        &mut self,
-        binders: &[(usize, std::collections::BTreeMap<String, Ty>)],
-        span: Span,
-    ) {
+    pub(super) fn enforce_or_consistency(&mut self, binders: &[OrBinder], span: Span) {
         if binders.is_empty() {
             return;
         }
-        let (_, first) = &binders[0];
-        for (_, other) in &binders[1..] {
+        let (_, first, first_spans) = &binders[0];
+        for (_, other, _) in &binders[1..] {
             if first.keys().ne(other.keys()) {
                 let left: Vec<&str> = first.keys().map(|s| s.as_str()).collect();
                 let right: Vec<&str> = other.keys().map(|s| s.as_str()).collect();
@@ -675,9 +707,14 @@ impl Checker {
                 }
             }
         }
-        // Declare the agreed set once into the real scope.
+        // Declare the agreed set once into the real scope. The first alternative's binder span is
+        // the one a definition jump lands on (every alternative binds the same name).
         for (name, ty) in first.iter() {
-            self.declare(name, ty.clone());
+            if let Some(binder) = first_spans.get(name) {
+                self.declare_with_span(name, ty.clone(), BindSite::Other, *binder);
+            } else {
+                self.declare(name, ty.clone());
+            }
         }
     }
 
@@ -758,13 +795,14 @@ impl Checker {
         if let Pattern::Or(alts) = pattern {
             self.push_scope(); // the arm scope the caller pops
             let mut irref = false;
-            let mut binders: Vec<(usize, std::collections::BTreeMap<String, Ty>)> = Vec::new();
+            let mut binders: Vec<OrBinder> = Vec::new();
             for (i, alt) in alts.iter().enumerate() {
                 // Recurse: this pushes a scratch scope, threads `covered`, binds the alternative.
                 // Thread `guarded` unchanged: a top-level guard makes EVERY alternative refutable,
                 // so a guarded `E.A(0) | E.B` closes nothing; an unguarded one lets each alternative
                 // decide its own payload-irrefutability independently.
                 let alt_irref = self.bind_match_arm(alt, kind, span, covered, guarded);
+                let scratch = self.scopes.len() - 1;
                 let snap: std::collections::BTreeMap<String, Ty> = self
                     .scopes
                     .last()
@@ -772,9 +810,10 @@ impl Checker {
                     .unwrap_or_default()
                     .into_iter()
                     .collect();
+                let spans = self.probe_binder_spans(scratch, snap.keys());
                 self.pop_scope(); // discard the scratch scope (we re-declare into the arm scope)
                 irref |= alt_irref;
-                binders.push((i, snap));
+                binders.push((i, snap, spans));
             }
             self.enforce_or_consistency(&binders, span);
             return irref;

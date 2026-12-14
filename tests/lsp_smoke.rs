@@ -901,3 +901,89 @@ fn did_change_then_did_close_settles_to_the_closed_state_e2e() {
         "the settled state for {badmod_uri} must be EMPTY once its sole source closed: {last_msg}"
     );
 }
+
+/// The server must advertise go-to-definition and document highlight in its capabilities.
+#[test]
+fn navigation_capabilities_advertised() {
+    let (_stdin, _rx, _guard, init_resp) = start_server();
+    assert!(
+        init_resp.contains("definitionProvider"),
+        "initialize did not advertise definitionProvider: {init_resp}"
+    );
+    assert!(
+        init_resp.contains("documentHighlightProvider"),
+        "initialize did not advertise documentHighlightProvider: {init_resp}"
+    );
+}
+
+/// `textDocument/definition` on the use of `x` in `print(x)` must answer a Location pointing at the
+/// binding on line 0, character 0.
+#[test]
+fn definition_round_trip() {
+    let (mut stdin, rx, _guard, _init_resp) = start_server();
+    send(
+        &mut stdin,
+        r#"{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file:///tmp/chezzi_lsp_definition.chz","languageId":"chezzi","version":1,"text":"x := 41\nprint(x)\n"}}}"#,
+    );
+    send(
+        &mut stdin,
+        r#"{"jsonrpc":"2.0","id":2,"method":"textDocument/definition","params":{"textDocument":{"uri":"file:///tmp/chezzi_lsp_definition.chz"},"position":{"line":1,"character":6}}}"#,
+    );
+
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    let mut saw = false;
+    while std::time::Instant::now() < deadline {
+        match rx.recv_timeout(Duration::from_secs(5)) {
+            Ok(msg) => {
+                if msg.contains("\"id\":2") {
+                    assert!(
+                        msg.contains("file:///tmp/chezzi_lsp_definition.chz"),
+                        "definition response missing the target uri: {msg}"
+                    );
+                    assert!(
+                        msg.contains("\"line\":0") && msg.contains("\"character\":0"),
+                        "definition response must start at line 0, character 0: {msg}"
+                    );
+                    saw = true;
+                    break;
+                }
+            }
+            Err(_) => break,
+        }
+    }
+    assert!(saw, "never received a definition response for id 2");
+}
+
+/// `textDocument/documentHighlight` on the binding `x` must return both the declaration and the use
+/// on the next line.
+#[test]
+fn document_highlight_round_trip() {
+    let (mut stdin, rx, _guard, _init_resp) = start_server();
+    send(
+        &mut stdin,
+        r#"{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file:///tmp/chezzi_lsp_highlight.chz","languageId":"chezzi","version":1,"text":"x := 41\nprint(x)\n"}}}"#,
+    );
+    send(
+        &mut stdin,
+        r#"{"jsonrpc":"2.0","id":3,"method":"textDocument/documentHighlight","params":{"textDocument":{"uri":"file:///tmp/chezzi_lsp_highlight.chz"},"position":{"line":0,"character":0}}}"#,
+    );
+
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    let mut saw = false;
+    while std::time::Instant::now() < deadline {
+        match rx.recv_timeout(Duration::from_secs(5)) {
+            Ok(msg) => {
+                if msg.contains("\"id\":3") {
+                    assert!(
+                        msg.contains("\"line\":0") && msg.contains("\"line\":1"),
+                        "highlight response must cover the decl (line 0) and the use (line 1): {msg}"
+                    );
+                    saw = true;
+                    break;
+                }
+            }
+            Err(_) => break,
+        }
+    }
+    assert!(saw, "never received a documentHighlight response for id 3");
+}

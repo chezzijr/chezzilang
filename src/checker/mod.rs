@@ -1502,6 +1502,21 @@ struct Checker {
     /// where this table holds exactly that module's decls (mirrors how `functions` is entry-scoped).
     /// Free fns / methods carry their doc on `FnSig::doc` instead. Runtime-inert (LSP only).
     name_docs: HashMap<String, String>,
+    /// EDITOR DEFINITION (LSP): when `Some`, a single-position probe — the 1-based `(line, col)`
+    /// of the token under the cursor. `None` for an ordinary check (zero overhead). See
+    /// [`definition`].
+    definition_probe: Option<(u32, u32)>,
+    /// The entry module the definition probe applies to; recording is gated on
+    /// `current_module_id == definition_entry`, exactly like `hover_entry`.
+    definition_entry: Option<ModuleId>,
+    /// First definition-probe hit: the value path's `Resolution` (plus its local binder span when
+    /// it names a local) or a resolved type name. Resolved to a declaration `Span` after the pass.
+    definition_result: Option<DefinitionHit>,
+    /// EDITOR DEFINITION: declaration spans of local binders, keyed
+    /// `(graph_module_idx, scope_idx, name)`, filled ONLY while `definition_probe` is armed. The
+    /// scope tables store types only, so this is the one place a local's source location lives; it
+    /// drains with its scope (`pop_scope`).
+    local_decls: HashMap<(usize, usize, String), Span>,
     /// TICKET-139 (W14-2) — bindings CERTAIN to hold one known function: an unannotated single-name
     /// `:=` of a top-level user fn or a closure literal, or a nested `fn`'s own name. Only a
     /// keyword call through such a binding is legal (labels are surface-only, so any other callee

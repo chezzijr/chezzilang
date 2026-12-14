@@ -3,6 +3,7 @@
 //! Split out of `src/checker/sig.rs`. `super::*` is the parent module.
 
 use super::pattern::BindMode;
+use super::setup::BindSite;
 use super::setup::HeadBinding;
 use super::*;
 
@@ -751,7 +752,7 @@ impl Checker {
         self.push_scope();
         for (i, param) in decl.params.iter().enumerate() {
             let ty = sig.params.get(i).cloned().unwrap_or(Ty::Unknown);
-            self.declare(&param.name, ty);
+            self.declare_with_span(&param.name, ty, BindSite::Other, param.name_span);
         }
         // Only an inline expression body reaches this walk; anything else returns nothing.
         let (raw, untyped) = if decl.inline_expr_body

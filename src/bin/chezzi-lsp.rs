@@ -231,6 +231,10 @@ impl LanguageServer for Backend {
                 ),
                 // Hover (`K`): show the checker-inferred type of the symbol under the cursor.
                 hover_provider: Some(HoverProviderCapability::Simple(true)),
+                // Go to definition (`gd`): the declaration of the symbol under the cursor.
+                definition_provider: Some(OneOf::Left(true)),
+                // Document highlight: every occurrence of the symbol under the cursor in the file.
+                document_highlight_provider: Some(OneOf::Left(true)),
                 // Completion: the members of the expression before a `.` (`xs.`, `self.cfg.`, `m.`).
                 completion_provider: Some(CompletionOptions {
                     trigger_characters: Some(vec![".".to_string()]),
@@ -428,6 +432,70 @@ impl LanguageServer for Backend {
             }),
             range: None,
         }))
+    }
+
+    /// `textDocument/definition` (`gd`): the declaration of the symbol under the cursor. All work is
+    /// `chezzi::editor::definition`; this only resolves the target path to a URI. `None` (no answer)
+    /// when the symbol has no source declaration (a builtin) or the buffer does not parse.
+    async fn goto_definition(
+        &self,
+        params: GotoDefinitionParams,
+    ) -> Result<Option<GotoDefinitionResponse>> {
+        let uri = params.text_document_position_params.text_document.uri;
+        let pos = params.text_document_position_params.position;
+        let text = self
+            .docs
+            .lock()
+            .await
+            .get(&uri)
+            .cloned()
+            .unwrap_or_default();
+        let path = uri
+            .to_file_path()
+            .unwrap_or_else(|_| std::path::PathBuf::from(uri.path()));
+        let Some(loc) = chezzi::editor::definition(&path, &text, pos.line, pos.character) else {
+            return Ok(None);
+        };
+        let Ok(target) = Url::from_file_path(&loc.path) else {
+            return Ok(None);
+        };
+        Ok(Some(GotoDefinitionResponse::Scalar(Location {
+            uri: target,
+            range: Range {
+                start: Position::new(loc.line, loc.col),
+                end: Position::new(loc.end_line, loc.end_col),
+            },
+        })))
+    }
+
+    /// `textDocument/documentHighlight`: every occurrence of the identifier under the cursor in the
+    /// same buffer. `chezzi::editor::document_highlights` does the lexer-based scan; this maps its
+    /// rows to protocol highlights.
+    async fn document_highlight(
+        &self,
+        params: DocumentHighlightParams,
+    ) -> Result<Option<Vec<DocumentHighlight>>> {
+        let uri = params.text_document_position_params.text_document.uri;
+        let pos = params.text_document_position_params.position;
+        let text = self
+            .docs
+            .lock()
+            .await
+            .get(&uri)
+            .cloned()
+            .unwrap_or_default();
+        let items: Vec<DocumentHighlight> =
+            chezzi::editor::document_highlights(&text, pos.line, pos.character)
+                .into_iter()
+                .map(|h| DocumentHighlight {
+                    range: Range {
+                        start: Position::new(h.line, h.col),
+                        end: Position::new(h.end_line, h.end_col),
+                    },
+                    kind: Some(DocumentHighlightKind::TEXT),
+                })
+                .collect();
+        Ok(Some(items))
     }
 }
 

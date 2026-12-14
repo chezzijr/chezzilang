@@ -4,7 +4,7 @@ Two layers, both single-sourced from the compiler so language changes flow throu
 
 | Layer | What it does | Source of truth |
 | --- | --- | --- |
-| `chezzi-lsp` (LSP server) | Diagnostics + semantic-token highlighting + hover types (`K`) + member completion after `.` in any LSP editor (neovim, VSCode, …) | The compiler front-end (lexer / parser / checker). A new keyword in the lexer highlights with **no** extra config. |
+| `chezzi-lsp` (LSP server) | Diagnostics + semantic-token highlighting + hover types (`K`) + member completion after `.` + go-to-definition (`gd`) + document highlight in any LSP editor (neovim, VSCode, …) | The compiler front-end (lexer / parser / checker). A new keyword in the lexer highlights with **no** extra config. |
 | `vscode/syntaxes/chezzi.tmLanguage.json` (TextMate grammar) | Static syntax highlighting in VSCode (works with no server) | Generated from the lexer's `KEYWORDS` / `PUNCTUATION` tables — **never hand-edit it.** |
 
 The LSP is the primary, auto-extending path; the TextMate grammar is a static fallback for VSCode.
@@ -25,6 +25,22 @@ comment above the `native fn` in `std/*.chz` (`math.sqrt`, `xs.push`, `s.upper`)
 module's functions/consts/types (`math.`), and a builtin receiver's method table (`xs.`). Each item
 shows its declared signature and doc. A receiver that ends in `)` or `]` (`f().`, `xs[0].`) has no
 token to probe and completes nothing.
+
+**Go to definition** (`textDocument/definition`, Neovim's `gd`) jumps to the declaration of the
+symbol under the cursor: a local, parameter, loop/pattern binding, top-level `let`/`const`, free
+function, struct, enum, variant, module member or import binding, across modules (the target module
+is read from disk). A type name in an annotation jumps to its struct/enum declaration (an alias
+lands on its target type). A method reached through its TYPE (`P.make`) resolves to its declaration;
+a method/field on a VALUE receiver (`p.get()`, `p.x`) does not yet. It answers nothing for a
+builtin or a synthesized symbol.
+
+**Document highlight** (`textDocument/documentHighlight`) marks every occurrence of the identifier
+under the cursor in the same buffer, including its declaration. It is token-based, so the same
+spelling inside a string literal or a comment never matches. It is spelling-based, so a same-named
+shadow also highlights.
+
+Not yet: find references, rename, signature help, inlay hints, document symbols, folding, code
+actions.
 
 ### 1. Build the server
 
@@ -65,6 +81,24 @@ lspconfig.chezzi.setup({
     -- advertises the capability, which chezzi-lsp does). Nothing extra is required, but you can
     -- force-refresh with:
     vim.lsp.semantic_tokens.start(bufnr, client.id)
+
+    -- Navigation this server ships today. (<C-]> / :lua vim.lsp.buf.definition() also work with no
+    -- keymap. Neovim 0.11+ maps `gd` / `grn` / `grr` by default when it starts the server itself,
+    -- but lspconfig's setup does not add them, so bind them here.)
+    vim.keymap.set("n", "gd", vim.lsp.buf.definition, { buffer = bufnr, desc = "Go to definition" })
+
+    -- Document highlight: paint every occurrence of the symbol under the cursor, clear on move.
+    local hl = vim.api.nvim_create_augroup("chezzi_hl_" .. bufnr, { clear = true })
+    vim.api.nvim_create_autocmd({ "CursorHold", "CursorHoldI" }, {
+      group = hl,
+      buffer = bufnr,
+      callback = vim.lsp.buf.document_highlight,
+    })
+    vim.api.nvim_create_autocmd("CursorMoved", {
+      group = hl,
+      buffer = bufnr,
+      callback = vim.lsp.buf.clear_references,
+    })
   end,
 })
 ```

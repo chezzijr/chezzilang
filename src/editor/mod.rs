@@ -213,13 +213,31 @@ fn module_text_diag(
 /// 1-based `(line, col)` → 0-based [`Diag`], extending the end over an identifier word at the
 /// position (so an undefined-name squiggle covers the whole name) or by one char otherwise.
 fn span_diag(source: &str, line1: usize, col1: usize, message: String, severity: Severity) -> Diag {
+    let (line, col, end_line, end_col) = span_range(source, line1 as u32, col1 as u32);
+    Diag {
+        line,
+        col,
+        end_line,
+        end_col,
+        message,
+        severity,
+        file: None,
+    }
+}
+
+/// 1-based `(line, col)` over an identifier word → 0-based half-open UTF-16 range. The ONE
+/// conversion shared by diagnostics and go-to-definition.
+fn span_range(source: &str, line1: u32, col1: u32) -> (u32, u32, u32, u32) {
     let source = crate::lexer::strip_bom(source);
-    let line0 = line1.saturating_sub(1) as u32;
-    let col0_char = col1.saturating_sub(1);
-    let end_char = word_end_col(source, line1, col1) as usize;
+    let line0 = line1.saturating_sub(1);
+    let col0_char = col1.saturating_sub(1) as usize;
+    let end_char = word_end_col(source, line1 as usize, col1 as usize) as usize;
     // LSP positions default to UTF-16 code units; the lexer counts char columns. Convert both ends
-    // so a non-BMP character earlier on the line doesn't shift the squiggle off the real token.
-    let line = source.lines().nth(line1.saturating_sub(1)).unwrap_or("");
+    // so a non-BMP character earlier on the line doesn't shift the range off the real token.
+    let line = source
+        .lines()
+        .nth(line1.saturating_sub(1) as usize)
+        .unwrap_or("");
     let line_chars: Vec<char> = line.chars().collect();
     let to_utf16 = |upto: usize| -> u32 {
         line_chars
@@ -228,15 +246,7 @@ fn span_diag(source: &str, line1: usize, col1: usize, message: String, severity:
             .map(|c| c.len_utf16() as u32)
             .sum()
     };
-    Diag {
-        line: line0,
-        col: to_utf16(col0_char),
-        end_line: line0,
-        end_col: to_utf16(end_char),
-        message,
-        severity,
-        file: None,
-    }
+    (line0, to_utf16(col0_char), line0, to_utf16(end_char))
 }
 
 /// Lives in the lexer, the one owner of where a token ends; re-exported for the editor surface.
@@ -304,6 +314,114 @@ fn hover_inner(path: &Path, source: &str, l1: u32, c1: u32) -> Option<HoverInfo>
         doc: hit.doc,
         members: hit.members,
     })
+}
+
+/// A resolved declaration target, ready to map onto an LSP `Location`: a file path plus a
+/// **0-based** half-open range in UTF-16 code units (the LSP default position encoding).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Location {
+    pub path: std::path::PathBuf,
+    pub line: u32,
+    pub col: u32,
+    pub end_line: u32,
+    pub end_col: u32,
+}
+
+/// One `textDocument/documentHighlight` range, **0-based** half-open UTF-16.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Highlight {
+    pub line: u32,
+    pub col: u32,
+    pub end_line: u32,
+    pub end_col: u32,
+}
+
+/// Go to the declaration of the symbol under a **0-based** LSP position. Finds the lexer token under
+/// the cursor, runs the SAME resolve → check pass as [`hover`] with the definition probe armed
+/// (`checker::definition`), then maps the declaration `Span` back to a file path and range exactly
+/// as diagnostics map `Span::file`. `None` when the cursor is off a symbol, the symbol has no
+/// source declaration (a builtin, a synthesized binding), or the explored code does not parse.
+///
+/// Same repair discipline as [`hover`]: a lex/parse error strictly BELOW the cursor line is
+/// repaired away, so a half-typed later line does not blank navigation.
+pub fn definition(path: &Path, source: &str, line: u32, character: u32) -> Option<Location> {
+    let source = crate::lexer::strip_bom(source);
+    let line_str = source.lines().nth(line as usize)?;
+    let char_col = utf16_to_char_col(line_str, character);
+    let (l1, c1) = token_at(source, line as usize, char_col)?;
+    let path = path.to_path_buf();
+    let source = source.to_string();
+    crate::on_frontend_stack(move || definition_inner(&path, &source, l1, c1))
+}
+
+fn definition_inner(path: &Path, source: &str, l1: u32, c1: u32) -> Option<Location> {
+    let graph = probe_graph(path, source, (l1 - 1) as usize)?;
+    let span = crate::checker::definition(&graph, l1, c1)?;
+    // `Span::file` names the owning module. The entry module reads the LIVE buffer; any other
+    // module reads its text off disk (the resolver drops source after parsing). `span.file == 0`
+    // is a synthesized span and means the entry; an id that names no graph module cannot be
+    // opened, so it answers `None`.
+    let entry_file = graph
+        .modules
+        .iter()
+        .find(|m| m.id == graph.entry)
+        .map(|m| m.file);
+    let (owner_path, owner_text) = if Some(span.file) == entry_file || span.file == 0 {
+        (path.to_path_buf(), source.to_string())
+    } else {
+        let m = graph.modules.iter().find(|m| m.file == span.file)?;
+        (m.id.0.clone(), std::fs::read_to_string(&m.id.0).ok()?)
+    };
+    let (line, col, end_line, end_col) = span_range(&owner_text, span.line, span.col);
+    Some(Location {
+        path: owner_path,
+        line,
+        col,
+        end_line,
+        end_col,
+    })
+}
+
+/// Every occurrence of the identifier under a **0-based** LSP position, in the same file, including
+/// its declaration. Token-based off the lexer (so a spelling inside a string literal or a comment
+/// never matches) and spelling-based: a same-named shadow also highlights. An empty result when the
+/// cursor is not on an identifier.
+pub fn document_highlights(source: &str, line: u32, character: u32) -> Vec<Highlight> {
+    use crate::lexer::{self, Token};
+    let source = crate::lexer::strip_bom(source);
+    let Some(line_str) = source.lines().nth(line as usize) else {
+        return Vec::new();
+    };
+    let char_col = utf16_to_char_col(line_str, character);
+    let Some((tl, tc)) = token_at(source, line as usize, char_col) else {
+        return Vec::new();
+    };
+    let (toks, _) = lexer::tokenize_lossy(source);
+    // The token under the cursor must be an identifier; only then is there a spelling to collect.
+    let Some(Token::Ident(target)) = toks
+        .iter()
+        .find(|t| t.span.line == tl && t.span.col == tc)
+        .map(|t| &t.kind)
+    else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for tok in &toks {
+        if let Token::Ident(name) = &tok.kind
+            && name == target
+        {
+            // One conversion (`span_range`) from the token's 1-based span to a 0-based UTF-16
+            // range, so a `CursorHold` highlight cannot drift from a diagnostic's range.
+            let (line, col, end_line, end_col) = span_range(source, tok.span.line, tok.span.col);
+            out.push(Highlight {
+                line,
+                col,
+                end_line,
+                end_col,
+            });
+        }
+    }
+    out
 }
 
 /// The graph a hover/completion probe runs on. The live buffer is usually mid-edit, and the one

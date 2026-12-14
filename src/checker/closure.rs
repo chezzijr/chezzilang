@@ -1,6 +1,7 @@
 //! Checker: closure-parameter scans and closures.
 //! Split out of `src/checker/pattern.rs`. `super::*` is the parent module.
 
+use super::setup::BindSite;
 use super::*;
 
 impl Checker {
@@ -628,7 +629,7 @@ impl Checker {
                 if !self.generic_arg_prepass {
                     self.hover_record_at(p.name_span, &ty, HoverKind::Param, None);
                 }
-                self.declare(&p.name, ty.clone());
+                self.declare_with_span(&p.name, ty.clone(), BindSite::Other, p.name_span);
                 ty
             })
             .collect();

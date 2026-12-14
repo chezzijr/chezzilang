@@ -95,7 +95,7 @@ impl Checker {
                 // Computed BEFORE `declare` so `h := h` cannot see itself.
                 let one_known_fn = self.let_holds_one_known_fn(target, ty, value);
                 if !refined {
-                    self.declare_at(name, declared, BindSite::Let);
+                    self.declare_with_span(name, declared, BindSite::Let, span);
                 }
                 if let Some(deps) = one_known_fn
                     && let Some(s) = self.owning_scope(name)
@@ -213,7 +213,11 @@ impl Checker {
                     // walk decline, and the fn asks for `->`.
                     if decl.ret.is_none() && matches!(sig.ret, Ty::Unknown) {
                         // `sig.ret` is `Unknown` here, so this is the provisional `-> ?` type.
-                        self.declare_unchecked(&decl.name, fn_value_ty(&sig));
+                        self.declare_unchecked_with_span(
+                            &decl.name,
+                            fn_value_ty(&sig),
+                            decl.name_span,
+                        );
                         self.kw_certain.insert(kw_key.clone(), Vec::new());
                         let inferred = self.infer_nested_fn_ret(decl, &sig);
                         sig.ret = inferred;
@@ -221,7 +225,7 @@ impl Checker {
                     // Nearest-scope binding: the name resolves to THIS nested fn (not a global
                     // namesake) at every call site, and recursion type-checks. Declared BEFORE
                     // `check_fn_body`.
-                    self.declare_unchecked(&decl.name, fn_value_ty(&sig));
+                    self.declare_unchecked_with_span(&decl.name, fn_value_ty(&sig), decl.name_span);
                     self.kw_certain.insert(kw_key.clone(), Vec::new());
                     if !kw_was_written {
                         self.kw_written.remove(&kw_key);

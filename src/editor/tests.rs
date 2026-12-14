@@ -1804,3 +1804,111 @@ fn hover_user_generic_list_head_shows_its_own_doc() {
     let h = hov(src, 3, 9).expect("hover on user List head");
     assert_eq!(h.doc.as_deref(), Some("my list"));
 }
+
+// ---------------------------------------------------------------------------
+// Navigation: go-to-definition (`textDocument/definition`) and document highlight.
+// ---------------------------------------------------------------------------
+
+fn def(src: &str, line: u32, ch: u32) -> Option<Location> {
+    definition(
+        Path::new("/nonexistent/chezzi_editor/buf.chz"),
+        src,
+        line,
+        ch,
+    )
+}
+
+#[test]
+fn definition_local_use_jumps_to_binding() {
+    let loc = def("x := 1\nprint(x)\n", 1, 6).expect("definition on local use");
+    assert_eq!((loc.line, loc.col), (0, 0));
+    assert_eq!((loc.end_line, loc.end_col), (0, 1));
+}
+
+#[test]
+fn definition_fn_call_jumps_to_decl() {
+    let loc = def("fn f() -> int:\n    return 1\nf()\n", 2, 0).expect("definition on fn call");
+    assert_eq!((loc.line, loc.col, loc.end_col), (0, 3, 4));
+}
+
+#[test]
+fn definition_param_use_jumps_to_param() {
+    let loc = def("fn f(a: int):\n    return a\n", 1, 11).expect("definition on param use");
+    assert_eq!((loc.line, loc.col), (0, 5));
+}
+
+#[test]
+fn definition_global_use_jumps_to_top_level_let() {
+    let loc = def("LIM := 10\nprint(LIM)\n", 1, 6).expect("definition on global use");
+    assert_eq!((loc.line, loc.col), (0, 0));
+}
+
+#[test]
+fn definition_struct_annotation_jumps_to_struct_decl() {
+    let loc = def("struct P:\n    x: int\np: P = P(1)\n", 2, 3).expect("definition on type token");
+    assert_eq!((loc.line, loc.col, loc.end_col), (0, 7, 8));
+}
+
+#[test]
+fn definition_enum_variant_jumps_to_variant_decl() {
+    let loc = def("enum E:\n    A\n    B\nx := E.A\n", 3, 7).expect("definition on variant");
+    assert_eq!((loc.line, loc.col, loc.end_col), (1, 4, 5));
+}
+
+#[test]
+fn definition_for_binding_use_jumps_to_loop_var() {
+    let loc = def("for i in [1,2]:\n    print(i)\n", 1, 10).expect("definition on loop var");
+    assert_eq!((loc.line, loc.col), (0, 4));
+}
+
+#[test]
+fn definition_off_a_symbol_is_none() {
+    assert_eq!(def("x := 1\n", 0, 3), None); // on the space
+    assert_eq!(def("x := \"s\"\n", 0, 7), None); // inside a string
+}
+
+#[test]
+fn definition_across_modules_jumps_to_the_source_decl() {
+    // Two files on disk so the resolver can load the imported module; the entry's live text is
+    // passed separately (as the LSP does for an unsaved buffer).
+    let dir = std::env::temp_dir().join(format!(
+        "chezzi_def_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let main = dir.join("main.chz");
+    let lib = dir.join("lib.chz");
+    std::fs::write(&lib, "fn helper() -> int:\n    return 7\n").unwrap();
+    std::fs::write(&main, "import lib\ny := lib.helper()\n").unwrap();
+    let loc = definition(&main, "import lib\ny := lib.helper()\n", 1, 9)
+        .expect("definition on cross-module member");
+    assert_eq!(loc.path, lib);
+    assert_eq!((loc.line, loc.col, loc.end_col), (0, 3, 9));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn document_highlights_every_token_but_not_comments_or_strings() {
+    let src = "x := 1\nprint(x)\n# x in a comment\ns := \"x\"\n";
+    let hits = document_highlights(src, 0, 0);
+    assert_eq!(hits.len(), 2, "got: {hits:#?}");
+    assert_eq!((hits[0].line, hits[0].col), (0, 0));
+    assert_eq!((hits[1].line, hits[1].col), (1, 6));
+}
+
+#[test]
+fn document_highlights_none_on_a_non_identifier() {
+    assert!(document_highlights("x := 1\n", 0, 3).is_empty()); // on `:=`
+    assert!(document_highlights("s := \"x\"\n", 0, 7).is_empty()); // inside a string
+}
+
+#[test]
+fn definition_or_pattern_binder_jumps_to_first_alternative() {
+    let src = "enum E:\n    A(int)\n    B(int)\nfn f(v: E):\n    match v:\n        E.A(x) | E.B(x):\n            print(x)\n";
+    let loc = def(src, 6, 18).expect("definition on an or-pattern binder use");
+    assert_eq!((loc.line, loc.col, loc.end_col), (5, 12, 13));
+}

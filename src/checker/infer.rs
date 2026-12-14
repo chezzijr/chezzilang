@@ -2,6 +2,7 @@
 //! guards, `recover`.
 //! Split out of `src/checker/pattern.rs`. `super::*` is the parent module.
 
+use super::setup::BindSite;
 use super::*;
 use crate::ast::consteval;
 use crate::ast::{CarrierTag, RecoverForm};
@@ -863,7 +864,7 @@ impl Checker {
                 Ty::Unknown
             });
             self.hover_record_at(*name_span, &bound, HoverKind::Local, None);
-            self.declare(name, bound);
+            self.declare_with_span(name, bound, BindSite::Other, *name_span);
         }
         // The guard's block is a statement child: it sees no hint.
         self.with_child_hint(ChildHint::None, |c| {
