@@ -658,7 +658,7 @@ impl Checker {
         names: impl Iterator<Item = &'a String>,
     ) -> std::collections::HashMap<String, Span> {
         let mut out = std::collections::HashMap::new();
-        if self.definition_probe.is_some() {
+        if self.definition_probe.is_some() || self.refs_probe {
             for name in names {
                 if let Some(span) =
                     self.local_decls

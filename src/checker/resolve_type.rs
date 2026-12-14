@@ -82,7 +82,12 @@ impl Checker {
             self.hover_record_at(at, resolved, HoverKind::Type, doc);
         }
         // The definition probe shares this declaration-name site: a type name in an annotation is
-        // the same token a hover lands on. Probe-gated, first hit wins, entry module only.
+        // the same token a hover lands on. Probe-gated, first hit wins, entry module only. The
+        // references probe records it for every module (one occurrence per annotation name).
+        if self.refs_probe {
+            self.refs_result
+                .push((at, DefinitionHit::Type(resolved.clone())));
+        }
         if self.definition_probe == Some((at.line, at.col))
             && self.definition_result.is_none()
             && self.current_module_id == self.definition_entry

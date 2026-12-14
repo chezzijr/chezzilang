@@ -1531,6 +1531,17 @@ struct Checker {
     inlay_entry: Option<ModuleId>,
     /// Collected parameter-name hints, deduped by `(line, col)` when the pass ends.
     inlay_result: Vec<ParamHint>,
+    /// EDITOR REFERENCES (LSP find-references / rename): collect every value path and type-name
+    /// occurrence with what it resolves to (`false` for an ordinary check — zero overhead). See
+    /// [`references`].
+    refs_probe: bool,
+    /// `(anchor token span, what it names)`, one entry per occurrence in every module of the graph.
+    refs_result: Vec<(Span, DefinitionHit)>,
+    /// The name tokens of every DECLARATION seen while the references probe is armed: local/param/
+    /// pattern binders (`note_binder_span`) and the hoisted fn/struct/enum/variant/method names.
+    /// Keyed `(file, line, col)`. Lets a request that starts ON a declaration (where no value path
+    /// exists to probe) find its target; empty off probe.
+    decl_spans: std::collections::HashSet<(u32, u32, u32)>,
     /// TICKET-139 (W14-2) — bindings CERTAIN to hold one known function: an unannotated single-name
     /// `:=` of a top-level user fn or a closure literal, or a nested `fn`'s own name. Only a
     /// keyword call through such a binding is legal (labels are surface-only, so any other callee

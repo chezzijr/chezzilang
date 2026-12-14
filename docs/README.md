@@ -49,4 +49,4 @@ Start with the [syntax reference](reference/syntax/01-lexical-and-literals.md). 
 
 ## History
 
-[progress/2026-12.md](history/progress/2026-12.md) is this month's dated log of finished work, newest first; [2026-12-early.md](history/progress/2026-12-early.md) keeps entries dated 2026-12-06 and older ([2026-11](history/progress/2026-11.md) keeps November). Older records are in git: `git log -- docs/history`.
+[progress/2026-12.md](history/progress/2026-12.md) is this month's dated log of finished work, newest first; [2026-12-mid.md](history/progress/2026-12-mid.md) keeps the 2026-12-09..10 entries and [2026-12-early.md](history/progress/2026-12-early.md) the 2026-12-08-and-older ones ([2026-11](history/progress/2026-11.md) keeps November). Older records are in git: `git log -- docs/history`.

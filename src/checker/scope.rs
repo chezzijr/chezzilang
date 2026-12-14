@@ -300,14 +300,17 @@ impl Checker {
         self.declare_unchecked(name, ty);
         self.note_binder_span(name, span);
     }
-    /// Record the binder's span for the definition probe, keyed by the scope it just landed in.
-    /// Off probe this is a no-op; the scope tables store types only, so this is the one place a
-    /// local's declaration location lives.
+    /// Record the binder's span for the definition (or references) probe, keyed by the scope it
+    /// just landed in. Off probe this is a no-op; the scope tables store types only, so this is the
+    /// one place a local's declaration location lives.
     fn note_binder_span(&mut self, name: &str, span: Span) {
-        if self.definition_probe.is_some() {
+        if self.definition_probe.is_some() || self.refs_probe {
             let scope = self.scopes.len().saturating_sub(1);
             self.local_decls
                 .insert((self.graph_module_idx, scope, name.to_string()), span);
+            if self.refs_probe {
+                self.decl_spans.insert((span.file, span.line, span.col));
+            }
         }
     }
     /// `declare` without the hole check, for a name whose type a signature owns: the nested `fn`

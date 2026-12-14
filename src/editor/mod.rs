@@ -369,21 +369,7 @@ pub fn definition(path: &Path, source: &str, line: u32, character: u32) -> Optio
 fn definition_inner(path: &Path, source: &str, l1: u32, c1: u32) -> Option<Location> {
     let graph = probe_graph(path, source, (l1 - 1) as usize)?;
     let span = crate::checker::definition(&graph, l1, c1)?;
-    // `Span::file` names the owning module. The entry module reads the LIVE buffer; any other
-    // module reads its text off disk (the resolver drops source after parsing). `span.file == 0`
-    // is a synthesized span and means the entry; an id that names no graph module cannot be
-    // opened, so it answers `None`.
-    let entry_file = graph
-        .modules
-        .iter()
-        .find(|m| m.id == graph.entry)
-        .map(|m| m.file);
-    let (owner_path, owner_text) = if Some(span.file) == entry_file || span.file == 0 {
-        (path.to_path_buf(), source.to_string())
-    } else {
-        let m = graph.modules.iter().find(|m| m.file == span.file)?;
-        (m.id.0.clone(), std::fs::read_to_string(&m.id.0).ok()?)
-    };
+    let (owner_path, owner_text) = span_owner(&graph, path, source, span)?;
     let (line, col, end_line, end_col) = span_range(&owner_text, span.line, span.col);
     Some(Location {
         path: owner_path,
@@ -392,6 +378,28 @@ fn definition_inner(path: &Path, source: &str, l1: u32, c1: u32) -> Option<Locat
         end_line,
         end_col,
     })
+}
+
+/// The text that owns `span`: the LIVE entry buffer for the entry module (or a synthesized span),
+/// else the owning module's file read off disk (the resolver drops source after parsing). `None`
+/// when the span names no graph module — the embedded stdlib has no writable file, so a consumer
+/// must refuse to edit through it.
+fn span_owner(
+    graph: &crate::resolver::ModuleGraph,
+    path: &Path,
+    source: &str,
+    span: crate::ast::Span,
+) -> Option<(std::path::PathBuf, String)> {
+    let entry_file = graph
+        .modules
+        .iter()
+        .find(|m| m.id == graph.entry)
+        .map(|m| m.file);
+    if Some(span.file) == entry_file || span.file == 0 {
+        return Some((path.to_path_buf(), source.to_string()));
+    }
+    let m = graph.modules.iter().find(|m| m.file == span.file)?;
+    Some((m.id.0.clone(), std::fs::read_to_string(&m.id.0).ok()?))
 }
 
 /// Every occurrence of the identifier under a **0-based** LSP position, in the same file, including
@@ -1714,3 +1722,5 @@ mod signature;
 pub use signature::{Signature, signature_help};
 mod inlay;
 pub use inlay::{InlayHint, inlay_hints};
+mod references;
+pub use references::{FileRename, references, rename};

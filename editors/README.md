@@ -4,7 +4,7 @@ Two layers, both single-sourced from the compiler so language changes flow throu
 
 | Layer | What it does | Source of truth |
 | --- | --- | --- |
-| `chezzi-lsp` (LSP server) | Diagnostics + semantic-token highlighting + hover types (`K`) + completion (members, imports, bare names) + go-to-definition (`gd`) + document highlight + signature help + parameter-name inlay hints in any LSP editor (neovim, VSCode, …) | The compiler front-end (lexer / parser / checker). A new keyword in the lexer highlights with **no** extra config. |
+| `chezzi-lsp` (LSP server) | Diagnostics + semantic-token highlighting + hover types (`K`) + completion (members, imports, bare names) + go-to-definition (`gd`) + document highlight + signature help + parameter-name inlay hints + find references + rename in any LSP editor (neovim, VSCode, …) | The compiler front-end (lexer / parser / checker). A new keyword in the lexer highlights with **no** extra config. |
 | `vscode/syntaxes/chezzi.tmLanguage.json` (TextMate grammar) | Static syntax highlighting in VSCode (works with no server) | Generated from the lexer's `KEYWORDS` / `PUNCTUATION` tables — **never hand-edit it.** |
 
 The LSP is the primary, auto-extending path; the TextMate grammar is a static fallback for VSCode.
@@ -55,7 +55,19 @@ call opened on an earlier line.
 each call argument (`add(1, "x")` renders `add(a: 1, b: "x")`). An argument the user already wrote
 as `name=value`, a defaulted slot the callee fills itself, and a variadic pack produce no hint.
 
-Not yet: find references, rename, document symbols, folding, code actions.
+**Find references** (`textDocument/references`) lists every occurrence of the symbol under the
+cursor, declaration included, across every module of the project. Identity is the resolved
+declaration, never the spelling, so a same-named shadow is excluded. It works from a use or from
+the declaration itself (local, parameter, pattern binder, free function, struct/enum, variant,
+method, type name in an annotation).
+
+**Rename** (`textDocument/rename`) rewrites exactly those occurrences in every file. It refuses
+what it cannot edit correctly: a name that is not a free identifier or is a keyword, a builtin or
+embedded-stdlib declaration, a field/method reached through a value (no declaration span yet), and
+an import alias (renaming the uses alone would detach them from the binding).
+
+Not yet: document symbols, folding, code actions, definition/references/rename for a field or
+method reached through a value receiver.
 
 ### 1. Build the server
 

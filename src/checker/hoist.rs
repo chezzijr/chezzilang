@@ -238,6 +238,7 @@ impl Checker {
                     // first (`resolve::classify_ident`). A second declaration of the name is
                     // reported by `GlobalBinding::clashes`.
                     let sig = self.fn_sig(decl, decl.name_span, None);
+                    self.note_decl_span(decl.name_span);
                     self.functions.insert(decl.name.clone(), sig);
                     // Same-module fn name (top-level `fn` only, NOT an import) — licenses the
                     // generic-fn-as-value turbofish B-path in `infer_index`; the compiler reads
@@ -246,12 +247,17 @@ impl Checker {
                 }
                 StmtKind::Struct {
                     name,
+                    name_span,
                     type_params,
                     protocols,
                     fields,
                     methods,
                     ..
                 } => {
+                    self.note_decl_span(*name_span);
+                    for m in methods {
+                        self.note_decl_span(m.name_span);
+                    }
                     // Only keywords are reserved: a struct named after a builtin type shadows it in
                     // this module (the hoist insert below overwrites a pre-seeded stdlib layout). A
                     // second declaration of the name is reported by `GlobalBinding::clashes`.
@@ -359,12 +365,20 @@ impl Checker {
                 }
                 StmtKind::Enum {
                     name,
+                    name_span,
                     type_params,
                     protocols,
                     variants,
                     methods,
                     ..
                 } => {
+                    self.note_decl_span(*name_span);
+                    for v in variants {
+                        self.note_decl_span(v.name_span);
+                    }
+                    for m in methods {
+                        self.note_decl_span(m.name_span);
+                    }
                     // The LAYOUT tables (`enums`/`variants`/`enum_type_params`) are keyed by this
                     // module's runtime key (bare unless disambiguated), so a value's `Ty::Enum(key)`
                     // resolves its variants here and across module boundaries. `enum_names`/
@@ -1707,4 +1721,15 @@ fn method_name_span(s: &Stmt, name: &str) -> Option<Span> {
         | StmtKind::Expr(_) => return None,
     };
     methods.iter().find(|m| m.name == name).map(|m| m.name_span)
+}
+
+impl Checker {
+    /// Record a declaration's name token for the references probe (find-references / rename). Off
+    /// probe a branch; a declaration that starts at a synthesized position (`line == 0`) is never a
+    /// target, because no cursor can sit there.
+    pub(super) fn note_decl_span(&mut self, span: Span) {
+        if self.refs_probe && span.line != 0 {
+            self.decl_spans.insert((span.file, span.line, span.col));
+        }
+    }
 }

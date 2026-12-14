@@ -239,6 +239,7 @@ pub fn hover_type(graph: &ModuleGraph, line: u32, col: u32) -> Option<HoverHit> 
 }
 
 /// A definition-probe hit (see [`definition`]): what the token under the cursor names.
+#[derive(Clone)]
 pub enum DefinitionHit {
     /// A value path (`resolve_path`): a `Local` carries the binder's own span (the scope tables
     /// store types only, so the span comes from `local_decls`); every other variant is resolved to
@@ -576,6 +577,66 @@ pub fn inlay_hints(graph: &ModuleGraph) -> Vec<ParamHint> {
         hits.sort_by_key(|h| (h.line, h.col));
         hits.dedup_by_key(|h| (h.line, h.col));
         hits
+    })
+}
+
+/// One symbol's occurrences, for LSP find-references and rename: the declaration span every
+/// occurrence resolves to, and each occurrence's own token span. `Span::file` names the module for
+/// both, so the editor maps them to paths exactly as `definition` does.
+pub struct References {
+    /// The declaration token.
+    pub decl: Span,
+    /// Every occurrence, declaration included, sorted by `(file, line, col)` and deduped.
+    pub hits: Vec<Span>,
+}
+
+/// Editor-tooling introspection (LSP find-references / rename): every occurrence of the symbol whose
+/// token starts at the 1-based `(line, col)`, across every module of the graph. Two occurrences
+/// match when they resolve to the SAME declaration span (identity, not spelling), so a shadowed
+/// same-named symbol is excluded. Runs ONE deps-first pass with the definition probe armed at the
+/// cursor and the references probe collecting every path/type occurrence; `None` when the cursor is
+/// off a symbol or the symbol has no source declaration (a builtin).
+#[allow(dead_code)]
+pub fn references(graph: &ModuleGraph, line: u32, col: u32) -> Option<References> {
+    crate::on_frontend_stack_scoped(move || {
+        let mut c = Checker::new();
+        c.definition_probe = Some((line, col));
+        c.definition_entry = Some(graph.entry.clone());
+        c.refs_probe = true;
+        c.run_graph_pass(graph, false);
+        // The cursor may sit ON a declaration: no value path exists there, so the definition probe
+        // has no hit. The pass recorded every declaration name token it hoisted (or bound) for
+        // exactly this case; its identity is its own span.
+        let decl = match c.definition_result.take() {
+            Some(hit) => resolve_definition(graph, hit)?,
+            None => {
+                let entry_file = graph
+                    .modules
+                    .iter()
+                    .find(|m| m.id == graph.entry)
+                    .map(|m| m.file)?;
+                c.decl_spans
+                    .contains(&(entry_file, line, col))
+                    .then_some(Span {
+                        line,
+                        col,
+                        file: entry_file,
+                    })?
+            }
+        };
+        let mut hits: Vec<Span> = c
+            .refs_result
+            .drain(..)
+            .filter_map(|(anchor, hit)| {
+                let d = resolve_definition(graph, hit)?;
+                (d.file == decl.file && d.line == decl.line && d.col == decl.col).then_some(anchor)
+            })
+            .collect();
+        hits.push(decl);
+        hits.retain(|h| real_span(*h).is_some());
+        hits.sort_by_key(|h| (h.file, h.line, h.col));
+        hits.dedup_by_key(|h| (h.file, h.line, h.col));
+        Some(References { decl, hits })
     })
 }
 

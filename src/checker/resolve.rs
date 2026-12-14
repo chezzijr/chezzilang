@@ -69,17 +69,11 @@ impl Checker {
     }
 
     /// Record the definition-probe hit for the value path `e` when its token is the cursor's
-    /// (probe-gated; first hit wins). The anchor is the NAME token: `e.span` for an `Ident`,
-    /// `name_span` for a `Field` (`m.x` hovers/jumps on `x`, not on `m`). A `Local` carries the
-    /// binder's span from the probe-only `local_decls` map; every other `Resolution` is resolved
-    /// after the pass.
+    /// (probe-gated; first hit wins), and every path's anchor when the references probe is armed.
+    /// The anchor is the NAME token: `e.span` for an `Ident`, `name_span` for a `Field` (`m.x`
+    /// hovers/jumps on `x`, not on `m`). A `Local` carries the binder's span from the probe-only
+    /// `local_decls` map; every other `Resolution` is resolved after the pass.
     fn note_definition_path(&mut self, e: &Expr, r: &Resolution) {
-        let Some(probe) = self.definition_probe else {
-            return;
-        };
-        if self.definition_result.is_some() || self.current_module_id != self.definition_entry {
-            return;
-        }
         let (anchor, name) = if let ExprKind::Ident(n) = &e.kind {
             (e.span, n.as_str())
         } else if let ExprKind::Field {
@@ -90,10 +84,9 @@ impl Checker {
         } else {
             return;
         };
-        if (anchor.line, anchor.col) != probe {
-            return;
-        }
-        let local = if matches!(r, Resolution::Local) {
+        // Off every probe this is one branch; only a probe pays for the binder lookup.
+        let probing = self.refs_probe || self.definition_probe.is_some();
+        let local = if probing && matches!(r, Resolution::Local) {
             self.owning_scope(name).and_then(|scope| {
                 self.local_decls
                     .get(&(self.graph_module_idx, scope, name.to_string()))
@@ -102,6 +95,27 @@ impl Checker {
         } else {
             None
         };
+        if self.refs_probe {
+            self.refs_result.push((
+                anchor,
+                DefinitionHit::Path {
+                    resolution: r.clone(),
+                    local,
+                },
+            ));
+        }
+        if self.definition_probe.is_none() {
+            return;
+        }
+        if self.definition_result.is_some() || self.current_module_id != self.definition_entry {
+            return;
+        }
+        let Some(probe) = self.definition_probe else {
+            return;
+        };
+        if (anchor.line, anchor.col) != probe {
+            return;
+        }
         self.definition_result = Some(DefinitionHit::Path {
             resolution: r.clone(),
             local,

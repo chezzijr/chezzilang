@@ -2285,3 +2285,185 @@ fn inlay_hints_ignore_commas_inside_a_string() {
         ]
     );
 }
+
+// ---------------------------------------------------------------------------
+// Find references and rename.
+// ---------------------------------------------------------------------------
+
+fn refs(src: &str, line: u32, ch: u32) -> Vec<Location> {
+    references(
+        Path::new("/nonexistent/chezzi_editor/buf.chz"),
+        src,
+        line,
+        ch,
+    )
+}
+
+fn ref_ranges(locs: &[Location]) -> Vec<(u32, u32)> {
+    locs.iter().map(|l| (l.line, l.col)).collect()
+}
+
+#[test]
+fn references_a_local_but_not_a_shadow() {
+    let src = "x := 1\nfn f():\n    x := 2\n    print(x)\nprint(x)\n";
+    let locs = refs(src, 0, 0);
+    assert_eq!(ref_ranges(&locs), vec![(0, 0), (4, 6)]);
+}
+
+#[test]
+fn references_none_on_a_value_receiver_method() {
+    // A method reached through a VALUE (`p.bump()`) has no declaration span yet (the go-to-definition
+    // gap this plan still carries), so references stay empty rather than guessing by spelling.
+    let src = "struct P:\n    n: int\n    fn bump(self) -> int:\n        return self.n\np := P(1)\np.bump()\n";
+    assert!(refs(src, 5, 3).is_empty());
+}
+
+#[test]
+fn references_a_struct_declaration() {
+    let src = "struct P:\n    x: int\np: P = P(1)\n";
+    assert_eq!(ref_ranges(&refs(src, 0, 7)), vec![(0, 7), (2, 3), (2, 7)]);
+}
+
+#[test]
+fn references_an_enum_variant_declaration() {
+    let src = "enum E:\n    A\n    B\nx := E.A\n";
+    assert_eq!(ref_ranges(&refs(src, 1, 4)), vec![(1, 4), (3, 7)]);
+}
+
+#[test]
+fn references_a_free_function_across_modules() {
+    let dir = std::env::temp_dir().join(format!(
+        "chezzi_refs_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("lib.chz"), "fn helper() -> int:\n    return 1\n").unwrap();
+    let main = dir.join("main.chz");
+    let src = "import lib\nprint(lib.helper())\n";
+    std::fs::write(&main, src).unwrap();
+    let locs = references(&main, src, 1, 11);
+    assert_eq!(locs.len(), 2, "got: {locs:?}");
+    assert!(
+        locs.iter()
+            .any(|l| l.path.ends_with("lib.chz") && (l.line, l.col) == (0, 3))
+    );
+    assert!(
+        locs.iter()
+            .any(|l| l.path.ends_with("main.chz") && (l.line, l.col) == (1, 10))
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn rename_ranges(src: &str, line: u32, ch: u32, new: &str) -> Vec<(u32, u32, u32, u32)> {
+    rename(
+        Path::new("/nonexistent/chezzi_editor/buf.chz"),
+        src,
+        line,
+        ch,
+        new,
+    )
+    .expect("rename should be allowed")
+    .into_iter()
+    .flat_map(|f| f.edits)
+    .collect()
+}
+
+#[test]
+fn rename_a_local_rewrites_declaration_and_uses() {
+    let src = "x := 1\nprint(x)\n";
+    assert_eq!(
+        rename_ranges(src, 0, 0, "total"),
+        vec![(0, 0, 0, 1), (1, 6, 1, 7)]
+    );
+}
+
+#[test]
+fn rename_a_function_edits_every_module() {
+    let dir = std::env::temp_dir().join(format!(
+        "chezzi_rename_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("lib.chz"), "fn helper() -> int:\n    return 1\n").unwrap();
+    let main = dir.join("main.chz");
+    let src = "import lib\nprint(lib.helper())\n";
+    std::fs::write(&main, src).unwrap();
+    let files = rename(&main, src, 1, 11, "twice").expect("rename a free fn");
+    assert_eq!(files.len(), 2, "got: {files:?}");
+    let lib = files
+        .iter()
+        .find(|f| f.path.ends_with("lib.chz"))
+        .expect("lib edit");
+    assert_eq!(lib.edits, vec![(0, 3, 0, 9)]);
+    let m = files
+        .iter()
+        .find(|f| f.path.ends_with("main.chz"))
+        .expect("main edit");
+    assert_eq!(m.edits, vec![(1, 10, 1, 16)]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn rename_refuses_an_import_alias() {
+    let dir = std::env::temp_dir().join(format!(
+        "chezzi_alias_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("lib.chz"), "fn helper() -> int:\n    return 1\n").unwrap();
+    let main = dir.join("main.chz");
+    let src = "import helper as h from lib\nprint(h())\n";
+    std::fs::write(&main, src).unwrap();
+    let err = rename(&main, src, 1, 6, "twice").expect_err("an alias must be refused");
+    assert!(err.contains("alias"), "got: {err}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn rename_refuses_an_invalid_name_and_a_builtin() {
+    let src = "x := 1\n";
+    assert!(
+        rename(
+            Path::new("/nonexistent/chezzi_editor/buf.chz"),
+            src,
+            0,
+            0,
+            "struct"
+        )
+        .expect_err("a keyword")
+        .contains("keyword")
+    );
+    assert!(
+        rename(
+            Path::new("/nonexistent/chezzi_editor/buf.chz"),
+            src,
+            0,
+            0,
+            "1x"
+        )
+        .expect_err("not an identifier")
+        .contains("not a valid name")
+    );
+    assert!(
+        rename(
+            Path::new("/nonexistent/chezzi_editor/buf.chz"),
+            "print(1)\n",
+            0,
+            2,
+            "show"
+        )
+        .is_err()
+    );
+}

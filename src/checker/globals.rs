@@ -140,6 +140,9 @@ impl Checker {
     ) {
         self.globals.clear();
         self.decide_bare_imports(imports);
+        // Top-level `let` binder spans, recorded AFTER the closure below releases its `&mut self`
+        // borrow (the closure owns it for the whole statement loop).
+        let mut binder_spans: Vec<Span> = Vec::new();
         for s in stmts {
             let mut add = |name: &str, kind: DeclKind, span: Span, at: Span| {
                 if !crate::ast::is_blank_name(name) {
@@ -167,6 +170,7 @@ impl Checker {
                         DeclKind::Let
                     };
                     for (n, at) in target.binders() {
+                        binder_spans.push(at);
                         add(n, kind, s.span, at);
                     }
                 }
@@ -285,6 +289,11 @@ impl Checker {
                 | StmtKind::Pass
                 | StmtKind::Assert { .. }
                 | StmtKind::Expr(_) => {}
+            }
+        }
+        if self.refs_probe {
+            for span in binder_spans {
+                self.note_decl_span(span);
             }
         }
         let mut reports: Vec<(Span, String)> = Vec::new();

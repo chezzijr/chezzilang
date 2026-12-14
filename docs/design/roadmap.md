@@ -72,8 +72,9 @@ signature, `Error.origin` is one, and the std set is `Sized.is_empty` and `Eq.ne
 - **Formatter.** No `chezzi fmt` subcommand exists.
 - **Editor tooling** (`chezzi-lsp`; 2026-12-14: diagnostics, semantic tokens, hover, completion
   (members, import paths, `std.*`, bare names), go-to-definition, document highlight, signature
-  help, and parameter-name inlay hints). Still open: find references/rename, document symbols,
-  auto-import code actions, and definition for a field/method reached through a value receiver.
+  help, parameter-name inlay hints, find references, and rename). Still open: document symbols,
+  auto-import code actions, and definition/references/rename for a field or method reached through
+  a value receiver.
 
 **Closed or declined (one line each; the reasoning is in the history record):**
 

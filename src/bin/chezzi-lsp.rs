@@ -12,6 +12,8 @@
 //!   * **signature help** (`textDocument/signatureHelp`) and **parameter-name inlay hints**
 //!     (`textDocument/inlayHint`) — the same function type hover renders, and the checker's own
 //!     argument check.
+//!   * **find references / rename** (`textDocument/references`, `textDocument/rename`) — one
+//!     checker pass matching declaration identity, never spelling.
 //!
 //! Built only with the `lsp` feature (`cargo build --features lsp --bin chezzi-lsp`); the heavy async
 //! deps (tower-lsp + tokio) never touch the default build.
@@ -243,6 +245,9 @@ impl LanguageServer for Backend {
                 }),
                 // Parameter-name inlay hints inside call arguments.
                 inlay_hint_provider: Some(OneOf::Left(true)),
+                // Find references and rename (declaration identity, not spelling).
+                references_provider: Some(OneOf::Left(true)),
+                rename_provider: Some(OneOf::Left(true)),
                 // Go to definition (`gd`): the declaration of the symbol under the cursor.
                 definition_provider: Some(OneOf::Left(true)),
                 // Document highlight: every occurrence of the symbol under the cursor in the file.
@@ -529,6 +534,81 @@ impl LanguageServer for Backend {
             })
             .collect();
         Ok(Some(hints))
+    }
+
+    /// `textDocument/references`: every occurrence of the symbol under the cursor, across modules.
+    /// All work is `chezzi::editor::references`; this resolves each path to a URI.
+    async fn references(&self, params: ReferenceParams) -> Result<Option<Vec<Location>>> {
+        let uri = params.text_document_position.text_document.uri;
+        let pos = params.text_document_position.position;
+        let text = self
+            .docs
+            .lock()
+            .await
+            .get(&uri)
+            .cloned()
+            .unwrap_or_default();
+        let path = uri
+            .to_file_path()
+            .unwrap_or_else(|_| std::path::PathBuf::from(uri.path()));
+        let locs: Vec<Location> = chezzi::editor::references(&path, &text, pos.line, pos.character)
+            .into_iter()
+            .filter_map(|l| {
+                let target = Url::from_file_path(&l.path).ok()?;
+                Some(Location {
+                    uri: target,
+                    range: Range {
+                        start: Position::new(l.line, l.col),
+                        end: Position::new(l.end_line, l.end_col),
+                    },
+                })
+            })
+            .collect();
+        Ok(Some(locs))
+    }
+
+    /// `textDocument/rename`: every occurrence rewritten to the new name, grouped by URI. A refusal
+    /// (an alias, a builtin, an invalid name) comes back as a protocol error with the editor's
+    /// message, so the client shows it and the buffer stays untouched.
+    async fn rename(&self, params: RenameParams) -> Result<Option<WorkspaceEdit>> {
+        let uri = params.text_document_position.text_document.uri;
+        let pos = params.text_document_position.position;
+        let text = self
+            .docs
+            .lock()
+            .await
+            .get(&uri)
+            .cloned()
+            .unwrap_or_default();
+        let path = uri
+            .to_file_path()
+            .unwrap_or_else(|_| std::path::PathBuf::from(uri.path()));
+        let files = chezzi::editor::rename(&path, &text, pos.line, pos.character, &params.new_name)
+            .map_err(tower_lsp::jsonrpc::Error::invalid_params)?;
+        let mut changes: HashMap<Url, Vec<TextEdit>> = HashMap::new();
+        for f in files {
+            let Ok(target) = Url::from_file_path(&f.path) else {
+                return Ok(None);
+            };
+            changes
+                .entry(target)
+                .or_default()
+                .extend(
+                    f.edits
+                        .into_iter()
+                        .map(|(line, col, end_line, end_col)| TextEdit {
+                            range: Range {
+                                start: Position::new(line, col),
+                                end: Position::new(end_line, end_col),
+                            },
+                            new_text: params.new_name.clone(),
+                        }),
+                );
+        }
+        Ok(Some(WorkspaceEdit {
+            changes: Some(changes),
+            ..Default::default()
+        }))
     }
 
     /// `textDocument/definition` (`gd`): the declaration of the symbol under the cursor. All work is

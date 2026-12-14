@@ -1135,3 +1135,83 @@ fn inlay_hint_round_trip() {
     }
     assert!(saw, "never received an inlay-hint response for id 7");
 }
+
+/// Find references lists the declaration and its use from one declaration token.
+#[test]
+fn references_round_trip() {
+    let (mut stdin, rx, _guard, init_resp) = start_server();
+    assert!(
+        init_resp.contains("referencesProvider"),
+        "initialize did not advertise referencesProvider: {init_resp}"
+    );
+    send(
+        &mut stdin,
+        r#"{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file:///tmp/chezzi_lsp_refs.chz","languageId":"chezzi","version":1,"text":"x := 1\nprint(x)\n"}}}"#,
+    );
+    send(
+        &mut stdin,
+        r#"{"jsonrpc":"2.0","id":8,"method":"textDocument/references","params":{"textDocument":{"uri":"file:///tmp/chezzi_lsp_refs.chz"},"position":{"line":0,"character":0},"context":{"includeDeclaration":true}}}"#,
+    );
+
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    let mut saw = false;
+    while std::time::Instant::now() < deadline {
+        match rx.recv_timeout(Duration::from_secs(5)) {
+            Ok(msg) => {
+                if msg.contains("\"id\":8") {
+                    assert!(
+                        msg.contains("\"start\":{\"character\":0,\"line\":0}")
+                            && msg.contains("\"start\":{\"character\":6,\"line\":1}"),
+                        "missing an occurrence: {msg}"
+                    );
+                    saw = true;
+                    break;
+                }
+            }
+            Err(_) => break,
+        }
+    }
+    assert!(saw, "never received a references response for id 8");
+}
+
+/// Rename rewrites the declaration and the use through one workspace edit.
+#[test]
+fn rename_round_trip() {
+    let (mut stdin, rx, _guard, init_resp) = start_server();
+    assert!(
+        init_resp.contains("renameProvider"),
+        "initialize did not advertise renameProvider: {init_resp}"
+    );
+    send(
+        &mut stdin,
+        r#"{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file:///tmp/chezzi_lsp_rename.chz","languageId":"chezzi","version":1,"text":"x := 1\nprint(x)\n"}}}"#,
+    );
+    send(
+        &mut stdin,
+        r#"{"jsonrpc":"2.0","id":9,"method":"textDocument/rename","params":{"textDocument":{"uri":"file:///tmp/chezzi_lsp_rename.chz"},"position":{"line":0,"character":0},"newName":"total"}}"#,
+    );
+
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    let mut saw = false;
+    while std::time::Instant::now() < deadline {
+        match rx.recv_timeout(Duration::from_secs(5)) {
+            Ok(msg) => {
+                if msg.contains("\"id\":9") {
+                    assert!(
+                        msg.contains("\"newText\":\"total\""),
+                        "rename missing the new name: {msg}"
+                    );
+                    assert_eq!(
+                        msg.matches("\"newText\":\"total\"").count(),
+                        2,
+                        "declaration + one use: {msg}"
+                    );
+                    saw = true;
+                    break;
+                }
+            }
+            Err(_) => break,
+        }
+    }
+    assert!(saw, "never received a rename response for id 9");
+}
