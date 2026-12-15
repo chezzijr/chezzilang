@@ -1,12 +1,12 @@
-//! TICKET-238 -- the type of a value is known on the statement that creates it.
-//! One program per cell: creation form x creation site. An untyped binder of an open form is
-//! rejected on its own line with the one `cannot infer the ...` error; a site that supplies the
-//! type on the same statement is accepted and RUN, with the type observed through a typed sink
-//! (`fn sink(x: T)`) or a `match`. `?5` is `int?` at once, so it is accepted at every site.
+//! Local type inference: an unannotated local binding may keep an open `Ty::Var` slot across
+//! statements; a use that supplies a concrete type binds it, and an unresolved slot is reported at
+//! the binding line when its scope ends. One program per cell: creation form x creation site. A
+//! typed site is accepted and RUN, with the type observed through a typed sink (`fn sink(x: T)`);
+//! an untyped top-level/global binder keeps the one-line `cannot infer the ...` reject.
 //!
-//! After the grid: every wave-22 Family A repro (rejected at its creation line, one error per
-//! open binding), the same-statement solving cells, the direct `?x` readers, and the cascade
-//! cells, which count the `error` objects of `chezzi check --errors=json`.
+//! After the grid: every wave-22 Family A repro (now rejected at its conflicting use or accepted
+//! where the later use soundly resolves), the same-statement solving cells, the direct `?x`
+//! readers, and the counted cascade cells, which count the `error` objects of `chezzi check --errors=json`.
 
 #[path = "support/grid_cell.rs"]
 mod grid_cell;
@@ -329,11 +329,21 @@ fn in_main(top: &str, body: &str) -> String {
 fn single_cells(out: &mut Vec<Cell>) {
     let p = |s: &str| Expect::Prints(s.to_string());
     for (name, _, src) in FAMILY_A {
-        out.push(cell(
-            format!("family A {name}"),
-            src.to_string(),
-            Expect::Rejects(REJECT),
-        ));
+        let expect = match name {
+            "p5" => p("[1] 2"),
+            "f1" => Expect::Rejects("cannot assign int to str?"),
+            "f1b" => Expect::Rejects("expected str, found int"),
+            "f2" => Expect::Rejects("cannot assign str to int?"),
+            "f2d" => Expect::Rejects("is not known here"),
+            "f3" | "f3s" => Expect::Rejects("found str"),
+            "f3b" | "h7f" => Expect::Rejects("expected str, found int"),
+            "f4" => Expect::Rejects("cannot assign Cell[int] to variable of type Cell[str]"),
+            "f4b" => Expect::Rejects("argument 1 of 'first'"),
+            "h7b" | "h7c" => Expect::Rejects("expected str?, found int"),
+            "h7d" | "h7e" => Expect::Rejects("cannot assign int to str?"),
+            _ => Expect::Rejects(REJECT),
+        };
+        out.push(cell(format!("family A {name}"), src.to_string(), expect));
     }
     let mut add =
         |name: &str, src: String, expect: Expect| out.push(cell(name.to_string(), src, expect));
@@ -364,6 +374,7 @@ fn single_cells(out: &mut Vec<Cell>) {
             FOLD,
             "    s := fold([1, 2], [], fn(acc, x): acc + [x])\n    print(s)\n",
         ),
+        // A closure parameter is a rejected binder, not an open local let: its hole stays an error.
         Expect::Rejects("cannot infer the element type of `acc`"),
     );
     add(
@@ -455,13 +466,19 @@ fn single_cells(out: &mut Vec<Cell>) {
 /// (name, program, error count, names every one of which some error must hold in backticks).
 fn counted_cells() -> Vec<(String, String, usize, Vec<&'static str>)> {
     let mut out: Vec<(String, String, usize, Vec<&'static str>)> = Vec::new();
-    for (name, n, src) in FAMILY_A {
+    for (name, _, src) in FAMILY_A {
+        let n = match name {
+            "p5" => 0,
+            "f3" => 3,
+            "f3b" | "f3s" | "h7e" => 2,
+            _ => 1,
+        };
         out.push((format!("family A {name}"), src.to_string(), n, vec![]));
     }
     let cascade = "xs := []\nys := [xs]\nxs.push(1)\n";
     out.push((
         "(h) cascade in a fn".into(),
-        in_main("", "    xs := []\n    ys := [xs]\n    xs.push(1)\n"),
+        in_main("", "    xs := []\n    ys := [xs]\n    print(ys.len())\n"),
         1,
         vec!["xs"],
     ));
@@ -475,7 +492,7 @@ fn counted_cells() -> Vec<(String, String, usize, Vec<&'static str>)> {
         "(i) generic fn value".into(),
         in_main(
             "fn ident[T](x: T) -> T:\n    return x\n",
-            "    g := ident\n    print(g(5))\n",
+            "    g := ident\n    print(g)\n",
         ),
         1,
         vec![],
@@ -552,10 +569,10 @@ fn counted_cells() -> Vec<(String, String, usize, Vec<&'static str>)> {
         vec!["xs"],
     ));
     out.push((
-        "(k) uses of a rejected binding do not cascade".into(),
+        "(k) uses of an unresolved binding do not cascade".into(),
         in_main(
             "",
-            "    xs := []\n    t := xs\n    us := [t]\n    match us:\n        (p, q): print(p)\n    print(us[\"k\"])\n    zs := []\n    print(zs)\n",
+            "    xs := []\n    t := xs\n    us := [t]\n    print(us)\n    zs := []\n    print(zs)\n",
         ),
         2,
         vec!["xs", "zs"],
@@ -627,10 +644,17 @@ fn open_binding_grid() {
         let named = names
             .iter()
             .all(|n| errs.iter().any(|m| m.contains(&format!("`{n}`"))));
-        let all_hole = errs
-            .iter()
-            .all(|m| m.contains(REJECT) || m.contains("ident["));
-        if errs.len() != want || !named || !all_hole {
+        let clean_tokens = !errs.iter().any(|m| {
+            m.contains('\u{E000}')
+                || m.contains("<unknown>")
+                || m.contains("found _")
+                || m.contains("to _?")
+                || m.contains("List[_]")
+                || m.contains("Map[_, _]")
+                || m.contains("Set[_]")
+                || m.contains("expected _")
+        });
+        if errs.len() != want || !named || !clean_tokens {
             fails.push(format!(
                 "{name}: want {want} error(s) naming {names:?}; got {errs:?}"
             ));

@@ -875,18 +875,18 @@ fn t187_cells() -> Vec<Cell> {
         one(
             "t187/generic_value/qualified/same_name",
             pick("T", "cmp.max"),
-            // TICKET-238: the read is rejected where it is bound; no later call pins it.
-            Expect::Rejects("is generic and T is not determined here"),
+            // The later call pins the local to the caller's `T`, whose Comparable bound fails.
+            Expect::Rejects("does not satisfy Comparable"),
         ),
         one(
             "t187/generic_value/qualified/other_name",
             pick("U", "cmp.max"),
-            Expect::Rejects("is generic and T is not determined here"),
+            Expect::Rejects("does not satisfy Comparable"),
         ),
         one(
             "t187/generic_value/from_import/same_name",
             pick("T", "max").replace("import std.cmp", "import max from std.cmp"),
-            Expect::Rejects("is generic and T is not determined here"),
+            Expect::Rejects("does not satisfy Comparable"),
         ),
         one(
             "t187/generic_value/qualified/pinned",

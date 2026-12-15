@@ -388,7 +388,14 @@ impl Checker {
             }
             None => self.infer_value(value),
         };
-        let val_ty = self.close_operand(let_mark, val_ty);
+        // A local unannotated binding may keep its open slots across statements: its owner record
+        // is registered when the binding is declared, and the statement frame closes only the
+        // transient records. An annotated binding (and a module global) closes its operand here.
+        let val_ty = if annotated.is_none() && self.scopes.len() > 1 {
+            self.zonk(&val_ty)
+        } else {
+            self.close_operand(let_mark, val_ty)
+        };
         self.let_binders.truncate(outer);
         (annotated, val_ty)
     }

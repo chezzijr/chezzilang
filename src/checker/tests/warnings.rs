@@ -1203,7 +1203,12 @@ fn a_parent_compound_assign_after_a_task_write_checks_clean() {
 #[test]
 fn a_speculative_refine_beside_a_task_write_reports_only_its_own_error() {
     let stale = "fn f():\n    xs: List[int] = []\n    ys := []\n    parallel:\n        spawn:\n            xs.push(1)\n    ys.push(xs.len())\n    print(ys.len())\nf()\n";
+    // `ys.push(xs.len())` resolves the open local to List[int]; the task write beside it is legal.
     let errs = check_src(stale);
+    assert!(errs.is_empty(), "{errs:?}");
+    // Unresolved at scope end, the same speculative walk still reports only `ys`'s own error.
+    let unresolved = "fn f():\n    xs: List[int] = []\n    ys := []\n    parallel:\n        spawn:\n            xs.push(1)\n    print(ys.len())\nf()\n";
+    let errs = check_src(unresolved);
     assert_eq!(errs.len(), 1, "{errs:?}");
     assert!(
         errs[0]

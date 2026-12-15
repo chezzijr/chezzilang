@@ -346,10 +346,12 @@ fn non_recursive_unknown_return_not_falsely_rejected() {
     // requires the empty `x := []` to be annotated, so the annotated form drives this: `x[0]` is a
     // concrete `int`, the return infers `int`, and the recursive-return fixpoint must not regress.
     ok("fn f() -> int:\n    x: List[int] = []\n    return x[0]\nprint(\"ok\")\n");
-    // The un-annotated empty itself is the sibling producer's domain — it is now its own error.
+    // The un-annotated empty resolves through the return slot: `x[0]` binds its element to int.
+    ok("fn f() -> int:\n    x := []\n    return x[0]\nf()\n");
+    // A local empty never constrained still rejects at its binding line.
     rejects(
-        "fn f() -> int:\n    x := []\n    return x[0]\nf()\n",
-        "cannot infer the",
+        "fn f() -> int:\n    x := []\n    return 0\nf()\n",
+        "cannot infer the element type of `x`",
     );
 }
 

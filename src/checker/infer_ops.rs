@@ -62,6 +62,8 @@ impl Checker {
             let is_import = !shadowed
                 && (self.imported_values.contains_key(name) || matches!(ty, Ty::Module(_)));
             self.reject_read_above_import(name, is_import, span);
+            let ty = self.zonk(&ty);
+            self.note_open_read(&ty);
             return ty;
         }
         // A module-level fn slot, typed by its fn declaration.
@@ -747,10 +749,20 @@ impl Checker {
             if matches!(op, Lt | LtEq | Gt | GtEq | Eq | NotEq) {
                 self.join_ty(&l, &r);
             }
-            (self.pinning_value_ty(&l), self.pinning_value_ty(&r))
+            let l = self.pinning_value_ty(&l);
+            let r = self.pinning_value_ty(&r);
+            (self.default_present_var(l), self.default_present_var(r))
         } else {
             (l, r)
         };
+        // A completely unbound operand variable has no operator decision to make: one clear error
+        // at its span, no lowering record, owner marked failed.
+        if matches!(l, Ty::Var(_)) {
+            return self.unbound_use_error(lspan, &l);
+        }
+        if matches!(r, Ty::Var(_)) {
+            return self.unbound_use_error(rspan, &r);
+        }
         let either_unknown = l.is_unknown() || r.is_unknown();
         match op {
             And | Or => {

@@ -136,9 +136,11 @@ xs := empty[int]()         # ok
 
 Any sink on the same statement counts: an argument slot (`takes(empty())`), a declared return
 (`return empty()`), a `match` arm, a struct field at construction. A parameter that also appears in a
-value parameter gives the open-binding error instead (`x := tag([])`, see "Inference" in §10). A
-parameter default is checked where it is spliced. A later statement never supplies the type:
-`xs := empty()` then `xs.push(1)` is still the error.
+value parameter makes the result an open local binding instead (`x := tag([])`, see "Inference" in
+§10): a later `x.push(1)` resolves it, and with no resolving use it errors at the binding line when
+its scope ends. A parameter default is checked where it is spliced. A return-only type parameter is
+judged at the call: `xs := empty()` then `xs.push(1)` is still `cannot infer type parameter T for
+'empty'` at the call line.
 
 ### Bodies and return types
 
@@ -221,7 +223,10 @@ or branches. `fn f(c: bool) -> int!str:` returns `?1` and `!"bad"`, both typed b
 type; `x: int!str = if c: ?1 else: !"bad"` and `take(!"bad")` are typed the same way. With neither,
 the `!e` reports once:
 ``a `!` value needs its type from an annotation: add `-> T!E` to the function, or annotate the binding, e.g. `w: int!str = !e` ``.
-A later operand of the same statement does not type it: a `T!E` sibling
+An unannotated local `!e` binding keeps an open carrier slot until its scope ends, so a later
+concrete expected slot in the same scope may supply the type (`w := !"disk"` then `return w` from a
+`-> int!str` function); with no such use, the binding reports the same error at scope end. A later
+operand of the same expression does not type it: a `T!E` sibling
 (`[(if c: ?1 else: !"bad"), r]`), a generic bound
 (`Bx[int!str].from2([(if c: ?1 else: !"bad")])`) and a compare
 (`(if c: ?1 else: !"bad") == r`) report the same error, because a later operand does not type the `!e`.

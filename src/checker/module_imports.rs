@@ -175,6 +175,8 @@ impl Checker {
             hover_result: self.hover_result.clone(),
             poison_reads: self.poison_reads,
             stmt_poison: self.stmt_mark.poison,
+            open_scopes: self.open_scopes.clone(),
+            open_reads_len: self.stmt_open_reads.len(),
             table_conflicts: self.table_conflicts.clone(),
             kw_certain: self.kw_certain.clone(),
             kw_written: self.kw_written.clone(),
@@ -194,6 +196,8 @@ impl Checker {
         self.hover_result = m.hover_result;
         self.poison_reads = m.poison_reads;
         self.stmt_mark.poison = m.stmt_poison;
+        self.open_scopes = m.open_scopes;
+        self.stmt_open_reads.truncate(m.open_reads_len);
         self.table_conflicts = m.table_conflicts;
         self.kw_certain = m.kw_certain;
         self.kw_written = m.kw_written;
@@ -232,6 +236,7 @@ impl Checker {
     /// `module_sigs`) and accumulated `errors` are kept.
     pub(super) fn begin_module(&mut self, label: Option<String>) {
         self.scopes.clear();
+        self.open_scopes.clear();
         self.hole_rejected.clear();
         // `push_scope` pushes both stacks; index `i` of one is scope `i` of the other.
         self.loop_vars.clear();
@@ -818,6 +823,10 @@ pub(super) struct DiagMark {
     /// TICKET-238 -- a nested statement inside the walk raises `stmt_mark.poison` by its reads.
     /// The rollback takes the reads back, so it takes the raise back too.
     stmt_poison: usize,
+    /// Per-scope open-binding lists, restored with the `TyVarMark` (the records themselves live in
+    /// the marked `TyVars` store).
+    open_scopes: Vec<Vec<usize>>,
+    open_reads_len: usize,
     table_conflicts: Vec<(Span, String)>,
     kw_certain: HashMap<(usize, String), Vec<(usize, String)>>,
     kw_written: std::collections::HashSet<(usize, String)>,

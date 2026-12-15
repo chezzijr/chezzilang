@@ -45,12 +45,16 @@ One compiler memo, `Compiler::synth_fn_proto`, keyed by `SynthFn`, builds every 
 synthesized fn reads no home global. One classifier, `Vm::callable` (an exhaustive `match`), is read
 by call, `prepare_worker`, `Executor.submit` and the entrypoint.
 
-**R5. Type variables, solved per statement.** A generic value read without a pin gets a type
-variable. Joins (`if`/`match`/`??`/list/map/set/`==`) and call arguments on the SAME statement pin
-it. It is rejected if still unpinned when its statement ends; no later statement pins (TICKET-238).
-An integer or float literal is an **untyped constant** (Go's model) until it meets a slot; a width
-slot (`int8`, ...) checks representability inside the one assignability relation. One constant
-evaluator covers all pure ops.
+**R5. Type variables, solved per scope.** A generic or open value read without a pin gets a type
+variable. A local binding keeps its open variables (a generic value's or an empty collection's) as
+`Ty::Var` across statements until its scope ends; joins (`if`/`match`/`??`/list/map/set/`==`), call
+arguments, assignments and concrete expected slots unify them through the one solver. If still
+unresolved at scope end, the binding reports once at its binding line; a conflict reports at the
+conflicting use. A completely unbound receiver or operand reports at that use and records no
+compiler decision. A module global keeps the statement rule (its type is fixed on its own line),
+and a return-only type parameter is judged at its call. An integer or float literal is an **untyped
+constant** (Go's model) until it meets a slot; a width slot (`int8`, ...) checks representability
+inside the one assignability relation. One constant evaluator covers all pure ops.
 
 **Rejected alternatives:**
 
@@ -137,9 +141,9 @@ because it has no implicit wrap. Reversed: code writes the carrier value.
 
 | expression | rule |
 |---|---|
-| `y := ?5` | defaults to `int?` |
-| `w := !"disk"` | error on its own line: annotate it, `w: int!str = !"disk"` |
-| `z := None` | error on its own line: write `z: int? = None`; a literal `None` beside a written carrier value joins (`[None, ?7]` → `List[int?]`) |
+| `y := ?5` | defaults to `int?` when its uses only need an optional; a later `int!str` slot in the same scope pins the success carrier and wraps as `Ok` |
+| `w := !"disk"` | with no later type, the `!` annotation error at scope end: annotate it `w: int!str = !"disk"` (module globals on their own line) |
+| `z := None` | a later use in the same scope may bind the open payload (`z = ?5`); unresolved at scope end it errors at the binding line. A module-level `z := None` errors on its own line: write `z: int? = None`; a literal `None` beside a written carrier value joins (`[None, ?7]` → `List[int?]`) |
 
 An un-hinted `?x` binds only to a carrier. Every `?x` is judged before every `!e`, so `[!"e", ?1]`
 and `[?1, !"e"]` are both `int!str`. An optional or a result never meets a bound through its payload
@@ -213,8 +217,9 @@ for s in lines:
 - A `fail` keyword: `return !e` says it.
 - `!E` for "nothing or an error": Zig's `!void` means the opposite (error set dropped).
 - Inferring a return type from `return`s: Go and Rust require the written type.
-- Pinning an open `None` from a later statement (TICKET-234): replaced by the per-statement rule
-  (TICKET-238).
+- Pinning an open `None` by name from a later statement (TICKET-234): replaced by the owner-scoped
+  `Ty::Var` rule (2026-12-15). A local binding keeps open `Ty::Var` slots unified by the one solver
+  until its scope ends; no name-keyed pin table. Module globals keep TICKET-238 (own statement).
 
 ## Decisions log
 
@@ -233,3 +238,4 @@ for s in lines:
 | 2026-10-09 | signatures are written, bodies inferred (TICKET-228) |
 | 2026-10-10 | TICKET-238: inference never reads a later statement; `z := None`, `xs := []`, `g := ident`, `w := !e` are errors on their own line |
 | 2026-10-11 | TICKET-248: an un-hinted `?x` binds only to a carrier; `?x` judged before `!e`; a carrier never meets a bound through its payload |
+| 2026-12-15 | local variable inference (plan `2026-12-15-local-type-inference`), supersedes TICKET-238 for fn/block locals: an unannotated local binding keeps open `Ty::Var` slots owned by the binding across statements; later uses unify them through the one solver until the scope ends. Conflict errors at the use, unresolved at the binding line, unbound use at that use with no lowering decision. Module globals keep TICKET-238 (own-line annotation/type args) |

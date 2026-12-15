@@ -534,7 +534,11 @@ impl Checker {
         let m = self.tyvar_mark();
         let it = self.infer(iter);
         let it = self.close_operand(m, it);
+        let it = self.default_present_var(it);
         let elem = if it.is_unknown() {
+            Ty::Unknown
+        } else if matches!(it, Ty::Var(_)) {
+            self.unbound_use_error(iter.span, &it);
             Ty::Unknown
         } else if let Some(elem) = self.iterable_elem(&it) {
             elem
@@ -542,6 +546,18 @@ impl Checker {
             let note = self.iter_hook_note(&it);
             self.error(iter.span, format!("cannot iterate over {it}{note}"));
             Ty::Unknown
+        };
+        // A tuple target over an open element var binds the element to a tuple of fresh vars,
+        // keeping the owner chain (the shape is proved by the destructuring itself).
+        let elem = if let Ty::Var(v) = &elem
+            && let Pattern::Tuple(subs) = target
+        {
+            let tys: Vec<Ty> = subs.iter().map(|_| Ty::Var(self.fresh_tyvar())).collect();
+            let shape = Ty::Tuple(tys);
+            self.solve(&Ty::Var(*v), &shape);
+            shape
+        } else {
+            elem
         };
         let mut leaves = Vec::new();
         self.bind_subpattern(target, &elem, iter.span, &mut BindMode::Target(&mut leaves));
@@ -558,6 +574,11 @@ impl Checker {
         let m = self.tyvar_mark();
         let sty = self.infer(scrutinee);
         let sty = self.close_operand(m, sty);
+        let sty = self.default_present_var(sty);
+        if matches!(sty, Ty::Var(_)) {
+            self.unbound_use_error(scrutinee.span, &sty);
+            return MatchKind::Skip;
+        }
         // Every enum type, carrier or user, reads its variants from the one table reader.
         if let Some((name, _)) = sty.as_enum() {
             return MatchKind::Variants {

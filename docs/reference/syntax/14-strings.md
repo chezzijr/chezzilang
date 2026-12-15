@@ -251,26 +251,45 @@ or enum with `hash(self) -> int` and `eq`, or a tuple of those). Methods: `s.ins
 
 ### Inference
 
-**Signatures are written; bodies are inferred from the line they are on.** A value's type is known on
-the statement that creates it. Inference never reads a later statement (a `push`, assignment, call or
-`return`).
+**Signatures are written; bodies are inferred from the statement they are on.** An unannotated
+function- or block-local binding may keep open type slots across statements: the slots are type
+variables owned by that binding, and later uses (`push`, assignment, call, index, field, compare,
+`return`) unify them through the one solver until the binding's scope ends. A module global (a
+top-level `:=`) keeps the older rule: its type is fixed on the statement that creates it, because
+function bodies are typed before top-level statements.
 
 | You write | Verdict |
 |---|---|
-| `xs := []`, `m := {}`, `s := Set()`, `z := None`, `h := [None]`, `t := ([], 1)`, `c := Cell(None)`, `v := Box.new()`, `e := Bx.Empty`, `ys := id([])` | error on that line |
+| an unannotated module global with an open type: `xs := []`, `m := {}`, `s := Set()`, `z := None`, `h := [None]`, `t := ([], 1)`, `c := Cell(None)`, `v := Box.new()`, `e := Bx.Empty`, `ys := id([])` | error at the module line |
+| an unannotated local with no use resolving it before its scope ends: `fn f(): xs := []` | error at the binding line when the scope ends |
+| a local resolved later in the same scope: `xs := []; xs.push(1)`, `m := {}; m["a"] = 2`, `s := Set(); s.insert(3)`, `ys := [xs]; ys[0].push(1)`, `g := ident; g(5)`, `g := fn(): xs.push(7); g()` | accepted: later uses bind the open slots |
+| tuple destructuring of an open element: `buckets := [[] for _ in 0..2]; for r, c in buckets[0]: ...; buckets[0].push((1, 2))` | accepted: the destructure binds the element to a tuple of fresh type variables, then `push` unifies it |
 | `xs: List[int] = []`, `xs := List[int]()`, `z: int? = None`, `Box[int].new()`, `Bx[int].Empty`, `f([])` into a typed parameter, `return []` in a typed fn, a typed field or element slot | accepted: the same statement supplies the type |
 | `xs := [1, 2]`, `[None, ?7]` (`List[int?]`), `if c: None else: ?7`, `z := ?5` (`int?`), lambdas, `id(5)` | accepted: same-line inference |
 | `print(None)`, `print([])`, `[] == []`, `for x in []:`, `[].len()` | accepted: the open value is consumed, never stored |
 
-The error names the binding and both fixes:
+Known heads work with open parts: `List[T].push`, `Map[K, V]` index/assignment, `Set[T].insert`,
+`Option[T]` and structs. A concrete expected slot (an `int` index, an argument's parameter type, a
+return or field annotation) binds an open variable through the same `assignable` relation.
+
+A use that needs a concrete type on a completely unbound variable (a method, field, index, operator
+or call receiver) reports one error at that use and records no compiler decision:
+``this value's type is not known here — annotate the binding that declares it (e.g. `xs: List[int] = ...`)``.
+
+An unresolved binding reports once, at its binding line when its scope ends. The message names the
+binding and both fixes:
 ``cannot infer the element type of `xs`: write `xs: List[int] = ...` or `xs := List[int]()` `` (the
 type is an example). Other forms: ``cannot infer the key and value types of `m` ``,
 ``cannot infer the type of `z` from `None` ``, ``cannot infer the success type of `r` ``
-(`r: int! = recover: ...`), ``cannot infer the type arguments of `c` ``. One error per open binding;
-later uses report nothing more.
+(`r: int! = recover: ...`), ``cannot infer the type arguments of `c` ``. A conflicting later use
+reports its own ordinary mismatch at that use (`argument 1 of 'push': expected int, found str`) and
+suppresses the duplicate scope-end error.
 
-- A generic fn value read without type arguments is an error where it is bound (`g := ident`; write
-  `g := ident[int]` or `g: fn(int) -> int = ident`).
+- A generic fn value read without type arguments may be pinned by a later use in the same scope
+  (`g := ident; g(5)`). If no use determines it before the scope ends, it reports at the binding:
+  `'ident' is generic and T is not determined here, so it cannot become a function value` (write
+  `g := ident[int]` or `g: fn(int) -> int = ident`). At module level the type must be on its own
+  statement.
 - An unannotated closure parameter typed by an open argument is an error naming the parameter
   (`fold(xs, [], fn(acc, x): acc + [x])`; bind the result to a typed name, or pass `List[int]()`).
 - A free closure with an open body keeps its own message (`g := fn(): []` is

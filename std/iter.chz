@@ -8,8 +8,9 @@
 # Written entirely in Chezzi: these return `List[(...)]`, so they compose with the
 # tuple-destructuring `for` (`for i, x in iter.enumerate(xs)`) and comprehensions
 # (`[a + b for a, b in iter.zip(xs, ys)]`). No builtin special-casing — ordinary library funcs.
-# Each empty accumulator is typed where it is declared (`out: List[(int, T)] = []`), so the
-# `push` of a tuple type-checks against it.
+# Each empty accumulator in std is typed where it is declared (`out: List[(int, T)] = []`), so the
+# `push` of a tuple type-checks against it; an unannotated local accumulator could also take its
+# element type from a later `push` in the same scope.
 
 import Eq, Hashable from std.cmp
 import std.rand

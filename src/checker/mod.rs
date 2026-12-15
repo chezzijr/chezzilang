@@ -1001,6 +1001,11 @@ struct Checker {
     /// own report. Cleared at the top of `check_stmt`, so it never outlives one statement.
     pending_key_reject: Option<String>,
     scopes: Vec<HashMap<String, Ty>>,
+    /// Per-scope ids of the live open local bindings registered in that scope, parallel to `scopes`.
+    open_scopes: Vec<Vec<usize>>,
+    /// Live open-binding ids read during the current statement; a statement that reports an error
+    /// marks them failed so the scope end does not repeat it.
+    stmt_open_reads: Vec<usize>,
     /// Per-scope set of names bound as `for`-loop variables. Mirrors `scopes` index-for-index (a
     /// loop var is immutable — rebound fresh each iteration — so assigning to it is rejected: the
     /// VM's counter slot IS the loop var).

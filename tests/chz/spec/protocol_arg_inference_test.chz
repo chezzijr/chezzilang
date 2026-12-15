@@ -83,8 +83,8 @@ fn empty_of[T]() -> List[T]:
     return []
 
 test fn a_generic_empty_producer_is_typed_by_its_binding():
-    # TICKET-238: `T` cannot be bound AT the call and no later statement pins it, so the binding's
-    # annotation supplies it on the same statement (`xs := empty_of()` is an error on that line).
+    # The annotation supplies the type on the binding line (a local `xs := empty_of()` would stay
+    # open until scope end; a global still needs the annotation).
     xs: List[int] = empty_of()
     xs.push(1)
     xs.push(2)

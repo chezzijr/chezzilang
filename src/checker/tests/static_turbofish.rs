@@ -131,9 +131,14 @@ fn static_method_param_shadows_enclosing_rejected() {
 /// way). Method-OWN `[U]` params still degrade to `Ty::Unknown` (see `static_own_type_params_no_leak_unknown`).
 #[test]
 fn generic_static_no_turbofish_rejects_uninferred_param() {
-    rejects(
+    // A later use pins the enclosing `T`: `b.items.push("x")` makes b Box[str], soundly accepted.
+    ok(
         "struct Box[T]:\n    items: List[T]\n    fn empty() -> Box[T]:\n        return Box([])\nfn main():\n    b := Box.empty()\n    b.items.push(\"x\")\n    print(b.items.len())\n",
-        "cannot infer the",
+    );
+    // Left unresolved at scope end, the binding still rejects at its own line.
+    rejects(
+        "struct Box[T]:\n    items: List[T]\n    fn empty() -> Box[T]:\n        return Box([])\nfn main():\n    b := Box.empty()\n    print(1)\n",
+        "cannot infer the type arguments of `b`",
     );
 }
 
@@ -162,9 +167,13 @@ fn annotation_pins_static_factory_then_rejects_heterogeneous() {
 /// covers enums with no extra code.
 #[test]
 fn generic_enum_static_factory_rejects_heterogeneous() {
+    // `w.put("s")` pins T=str; the later mismatching put is the ordinary error.
     rejects(
+        "enum Wrap[T]:\n    Has(T)\n    Empty\n    fn none() -> Wrap[T]:\n        return Wrap.Empty\n    fn put(self, x: T):\n        print(x)\nfn main():\n    w := Wrap.none()\n    w.put(\"s\")\n    w.put(1)\nmain()\n",
+        "argument 1 of 'put': expected str, found int",
+    );
+    ok(
         "enum Wrap[T]:\n    Has(T)\n    Empty\n    fn none() -> Wrap[T]:\n        return Wrap.Empty\n    fn put(self, x: T):\n        print(x)\nfn main():\n    w := Wrap.none()\n    w.put(\"s\")\nmain()\n",
-        "cannot infer the",
     );
 }
 
@@ -175,7 +184,7 @@ fn generic_enum_static_factory_rejects_heterogeneous() {
 fn graph_static_factory_uninferred_rejects_repro_a() {
     entry_rejects(
         "struct Box[T]:\n    items: List[T]\n    fn empty() -> Box[T]:\n        return Box([])\n    fn add(self, x: T):\n        self.items.push(x)\n    fn first(self) -> T:\n        return self.items[0]\nfn main():\n    b := Box.empty()\n    b.add(\"hello\")\n    x := b.first()\n    print(x + 1)\nmain()\n",
-        "cannot infer the type arguments of `b`",
+        "cannot apply + to str and int",
     );
 }
 
@@ -185,7 +194,7 @@ fn graph_static_factory_uninferred_rejects_repro_a() {
 fn graph_enum_static_factory_uninferred_rejects() {
     entry_rejects(
         "enum Wrap[T]:\n    Has(T)\n    Empty\n    fn none() -> Wrap[T]:\n        return Wrap.Empty\n    fn put(self, x: T):\n        print(x)\nfn main():\n    w := Wrap.none()\n    w.put(1)\n    w.put(\"s\")\nmain()\n",
-        "cannot infer the type arguments of `w`",
+        "argument 1 of 'put': expected int, found str",
     );
 }
 

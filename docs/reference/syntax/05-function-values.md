@@ -147,23 +147,29 @@ For a name with a constructor the message is `'E.V' is a type, not a value — c
 values: call it (`E.V(…)`) or wrap it in a closure (`fn(e): E.V(e)`)`. These stay values: a
 payload-less variant (`E.A`), a top-level fn, a method through its type (`P.mk`), a lambda, a nested fn.
 
-**A bare generic fn value must be pinned on its own statement.** `g := ident` with no turbofish and no
-expected type is an error where it is bound; a later `g(5)` does not pin it. Inside one statement it
-solves through an argument (`apply(ident, 5)`), a typed binding (`f: fn(int) -> int = ident`), or a
-join with a sibling: `if`/`elif`/`match` branches, `??`, a list/map literal, `==`, `in`, list `+`, an
-inline `recover: expr`. `(o ?? g)(5)` with `o: (fn(int) -> int)?` pins `T = int`, and so does
+**A bare generic fn value must be pinned on its own statement or by a later use in the same scope.**
+`g := ident` with no turbofish and no expected type takes an open type variable. A later `g(5)` in
+the same fn body pins `T = int`; if no use determines the parameters before the scope ends, the
+binding is rejected there with `'ident' is generic and T is not determined here, so it cannot become
+a function value`. At module level it must be pinned on the statement itself. Inside one statement
+it solves through an argument (`apply(ident, 5)`), a typed binding (`f: fn(int) -> int = ident`), or
+a join with a sibling: `if`/`elif`/`match` branches, `??`, a list/map literal, `==`, `in`, list `+`,
+an inline `recover: expr`. `(o ?? g)(5)` with `o: (fn(int) -> int)?` pins `T = int`, and so does
 `if c: inc else: g`.
 
 ```chezzi
 fn main():
-    g := ident    # 'ident' is generic and T is not determined here, so it cannot become a function
-    print(g)      # value — instantiate it (`ident[<T>]`), or give this position a concrete function
+    g := ident    # open until a use in this body pins it
+    print(g(5))   # 5
+    h := ident    # rejected when main's scope ends (at this line): 'ident' is generic and T is not determined here
+                  # instantiate it (`ident[<T>]`), or give this position a concrete function
                   # type (`fn(<T>) -> <T>`), writing a real type in place of each `<…>`
 ```
 
 - The same error holds in a `[...]`/`{...}` literal, in a `return` from a fn with an inferred return
-  type, and as a generic constructor / free fn argument (`b := Bx(ident)`,
-  `print(take(ident))` on `fn take[U](f: U) -> int`).
+  type, and in an argument position that determines nothing (`print(take(ident))` on
+  `fn take[U](f: U) -> int`). A generic constructor stored in a local (`b := Bx(ident)`) keeps its
+  open variable until the scope ends and reports there if no later use binds it.
 - Two unpinned generics joined (`if c: g else: h`, `g == h`) stay rejected.
 - A generic with two or more type parameters takes them all in one turbofish (`pair[str, int]`); the
   diagnostic offers `pair[<A>, <B>]`. Rank-N polymorphism is future work (Go and Rust refuse it too).

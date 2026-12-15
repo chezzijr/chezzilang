@@ -4,6 +4,7 @@
 // bound, and only `assignable` and `join_ty` call it, so every type compare in the checker sees the
 // store. The store is speculative state: `DiagMark` carries a `TyVarMark` (DEC-157).
 
+use super::setup::BindSite;
 use super::*;
 
 /// The var store. `slots[id]` is the binding of var `id`, `None` while unbound.
@@ -22,6 +23,19 @@ pub(super) struct TyVars {
     carriers: Vec<PendingCarrier>,
     /// `?x` / `!e` node -> its `carriers` index: a re-walk of the node reuses its var.
     carrier_reads: HashMap<u32, usize>,
+    /// Local unannotated bindings whose type kept an open slot. Each record's stored type owns the
+    /// open vars reachable from it; its scope end is where an unresolved variable is reported.
+    open: Vec<OpenBinding>,
+}
+
+/// One local binding allowed to stay open across statements until its scope ends.
+pub(super) struct OpenBinding {
+    pub(super) name: String,
+    pub(super) span: Span,
+    pub(super) site: BindSite,
+    pub(super) ty: Ty,
+    pub(super) failed: bool,
+    pub(super) live: bool,
 }
 
 /// TICKET-227: a `?x` / `!e` value whose carrier no expected type gave; another operand of its
@@ -69,6 +83,7 @@ pub(super) struct TyVarMark {
     pending: usize,
     bounds: usize,
     carriers: usize,
+    open: usize,
 }
 
 impl TyVars {
@@ -98,6 +113,7 @@ impl TyVars {
             pending: self.pending.len(),
             bounds: self.bounds.len(),
             carriers: self.carriers.len(),
+            open: self.open.len(),
         }
     }
 
@@ -117,6 +133,213 @@ impl TyVars {
         for s in &mut self.slots[m.slots..] {
             *s = Some(Ty::Unknown);
         }
+        self.open.truncate(m.open);
+    }
+
+    /// Replace every nested `Unknown` hole of `t` with a fresh `Ty::Var` (the empty-collection
+    /// sentinel becomes a real identity). A top-level `Unknown` and a `fn` return `Unknown`
+    /// (never-returns bottom) stay as they are.
+    pub(super) fn freshen_open(&mut self, t: &Ty) -> Ty {
+        if t.is_unknown() {
+            return Ty::Unknown;
+        }
+        freshen_ty(t, &mut || {
+            self.slots.push(None);
+            (self.slots.len() - 1) as u32
+        })
+    }
+
+    /// Whether var `v` is currently owned by a live local open binding (reachable from its stored
+    /// type, following variable bindings).
+    fn var_owned(&self, v: u32) -> bool {
+        let mut targets = std::collections::HashSet::new();
+        reachable_ids(self, &Ty::Var(v), &mut targets);
+        self.open.iter().filter(|o| o.live).any(|o| {
+            let z = self.zonk(&o.ty);
+            if mentions_id(&z, v) {
+                return true;
+            }
+            let mut ids = Vec::new();
+            collect_ids(&z, &mut ids);
+            ids.iter().any(|id| targets.contains(id))
+        })
+    }
+
+    fn vars_owned(&self, vars: &[u32]) -> bool {
+        vars.iter().any(|v| self.var_owned(*v))
+    }
+
+    /// Whether every live open binding that owns any of `vars` has already failed (reported a use
+    /// error); a transient record with no owner is not suppressed.
+    fn all_owners_failed(&self, vars: &[u32]) -> bool {
+        let mut failed = false;
+        for o in self.open.iter().filter(|o| o.live) {
+            let z = self.zonk(&o.ty);
+            if mentions_any(&o.ty, vars) || mentions_any(&z, vars) {
+                if !o.failed {
+                    return false;
+                }
+                failed = true;
+            }
+        }
+        failed
+    }
+
+    /// Take the records created since `start` that no live open binding defers; owned ones stay.
+    fn take_frame_unowned(
+        &mut self,
+        start: TyVarMark,
+    ) -> (Vec<Pending>, Vec<DeferredBound>, Vec<PendingCarrier>) {
+        let mut pending = Vec::new();
+        let old = std::mem::take(&mut self.pending);
+        let mut remap = vec![None; old.len()];
+        let mut kept = Vec::with_capacity(old.len());
+        for (i, p) in old.into_iter().enumerate() {
+            if i < start.pending
+                || self.vars_owned(&p.vars.iter().map(|(_, v)| *v).collect::<Vec<_>>())
+            {
+                remap[i] = Some(kept.len());
+                kept.push(p);
+            } else {
+                pending.push(p);
+            }
+        }
+        self.pending = kept;
+        let mut reads = HashMap::new();
+        for (node, i) in std::mem::take(&mut self.reads) {
+            if let Some(Some(n)) = remap.get(i) {
+                reads.insert(node, *n);
+            }
+        }
+        self.reads = reads;
+        let mut bounds = Vec::new();
+        let old = std::mem::take(&mut self.bounds);
+        let mut kept = Vec::with_capacity(old.len());
+        for (i, b) in old.into_iter().enumerate() {
+            let owned = i >= start.bounds
+                && b.map.values().any(|t| {
+                    let z = self.zonk(t);
+                    let mut ids = Vec::new();
+                    collect_ids(&z, &mut ids);
+                    self.vars_owned(&ids)
+                });
+            if i < start.bounds || owned {
+                kept.push(b);
+            } else {
+                bounds.push(b);
+            }
+        }
+        self.bounds = kept;
+        let mut carriers = Vec::new();
+        let old = std::mem::take(&mut self.carriers);
+        let mut remap = vec![None; old.len()];
+        let mut kept = Vec::with_capacity(old.len());
+        for (i, c) in old.into_iter().enumerate() {
+            if i < start.carriers || self.var_owned(c.var) {
+                remap[i] = Some(kept.len());
+                kept.push(c);
+            } else {
+                carriers.push(c);
+            }
+        }
+        self.carriers = kept;
+        let mut reads = HashMap::new();
+        for (node, i) in std::mem::take(&mut self.carrier_reads) {
+            if let Some(Some(n)) = remap.get(i) {
+                reads.insert(node, *n);
+            }
+        }
+        self.carrier_reads = reads;
+        (pending, bounds, carriers)
+    }
+
+    /// Whether a record variable sits in `owned`: an unbound terminal var in `owned`, or, once
+    /// fully resolved, any var of its binding chain in `owned`. A variant bound to an outer scope's
+    /// unbound var is not owned by the inner scope.
+    fn var_in_owned(&self, v: u32, owned: &std::collections::HashSet<u32>) -> bool {
+        let z = self.zonk(&Ty::Var(v));
+        if has_var(&z) {
+            let mut ids = Vec::new();
+            collect_ids(&z, &mut ids);
+            ids.iter().any(|id| owned.contains(id))
+        } else {
+            let mut set = std::collections::HashSet::new();
+            reachable_ids(self, &Ty::Var(v), &mut set);
+            set.iter().any(|id| owned.contains(id))
+        }
+    }
+
+    fn ty_in_owned(&self, t: &Ty, owned: &std::collections::HashSet<u32>) -> bool {
+        let z = self.zonk(t);
+        if has_var(&z) {
+            let mut ids = Vec::new();
+            collect_ids(&z, &mut ids);
+            ids.iter().any(|id| owned.contains(id))
+        } else {
+            let mut set = std::collections::HashSet::new();
+            reachable_ids(self, t, &mut set);
+            set.iter().any(|id| owned.contains(id))
+        }
+    }
+
+    /// Take every record whose vars are owned by `owned` (used at a scope's end).
+    fn take_owned_records(
+        &mut self,
+        owned: &std::collections::HashSet<u32>,
+    ) -> (Vec<Pending>, Vec<DeferredBound>, Vec<PendingCarrier>) {
+        let mut pending = Vec::new();
+        let old = std::mem::take(&mut self.pending);
+        let mut remap = vec![None; old.len()];
+        let mut kept = Vec::with_capacity(old.len());
+        for (i, p) in old.into_iter().enumerate() {
+            if p.vars.iter().any(|(_, v)| self.var_in_owned(*v, owned)) {
+                pending.push(p);
+            } else {
+                remap[i] = Some(kept.len());
+                kept.push(p);
+            }
+        }
+        self.pending = kept;
+        let mut reads = HashMap::new();
+        for (node, i) in std::mem::take(&mut self.reads) {
+            if let Some(Some(n)) = remap.get(i) {
+                reads.insert(node, *n);
+            }
+        }
+        self.reads = reads;
+        let mut bounds = Vec::new();
+        let old = std::mem::take(&mut self.bounds);
+        let mut kept = Vec::with_capacity(old.len());
+        for b in old {
+            let owned_b = b.map.values().any(|t| self.ty_in_owned(t, owned));
+            if owned_b {
+                bounds.push(b);
+            } else {
+                kept.push(b);
+            }
+        }
+        self.bounds = kept;
+        let mut carriers = Vec::new();
+        let old = std::mem::take(&mut self.carriers);
+        let mut remap = vec![None; old.len()];
+        let mut kept = Vec::with_capacity(old.len());
+        for (i, c) in old.into_iter().enumerate() {
+            if self.var_in_owned(c.var, owned) {
+                carriers.push(c);
+            } else {
+                remap[i] = Some(kept.len());
+                kept.push(c);
+            }
+        }
+        self.carriers = kept;
+        let mut reads = HashMap::new();
+        for (node, i) in std::mem::take(&mut self.carrier_reads) {
+            if let Some(Some(n)) = remap.get(i) {
+                reads.insert(node, *n);
+            }
+        }
+        self.carrier_reads = reads;
+        (pending, bounds, carriers)
     }
 
     /// The payload of the pending `?x` whose variable is `v`: the one read of "what is known about
@@ -350,6 +573,14 @@ impl Checker {
                 if mentions_var(t, *x) {
                     return;
                 }
+                // A var never binds to the empty-collection `Unknown` sentinel inside a compound
+                // type: freshen each open hole to a fresh identity first.
+                let freshened = if t.has_hole() {
+                    Some(self.tyvars.borrow_mut().freshen_open(t))
+                } else {
+                    None
+                };
+                let t = freshened.as_ref().unwrap_or(t);
                 // A `?x` binds only to a carrier. Beside a carrier it takes that carrier; under a
                 // callee's `T?` / `T!E` it takes that carrier over its own payload; beside any
                 // other type it is its default, `T?`.
@@ -461,6 +692,7 @@ impl Checker {
         let _ = map_ty(&z, &mut |x| {
             if let Ty::Var(v) = x
                 && s.binding(*v).is_none()
+                && !s.var_owned(*v)
             {
                 s.bind(*v, Ty::Unknown);
             }
@@ -527,7 +759,7 @@ impl Checker {
     /// A var bound to `Unknown` (the empty-collection sentinel) accepts silently, except for a
     /// decode read, whose value is compiled per `T`.
     pub(super) fn close_tyvar_frame(&mut self, start: TyVarMark) {
-        let (pending, bounds) = {
+        let (pending, bounds, carriers) = {
             let mut s = self.tyvars.borrow_mut();
             if s.pending.len() <= start.pending
                 && s.bounds.len() <= start.bounds
@@ -535,20 +767,16 @@ impl Checker {
             {
                 return;
             }
-            let p: Vec<Pending> = {
-                let n = start.pending.min(s.pending.len());
-                s.pending.drain(n..)
-            }
-            .collect();
-            let b: Vec<DeferredBound> = {
-                let n = start.bounds.min(s.bounds.len());
-                s.bounds.drain(n..)
-            }
-            .collect();
-            s.reads.retain(|_, i| *i < start.pending);
-            (p, b)
+            s.take_frame_unowned(start)
         };
+        self.judge_pending_list(pending);
+        self.judge_carriers_list(carriers);
+        self.judge_bounds_list(bounds, start.slots);
+    }
+
+    fn judge_pending_list(&mut self, pending: Vec<Pending>) {
         for p in pending {
+            let before = self.errors.len();
             let map: HashMap<String, Ty> = p
                 .vars
                 .iter()
@@ -557,12 +785,20 @@ impl Checker {
             let unbound = map.values().any(has_var);
             let unknown = map.values().any(|t| !ty_all_holes(t, &|h| !h.is_unknown()));
             if unbound || (p.decode && unknown) {
-                self.reject_undetermined_generic_fn_value(&p.name, &p.sig, &p.spelling, p.span);
-                let mut s = self.tyvars.borrow_mut();
-                for (_, v) in &p.vars {
-                    if s.binding(*v).is_none() {
-                        s.bind(*v, Ty::Unknown);
+                let vs: Vec<u32> = p.vars.iter().map(|(_, v)| *v).collect();
+                if !self.tyvars.borrow().all_owners_failed(&vs) {
+                    self.reject_undetermined_generic_fn_value(&p.name, &p.sig, &p.spelling, p.span);
+                }
+                {
+                    let mut s = self.tyvars.borrow_mut();
+                    for (_, v) in &p.vars {
+                        if s.binding(*v).is_none() {
+                            s.bind(*v, Ty::Unknown);
+                        }
                     }
+                }
+                if self.errors.len() > before {
+                    self.fail_owners_of_vars(&vs);
                 }
                 continue;
             }
@@ -571,12 +807,18 @@ impl Checker {
             }
             self.enforce_bounds(&p.sig.type_params, &p.sig.type_params, &map, p.span);
             self.enforce_bounds(&p.sig.where_bounds, &p.sig.type_params, &map, p.span);
+            if self.errors.len() > before {
+                let vs: Vec<u32> = p.vars.iter().map(|(_, v)| *v).collect();
+                self.fail_owners_of_vars(&vs);
+            }
             if p.decode {
                 let refined = subst(&fn_value_ty(&p.sig), &map);
                 self.record_decode_value(p.node, refined, p.span);
             }
         }
-        self.judge_carriers(start);
+    }
+
+    fn judge_bounds_list(&mut self, bounds: Vec<DeferredBound>, slots: usize) {
         for b in bounds {
             let map: HashMap<String, Ty> = b
                 .map
@@ -585,14 +827,40 @@ impl Checker {
                 .collect();
             if !map.values().any(has_var) {
                 self.enforce_bounds(&b.params, &b.owner, &map, b.span);
-            } else if map.values().any(|t| older_var(t, start.slots)) {
+            } else if map.values().any(|t| older_var(t, slots)) {
                 self.tyvars.borrow_mut().bounds.push(b);
             } else {
-                self.error(
-                    b.span,
-                    "internal: a bound still holds a type variable when its statement closes"
-                        .to_string(),
-                );
+                // At a scope end an owned var is judged by the owner verdict; a transient one is
+                // the same internal condition as before.
+                let live_owned = {
+                    let s = self.tyvars.borrow();
+                    map.values().any(|t| {
+                        let mut ids = Vec::new();
+                        collect_ids(t, &mut ids);
+                        s.vars_owned(&ids)
+                    })
+                };
+                if !live_owned {
+                    self.error(
+                        b.span,
+                        "internal: a bound still holds a type variable when its statement closes"
+                            .to_string(),
+                    );
+                }
+            }
+        }
+    }
+
+    fn judge_carriers_list(&mut self, carriers: Vec<PendingCarrier>) {
+        let (present, error): (Vec<_>, Vec<_>) = carriers
+            .into_iter()
+            .partition(|c| matches!(c.kind, CarrierKind::Present(_)));
+        for c in present.into_iter().chain(error) {
+            let before = self.errors.len();
+            let v = c.var;
+            self.judge_carrier(c);
+            if self.errors.len() > before {
+                self.fail_owners_of_vars(&[v]);
             }
         }
     }
@@ -602,16 +870,308 @@ impl Checker {
     fn judge_carriers(&mut self, start: TyVarMark) {
         let carriers: Vec<PendingCarrier> = {
             let mut s = self.tyvars.borrow_mut();
-            let n = start.carriers.min(s.carriers.len());
-            let c = s.carriers.drain(n..).collect();
-            s.carrier_reads.retain(|_, i| *i < start.carriers);
-            c
+            let old = std::mem::take(&mut s.carriers);
+            let mut remap = vec![None; old.len()];
+            let mut kept = Vec::new();
+            let mut taken = Vec::new();
+            for (i, c) in old.into_iter().enumerate() {
+                if i >= start.carriers && !s.var_owned(c.var) {
+                    taken.push(c);
+                } else {
+                    remap[i] = Some(kept.len());
+                    kept.push(c);
+                }
+            }
+            s.carriers = kept;
+            let mut reads = HashMap::new();
+            for (node, i) in std::mem::take(&mut s.carrier_reads) {
+                if let Some(Some(n)) = remap.get(i) {
+                    reads.insert(node, *n);
+                }
+            }
+            s.carrier_reads = reads;
+            taken
         };
-        let (present, error): (Vec<_>, Vec<_>) = carriers
-            .into_iter()
-            .partition(|c| matches!(c.kind, CarrierKind::Present(_)));
-        for c in present.into_iter().chain(error) {
-            self.judge_carrier(c);
+        self.judge_carriers_list(carriers);
+    }
+
+    /// Record every live open binding whose open vars `t` mentions as read in this statement.
+    pub(super) fn note_open_read(&mut self, t: &Ty) {
+        if !self.tyvars.borrow().any() {
+            return;
+        }
+        let z = self.zonk(t);
+        if !z.has_open_slot() && !has_var(&z) {
+            return;
+        }
+        let mut ids = Vec::new();
+        collect_ids(&z, &mut ids);
+        let found = {
+            let s = self.tyvars.borrow();
+            let mut out = Vec::new();
+            for (i, ob) in s.open.iter().enumerate() {
+                if !ob.live {
+                    continue;
+                }
+                let oz = s.zonk(&ob.ty);
+                if mentions_any(&oz, &ids) || mentions_any(&ob.ty, &ids) {
+                    out.push(i);
+                }
+            }
+            out
+        };
+        for i in found {
+            if !self.stmt_open_reads.contains(&i) {
+                self.stmt_open_reads.push(i);
+            }
+        }
+    }
+
+    pub(super) fn fail_owners_by_ids(&mut self, ids: &[usize]) {
+        let mut s = self.tyvars.borrow_mut();
+        for &i in ids {
+            if let Some(ob) = s.open.get_mut(i)
+                && ob.live
+            {
+                ob.failed = true;
+            }
+        }
+    }
+
+    fn fail_owners_of_vars(&mut self, vars: &[u32]) {
+        let mut s = self.tyvars.borrow_mut();
+        let n = s.open.len();
+        for i in 0..n {
+            if !s.open[i].live {
+                continue;
+            }
+            let z = s.zonk(&s.open[i].ty);
+            if mentions_any(&s.open[i].ty, vars) || mentions_any(&z, vars) {
+                s.open[i].failed = true;
+            }
+        }
+    }
+
+    /// Mark whichever live open binding reaches `t` as failed (an already-reported mismatch or
+    /// unbound-use error suppresses only the duplicate scope-end error).
+    pub(super) fn fail_owners_of_ty(&mut self, t: &Ty) {
+        let mut ids = Vec::new();
+        collect_ids(t, &mut ids);
+        self.fail_owners_of_vars(&ids);
+    }
+
+    /// A use that needs a concrete type on a completely unbound variable: report the one error at
+    /// the use, record no compiler decision, and mark the owning binding failed so the scope end
+    /// does not repeat it.
+    pub(super) fn unbound_use_error(&mut self, span: Span, t: &Ty) -> Ty {
+        let _ = t;
+        self.error(
+            span,
+            "this value's type is not known here — annotate the binding that declares it (e.g. `xs: List[int] = ...`)"
+                .to_string(),
+        );
+        self.fail_owners_of_ty(t);
+        Ty::Unknown
+    }
+
+    /// A bare pending `?x` variable read as a carrier defaults to `T?` at the carrier use; every
+    /// other open type is returned unchanged.
+    pub(super) fn default_present_var(&mut self, t: Ty) -> Ty {
+        loop {
+            let z = self.zonk(&t);
+            let hits: Vec<(u32, Ty)> = {
+                let s = self.tyvars.borrow();
+                let mut out = Vec::new();
+                let _ = map_ty(&z, &mut |x| {
+                    if let Ty::Var(v) = x
+                        && let Some(p) = s.present_payload(*v)
+                    {
+                        out.push((*v, p));
+                    }
+                    None
+                });
+                out
+            };
+            let Some((v, p)) = hits
+                .into_iter()
+                .find(|(v, p)| !mentions_var(p, *v) && self.tyvars.borrow().binding(*v).is_none())
+            else {
+                return z;
+            };
+            self.tyvars.borrow_mut().bind(v, Ty::Option(Box::new(p)));
+        }
+    }
+
+    /// Would unifying `a` and `b` put a variable inside its own binding (the occurs check)? The
+    /// caller reports one cycle error at the use instead of an opaque mismatch.
+    pub(super) fn occurs_conflict(&self, a: &Ty, b: &Ty) -> bool {
+        let (a, b) = (self.zonk(a), self.zonk(b));
+        fn go(a: &Ty, b: &Ty) -> bool {
+            use Ty::*;
+            match (a, b) {
+                (Var(x), Var(y)) => x != y && (mentions_var(b, *x) || mentions_var(a, *y)),
+                (Var(x), t) => mentions_var(t, *x),
+                (t, Var(x)) => mentions_var(t, *x),
+                (List(x), List(y))
+                | (Set(x), Set(y))
+                | (Option(x), Option(y))
+                | (Channel(x), Channel(y))
+                | (Shared(x), Shared(y))
+                | (Atomic(x), Atomic(y))
+                | (RwShared(x), RwShared(y)) => go(x, y),
+                (Map(k1, v1), Map(k2, v2)) | (Result(k1, v1), Result(k2, v2)) => {
+                    go(k1, k2) || go(v1, v2)
+                }
+                (Struct(n1, a1), Struct(n2, a2))
+                | (Enum(n1, a1), Enum(n2, a2))
+                | (Protocol(n1, a1), Protocol(n2, a2))
+                    if n1 == n2 && a1.len() == a2.len() =>
+                {
+                    a1.iter().zip(a2).any(|(x, y)| go(x, y))
+                }
+                (Tuple(t1), Tuple(t2)) if t1.len() == t2.len() => {
+                    t1.iter().zip(t2).any(|(x, y)| go(x, y))
+                }
+                (
+                    Func {
+                        params: p1,
+                        ret: r1,
+                        ..
+                    },
+                    Func {
+                        params: p2,
+                        ret: r2,
+                        ..
+                    },
+                ) if p1.len() == p2.len() => p1.iter().zip(p2).any(|(x, y)| go(x, y)) || go(r1, r2),
+                _ => false,
+            }
+        }
+        go(&a, &b)
+    }
+
+    /// Whether `t` is open: a nested `Unknown` hole or a `Var` (callers pass a zonked type).
+    pub(super) fn is_open_ty(&self, t: &Ty) -> bool {
+        let z = self.zonk(t);
+        z.has_open_slot()
+    }
+
+    pub(super) fn fresh_tyvar(&self) -> u32 {
+        self.tyvars.borrow_mut().fresh()
+    }
+
+    /// Register (if it newly owns at least one open variable) a local unannotated binding whose
+    /// stored type keeps an open slot; returns the type with nested `Unknown` holes freshened to
+    /// fresh `Ty::Var`s.
+    pub(super) fn register_open_binding(
+        &mut self,
+        name: &str,
+        span: Span,
+        site: BindSite,
+        ty: &Ty,
+    ) -> Ty {
+        let t = self.tyvars.borrow_mut().freshen_open(ty);
+        let unbound = {
+            let s = self.tyvars.borrow();
+            let z = s.zonk(&t);
+            let mut ids = Vec::new();
+            collect_ids(&z, &mut ids);
+            ids
+        };
+        let new_owner = {
+            let s = self.tyvars.borrow();
+            unbound.iter().any(|v| !s.var_owned(*v))
+        };
+        if new_owner {
+            let scope = self.scopes.len().saturating_sub(1);
+            let id = {
+                let mut s = self.tyvars.borrow_mut();
+                let id = s.open.len();
+                s.open.push(OpenBinding {
+                    name: name.to_string(),
+                    span,
+                    site,
+                    ty: t.clone(),
+                    failed: false,
+                    live: true,
+                });
+                id
+            };
+            if let Some(list) = self.open_scopes.get_mut(scope) {
+                list.push(id);
+            }
+        }
+        t
+    }
+
+    /// The scope-end verdict on its open local bindings: judge their deferred records, report one
+    /// unresolved-variable error per binding at its own span, and retire their state.
+    pub(super) fn judge_open_scope(&mut self, scope: usize) {
+        let ids = self.open_scopes.get(scope).cloned().unwrap_or_default();
+        if ids.is_empty() {
+            return;
+        }
+        let owned = {
+            let s = self.tyvars.borrow();
+            let mut outer = std::collections::HashSet::new();
+            for (sc, list) in self.open_scopes.iter().enumerate() {
+                if sc == scope {
+                    continue;
+                }
+                for &id in list {
+                    if let Some(ob) = s.open.get(id)
+                        && ob.live
+                    {
+                        reachable_ids(&s, &ob.ty, &mut outer);
+                    }
+                }
+            }
+            let mut set = std::collections::HashSet::new();
+            for &id in &ids {
+                if let Some(ob) = s.open.get(id)
+                    && ob.live
+                {
+                    reachable_ids(&s, &ob.ty, &mut set);
+                }
+            }
+            set.retain(|id| !outer.contains(id));
+            set
+        };
+        let (pending, bounds, carriers) = {
+            let mut s = self.tyvars.borrow_mut();
+            s.take_owned_records(&owned)
+        };
+        self.judge_pending_list(pending);
+        self.judge_carriers_list(carriers);
+        self.judge_bounds_list(bounds, 0);
+        for id in ids {
+            let info = {
+                let mut s = self.tyvars.borrow_mut();
+                match s.open.get_mut(id) {
+                    Some(ob) if ob.live => {
+                        let out = (ob.name.clone(), ob.span, ob.site, ob.ty.clone(), ob.failed);
+                        ob.live = false;
+                        Some(out)
+                    }
+                    _ => None,
+                }
+            };
+            if let Some((name, span, site, ty, failed)) = info {
+                let z = self.zonk(&ty);
+                let owned_here = self.tyvars.borrow().ty_in_owned(&ty, &owned);
+                if !failed && owned_here && (z.has_hole() || has_var(&z)) {
+                    self.error(span, super::setup::open_binding_message(&name, &z, site));
+                    // Retire the unresolved variables so nothing outer compares against a dangling var.
+                    let mut ids = Vec::new();
+                    collect_ids(&z, &mut ids);
+                    let mut s = self.tyvars.borrow_mut();
+                    for v in ids {
+                        if owned.contains(&v) && s.binding(v).is_none() {
+                            s.bind(v, Ty::Unknown);
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -725,70 +1285,80 @@ impl Checker {
     }
 
     /// The text of variable `v` in a message: its bound type, its `T?` default when it is a
-    /// pending `?x`, else `_`.
+    /// pending `?x`, else the example type `int`; any still-unbound nested var is filled with
+    /// `int` so no placeholder reaches a message.
     pub(super) fn var_text(&self, v: u32) -> String {
-        match self.zonk(&Ty::Var(v)) {
-            Ty::Var(v) => {
-                let present = self.tyvars.borrow().present_payload(v);
-                match present {
-                    Some(p) => Ty::Option(Box::new(self.zonk(&p))).to_string(),
-                    None => "_".to_string(),
-                }
+        let z = self.zonk(&Ty::Var(v));
+        let t = if let Ty::Var(v) = z {
+            let present = self.tyvars.borrow().present_payload(v);
+            match present {
+                Some(p) => Ty::Option(Box::new(self.zonk(&p))),
+                None => Ty::Int,
             }
-            t @ Ty::Int
-            | t @ Ty::Float
-            | t @ Ty::Bool
-            | t @ Ty::Str
-            | t @ Ty::Bytes
-            | t @ Ty::ByteArray
-            | t @ Ty::Nil
-            | t @ Ty::List(_)
-            | t @ Ty::Map(..)
-            | t @ Ty::Set(_)
-            | t @ Ty::Func { .. }
-            | t @ Ty::Tuple(_)
-            | t @ Ty::Struct(..)
-            | t @ Ty::Enum(..)
-            | t @ Ty::Param(_)
-            | t @ Ty::Result(..)
-            | t @ Ty::Option(_)
-            | t @ Ty::Channel(_)
-            | t @ Ty::Shared(_)
-            | t @ Ty::Atomic(_)
-            | t @ Ty::AtomicInt
-            | t @ Ty::RwShared(_)
-            | t @ Ty::Socket
-            | t @ Ty::Udp
-            | t @ Ty::Listener
-            | t @ Ty::Writer
-            | t @ Ty::Reader
-            | t @ Ty::Child
-            | t @ Ty::Ptr
-            | t @ Ty::Width(_)
-            | t @ Ty::Protocol(..)
-            | t @ Ty::Module(_)
-            | t @ Ty::Unknown => t.to_string(),
-        }
+        } else {
+            z
+        };
+        let filled = map_ty(&t, &mut |x| match x {
+            Ty::Var(_) => Some(Ty::Int),
+            Ty::Int
+            | Ty::Float
+            | Ty::Bool
+            | Ty::Str
+            | Ty::Bytes
+            | Ty::ByteArray
+            | Ty::Nil
+            | Ty::List(_)
+            | Ty::Map(..)
+            | Ty::Set(_)
+            | Ty::Func { .. }
+            | Ty::Tuple(_)
+            | Ty::Struct(..)
+            | Ty::Enum(..)
+            | Ty::Param(_)
+            | Ty::Result(..)
+            | Ty::Option(_)
+            | Ty::Channel(_)
+            | Ty::Shared(_)
+            | Ty::Atomic(_)
+            | Ty::AtomicInt
+            | Ty::RwShared(_)
+            | Ty::Socket
+            | Ty::Udp
+            | Ty::Listener
+            | Ty::Writer
+            | Ty::Reader
+            | Ty::Child
+            | Ty::Ptr
+            | Ty::Width(_)
+            | Ty::Protocol(..)
+            | Ty::Module(_)
+            | Ty::Unknown => None,
+        });
+        filled.to_string()
     }
 
     /// A value type as a same-statement sibling that fills an open slot reads it: every unbound
-    /// `?x` inside it, at any depth, is its default, `T?`, from here on.
+    /// `?x` inside it, at any depth, is its default, `T?`, from here on — unless it belongs to a
+    /// live local open binding, whose scope end owns the verdict.
     pub(super) fn pinning_value_ty(&mut self, t: &Ty) -> Ty {
         loop {
             let z = self.zonk(t);
-            let mut hit: Option<(u32, Ty)> = None;
-            {
+            let hits: Vec<(u32, Ty)> = {
                 let s = self.tyvars.borrow();
+                let mut out = Vec::new();
                 let _ = map_ty(&z, &mut |x| {
                     if let Ty::Var(v) = x
-                        && hit.is_none()
+                        && let Some(p) = s.present_payload(*v)
                     {
-                        hit = s.present_payload(*v).map(|p| (*v, p));
+                        out.push((*v, p));
                     }
                     None
                 });
-            }
-            let Some((v, p)) = hit else { return z };
+                out.into_iter().filter(|(v, _)| !s.var_owned(*v)).collect()
+            };
+            let Some((v, p)) = hits.into_iter().next() else {
+                return z;
+            };
             self.tyvars.borrow_mut().bind(v, Ty::Option(Box::new(p)));
         }
     }
@@ -830,6 +1400,101 @@ fn older_var(t: &Ty, n: usize) -> bool {
         None
     });
     found
+}
+
+/// Rebuild `t` replacing each nested `Unknown` with `fresh()`. The top-level call is expected to
+/// skip a bare top-level `Unknown` itself; a `fn` return `Unknown` is the never-returns bottom.
+fn freshen_ty(t: &Ty, fresh: &mut dyn FnMut() -> u32) -> Ty {
+    let v = |ts: &[Ty], f: &mut dyn FnMut() -> u32| ts.iter().map(|x| freshen_ty(x, f)).collect();
+    let b = |x: &Ty, f: &mut dyn FnMut() -> u32| Box::new(freshen_ty(x, f));
+    match t {
+        Ty::Unknown => Ty::Var(fresh()),
+        Ty::List(x) => Ty::List(b(x, fresh)),
+        Ty::Set(x) => Ty::Set(b(x, fresh)),
+        Ty::Option(x) => Ty::Option(b(x, fresh)),
+        Ty::Channel(x) => Ty::Channel(b(x, fresh)),
+        Ty::Shared(x) => Ty::Shared(b(x, fresh)),
+        Ty::Atomic(x) => Ty::Atomic(b(x, fresh)),
+        Ty::RwShared(x) => Ty::RwShared(b(x, fresh)),
+        Ty::Map(k, x) => Ty::Map(b(k, fresh), b(x, fresh)),
+        Ty::Result(k, x) => Ty::Result(b(k, fresh), b(x, fresh)),
+        Ty::Struct(n, a) => Ty::Struct(n.clone(), v(a, fresh)),
+        Ty::Enum(n, a) => Ty::Enum(n.clone(), v(a, fresh)),
+        Ty::Protocol(n, a) => Ty::Protocol(n.clone(), v(a, fresh)),
+        Ty::Tuple(ts) => Ty::Tuple(v(ts, fresh)),
+        Ty::Func {
+            params,
+            ret,
+            labels,
+            variadic,
+        } => Ty::Func {
+            params: v(params, fresh),
+            ret: if ret.is_unknown() {
+                ret.clone()
+            } else {
+                b(ret, fresh)
+            },
+            labels: labels.clone(),
+            variadic: *variadic,
+        },
+        other @ Ty::Int
+        | other @ Ty::Float
+        | other @ Ty::Bool
+        | other @ Ty::Str
+        | other @ Ty::Bytes
+        | other @ Ty::ByteArray
+        | other @ Ty::Nil
+        | other @ Ty::Param(_)
+        | other @ Ty::AtomicInt
+        | other @ Ty::Socket
+        | other @ Ty::Udp
+        | other @ Ty::Listener
+        | other @ Ty::Writer
+        | other @ Ty::Reader
+        | other @ Ty::Child
+        | other @ Ty::Ptr
+        | other @ Ty::Width(_)
+        | other @ Ty::Module(_)
+        | other @ Ty::Var(_) => other.clone(),
+    }
+}
+
+/// Whether `t` mentions var `id`.
+fn mentions_id(t: &Ty, id: u32) -> bool {
+    let mut found = false;
+    let _ = map_ty(t, &mut |x| {
+        found |= matches!(x, Ty::Var(v) if *v == id);
+        None
+    });
+    found
+}
+
+/// Collect every var id mentioned in `t`.
+fn collect_ids(t: &Ty, out: &mut Vec<u32>) {
+    let _ = map_ty(t, &mut |x| {
+        if let Ty::Var(v) = x {
+            out.push(*v);
+        }
+        None
+    });
+}
+
+/// Whether `t` mentions any var in `ids`.
+fn mentions_any(t: &Ty, ids: &[u32]) -> bool {
+    ids.iter().any(|id| mentions_id(t, *id))
+}
+
+/// Every var id reachable from `t`, following bound vars.
+fn reachable_ids(s: &TyVars, t: &Ty, out: &mut std::collections::HashSet<u32>) {
+    let mut direct = Vec::new();
+    collect_ids(t, &mut direct);
+    for id in direct {
+        if out.insert(id)
+            && let Some(b) = s.binding(id)
+        {
+            reachable_ids(s, b, out);
+        }
+    }
 }
 
 /// Whether `t` mentions var `id` (the occurs check).

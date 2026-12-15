@@ -65,6 +65,8 @@ impl Checker {
             warnings: Vec::new(),
             pending_key_reject: None,
             scopes: Vec::new(),
+            open_scopes: Vec::new(),
+            stmt_open_reads: Vec::new(),
             const_decls: Vec::new(),
             hole_rejected: Vec::new(),
             loop_vars: Vec::new(),
@@ -1003,7 +1005,7 @@ pub(super) fn open_binding_message(name: &str, t: &Ty, site: BindSite) -> String
         let v = |ts: &[Ty]| ts.iter().map(filled).collect::<Vec<_>>();
         let b = |x: &Ty| Box::new(filled(x));
         match t {
-            Ty::Unknown => Ty::Int,
+            Ty::Unknown | Ty::Var(_) => Ty::Int,
             Ty::List(x) => Ty::List(b(x)),
             Ty::Option(x) => Ty::Option(b(x)),
             Ty::Set(x) => Ty::Set(b(x)),
@@ -1045,8 +1047,7 @@ pub(super) fn open_binding_message(name: &str, t: &Ty, site: BindSite) -> String
             | other @ Ty::Child
             | other @ Ty::Ptr
             | other @ Ty::Width(_)
-            | other @ Ty::Module(_)
-            | other @ Ty::Var(_) => other.clone(),
+            | other @ Ty::Module(_) => other.clone(),
         }
     }
     let f = filled(t);

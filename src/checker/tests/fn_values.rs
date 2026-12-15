@@ -1705,18 +1705,14 @@ fn generic_fn_value_downstream_misuse_rejected() {
 
 #[test]
 fn bare_unpinned_generic_fn_value_stays_error() {
-    // TICKET-238: a bare generic-fn value with no expected type is an error at its binding,
-    // with or without a later call.
-    rejects(
-        "fn ident[T](x: T) -> T:\n    return x\n\nfn main():\n    g := ident\n    print(g(5))\n",
-        "`ident[<T>]`",
-    );
+    // A later call pins the local generic fn value; an unresolved one still errors at scope end.
+    ok("fn ident[T](x: T) -> T:\n    return x\n\nfn main():\n    g := ident\n    print(g(5))\n");
     let errs = check_src(
         "fn ident[T](x: T) -> T:\n    return x\n\nfn main():\n    g := ident\n    print(g)\n",
     );
     assert!(
-        !errs.is_empty(),
-        "bare un-pinned generic fn value must stay an error"
+        errs.iter().any(|e| e.message.contains("`ident[<T>]`")),
+        "bare un-pinned generic fn value must stay an error: {errs:?}"
     );
 }
 
@@ -1727,11 +1723,7 @@ fn bare_unpinned_generic_fn_value_stays_error() {
 /// there is no way to act on. A read that is never called at all was accepted silently.
 #[test]
 fn bare_unpinned_generic_fn_value_rejected_at_the_binding() {
-    // TICKET-238: a later call does not pin the binding; the fix goes on its own line.
-    rejects(
-        "fn ident[T](x: T) -> T:\n    return x\n\nfn main():\n    g := ident\n    print(g(5))\n",
-        "`ident[<T>]`",
-    );
+    ok("fn ident[T](x: T) -> T:\n    return x\n\nfn main():\n    g := ident\n    print(g(5))\n");
     ok(
         "fn ident[T](x: T) -> T:\n    return x\n\nfn main():\n    g := ident[int]\n    print(g(5))\n",
     );
@@ -1835,10 +1827,8 @@ fn bare_unpinned_generic_fn_value_rejected_at_the_binding() {
 /// blame-the-later-call message this rule exists to replace.
 #[test]
 fn uninstantiated_generic_fn_value_as_a_generic_ctor_arg_rejected() {
-    // TICKET-238: a later call does not pin it; the binding is rejected on its own line.
-    rejects(
+    ok(
         "fn ident[T](x: T) -> T:\n    return x\n\nstruct Bx[T]:\n    f: T\n\nfn main():\n    b := Bx(ident)\n    print(b.f(3))\n",
-        "'ident' is generic and T is not determined here",
     );
     rejects(
         "fn ident[T](x: T) -> T:\n    return x\n\nstruct Bx[T]:\n    f: T\n\nfn main():\n    b := Bx(ident)\n    print(b)\n",

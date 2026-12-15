@@ -307,9 +307,11 @@ return or parameter **annotation** supplies it: `h: Heap[int] = Heap([], fn(x, y
 **`Deque[T]`**: double-ended queue, **amortized O(1) at both ends** with the **two-stack** design
 (`front`/`back` backing lists; a pop whose near stack is empty drains the far stack into it once, so
 each element moves between stacks at most once). `peek` reads the head/tail without rebalancing, so
-peek is worst-case O(1). Construct directly, with the type on the same statement:
-**`d: Deque[int] = Deque([], [])`** or **`Deque[int]([], [])`**; an untyped `d := Deque([], [])` is an
-error on that line. (There is no `deque()` factory: a no-argument generic factory cannot bind `T`.)
+peek is worst-case O(1). Construct directly, with the type written:
+**`d: Deque[int] = Deque([], [])`** or **`Deque[int]([], [])`**. An unannotated local
+`d := Deque([], [])` takes `T` from a later use in its scope (`d.push_back(1)`) and errors at its
+binding line if its scope ends unresolved; at module level it is an error on that line. (There is no
+`deque()` factory: a no-argument generic factory cannot bind `T`.)
 
 | member | signature | semantics / complexity |
 | --- | --- | --- |
@@ -321,8 +323,10 @@ error on that line. (There is no `deque()` factory: a no-argument generic factor
 
 **`Counter[T: Hashable]`**: a frequency table over `Map[T, int]` (`T` must be `Hashable`,
 like any map key; `Hashable` embeds `Eq`). Construct directly:
-**`c: Counter[str] = Counter({})`** or **`Counter[str]({})`**; an untyped `c := Counter({})` is an
-error on that line. (No `counter()` factory, for the same reason as `Deque`.)
+**`c: Counter[str] = Counter({})`** or **`Counter[str]({})`**. An unannotated local
+`c := Counter({})` takes `T` from a later use in its scope (`c.add("a")`) and errors at its binding
+line if its scope ends unresolved; at module level it is an error on that line. (No `counter()`
+factory, for the same reason as `Deque`.)
 
 | member | signature | semantics / complexity |
 | --- | --- | --- |

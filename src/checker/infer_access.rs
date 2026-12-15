@@ -124,6 +124,7 @@ impl Checker {
             _ => {}
         }
         let obj_ty = self.with_child_hint(child_hint(&e.kind), |c| c.infer(obj));
+        let obj_ty = self.default_present_var(obj_ty);
         match &obj_ty {
             // `t.0`, `t.1`, … — tuple element access. The field name is the element index as a
             // decimal string; out-of-range or non-numeric is an error.
@@ -274,6 +275,7 @@ impl Checker {
                 }
             }
             Ty::Unknown => Ty::Unknown,
+            Ty::Var(_) => self.unbound_use_error(name_span, &obj_ty),
             other @ Ty::Int
             | other @ Ty::Float
             | other @ Ty::Bool
@@ -302,8 +304,7 @@ impl Checker {
             | other @ Ty::Child
             | other @ Ty::Ptr
             | other @ Ty::Width(_)
-            | other @ Ty::Protocol(..)
-            | other @ Ty::Var(_) => {
+            | other @ Ty::Protocol(..) => {
                 self.error(name_span, format!("type {other} has no field '{name}'"));
                 Ty::Unknown
             }
@@ -391,6 +392,7 @@ impl Checker {
         // subscript's; left in place, `x: int8 = xs[200]` checked the int index `200` against int8.
         self.expected_hint = None;
         let obj_ty = self.infer_value(obj);
+        let obj_ty = self.default_present_var(obj_ty);
         if self.errors.len() > mark && type_shaped {
             return Ty::Unknown;
         }
@@ -428,6 +430,10 @@ impl Checker {
             Ty::Unknown => {
                 self.expect_int_ty(index, &idx_ty, "index");
                 Ty::Unknown
+            }
+            Ty::Var(_) => {
+                self.expect_int_ty(index, &idx_ty, "index");
+                self.unbound_use_error(obj.span, &obj_ty)
             }
             // A bounded `[C: Index[K, V]]` type parameter is indexable inside the generic body; its
             // value type is the bound's `V` arg (resolved with sibling params in scope).
@@ -470,8 +476,7 @@ impl Checker {
             | other @ Ty::Ptr
             | other @ Ty::Width(_)
             | other @ Ty::Protocol(..)
-            | other @ Ty::Module(_)
-            | other @ Ty::Var(_) => {
+            | other @ Ty::Module(_) => {
                 // A user struct satisfying `Index` (has `index(self, K) -> V`) is indexable by `K`.
                 if let Some((k, v)) = self.index_kv(&other) {
                     if !idx_ty.is_unknown() && !self.assignable(&k, &idx_ty) {
@@ -744,6 +749,7 @@ impl Checker {
         let m = self.tyvar_mark();
         let t = self.with_child_hint(child_hint(&carrier.kind), |c| c.infer_value(obj));
         let t = self.close_operand(m, t);
+        let t = self.default_present_var(t);
         let key = crate::checker::carrier_key(
             self.graph_module_idx,
             self.kw_frag_ctx,
@@ -920,6 +926,7 @@ impl Checker {
         let m = self.tyvar_mark();
         let t = self.with_child_hint(child_hint(&carrier.kind), |c| c.infer_value(lhs));
         let t = self.close_operand(m, t);
+        let t = self.default_present_var(t);
         let key = crate::checker::carrier_key(
             self.graph_module_idx,
             self.kw_frag_ctx,
@@ -1024,6 +1031,7 @@ impl Checker {
         let m = self.tyvar_mark();
         let t = self.with_child_hint(rule, |c| c.infer(inner));
         let t = self.close_operand(m, t);
+        let t = self.default_present_var(t);
         // The innermost block around the `?` that stops it decides (`boundary::RULES`). A recover
         // block is its target (try-block style): its error type is `Error` and its result is a
         // `T!E` value, so only a `T!E` operand fits.

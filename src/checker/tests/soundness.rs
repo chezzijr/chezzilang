@@ -1502,7 +1502,7 @@ fn atomic_add_mismatch_no_collection_hint() {
     // Set.insert's collection hint STILL fires (a Set first-use-pinned to int, mismatched later insert).
     rejects(
         "fn main():\n    s := Set()\n    s.insert(1)\n    s.insert(\"x\")\nmain()\n",
-        "cannot infer the",
+        "argument 1 of 'insert': expected int, found str",
     );
 }
 

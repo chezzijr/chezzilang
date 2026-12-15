@@ -69,13 +69,18 @@ rs: List[int!str] = [?1, !"disk", ?3]   # [1, !disk, 3]
     `[None, ?7]` (the join rule, §3).
 - **`?x` builds a present/success value**, its carrier from the expected type: `?5` at `int?` and at
   `int!E`; `x: int?? = ?None` is `?None`.
-- **No expected type.** `y := ?5` is `int?`; a later use does not re-read it (`take(y)` with
-  `take(r: int!str)` is a mismatch: write `y: int!str = ?5`). Inside one statement `?x` meets its
-  sibling: `r == ?2` beside an `int!` compares as `int!`. `w := !"disk"` is the error
+- **No expected type.** `y := ?5` defaults to `int?` when its uses only need an optional; a
+  concrete later slot in the same scope (e.g. `take(y)` with `take(r: int!str)`) pins the success
+  carrier to `int!str` and wraps it as `Ok`. At module level it is fixed on its own statement.
+  Inside one statement `?x` meets its sibling: `r == ?2` beside an `int!` compares as `int!`.
+  `w := !"disk"` with no later type is the error
   ``a `!` value needs its type from an annotation: add `-> T!E` to the function, or annotate the binding, e.g. `w: int!str = !e` ``.
-- **A `None` needs its type on its own statement.** `z := None` is an error; write `z: int? = None`. A
-  literal `None` beside a carrier value joins to that value's optional (`[None, ?7]` is `List[int?]`).
-  No message prints an open type: `a: int = None` is `cannot assign None to variable of type int`.
+- **A module-global `None` needs its type on its own statement; a local `None` may stay open until
+  its scope ends.** A top-level `z := None` is an error; write `z: int? = None`. A local `z := None`
+  takes its type from a later use in the same scope (`z = ?5`), and with none it errors at its
+  binding line when the scope ends. A literal `None` beside a carrier value joins to that value's
+  optional (`[None, ?7]` is `List[int?]`). No message prints an open type: `a: int = None` is
+  `cannot assign None to variable of type int`.
 - **Set elements and map keys** never wrap: no carrier is `Hashable`.
 
 **`None!E`'s success value** prints `None`, as Python prints its void value:

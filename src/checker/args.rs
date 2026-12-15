@@ -579,6 +579,19 @@ impl Checker {
             );
             let at = self.infer_arg_at(arg, params.get(i));
             if let Some(pt) = params.get(i)
+                && self.occurs_conflict(pt, &at)
+            {
+                let [expected, actual] = Ty::render_distinct([pt, &at]);
+                self.error(
+                    arg.span,
+                    format!(
+                        "cyclic type: {actual} would contain itself (expected {expected}) — annotate the binding with a concrete type"
+                    ),
+                );
+                self.fail_owners_of_ty(&at);
+                continue;
+            }
+            if let Some(pt) = params.get(i)
                 && !self.assignable(pt, &at)
             {
                 let [expected, actual] = Ty::render_distinct([pt, &at]);

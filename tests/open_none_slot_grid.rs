@@ -6,10 +6,11 @@
 //! carrier), because printed text is not the oracle: `7` and `?7` print the same. A reject cell
 //! holds a fragment of the message.
 //!
-//! TICKET-238 -- an untyped binder of an open value (`z := None`, `xs := [None]`) is an error on
-//! its own line. Each row keeps its program and states the verdict the checker gives it: a cell
-//! whose program has such a binder wants `cannot infer the`, and the cells that still run are the
-//! ones with a typed or same-line slot.
+//! Local open bindings: a local unannotated binder of an open value (`z := None`, `xs := [None]`)
+//! keeps an open slot until its scope ends; a later write that supplies a concrete type resolves
+//! it, a conflict reports at that use, and an unresolved local (or a top-level/global binder)
+//! still reports `cannot infer the` at the binding line. Each row keeps its program and states the
+//! verdict the checker gives it.
 //!
 //! Row order follows the tables of the ticket: sites, depth, places, aliases, method and call
 //! arguments, closure arguments, `recover:` tails.
@@ -234,9 +235,9 @@ const SITE_ROWS: &[Row] = &[
     print(z)
 "#,
         [
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
+            R(r#"cannot assign int to int?"#),
+            R(r#"'?' value: expected int, found str"#),
+            R(r#"cannot assign str? to int?"#),
         ],
     ),
     row(
@@ -252,9 +253,9 @@ const SITE_ROWS: &[Row] = &[
     print(z)
 "#,
         [
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
+            R(r#"cannot assign int to int?"#),
+            R(r#"'?' value: expected int, found str"#),
+            R(r#"cannot assign str? to int?"#),
         ],
     ),
     row(
@@ -267,11 +268,7 @@ const SITE_ROWS: &[Row] = &[
     z = {V}
     show(z)
 "#,
-        [
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-        ],
+        [R(r#"cannot assign int to int?"#), P(r#"8"#), P(r#"6"#)],
     ),
     row(
         "site/s_coalesce",
@@ -286,9 +283,11 @@ const SITE_ROWS: &[Row] = &[
     print(a)
 "#,
         [
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
+            R(r#"cannot assign int to int?"#),
+            P(r#"8
+5"#),
+            P(r#"6
+5"#),
         ],
     ),
     row(
@@ -327,9 +326,11 @@ none"#),
     print(y)
 "#,
         [
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
+            R(r#"cannot assign int to int?"#),
+            P(r#"8
+1"#),
+            P(r#"6
+1"#),
         ],
     ),
     row(
@@ -355,9 +356,9 @@ none"#),
     show(xs[1])
 "#,
         [
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
+            R(r#"list element: expected int?, found int"#),
+            P(r#"8"#),
+            P(r#"6"#),
         ],
     ),
     row(
@@ -392,11 +393,7 @@ fn f():
     xs[0] = {V}
     show(xs[0])
 "#,
-        [
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-        ],
+        [R(r#"cannot assign int to int?"#), P(r#"8"#), P(r#"6"#)],
     ),
     row(
         "site/s_if",
@@ -443,9 +440,9 @@ none"#),
     show(xs[0])
 "#,
         [
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
+            R(r#"argument 2 of 'insert': expected int?, found int"#),
+            P(r#"8"#),
+            P(r#"6"#),
         ],
     ),
     row(
@@ -521,9 +518,11 @@ none
     show(m["a"])
 "#,
         [
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
+            R(r#"cannot assign int to int?"#),
+            P(r#"8
+none"#),
+            P(r#"6
+none"#),
         ],
     ),
     row(
@@ -567,9 +566,13 @@ none
     show(xs[0])
 "#,
         [
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
+            R(
+                r#"argument 1 of 'push': expected int?, found int (the collection's element type is int?, fixed where the binding is declared; annotate the binding, e.g. `List[<protocol>] = []`, for a mixed/protocol collection)"#,
+            ),
+            P(r#"8
+none"#),
+            P(r#"6
+none"#),
         ],
     ),
     row(
@@ -591,9 +594,11 @@ fn g(c: bool) -> int?:
     show(g(false))
 "#,
         [
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
+            R(r#"cannot assign int to int?"#),
+            P(r#"8
+none"#),
+            P(r#"6
+none"#),
         ],
     ),
     one(
@@ -608,7 +613,8 @@ fn g(c: bool) -> int?:
     xs := [None, w]
     show(xs[1])
 "#,
-        R(r#"cannot infer the"#),
+        P(r#"6
+6"#),
     ),
     one(
         "site/s_rewrap.q",
@@ -622,7 +628,8 @@ fn g(c: bool) -> int?:
     xs := [None, w]
     show(xs[1])
 "#,
-        R(r#"cannot infer the"#),
+        P(r#"6
+6"#),
     ),
     one(
         "site/s_rewrap.carrier",
@@ -636,7 +643,8 @@ fn g(c: bool) -> int?:
     xs := [None, w]
     show(xs[1])
 "#,
-        R(r#"cannot infer the"#),
+        P(r#"6
+6"#),
     ),
     row(
         "site/s_tuple",
@@ -651,9 +659,9 @@ fn g(c: bool) -> int?:
         (None, _): print("none")
 "#,
         [
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
+            R(r#"cannot assign (int, int) to (int?, int)"#),
+            P(r#"8"#),
+            P(r#"6"#),
         ],
     ),
     row(
@@ -683,11 +691,7 @@ const CELLS_ROWS: &[Row] = &[
     z = {V}
     print(z)
 "#,
-        [
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-        ],
+        [R(r#"cannot assign int to int?"#), P(r#"7"#), P(r#"5"#)],
     ),
     row(
         "cells/c_assign",
@@ -701,9 +705,9 @@ const CELLS_ROWS: &[Row] = &[
     print(z)
 "#,
         [
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
+            R(r#"cannot assign int to int?"#),
+            R(r#"'?' value: expected int, found str"#),
+            R(r#"cannot assign str? to int?"#),
         ],
     ),
     row(
@@ -718,9 +722,9 @@ const CELLS_ROWS: &[Row] = &[
     print(a)
 "#,
         [
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
+            R(r#"cannot assign str to int?"#),
+            R(r#"'?' value: expected int, found str"#),
+            R(r#"cannot assign str? to int?"#),
         ],
     ),
     row(
@@ -735,9 +739,9 @@ const CELLS_ROWS: &[Row] = &[
     print(xs)
 "#,
         [
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
+            R(r#"list element: expected int?, found int"#),
+            R(r#"'?' value: expected int, found str"#),
+            R(r#"list element: expected int?, found str?"#),
         ],
     ),
     row(
@@ -771,9 +775,9 @@ fn f():
     print(xs)
 "#,
         [
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
+            R(r#"cannot assign int to int?"#),
+            R(r#"'?' value: expected int, found str"#),
+            R(r#"cannot assign str? to int?"#),
         ],
     ),
     row(
@@ -805,9 +809,9 @@ fn f():
     print(xs)
 "#,
         [
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
+            R(r#"argument 2 of 'insert': expected int?, found int"#),
+            R(r#"'?' value: expected int, found str"#),
+            R(r#"argument 2 of 'insert': expected int?, found str?"#),
         ],
     ),
     row(
@@ -873,9 +877,9 @@ fn f():
     print(m)
 "#,
         [
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
+            R(r#"cannot assign int to int?"#),
+            R(r#"'?' value: expected int, found str"#),
+            R(r#"cannot assign str? to int?"#),
         ],
     ),
     row(
@@ -909,9 +913,13 @@ fn f():
     print(xs)
 "#,
         [
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
+            R(
+                r#"argument 1 of 'push': expected int?, found int (the collection's element type is int?, fixed where the binding is declared; annotate the binding, e.g. `List[<protocol>] = []`, for a mixed/protocol collection)"#,
+            ),
+            R(r#"'?' value: expected int, found str"#),
+            R(
+                r#"argument 1 of 'push': expected int?, found str? (the collection's element type is int?, fixed where the binding is declared; annotate the binding, e.g. `List[<protocol>] = []`, for a mixed/protocol collection)"#,
+            ),
         ],
     ),
     row(
@@ -926,9 +934,9 @@ fn f():
     print(t)
 "#,
         [
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
+            R(r#"cannot assign (int, int) to (int?, int)"#),
+            R(r#"'?' value: expected int, found str"#),
+            R(r#"cannot assign (str?, int) to (int?, int)"#),
         ],
     ),
     row(
@@ -944,9 +952,11 @@ fn f():
     print(z)
 "#,
         [
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
+            R(r#"cannot assign int to int?"#),
+            P(r#"5
+7"#),
+            P(r#"5
+5"#),
         ],
     ),
     row(
@@ -1004,9 +1014,9 @@ fn f():
     print(xs)
 "#,
         [
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
+            R(r#"list element: expected int?, found int"#),
+            P(r#"[None, 7]"#),
+            P(r#"[None, 5]"#),
         ],
     ),
     row(
@@ -1037,11 +1047,7 @@ fn f():
     xs[0] = {V}
     print(xs)
 "#,
-        [
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-        ],
+        [R(r#"cannot assign int to int?"#), P(r#"[7]"#), P(r#"[5]"#)],
     ),
     row(
         "cells/ifexpr",
@@ -1124,9 +1130,9 @@ fn f():
     print(xs)
 "#,
         [
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
+            R(r#"argument 2 of 'insert': expected int?, found int"#),
+            P(r#"[7, None]"#),
+            P(r#"[5, None]"#),
         ],
     ),
     row(
@@ -1196,11 +1202,7 @@ fn f():
     m["b"] = {V}
     print(m["b"])
 "#,
-        [
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-        ],
+        [R(r#"cannot assign int to int?"#), P(r#"7"#), P(r#"5"#)],
     ),
     row(
         "cells/match3",
@@ -1243,11 +1245,7 @@ fn f():
         ?v: print(v + 1)
         None: print("none")
 "#,
-        [
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-        ],
+        [R(r#"cannot assign int to int?"#), P(r#"8"#), P(r#"6"#)],
     ),
     row(
         "cells/push",
@@ -1260,9 +1258,11 @@ fn f():
     print(xs)
 "#,
         [
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
+            R(
+                r#"argument 1 of 'push': expected int?, found int (the collection's element type is int?, fixed where the binding is declared; annotate the binding, e.g. `List[<protocol>] = []`, for a mixed/protocol collection)"#,
+            ),
+            P(r#"[None, 7]"#),
+            P(r#"[None, 5]"#),
         ],
     ),
     row(
@@ -1292,11 +1292,7 @@ fn f():
         r#"
     print(g(true))
 "#,
-        [
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-        ],
+        [R(r#"cannot assign int to int?"#), P(r#"7"#), P(r#"5"#)],
     ),
     row(
         "cells/setadd",
@@ -1352,9 +1348,9 @@ fn f():
     print(t)
 "#,
         [
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
+            R(r#"cannot assign (int, int) to (int?, int)"#),
+            P(r#"(7, 2)"#),
+            P(r#"(5, 2)"#),
         ],
     ),
     row(
@@ -1382,7 +1378,7 @@ const READS_ROWS: &[Row] = &[
     z = None
     show(z)
 "#,
-        R(r#"cannot infer the"#),
+        R(r#"cannot assign int to int?"#),
     ),
     one(
         "reads/carrier_plain",
@@ -1403,7 +1399,7 @@ const READS_ROWS: &[Row] = &[
     z = 7
     show(f())
 "#,
-        R(r#"cannot infer the"#),
+        R(r#"cannot infer return type of '<closure>'; add a -> annotation"#),
     ),
     one(
         "reads/coalesce",
@@ -1415,7 +1411,7 @@ const READS_ROWS: &[Row] = &[
     show(z)
     print(a)
 "#,
-        R(r#"cannot infer the"#),
+        R(r#"cannot assign int to int?"#),
     ),
     one(
         "reads/elif",
@@ -1435,7 +1431,7 @@ const READS_ROWS: &[Row] = &[
     xs.extend([7])
     show(xs[1])
 "#,
-        R(r#"cannot infer the"#),
+        R(r#"list element: expected int?, found int"#),
     ),
     one(
         "reads/field",
@@ -1446,7 +1442,7 @@ const READS_ROWS: &[Row] = &[
     z = 8
     show(z)
 "#,
-        R(r#"cannot infer the"#),
+        R(r#"cannot assign int to int?"#),
     ),
     one(
         "reads/global",
@@ -1472,7 +1468,7 @@ fn f():
     xs[0] = 7
     show(xs[0])
 "#,
-        R(r#"cannot infer the"#),
+        R(r#"cannot assign int to int?"#),
     ),
     one(
         "reads/inline",
@@ -1492,7 +1488,7 @@ none"#),
     xs.insert(0, 7)
     show(xs[0])
 "#,
-        R(r#"cannot infer the"#),
+        R(r#"argument 2 of 'insert': expected int?, found int"#),
     ),
     one(
         "reads/listlit",
@@ -1515,7 +1511,7 @@ none
     xs := [n, 7]
     print(xs)
 "#,
-        R(r#"cannot infer the"#),
+        R(r#"list elements differ: int? vs int"#),
     ),
     one(
         "reads/loop",
@@ -1527,7 +1523,7 @@ none
             z = i
     show(z)
 "#,
-        R(r#"cannot infer the"#),
+        R(r#"cannot assign int to int?"#),
     ),
     one(
         "reads/maplit",
@@ -1547,7 +1543,7 @@ none
     show(m["b"])
     show(m["a"])
 "#,
-        R(r#"cannot infer the"#),
+        R(r#"cannot assign int to int?"#),
     ),
     one(
         "reads/match3",
@@ -1580,7 +1576,9 @@ none
     show(xs[1])
     show(xs[0])
 "#,
-        R(r#"cannot infer the"#),
+        R(
+            r#"argument 1 of 'push': expected int?, found int (the collection's element type is int?, fixed where the binding is declared; annotate the binding, e.g. `List[<protocol>] = []`, for a mixed/protocol collection)"#,
+        ),
     ),
     one(
         "reads/res_beside",
@@ -1608,7 +1606,7 @@ fn g(c: bool) -> int?:
     show(g(true))
     show(g(false))
 "#,
-        R(r#"cannot infer the"#),
+        R(r#"cannot assign int to int?"#),
     ),
     one(
         "reads/rewrap",
@@ -1621,7 +1619,8 @@ fn g(c: bool) -> int?:
     xs := [None, w]
     show(xs[1])
 "#,
-        R(r#"cannot infer the"#),
+        P(r#"6
+6"#),
     ),
     one(
         "reads/tuple",
@@ -1633,7 +1632,7 @@ fn g(c: bool) -> int?:
         (?v, _): print(v + 1)
         (None, _): print("none")
 "#,
-        R(r#"cannot infer the"#),
+        R(r#"cannot assign (int, int) to (int?, int)"#),
     ),
     one(
         "reads/tuple_show",
@@ -1644,7 +1643,7 @@ fn g(c: bool) -> int?:
     a, _ = t
     show(a)
 "#,
-        R(r#"cannot infer the"#),
+        R(r#"cannot assign (int, int) to (int?, int)"#),
     ),
 ];
 
@@ -1661,7 +1660,7 @@ const DEPTH_ROWS: &[Row] = &[
     z = 7
     d1(z)
 "#,
-        R(r#"cannot infer the"#),
+        R(r#"cannot assign int to int?"#),
     ),
     one(
         "depth/assign.p1",
@@ -1673,7 +1672,7 @@ const DEPTH_ROWS: &[Row] = &[
     z = w
     d1(z)
 "#,
-        R(r#"cannot infer the"#),
+        P(r#"d1 6"#),
     ),
     one(
         "depth/assign.p2",
@@ -1685,7 +1684,7 @@ const DEPTH_ROWS: &[Row] = &[
     z = ww
     d2(z)
 "#,
-        R(r#"cannot infer the"#),
+        P(r#"d2 6"#),
     ),
     one(
         "depth/assign.q0",
@@ -1697,7 +1696,7 @@ const DEPTH_ROWS: &[Row] = &[
     z = ?7
     d1(z)
 "#,
-        R(r#"cannot infer the"#),
+        P(r#"d1 8"#),
     ),
     one(
         "depth/assign.q1",
@@ -1709,7 +1708,7 @@ const DEPTH_ROWS: &[Row] = &[
     z = ?w
     d2(z)
 "#,
-        R(r#"cannot infer the"#),
+        P(r#"d2 6"#),
     ),
     one(
         "depth/assign.q2",
@@ -1721,7 +1720,7 @@ const DEPTH_ROWS: &[Row] = &[
     z = ?ww
     d3(z)
 "#,
-        R(r#"cannot infer the"#),
+        P(r#"d3 6"#),
     ),
     one(
         "depth/if.p0",
@@ -2033,7 +2032,9 @@ d3 none"#),
     d1(xs[1])
     d1(xs[0])
 "#,
-        R(r#"cannot infer the"#),
+        R(
+            r#"argument 1 of 'push': expected int?, found int (the collection's element type is int?, fixed where the binding is declared; annotate the binding, e.g. `List[<protocol>] = []`, for a mixed/protocol collection)"#,
+        ),
     ),
     one(
         "depth/push.p1",
@@ -2046,7 +2047,8 @@ d3 none"#),
     d1(xs[1])
     d1(xs[0])
 "#,
-        R(r#"cannot infer the"#),
+        P(r#"d1 6
+d1 none"#),
     ),
     one(
         "depth/push.p2",
@@ -2059,7 +2061,8 @@ d3 none"#),
     d2(xs[1])
     d2(xs[0])
 "#,
-        R(r#"cannot infer the"#),
+        P(r#"d2 6
+d2 none"#),
     ),
     one(
         "depth/push.q0",
@@ -2072,7 +2075,8 @@ d3 none"#),
     d1(xs[1])
     d1(xs[0])
 "#,
-        R(r#"cannot infer the"#),
+        P(r#"d1 8
+d1 none"#),
     ),
     one(
         "depth/push.q1",
@@ -2085,7 +2089,8 @@ d3 none"#),
     d2(xs[1])
     d2(xs[0])
 "#,
-        R(r#"cannot infer the"#),
+        P(r#"d2 6
+d2 none"#),
     ),
     one(
         "depth/push.q2",
@@ -2098,7 +2103,8 @@ d3 none"#),
     d3(xs[1])
     d3(xs[0])
 "#,
-        R(r#"cannot infer the"#),
+        P(r#"d3 6
+d3 none"#),
     ),
     one(
         "depth/x_deepen_after_plain",
@@ -2111,7 +2117,7 @@ d3 none"#),
     z = ?w
     d1(z)
 "#,
-        R(r#"cannot infer the"#),
+        R(r#"cannot assign int to int?"#),
     ),
     one(
         "depth/x_deepen_after_w",
@@ -2124,7 +2130,7 @@ d3 none"#),
     z = ww
     d1(z)
 "#,
-        R(r#"cannot infer the"#),
+        R(r#"cannot assign int?? to int?"#),
     ),
     one(
         "depth/x_none_only_if",
@@ -2178,7 +2184,9 @@ d3 none"#),
     xs.push(?w)
     d1(xs[1])
 "#,
-        R(r#"cannot infer the"#),
+        R(
+            r#"argument 1 of 'push': expected int?, found int (the collection's element type is int?, fixed where the binding is declared; annotate the binding, e.g. `List[<protocol>] = []`, for a mixed/protocol collection)"#,
+        ),
     ),
     one(
         "depth/x_read_ahead",
@@ -2190,7 +2198,7 @@ d3 none"#),
     d1(z)
     z = ?w
 "#,
-        R(r#"cannot infer the"#),
+        R(r#"'?' value: expected int, found int?"#),
     ),
     one(
         "depth/x_shallow_after_deep",
@@ -2203,7 +2211,7 @@ d3 none"#),
     z = 7
     d2(z)
 "#,
-        R(r#"cannot infer the"#),
+        R(r#"cannot assign int to int??"#),
     ),
     one(
         "depth/x_unused",
@@ -2228,7 +2236,7 @@ d3 none"#),
     z = w
     d2(z)
 "#,
-        R(r#"cannot infer the"#),
+        R(r#"cannot assign int? to int??"#),
     ),
 ];
 
@@ -2243,7 +2251,7 @@ const TWINS_ROWS: &[Row] = &[
     z = [1]
     print(z)
 "#,
-        R(r#"cannot infer the"#),
+        R(r#"cannot assign List[?] to int?"#),
     ),
     one(
         "twins/errslot",
@@ -2284,7 +2292,7 @@ const TWINS_ROWS: &[Row] = &[
     z = [1]
     z = ["a"]
 "#,
-        R(r#"cannot infer the"#),
+        R(r#"cannot assign List[int] to int?"#),
     ),
     one(
         "twins/idx",
@@ -2334,7 +2342,9 @@ const TWINS_ROWS: &[Row] = &[
         ?v: print(v + 1)
         None: print("n")
 "#,
-        R(r#"cannot infer the"#),
+        R(
+            r#"this value's type is not known here — annotate the binding that declares it (e.g. `xs: List[int] = ...`)"#,
+        ),
     ),
     one(
         "twins/openmethod",
@@ -2343,7 +2353,7 @@ const TWINS_ROWS: &[Row] = &[
     z := None
     print(z.foo())
 "#,
-        R(r#"cannot infer the"#),
+        R(r#"type int? has no method 'foo'"#),
     ),
     one(
         "twins/openprint",
@@ -2363,7 +2373,7 @@ const TWINS_ROWS: &[Row] = &[
     z := None
     print(z + 1)
 "#,
-        R(r#"cannot infer the"#),
+        R(r#"cannot apply + to int? and int"#),
     ),
     one(
         "twins/opensink",
@@ -2373,7 +2383,7 @@ const TWINS_ROWS: &[Row] = &[
     x: int = z
     print(x)
 "#,
-        R(r#"cannot infer the"#),
+        R(r#"cannot assign int? to variable of type int"#),
     ),
     one(
         "twins/pushvar",
@@ -2384,7 +2394,9 @@ const TWINS_ROWS: &[Row] = &[
     xs.push(y)
     xs.push("s")
 "#,
-        R(r#"cannot infer the"#),
+        R(
+            r#"argument 1 of 'push': expected int?, found int (the collection's element type is int?, fixed where the binding is declared; annotate the binding, e.g. `List[<protocol>] = []`, for a mixed/protocol collection)"#,
+        ),
     ),
     one(
         "twins/tuple",
@@ -2403,7 +2415,7 @@ const TWINS_ROWS: &[Row] = &[
     z := None
     print(z + 1)
 "#,
-        R(r#"cannot infer the"#),
+        R(r#"cannot apply + to int? and int"#),
     ),
     one(
         "twins/open_note_warning",
@@ -2434,9 +2446,9 @@ const FIELD_ROWS: &[Row] = &[
     print(z)
 "#,
         [
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
+            R(r#"cannot assign int to int?"#),
+            R(r#"'?' value: expected int, found str"#),
+            R(r#"cannot assign str? to int?"#),
         ],
     ),
     row(
@@ -2453,9 +2465,9 @@ const FIELD_ROWS: &[Row] = &[
     f()
 "#,
         [
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
+            R(r#"cannot assign int to int?"#),
+            R(r#"'?' value: expected int, found str"#),
+            R(r#"cannot assign str? to int?"#),
         ],
     ),
     // M3.4: the task's write is no copy any more, and a write from a task body opens no slot,
@@ -2474,9 +2486,9 @@ const FIELD_ROWS: &[Row] = &[
     print(z)
 "#,
         [
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
+            R(r#"cannot assign int to int?"#),
+            R(r#"'?' value: expected int, found str"#),
+            R(r#"cannot assign str? to int?"#),
         ],
     ),
     row(
@@ -2491,9 +2503,9 @@ const FIELD_ROWS: &[Row] = &[
     print(b.v)
 "#,
         [
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
+            R(r#"cannot assign int to int?"#),
+            R(r#"'?' value: expected int, found str"#),
+            R(r#"cannot assign str? to int?"#),
         ],
     ),
     row(
@@ -2508,9 +2520,13 @@ const FIELD_ROWS: &[Row] = &[
     print(b.v)
 "#,
         [
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
+            R(
+                r#"argument 1 of 'push': expected int?, found int (the collection's element type is int?, fixed where the binding is declared; annotate the binding, e.g. `List[<protocol>] = []`, for a mixed/protocol collection)"#,
+            ),
+            R(r#"'?' value: expected int, found str"#),
+            R(
+                r#"argument 1 of 'push': expected int?, found str? (the collection's element type is int?, fixed where the binding is declared; annotate the binding, e.g. `List[<protocol>] = []`, for a mixed/protocol collection)"#,
+            ),
         ],
     ),
     row(
@@ -2525,9 +2541,9 @@ const FIELD_ROWS: &[Row] = &[
     print(xs)
 "#,
         [
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
+            R(r#"cannot apply + to List[int?] and List[int]"#),
+            R(r#"'?' value: expected int, found str"#),
+            R(r#"list element: expected int?, found str?"#),
         ],
     ),
     row(
@@ -2542,11 +2558,7 @@ const FIELD_ROWS: &[Row] = &[
     f()
     show(z)
 "#,
-        [
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-        ],
+        [R(r#"cannot assign int to int?"#), P(r#"8"#), P(r#"6"#)],
     ),
     row(
         "field/cap_outer",
@@ -2562,9 +2574,11 @@ const FIELD_ROWS: &[Row] = &[
     show(z)
 "#,
         [
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
+            R(r#"cannot assign int to int?"#),
+            P(r#"7
+8"#),
+            P(r#"5
+6"#),
         ],
     ),
     // M3.4: the task's write is no copy any more, and a write from a task body opens no slot,
@@ -2581,11 +2595,7 @@ const FIELD_ROWS: &[Row] = &[
             z = {V}
     show(z)
 "#,
-        [
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-        ],
+        [R(r#"cannot assign int to int?"#), P(r#"8"#), P(r#"6"#)],
     ),
     row(
         "field/field",
@@ -2597,11 +2607,7 @@ const FIELD_ROWS: &[Row] = &[
     b.v = {V}
     show(b.v)
 "#,
-        [
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-        ],
+        [R(r#"cannot assign int to int?"#), P(r#"8"#), P(r#"6"#)],
     ),
     row(
         "field/fieldread",
@@ -2618,9 +2624,11 @@ const FIELD_ROWS: &[Row] = &[
         None: print(0)
 "#,
         [
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
+            R(r#"cannot assign int to int?"#),
+            P(r#"8
+8"#),
+            P(r#"6
+6"#),
         ],
     ),
     row(
@@ -2634,9 +2642,11 @@ const FIELD_ROWS: &[Row] = &[
     show(b.v[1])
 "#,
         [
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
+            R(
+                r#"argument 1 of 'push': expected int?, found int (the collection's element type is int?, fixed where the binding is declared; annotate the binding, e.g. `List[<protocol>] = []`, for a mixed/protocol collection)"#,
+            ),
+            P(r#"8"#),
+            P(r#"6"#),
         ],
     ),
     row(
@@ -2650,9 +2660,9 @@ const FIELD_ROWS: &[Row] = &[
     show(xs[1])
 "#,
         [
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
+            R(r#"cannot apply + to List[int?] and List[int]"#),
+            P(r#"8"#),
+            P(r#"6"#),
         ],
     ),
 ];
@@ -2668,7 +2678,7 @@ const TWIN2_ROWS: &[Row] = &[
     b.v = ["a"]
     print(b.v)
 "#,
-        R(r#"cannot infer the"#),
+        R(r#"list element: expected int, found str"#),
     ),
     one(
         "twin2/e_nfield",
@@ -2679,7 +2689,9 @@ const TWIN2_ROWS: &[Row] = &[
     b.v.push("a")
     print(b.v)
 "#,
-        R(r#"cannot infer the"#),
+        R(
+            r#"argument 1 of 'push': expected int, found str (the collection's element type is int, fixed where the binding is declared; annotate the binding, e.g. `List[<protocol>] = []`, for a mixed/protocol collection)"#,
+        ),
     ),
     one(
         "twin2/e_nidx",
@@ -2690,7 +2702,9 @@ const TWIN2_ROWS: &[Row] = &[
     xss[0].push("a")
     print(xss)
 "#,
-        R(r#"cannot infer the"#),
+        R(
+            r#"argument 1 of 'push': expected int, found str (the collection's element type is int, fixed where the binding is declared; annotate the binding, e.g. `List[<protocol>] = []`, for a mixed/protocol collection)"#,
+        ),
     ),
     one(
         "twin2/n_boxlist",
@@ -2701,7 +2715,7 @@ const TWIN2_ROWS: &[Row] = &[
     bs[0].v = ?"a"
     print(bs[0].v)
 "#,
-        R(r#"cannot infer the"#),
+        R(r#"'?' value: expected int, found str"#),
     ),
     one(
         "twin2/n_deep",
@@ -2712,7 +2726,7 @@ const TWIN2_ROWS: &[Row] = &[
     o.b.v = ?"a"
     print(o.b.v)
 "#,
-        R(r#"cannot infer the"#),
+        R(r#"'?' value: expected int, found str"#),
     ),
     one(
         "twin2/n_fieldread",
@@ -2728,7 +2742,7 @@ const TWIN2_ROWS: &[Row] = &[
         ?v: print(v + 1)
         None: print(0)
 "#,
-        R(r#"cannot infer the"#),
+        R(r#"'?' value: expected int, found str"#),
     ),
     one(
         "twin2/n_global",
@@ -2754,7 +2768,7 @@ g := Box(None)
     xss[0][0] = ?"a"
     print(xss)
 "#,
-        R(r#"cannot infer the"#),
+        R(r#"'?' value: expected int, found str"#),
     ),
     one(
         "twin2/n_nidx",
@@ -2765,7 +2779,7 @@ g := Box(None)
     xss[0].push(?"a")
     print(xss)
 "#,
-        R(r#"cannot infer the"#),
+        R(r#"'?' value: expected int, found str"#),
     ),
 ];
 
@@ -2782,7 +2796,9 @@ const TWIN3_ROWS: &[Row] = &[
     ys.push("hi")
     print(xs)
 "#,
-        R(r#"cannot infer the"#),
+        R(
+            r#"argument 1 of 'push': expected int?, found int (the collection's element type is int?, fixed where the binding is declared; annotate the binding, e.g. `List[<protocol>] = []`, for a mixed/protocol collection)"#,
+        ),
     ),
     one(
         "twin3/alias_empty",
@@ -2794,7 +2810,9 @@ const TWIN3_ROWS: &[Row] = &[
     ys.push("hi")
     print(xs)
 "#,
-        R(r#"cannot infer the"#),
+        R(
+            r#"argument 1 of 'push': expected int, found str (the collection's element type is int, fixed where the binding is declared; annotate the binding, e.g. `List[<protocol>] = []`, for a mixed/protocol collection)"#,
+        ),
     ),
     one(
         "twin3/alias_field",
@@ -2806,7 +2824,7 @@ const TWIN3_ROWS: &[Row] = &[
     c.v = ?"hi"
     print(b.v)
 "#,
-        R(r#"cannot infer the"#),
+        R(r#"'?' value: expected int, found str"#),
     ),
     one(
         "twin3/alias_none",
@@ -2818,7 +2836,7 @@ const TWIN3_ROWS: &[Row] = &[
     ys.push(?"hi")
     print(xs)
 "#,
-        R(r#"cannot infer the"#),
+        R(r#"'?' value: expected int, found str"#),
     ),
     one(
         "twin3/alias_none_plain",
@@ -2830,7 +2848,9 @@ const TWIN3_ROWS: &[Row] = &[
     ys.push("hi")
     print(xs)
 "#,
-        R(r#"cannot infer the"#),
+        R(
+            r#"argument 1 of 'push': expected int?, found int (the collection's element type is int?, fixed where the binding is declared; annotate the binding, e.g. `List[<protocol>] = []`, for a mixed/protocol collection)"#,
+        ),
     ),
     one(
         "twin3/alias_proj",
@@ -2842,7 +2862,9 @@ const TWIN3_ROWS: &[Row] = &[
     c.push("hi")
     print(b.v)
 "#,
-        R(r#"cannot infer the"#),
+        R(
+            r#"argument 1 of 'push': expected int?, found int (the collection's element type is int?, fixed where the binding is declared; annotate the binding, e.g. `List[<protocol>] = []`, for a mixed/protocol collection)"#,
+        ),
     ),
     one(
         "twin3/alias_proj_empty",
@@ -2854,7 +2876,9 @@ const TWIN3_ROWS: &[Row] = &[
     c.push("hi")
     print(xss)
 "#,
-        R(r#"cannot infer the"#),
+        R(
+            r#"argument 1 of 'push': expected int, found str (the collection's element type is int, fixed where the binding is declared; annotate the binding, e.g. `List[<protocol>] = []`, for a mixed/protocol collection)"#,
+        ),
     ),
     one(
         "twin3/copy_none",
@@ -2867,7 +2891,7 @@ const TWIN3_ROWS: &[Row] = &[
     print(z)
     print(y)
 "#,
-        R(r#"cannot infer the"#),
+        R(r#"cannot assign int to int?"#),
     ),
     one(
         "twin3/e_pluseq",
@@ -2878,7 +2902,7 @@ const TWIN3_ROWS: &[Row] = &[
     xs += ["a"]
     print(xs)
 "#,
-        R(r#"cannot infer the"#),
+        R(r#"list element: expected int, found str"#),
     ),
     one(
         "twin3/f_pluseq",
@@ -2889,7 +2913,7 @@ const TWIN3_ROWS: &[Row] = &[
     b.v += [?"hi"]
     print(b.v)
 "#,
-        R(r#"cannot infer the"#),
+        R(r#"'?' value: expected int, found str"#),
     ),
     one(
         "twin3/t_pluseq",
@@ -2916,9 +2940,9 @@ const METH_ROWS: &[Row] = &[
     show(s.load())
 "#,
         [
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
+            R(r#"argument 1 of 'store': expected int?, found int"#),
+            P(r#"8"#),
+            P(r#"6"#),
         ],
     ),
     row(
@@ -2934,9 +2958,9 @@ const METH_ROWS: &[Row] = &[
     print(b.v)
 "#,
         [
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
+            R(r#"argument 1 of 'set': expected int?, found int"#),
+            R(r#"'?' value: expected int, found str"#),
+            R(r#"argument 1 of 'set': expected int?, found str?"#),
         ],
     ),
     row(
@@ -2952,9 +2976,11 @@ const METH_ROWS: &[Row] = &[
     print(b.v)
 "#,
         [
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
+            R(
+                r#"argument 1 of 'set': expected int?, found int — write ?x (a plain value is never wrapped on its own)"#,
+            ),
+            R(r#"'?' value: expected int, found str"#),
+            R(r#"argument 1 of 'set': expected int?, found str?"#),
         ],
     ),
     row(
@@ -2968,9 +2994,9 @@ const METH_ROWS: &[Row] = &[
     show(b.v)
 "#,
         [
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
+            R(r#"argument 1 of 'set': expected int?, found int"#),
+            P(r#"8"#),
+            P(r#"6"#),
         ],
     ),
     row(
@@ -2997,9 +3023,9 @@ const METH_ROWS: &[Row] = &[
     print(b.v)
 "#,
         [
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
+            R(r#"argument 1 of 'set': expected int?, found int"#),
+            R(r#"'?' value: expected int, found str"#),
+            R(r#"argument 1 of 'set': expected int?, found str?"#),
         ],
     ),
     row(
@@ -3014,9 +3040,9 @@ const METH_ROWS: &[Row] = &[
     print(b.v)
 "#,
         [
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
+            R(r#"argument to 'put' has type int, expected int?"#),
+            R(r#"'?' value: expected int, found str"#),
+            R(r#"argument to 'put' has type str?, expected int?"#),
         ],
     ),
     row(
@@ -3031,9 +3057,9 @@ const METH_ROWS: &[Row] = &[
     print(s.get())
 "#,
         [
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
+            R(r#"argument 1 of 'set': expected int?, found int"#),
+            R(r#"'?' value: expected int, found str"#),
+            R(r#"argument 1 of 'set': expected int?, found str?"#),
         ],
     ),
     row(
@@ -3048,9 +3074,9 @@ const METH_ROWS: &[Row] = &[
     print(s.get())
 "#,
         [
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
+            R(r#"argument 1 of 'set': expected int?, found int"#),
+            R(r#"'?' value: expected int, found str"#),
+            R(r#"argument 1 of 'set': expected int?, found str?"#),
         ],
     ),
     row(
@@ -3065,9 +3091,9 @@ const METH_ROWS: &[Row] = &[
     print(s.get())
 "#,
         [
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
+            R(r#"list element: expected int?, found int"#),
+            R(r#"'?' value: expected int, found str"#),
+            R(r#"list element: expected int?, found str?"#),
         ],
     ),
     row(
@@ -3082,9 +3108,9 @@ const METH_ROWS: &[Row] = &[
     print(b.v)
 "#,
         [
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
+            R(r#"argument 1 of 'set': expected int?, found str"#),
+            R(r#"'?' value: expected int, found str"#),
+            R(r#"argument 1 of 'set': expected int?, found str?"#),
         ],
     ),
     row(
@@ -3099,9 +3125,11 @@ const METH_ROWS: &[Row] = &[
     print(xs)
 "#,
         [
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
+            R(r#"cannot test membership of int in List[int?]"#),
+            R(r#"'?' value: expected str, found int"#),
+            R(
+                r#"argument 1 of 'push': expected int?, found str? (the collection's element type is int?, fixed where the binding is declared; annotate the binding, e.g. `List[<protocol>] = []`, for a mixed/protocol collection)"#,
+            ),
         ],
     ),
     one(
@@ -3113,7 +3141,7 @@ const METH_ROWS: &[Row] = &[
     b.set(["a"])
     print(b.v)
 "#,
-        R(r#"cannot infer the"#),
+        R(r#"list element: expected int, found str"#),
     ),
     one(
         "meth/empty_contains",
@@ -3124,7 +3152,9 @@ const METH_ROWS: &[Row] = &[
     xs.push("a")
     print(xs)
 "#,
-        R(r#"cannot infer the"#),
+        R(
+            r#"argument 1 of 'push': expected int, found str (the collection's element type is int, fixed where the binding is declared; annotate the binding, e.g. `List[<protocol>] = []`, for a mixed/protocol collection)"#,
+        ),
     ),
     one(
         "meth/empty_map_has",
@@ -3135,7 +3165,7 @@ const METH_ROWS: &[Row] = &[
     m[1] = 2
     print(m)
 "#,
-        R(r#"cannot infer the"#),
+        R(r#"map key must be str, found int"#),
     ),
     one(
         "meth/empty_shared_set",
@@ -3146,7 +3176,7 @@ const METH_ROWS: &[Row] = &[
     s.set(["a"])
     print(s.get())
 "#,
-        R(r#"cannot infer the"#),
+        R(r#"list element: expected int, found str"#),
     ),
     row(
         "meth/enum_same",
@@ -3159,9 +3189,9 @@ const METH_ROWS: &[Row] = &[
     print(e.same({C}))
 "#,
         [
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
+            R(r#"argument 1 of 'same': expected int?, found int"#),
+            R(r#"'?' value: expected int, found str"#),
+            R(r#"argument 1 of 'same': expected int?, found str?"#),
         ],
     ),
     row(
@@ -3176,9 +3206,9 @@ const METH_ROWS: &[Row] = &[
     print(z)
 "#,
         [
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
+            R(r#"cannot compare int? and int for equality"#),
+            R(r#"'?' value: expected str, found int"#),
+            R(r#"cannot assign str? to int?"#),
         ],
     ),
     row(
@@ -3193,9 +3223,9 @@ const METH_ROWS: &[Row] = &[
     print(m)
 "#,
         [
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
+            R(r#"type Map[str, int?] has no method 'get_or'"#),
+            R(r#"type Map[str, int?] has no method 'get_or'"#),
+            R(r#"type Map[str, int?] has no method 'get_or'"#),
         ],
     ),
     row(
@@ -3211,9 +3241,9 @@ const METH_ROWS: &[Row] = &[
     print(m)
 "#,
         [
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
+            R(r#"cannot assign int to int?"#),
+            R(r#"'?' value: expected int, found str"#),
+            R(r#"cannot assign str? to int?"#),
         ],
     ),
     row(
@@ -3228,9 +3258,9 @@ const METH_ROWS: &[Row] = &[
     print(bs[0].v)
 "#,
         [
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
+            R(r#"argument 1 of 'set': expected int?, found int"#),
+            R(r#"'?' value: expected int, found str"#),
+            R(r#"argument 1 of 'set': expected int?, found str?"#),
         ],
     ),
     row(
@@ -3245,9 +3275,9 @@ const METH_ROWS: &[Row] = &[
     print(o.b.v)
 "#,
         [
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
+            R(r#"argument 1 of 'set': expected int?, found int"#),
+            R(r#"'?' value: expected int, found str"#),
+            R(r#"argument 1 of 'set': expected int?, found str?"#),
         ],
     ),
     row(
@@ -3291,9 +3321,9 @@ const METH_ROWS: &[Row] = &[
     show(b.v)
 "#,
         [
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
+            R(r#"argument to 'put' has type int, expected int?"#),
+            P(r#"8"#),
+            P(r#"6"#),
         ],
     ),
     row(
@@ -3308,9 +3338,9 @@ const METH_ROWS: &[Row] = &[
     print(o.b.v)
 "#,
         [
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
+            R(r#"argument to 'put' has type int, expected int?"#),
+            R(r#"'?' value: expected int, found str"#),
+            R(r#"argument to 'put' has type str?, expected int?"#),
         ],
     ),
     row(
@@ -3325,9 +3355,11 @@ const METH_ROWS: &[Row] = &[
     print(xs)
 "#,
         [
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
+            R(
+                r#"argument 1 of 'push': expected int?, found str (the collection's element type is int?, fixed where the binding is declared; annotate the binding, e.g. `List[<protocol>] = []`, for a mixed/protocol collection)"#,
+            ),
+            R(r#"argument 1 of 'remove': expected int, found int?"#),
+            R(r#"argument 1 of 'remove': expected int, found int?"#),
         ],
     ),
     row(
@@ -3341,9 +3373,9 @@ const METH_ROWS: &[Row] = &[
     show(s.get())
 "#,
         [
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
+            R(r#"argument 1 of 'set': expected int?, found int"#),
+            P(r#"8"#),
+            P(r#"6"#),
         ],
     ),
     row(
@@ -3357,9 +3389,9 @@ const METH_ROWS: &[Row] = &[
     show(s.get())
 "#,
         [
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
+            R(r#"argument 1 of 'set': expected int?, found int"#),
+            P(r#"8"#),
+            P(r#"6"#),
         ],
     ),
     row(
@@ -3375,9 +3407,9 @@ const METH_ROWS: &[Row] = &[
     print(s.get())
 "#,
         [
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
+            R(r#"argument 1 of 'set': expected int?, found int"#),
+            R(r#"'?' value: expected int, found str"#),
+            R(r#"argument 1 of 'set': expected int?, found str?"#),
         ],
     ),
     row(
@@ -3391,9 +3423,9 @@ const METH_ROWS: &[Row] = &[
     show(s.get()[0])
 "#,
         [
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
+            R(r#"list element: expected int?, found int"#),
+            P(r#"8"#),
+            P(r#"6"#),
         ],
     ),
     row(
@@ -3453,9 +3485,11 @@ const METH_ROWS: &[Row] = &[
     print(xs)
 "#,
         [
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
+            R(r#"list element: expected int?, found int"#),
+            R(r#"'?' value: expected int, found str"#),
+            R(
+                r#"argument 1 of 'push': expected int?, found str? (the collection's element type is int?, fixed where the binding is declared; annotate the binding, e.g. `List[<protocol>] = []`, for a mixed/protocol collection)"#,
+            ),
         ],
     ),
     row(
@@ -3470,9 +3504,9 @@ const METH_ROWS: &[Row] = &[
     print(b.v)
 "#,
         [
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
+            R(r#"argument to 'Two' has type int, expected int?"#),
+            R(r#"'?' value: expected int, found str"#),
+            R(r#"argument to 'Two' has type str?, expected int?"#),
         ],
     ),
     row(
@@ -3502,9 +3536,13 @@ const METH_ROWS: &[Row] = &[
     print(s.get())
 "#,
         [
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
+            R(
+                r#"argument 1 of 'set': expected int??, found int — write ??x (a plain value is never wrapped on its own)"#,
+            ),
+            R(
+                r#"'?' value: expected int?, found int — write ?x (a plain value is never wrapped on its own)"#,
+            ),
+            R(r#"argument 1 of 'set': expected int??, found int?"#),
         ],
     ),
     one(
@@ -3516,7 +3554,7 @@ const METH_ROWS: &[Row] = &[
     put(b, ["a"])
     print(b.v)
 "#,
-        R(r#"cannot infer the"#),
+        R(r#"argument to 'put' has type List[str], expected List[int]"#),
     ),
     row(
         "meth/x_map_update",
@@ -3530,9 +3568,9 @@ const METH_ROWS: &[Row] = &[
     print(m)
 "#,
         [
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
+            R(r#"map value: expected int?, found int"#),
+            R(r#"'?' value: expected int, found str"#),
+            R(r#"map value: expected int?, found str?"#),
         ],
     ),
     row(
@@ -3547,9 +3585,9 @@ const METH_ROWS: &[Row] = &[
     print(b.v)
 "#,
         [
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
+            R(r#"argument to 'put2' has type Box[int?], expected Box[int]"#),
+            R(r#"'?' value: expected int, found str"#),
+            R(r#"argument to 'put2' has type Box[int?], expected Box[str?]"#),
         ],
     ),
     row(
@@ -3566,9 +3604,9 @@ const METH_ROWS: &[Row] = &[
     print(s.get())
 "#,
         [
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
+            R(r#"argument 1 of 'set': expected int?, found int"#),
+            R(r#"'?' value: expected int, found str"#),
+            R(r#"argument 1 of 'set': expected int?, found str?"#),
         ],
     ),
     row(
@@ -3584,9 +3622,9 @@ const METH_ROWS: &[Row] = &[
     show(s.get())
 "#,
         [
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
+            R(r#"argument 1 of 'set': expected int?, found int"#),
+            P(r#"8"#),
+            P(r#"6"#),
         ],
     ),
     row(
@@ -3601,9 +3639,9 @@ const METH_ROWS: &[Row] = &[
     print(b.v)
 "#,
         [
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
+            R(r#"argument to 'fill' has type int, expected int?"#),
+            R(r#"'?' value: expected int, found str"#),
+            R(r#"argument to 'fill' has type str?, expected int?"#),
         ],
     ),
     row(
@@ -3618,9 +3656,9 @@ const METH_ROWS: &[Row] = &[
     print(b.v)
 "#,
         [
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
+            R(r#"argument to 'fill' has type int, expected int?"#),
+            R(r#"'?' value: expected str, found int"#),
+            R(r#"argument 1 of 'set': expected int?, found str?"#),
         ],
     ),
 ];
@@ -3638,9 +3676,9 @@ const CLO_ROWS: &[Row] = &[
     show(b.v)
 "#,
         [
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
+            R(r#"argument 1 of 'apply': expected fn(int?) -> int?, found fn(int?) -> int"#),
+            P(r#"8"#),
+            P(r#"6"#),
         ],
     ),
     row(
@@ -3655,9 +3693,9 @@ const CLO_ROWS: &[Row] = &[
     print(b.v)
 "#,
         [
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
+            R(r#"argument 1 of 'apply': expected fn(int?) -> int?, found fn(int?) -> int"#),
+            R(r#"'?' value: expected int, found str"#),
+            R(r#"argument 1 of 'apply': expected fn(int?) -> int?, found fn(int?) -> str?"#),
         ],
     ),
     one(
@@ -3669,7 +3707,7 @@ const CLO_ROWS: &[Row] = &[
     s.update(fn(xs): ["a"])
     print(s.get())
 "#,
-        R(r#"cannot infer the"#),
+        R(r#"list element: expected int, found str"#),
     ),
     row(
         "clo/ident_upd",
@@ -3684,9 +3722,9 @@ const CLO_ROWS: &[Row] = &[
     print(s.get())
 "#,
         [
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
+            R(r#"argument 1 of 'set': expected int?, found int"#),
+            R(r#"'?' value: expected int, found str"#),
+            R(r#"argument 1 of 'set': expected int?, found str?"#),
         ],
     ),
     row(
@@ -3701,9 +3739,11 @@ const CLO_ROWS: &[Row] = &[
     print(s.get())
 "#,
         [
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
+            R(
+                r#"argument 1 of 'update': expected fn(List[int?]) -> List[int?], found fn(List[int?]) -> List[int]"#,
+            ),
+            R(r#"'?' value: expected int, found str"#),
+            R(r#"list element: expected int?, found str?"#),
         ],
     ),
     row(
@@ -3720,9 +3760,11 @@ const CLO_ROWS: &[Row] = &[
     print(s.get())
 "#,
         [
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
+            R(
+                r#"expected return type int?, found int — write ?x (a plain value is never wrapped on its own)"#,
+            ),
+            R(r#"'?' value: expected int, found str"#),
+            R(r#"argument 1 of 'set': expected int?, found str?"#),
         ],
     ),
     row(
@@ -3754,9 +3796,9 @@ const CLO_ROWS: &[Row] = &[
     print(bs[0].v)
 "#,
         [
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
+            R(r#"argument 1 of 'apply': expected fn(int?) -> int?, found fn(int?) -> int"#),
+            R(r#"'?' value: expected int, found str"#),
+            R(r#"argument 1 of 'apply': expected fn(int?) -> int?, found fn(int?) -> str?"#),
         ],
     ),
     row(
@@ -3770,9 +3812,9 @@ const CLO_ROWS: &[Row] = &[
     show(s.get())
 "#,
         [
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
+            R(r#"argument 1 of 'write': expected fn(int?) -> int?, found fn(int?) -> int"#),
+            P(r#"8"#),
+            P(r#"6"#),
         ],
     ),
     row(
@@ -3787,9 +3829,9 @@ const CLO_ROWS: &[Row] = &[
     print(s.get())
 "#,
         [
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
+            R(r#"argument 1 of 'write': expected fn(int?) -> int?, found fn(int?) -> int"#),
+            R(r#"'?' value: expected int, found str"#),
+            R(r#"argument 1 of 'write': expected fn(int?) -> int?, found fn(int?) -> str?"#),
         ],
     ),
     row(
@@ -3804,9 +3846,9 @@ const CLO_ROWS: &[Row] = &[
     print(s.get())
 "#,
         [
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
+            R(r#"argument 1 of 'set': expected int?, found int"#),
+            R(r#"'?' value: expected int, found str"#),
+            R(r#"argument 1 of 'update': expected fn(int?) -> int?, found fn(int?) -> str?"#),
         ],
     ),
     row(
@@ -3820,9 +3862,9 @@ const CLO_ROWS: &[Row] = &[
     show(s.get())
 "#,
         [
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
+            R(r#"argument 1 of 'update': expected fn(int?) -> int?, found fn(int?) -> int"#),
+            P(r#"8"#),
+            P(r#"6"#),
         ],
     ),
     row(
@@ -3837,9 +3879,9 @@ const CLO_ROWS: &[Row] = &[
     print(s.get())
 "#,
         [
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
+            R(r#"argument 1 of 'update': expected fn(int?) -> int?, found fn(int?) -> int"#),
+            R(r#"'?' value: expected int, found str"#),
+            R(r#"argument 1 of 'update': expected fn(int?) -> int?, found fn(int?) -> str?"#),
         ],
     ),
     row(
@@ -3856,9 +3898,9 @@ const CLO_ROWS: &[Row] = &[
     print(s.get())
 "#,
         [
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
+            R(r#"argument 1 of 'update': expected fn(int?) -> int?, found fn(int?) -> int"#),
+            R(r#"'?' value: expected int, found str"#),
+            R(r#"argument 1 of 'update': expected fn(int?) -> int?, found fn(int?) -> str?"#),
         ],
     ),
     row(
@@ -3950,11 +3992,7 @@ const CLO_ROWS: &[Row] = &[
     upd(b, fn(x): {V})
     show(b.v)
 "#,
-        [
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-        ],
+        [R(r#"cannot match on int"#), P(r#"8"#), P(r#"6"#)],
     ),
     row(
         "clo/upd_c",
@@ -3969,8 +4007,8 @@ const CLO_ROWS: &[Row] = &[
 "#,
         [
             R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
+            R(r#"'?' value: expected int, found str"#),
+            R(r#"closure argument to 'upd' returns str?, expected int?"#),
         ],
     ),
     row(
@@ -3985,9 +4023,9 @@ const CLO_ROWS: &[Row] = &[
     print(s.get())
 "#,
         [
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
-            R(r#"cannot infer the"#),
+            R(r#"argument 1 of 'update': expected fn(int?) -> int?, found fn(int?) -> int"#),
+            R(r#"'?' value: expected str, found int"#),
+            R(r#"argument 1 of 'set': expected int?, found str?"#),
         ],
     ),
 ];
@@ -4012,7 +4050,9 @@ const CLO2_ROWS: &[Row] = &[
     xs.push("a")
     print(xs, ys)
 "#,
-        R(r#"cannot infer the"#),
+        R(
+            r#"argument 1 of 'push': expected int, found str (the collection's element type is int, fixed where the binding is declared; annotate the binding, e.g. `List[<protocol>] = []`, for a mixed/protocol collection)"#,
+        ),
     ),
     one(
         "clo2/filter_ann_none",
@@ -4023,7 +4063,7 @@ const CLO2_ROWS: &[Row] = &[
     xs.push(?"a")
     print(xs, ys)
 "#,
-        R(r#"cannot infer the"#),
+        R(r#"'?' value: expected int, found str"#),
     ),
     one(
         "clo2/filter_bare_none",
@@ -4035,7 +4075,8 @@ const CLO2_ROWS: &[Row] = &[
     show(xs[1])
     print(ys)
 "#,
-        R(r#"cannot infer the"#),
+        P(r#"8
+[None]"#),
     ),
     one(
         "clo2/filter_wrong_ann",
@@ -4046,7 +4087,7 @@ const CLO2_ROWS: &[Row] = &[
     ys := xs.filter(fn(x: str?): true)
     print(ys)
 "#,
-        R(r#"cannot infer the"#),
+        R(r#"argument 1 of 'filter': expected fn(int?) -> bool, found fn(str?) -> bool"#),
     ),
     one(
         "clo2/fold_none",
@@ -4058,7 +4099,8 @@ const CLO2_ROWS: &[Row] = &[
     show(xs[1])
     print(n)
 "#,
-        R(r#"cannot infer the"#),
+        P(r#"8
+1"#),
     ),
     one(
         "clo2/map_bare_empty",
@@ -4080,7 +4122,7 @@ const CLO2_ROWS: &[Row] = &[
     xs.push(?"a")
     print(xs, ys)
 "#,
-        R(r#"cannot infer the"#),
+        P(r#"[None, 'a'] [7]"#),
     ),
     one(
         "clo2/map_nested_generic",
@@ -4102,7 +4144,9 @@ const CLO2_ROWS: &[Row] = &[
     xs.push("a")
     print(xs)
 "#,
-        R(r#"cannot infer the"#),
+        R(
+            r#"argument 1 of 'push': expected int, found str (the collection's element type is int, fixed where the binding is declared; annotate the binding, e.g. `List[<protocol>] = []`, for a mixed/protocol collection)"#,
+        ),
     ),
 ];
 

@@ -164,10 +164,15 @@ check-OK-then-broken program, and a JIT would trust the static type.
   Three fixture traps are in the gaps row.
 - **A filtered `cargo test --lib <filter>` is not a trustworthy signal** for checker graph tests: they
   share process-global state. Gate on the full `--lib` run or use `--test-threads=1`.
-- **Inference never reads a later statement** (TICKET-238). When a statement is checked, nothing it
-  stored has a hole. Do not add a "pin", "refine" or side table that lets a later use type an earlier
-  binding; give the statement the type (`xs: List[int] = []`) or reject it there. One predicate
-  (`Ty::has_hole`), one check (`Checker::closed_binding_ty`).
+- **Locals keep open type variables; globals need their type on the line** (2026-12-15, supersedes
+  TICKET-238 for fn/block locals). An unannotated local binding may store open `Ty::Var` slots owned
+  by that binding; later uses in its scope unify them through the solver until the scope ends. Judge
+  the owner record (`OpenBinding`) at scope end: an unresolved binding reports once at its binding
+  line, a conflicting use reports at the use, and a completely unbound receiver/operand reports at
+  that use and records no lowering decision. Do not add a name-keyed "pin", "refine" or side table;
+  the owner is the binding record, the slots are `Ty::Var`, and `solve` is the one binder. Module
+  globals and untyped closure parameters keep the closed-binding rule (`Checker::closed_binding_ty`,
+  `xs: List[int] = []`).
 
 ## 4. Runtime and concurrency
 

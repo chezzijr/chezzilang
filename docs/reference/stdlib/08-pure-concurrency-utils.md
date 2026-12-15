@@ -21,8 +21,10 @@ spawned task's mutation after the join.
 or let an annotation give them (`m: ConcurrentMap[str, int] = ConcurrentMap.new()`). To wrap existing
 data use the field constructor over a box: `ConcurrentList(RwShared(xs))`, `ConcurrentMap(RwShared({}))`;
 `c.inner` is the box, so `c.inner.get()` returns the live value and `c.inner.set(v)` /
-`c.inner.write(f)` replace it. With an empty literal and no annotation, `K`/`V` are open and the binding is an error
-on that line (``cannot infer the type arguments of `m` ``); prefer `new()`. A use-site `RwShared({})`
+`c.inner.write(f)` replace it. With an empty literal and no annotation, `K`/`V` are open: a local
+binding takes them from a later use in its scope (`c.push(x)`, `c[k] = v`) and errors at its binding
+line at scope end if unresolved (``cannot infer the type arguments of `c` ``); at module level the
+binding errors on that line. Prefer `new()`. A use-site `RwShared({})`
 means user code also imports `RwShared` from `std.concurrency` (`import RwShared from std.concurrency`);
 `import std.concurrency.collection` binds only that submodule.
 

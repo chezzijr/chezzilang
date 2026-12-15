@@ -1,0 +1,89 @@
+# Local type inference: an unannotated local binding keeps open type slots across statements and
+# later uses unify them. Gated by `chz_suite_passes` (`tests/chz_suite.rs`).
+
+fn id[T](x: T) -> T:
+    return x
+
+fn list_push_twice() -> List[int]:
+    xs := []
+    xs.push(1)
+    xs.push(2)
+    return xs
+
+fn nested_alias() -> List[int]:
+    xs := []
+    ys := [xs]
+    ys[0].push(1)
+    return xs
+
+fn map_key_val() -> Map[str, int]:
+    m := {}
+    m["a"] = 2
+    m["b"] = 3
+    return m
+
+fn set_elem() -> Set[int]:
+    s := Set()
+    s.insert(3)
+    return s
+
+fn closure_capture() -> List[int]:
+    xs := []
+    g := fn(): xs.push(7)
+    g()
+    return xs
+
+fn branch_join(c: bool) -> List[int]:
+    xs := if c: [] else: [1]
+    xs.push(2)
+    return xs
+
+fn comprehension_nested() -> List[List[int]]:
+    xs := [[] for _ in 0..2]
+    xs[0].push(1)
+    return xs
+
+fn empty_typed() -> List[int]:
+    xs: List[int] = []
+    return xs
+
+fn generic_value_later() -> int:
+    g := id
+    return g(5)
+
+test fn list_push_twice_runs():
+    assert list_push_twice() == [1, 2]
+
+test fn nested_alias_runs():
+    assert nested_alias() == [1]
+
+test fn map_key_val_runs():
+    assert map_key_val()["a"] == 2
+    assert map_key_val()["b"] == 3
+
+test fn set_elem_runs():
+    assert set_elem().len() == 1
+
+test fn closure_capture_runs():
+    assert closure_capture() == [7]
+
+test fn branch_join_runs():
+    assert branch_join(false) == [1, 2]
+    assert branch_join(true) == [2]
+
+test fn comprehension_nested_runs():
+    assert comprehension_nested() == [[1], []]
+
+test fn typed_empty_runs():
+    assert empty_typed() == []
+
+test fn generic_value_later_runs():
+    assert generic_value_later() == 5
+
+test fn aoc_bucket_shape_checks_and_runs():
+    i := 0
+    buckets := [[] for _ in 0..3]
+    for r0, c0 in buckets[i]:
+        print(r0, c0)
+    buckets[i].push((3, 4))
+    assert buckets[i] == [(3, 4)]

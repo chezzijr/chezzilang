@@ -720,6 +720,50 @@ impl Ty {
         !self.is_unknown() && open(self)
     }
 
+    /// The one predicate for "this type still has an open slot": a `Ty::Unknown` BELOW the top
+    /// level (the error sentinel at the top is not open) or any `Ty::Var` (callers zonk first, so
+    /// a surviving `Var` is unbound). `Ty::has_hole` stays the concrete-hole test; this is the
+    /// predicate the solver/owner gates read.
+    pub fn has_open_slot(&self) -> bool {
+        fn open(t: &Ty) -> bool {
+            match t {
+                Ty::Unknown | Ty::Var(_) => true,
+                Ty::List(x)
+                | Ty::Option(x)
+                | Ty::Set(x)
+                | Ty::Channel(x)
+                | Ty::Shared(x)
+                | Ty::RwShared(x)
+                | Ty::Atomic(x) => open(x),
+                Ty::Map(k, v) | Ty::Result(k, v) => open(k) || open(v),
+                Ty::Struct(_, a) | Ty::Enum(_, a) | Ty::Protocol(_, a) => a.iter().any(open),
+                Ty::Tuple(ts) => ts.iter().any(open),
+                Ty::Func { params, ret, .. } => {
+                    params.iter().any(open) || (!ret.is_unknown() && open(ret))
+                }
+                Ty::Int
+                | Ty::Float
+                | Ty::Bool
+                | Ty::Str
+                | Ty::Bytes
+                | Ty::ByteArray
+                | Ty::Nil
+                | Ty::Param(_)
+                | Ty::AtomicInt
+                | Ty::Socket
+                | Ty::Udp
+                | Ty::Listener
+                | Ty::Writer
+                | Ty::Reader
+                | Ty::Child
+                | Ty::Ptr
+                | Ty::Width(_)
+                | Ty::Module(_) => false,
+            }
+        }
+        !self.is_unknown() && open(self)
+    }
+
     /// The parameter and return types of a function value, and whether it is variadic. A structural
     /// question (generic inference, arity) asks this instead of matching the variant.
     pub fn fn_parts(&self) -> Option<(&[Ty], &Ty, crate::ast::Variadic)> {

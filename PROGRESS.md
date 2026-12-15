@@ -24,6 +24,9 @@ The core language is implemented through M24 and still evolves:
 - generics with nominal protocols (a type lists what it conforms to), user `==` and display through
   an unlisted exact-shape `eq`/`str` hook, static protocol requirements through witness passing,
   UFCS `Protocol.method(value, …)`, and a field-wise derived `hash`/`compare` for a listed struct;
+- local type inference (2026-12-15): an unannotated fn/block local binding keeps open `Ty::Var`
+  slots across statements and later uses unify them through the solver until its scope ends;
+  module globals and closure parameters still need a written type;
 - exhaustive `match` with guards, closures and higher-order functions; a closure body is one
   expression or an indented statement block (the block requires `-> T` and has no implicit return);
 - modules, including Python full paths (`a.b.X`) and `_` names private to their module;

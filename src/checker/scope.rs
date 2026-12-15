@@ -187,11 +187,15 @@ impl Checker {
 
     pub(super) fn push_scope(&mut self) {
         self.scopes.push(HashMap::new());
+        self.open_scopes.push(Vec::new());
         self.loop_vars.push(std::collections::HashSet::new());
         self.const_decls.push(std::collections::HashSet::new());
         self.hole_rejected.push(std::collections::HashSet::new());
     }
     pub(super) fn pop_scope(&mut self) {
+        // The scope-end verdict on this scope's open local bindings runs before the scope is gone.
+        let top_scope = self.scopes.len().saturating_sub(1);
+        self.judge_open_scope(top_scope);
         // TICKET-139 (W14-2) — settle the popped scope's keyword calls BEFORE the scope goes: a
         // keyword call through a `kw_certain` binding is legal only if the binding is never written,
         // and a write may come after the call, so the verdict waits for the binding's own scope end.
@@ -220,6 +224,7 @@ impl Checker {
         // drain here too (off probe the map is empty and this is a no-op).
         self.local_decls.retain(|k, _| k.1 < top);
         self.scopes.pop();
+        self.open_scopes.pop();
         self.loop_vars.pop();
         self.const_decls.pop();
         self.hole_rejected.pop();
@@ -275,10 +280,31 @@ impl Checker {
         (t, poisoned)
     }
     pub(super) fn declare(&mut self, name: &str, ty: Ty) {
-        self.declare_at(name, ty, BindSite::Other);
+        let span = self.stmt_mark.span;
+        self.declare_at(name, ty, BindSite::Other, span);
     }
-    /// Bind `name` in the innermost scope, through the hole check.
-    pub(super) fn declare_at(&mut self, name: &str, ty: Ty, site: BindSite) {
+    /// Bind `name` in the innermost scope, through the hole check. A local binding whose type
+    /// keeps an open slot becomes a scope-scoped owner instead of being rejected here; module
+    /// globals and non-open binders keep [`Self::closed_binding_ty`].
+    pub(super) fn declare_at(&mut self, name: &str, ty: Ty, site: BindSite, span: Span) {
+        if self.scopes.len() > 1
+            && site == BindSite::Let
+            && crate::ast::CarrierTemp::of(name) != Some(crate::ast::CarrierTemp::Operand)
+            && self.is_open_ty(&ty)
+        {
+            // A local unannotated `let` whose initializer already errored keeps the error sentinel,
+            // so its uses do not cascade a second error.
+            if self.errors.len() > self.stmt_mark.errors {
+                self.declare_unchecked(name, Ty::Unknown);
+                if let Some(set) = self.hole_rejected.last_mut() {
+                    set.insert(name.to_string());
+                }
+                return;
+            }
+            let ty = self.register_open_binding(name, span, site, &ty);
+            self.declare_unchecked(name, ty);
+            return;
+        }
         let (ty, poisoned) = self.closed_binding_ty(name, ty, site);
         self.declare_unchecked(name, ty);
         if poisoned && let Some(set) = self.hole_rejected.last_mut() {
@@ -290,8 +316,31 @@ impl Checker {
     /// `local_decls` is the one place a local's declaration location lives; a same-scope
     /// re-declaration overwrites it, matching the latest-binding-wins scope rule.
     pub(super) fn declare_with_span(&mut self, name: &str, ty: Ty, site: BindSite, span: Span) {
-        self.declare_at(name, ty, site);
+        self.declare_at(name, ty, site, span);
         self.note_binder_span(name, span);
+    }
+
+    /// A pattern-derived local leaf (`a, b := tuple`, a `for` target): an open slot joins the
+    /// owner chain (sharing the root owner's already-owned vars) instead of being rejected as a
+    /// closure parameter would be.
+    pub(super) fn declare_leaf_with_span(&mut self, name: &str, ty: Ty, span: Span) {
+        if self.scopes.len() > 1
+            && crate::ast::CarrierTemp::of(name) != Some(crate::ast::CarrierTemp::Operand)
+            && self.is_open_ty(&ty)
+        {
+            if self.errors.len() > self.stmt_mark.errors {
+                self.declare_unchecked(name, Ty::Unknown);
+                if let Some(set) = self.hole_rejected.last_mut() {
+                    set.insert(name.to_string());
+                }
+            } else {
+                let ty = self.register_open_binding(name, span, BindSite::Other, &ty);
+                self.declare_unchecked(name, ty);
+            }
+            self.note_binder_span(name, span);
+            return;
+        }
+        self.declare_with_span(name, ty, BindSite::Other, span);
     }
     /// [`declare_unchecked`] plus the binder's source span, for a signature-owned binding (a
     /// nested `fn`'s own name) whose type the hole check must not re-judge. Probe-gated like

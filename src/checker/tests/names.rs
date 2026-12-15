@@ -29,8 +29,8 @@ fn t187_decode_on_int_receiver_rejected() {
 fn t187_generic_fn_value_same_named_param_rejected() {
     rejects_entry(
         "import std.cmp\nstruct P:\n    x: int\nfn pick[T](a: T, b: T) -> T:\n    f := cmp.max\n    return f(a, b)\nfn main():\n    print(pick(P(1), P(2)).x)\n",
-        // TICKET-238: the binding is rejected on its own line; no later call pins it.
-        "'cmp.max' is generic and T is not determined here",
+        // The later call pins the local generic value to the caller's `T`; the bound fails at the call.
+        "does not satisfy Comparable",
     );
 }
 
@@ -1716,8 +1716,8 @@ fn generic_value_join_grid() {
                 let errs = check_src(&src);
                 let want = if *set {
                     Some("Hashable")
-                } else if sib == "h" || (*join == "list +=" && generic_first) {
-                    // TICKET-238: `xs := [g]` is not pinned by the later `+=`.
+                } else if sib == "h" {
+                    // Another unpinned generic sibling pins nothing.
                     Some("not determined here")
                 } else {
                     None
@@ -1757,6 +1757,11 @@ fn generic_value_later_use_grid() {
         "fn main():\n    f := g[int]\n    print(f(5))\n",
         "fn main():\n    p: fn(int) -> int = g\n    print(p(1))\n",
         "fn main():\n    print(take(g))\n",
+        "fn main():\n    f := g\n    print(f(5))\n",
+        "fn main():\n    f := g\n    print(take(f))\n",
+        "fn main():\n    f := g\n    p: fn(int) -> int = f\n    print(p(1))\n",
+        "fn main():\n    f := g\n    print(f == inc)\n",
+        "fn mk2() -> fn(int) -> int:\n    f := g\n    return f\nfn main():\n    print(mk2()(5))\n",
     ];
     let mut red: Vec<String> = Vec::new();
     for body in oks {
@@ -1768,17 +1773,6 @@ fn generic_value_later_use_grid() {
     // (body, line of the read `f := ...` counted from the body's first line, 1-based)
     let rejects_at: &[(&str, u32)] = &[
         ("fn main():\n    f := g\n", 2),
-        ("fn main():\n    f := g\n    print(f(5))\n", 2),
-        ("fn main():\n    f := g\n    print(take(f))\n", 2),
-        (
-            "fn main():\n    f := g\n    p: fn(int) -> int = f\n    print(p(1))\n",
-            2,
-        ),
-        ("fn main():\n    f := g\n    print(f == inc)\n", 2),
-        (
-            "fn mk2() -> fn(int) -> int:\n    f := g\n    return f\nfn main():\n    print(mk2()(5))\n",
-            2,
-        ),
         ("fn main():\n    f := g\n    print(f)\n", 2),
         (
             "fn mk[T](n: int) -> List[T]:\n    return []\nfn main():\n    f := mk\n    print(f(1))\n",
@@ -1799,16 +1793,18 @@ fn generic_value_later_use_grid() {
             ));
         }
     }
-    // A bounded generic read is rejected at its binding like any other.
+    // A bounded generic read pinned to a type that fails its bound errors at the use.
     let lt = "import Comparable from std.cmp\nstruct P:\n    x: int\nfn lt[T: Comparable](a: T, b: T) -> bool:\n    return a < b\n";
     let errs = check_src(&format!(
         "{lt}fn main():\n    f := lt\n    print(f(P(1), P(2)))\n"
     ));
     if !errs
         .iter()
-        .any(|e| e.message.contains("not determined here"))
+        .any(|e| e.message.contains("does not satisfy Comparable"))
     {
-        red.push(format!("bound: want 'not determined here', got {errs:?}"));
+        red.push(format!(
+            "bound: want 'does not satisfy Comparable', got {errs:?}"
+        ));
     }
     assert!(
         red.is_empty(),

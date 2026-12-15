@@ -862,6 +862,13 @@ impl Checker {
                 }
                 Ty::Unknown
             }
+            Ty::Var(_) => {
+                self.consume_named();
+                for a in args {
+                    self.infer(a);
+                }
+                self.unbound_use_error(span, &callee_ty)
+            }
             other @ Ty::Int
             | other @ Ty::Float
             | other @ Ty::Bool
@@ -892,8 +899,7 @@ impl Checker {
             | other @ Ty::Ptr
             | other @ Ty::Width(_)
             | other @ Ty::Protocol(..)
-            | other @ Ty::Module(_)
-            | other @ Ty::Var(_) => {
+            | other @ Ty::Module(_) => {
                 for a in args {
                     self.infer(a);
                 }

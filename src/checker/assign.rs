@@ -3,6 +3,7 @@
 
 use super::pattern::BindMode;
 use super::setup::BindSite;
+use super::tyvar::has_var;
 use super::*;
 
 impl Checker {
@@ -18,7 +19,18 @@ impl Checker {
         stmt_span: Span,
     ) {
         let mut leaves = Vec::new();
-        self.bind_subpattern(target, val_ty, span, &mut BindMode::Target(&mut leaves));
+        let val_ty = self.default_present_var(val_ty.clone());
+        let val_ty = if let Ty::Var(v) = &val_ty
+            && let Pattern::Tuple(subs) = target
+        {
+            let tys: Vec<Ty> = subs.iter().map(|_| Ty::Var(self.fresh_tyvar())).collect();
+            let shape = Ty::Tuple(tys);
+            self.solve(&Ty::Var(*v), &shape);
+            shape
+        } else {
+            val_ty
+        };
+        self.bind_subpattern(target, &val_ty, span, &mut BindMode::Target(&mut leaves));
         self.declare_target_leaves(&leaves, stmt_span);
     }
 
@@ -47,7 +59,7 @@ impl Checker {
             if refines[i] && self.refine_first_let(name, ty.clone(), stmt_span, BindSite::Other) {
                 continue;
             }
-            self.declare_with_span(name, ty.clone(), BindSite::Other, *name_span);
+            self.declare_leaf_with_span(name, ty.clone(), *name_span);
         }
     }
 
@@ -132,6 +144,7 @@ impl Checker {
                 // lvalue only (Index/Field targets are handled in their own arms below, where the
                 // receiver IS inferred).
                 self.hover_record_at(target.span, &var_ty, HoverKind::Local, None);
+                self.note_open_read(&var_ty);
                 self.check_assign_value(&var_ty, op, &val_ty, value, target.span);
             }
             // `xs[i] = v` — only lists are mutable by index. Strings are immutable; other types
@@ -152,7 +165,9 @@ impl Checker {
                         // expr even when the map's key type is still `Unknown` (an empty `{}`), so
                         // `m:={}; m[1.5]=..` faults here (mirrors the literal `{1.5:..}` ban) rather
                         // than slipping past check.
-                        if !idx_ty.is_unknown()
+                        let idx_z = self.zonk(&idx_ty);
+                        if !idx_z.is_unknown()
+                            && !has_var(&idx_z)
                             && let Some(why) = self.key_ty_reject(&idx_ty)
                         {
                             self.error(index.span, format!("map key type {why}"));
@@ -463,6 +478,17 @@ impl Checker {
                 self.binary_result(bin, read_ty.scalar().clone(), val_ty.clone(), span, span)
             }
         };
+        if self.occurs_conflict(target_ty, &val_ty) {
+            let [val_s, target_s] = Ty::render_distinct([&val_ty, target_ty]);
+            self.error(
+                span,
+                format!(
+                    "cyclic type: {val_s} would contain itself (assigned to {target_s}) — annotate the binding with a concrete type"
+                ),
+            );
+            self.fail_owners_of_ty(&val_ty);
+            return;
+        }
         if !self.assignable(target_ty, &val_ty) {
             let note = self.protocol_note(target_ty, &val_ty);
             let [val_s, target_s] = Ty::render_distinct([&val_ty, target_ty]);

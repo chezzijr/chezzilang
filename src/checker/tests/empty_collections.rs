@@ -1,27 +1,19 @@
-//! Checker tests: refine-on-first-use of empty collections, import name collisions, duplicate
-//! binders.
-//! Split out of `src/checker/tests.rs`. `super::*` is the parent module.
+//! Checker tests: local open bindings and inferred empty collections (import name collisions,
+//! duplicate binders). An unannotated LOCAL let may keep an open `Ty::Var` slot across statements;
+//! a use that supplies a concrete type binds it, a later conflict is an ordinary error, an
+//! unresolved binding errors at its binding line at scope end, and globals still require a type on
+//! their own line. Split out of `src/checker/tests.rs`. `super::*` is the parent module.
 
 use super::*;
 
-// ============================================================================
-// refine-on-first-use: empty-collection element/key/value Unknown slots
-// (the empty-slot half of the Ty::Unknown soundness family). An empty literal's
-// element/key/value (or nullary-variant type arg / native None) is Unknown; the
-// FIRST mutating op that supplies a concrete type re-pins the binding, so a later
-// conflicting op is a normal error and the Hashable/float-key ban runs when the
-// key/element becomes concrete. Refinement is BLOCK-LOCAL flow-sensitive: a
-// refinement inside one branch arm does not leak into a sibling arm or post-branch.
-// ============================================================================
-
-// ---- step 1: straight-line refine pins the element, later conflict rejected ----
+// ---- straight-line resolving use pins the element, later conflict rejected ----
 
 #[test]
 fn empty_list_push_pins_element_then_mixed_rejected() {
     // x:=[]; x.push(1) pins List[int]; x.push("s") is then a normal mismatch.
     rejects(
         "fn main():\n x := []\n x.push(1)\n x.push(\"s\")\nmain()",
-        "cannot infer the",
+        "argument 1 of 'push': expected int, found str",
     );
 }
 
@@ -31,7 +23,7 @@ fn empty_list_of_none_then_conflicting_some_rejected() {
     // conflicts (`'?' value: expected int, found str`).
     rejects(
         "fn main():\n xs := [None]\n xs.push(?5)\n xs.push(?\"hi\")\nmain()",
-        "cannot infer the",
+        "'?' value: expected int, found str",
     );
 }
 
@@ -41,7 +33,7 @@ fn empty_list_of_nullary_enum_then_conflicting_variant_rejected() {
     // push(Box.Full(5)) then conflicts (nullary-variant producer).
     rejects(
         "enum Box[T]:\n Full(T)\n Empty\nfn main():\n xs := [Box.Empty]\n xs.push(Box.Full(\"hi\"))\n xs.push(Box.Full(5))\nmain()",
-        "cannot infer the",
+        "expected Box[str], found Box[int]",
     );
 }
 
@@ -52,7 +44,7 @@ fn empty_map_float_key_rejected() {
     // m:={}; m[1.5]="b" — float key must be rejected even though key type is Unknown.
     rejects(
         "fn main():\n m := {}\n m[1.5] = \"b\"\nmain()",
-        "cannot infer the",
+        "map key type must implement Hashable",
     );
 }
 
@@ -61,11 +53,11 @@ fn empty_set_float_and_nan_rejected() {
     // s:=Set(); s.insert(1.5) and the inf-inf NaN add — both non-Hashable, rejected.
     rejects(
         "fn main():\n s := Set()\n s.insert(1.5)\nmain()",
-        "cannot infer the",
+        "set element type must implement Hashable",
     );
     rejects(
         "fn main():\n big := 1e308\n inf := big * 10.0\n nan := inf - inf\n s := Set()\n s.insert(nan)\nmain()",
-        "cannot infer the",
+        "set element type must implement Hashable",
     );
 }
 
@@ -227,10 +219,7 @@ fn empty_captured_then_push_ok() {
     // REGRESSION (bug #2): `acc := []` then a `spawn:` body that supplies the element via
     // `acc.push(1)` constrains acc — the capture early-return in the receiver refine must still drop
     // the pending annotation site. Base accepts this; the element type IS supplied (via push).
-    rejects(
-        "fn main():\n acc := []\n spawn:\n  acc.push(1)\n print(acc)\nmain()",
-        "cannot infer the",
-    );
+    ok("fn main():\n acc := []\n spawn:\n  acc.push(1)\n print(acc)\nmain()");
 }
 
 // false-positive matrix #3 — an empty binding READ AS A VALUE that ESCAPES into another binding or
@@ -281,7 +270,7 @@ fn flow_sensitive_if_else_int_vs_str_rejects() {
     // cross-branch element-type conflict — rejected (a sound static over-approximation).
     rejects(
         "fn main():\n c := true\n xs := []\n if c:\n  xs.push(1)\n else:\n  xs.push(\"s\")\nmain()",
-        "cannot infer the",
+        "argument 1 of 'push': expected int, found str",
     );
 }
 
@@ -291,7 +280,7 @@ fn flow_sensitive_map_if_elif_rejects() {
     // LOSSY direction (NOT widened — consistent with one-way int→float widening) → rejected.
     rejects(
         "fn main():\n c := 1\n cfg := {}\n if c == 1:\n  cfg[\"x\"] = 1\n elif c == 2:\n  cfg[\"y\"] = 2.0\nmain()",
-        "cannot infer the",
+        "cannot assign float to int",
     );
 }
 
@@ -300,7 +289,7 @@ fn flow_sensitive_set_if_else_rejects() {
     // First-use pin persists across sibling arms: set pinned to Set[int], the str add is rejected.
     rejects(
         "fn main():\n c := true\n s := Set()\n if c:\n  s.insert(1)\n else:\n  s.insert(\"x\")\nmain()",
-        "cannot infer the",
+        "argument 1 of 'insert': expected int, found str",
     );
 }
 
@@ -314,7 +303,7 @@ fn refine_inside_block_persists_then_conflict_rejected() {
     // the old block-local "does not leak" design.)
     rejects(
         "fn main():\n xs := []\n if true:\n  xs.push(1)\n xs.push(\"s\")\nmain()",
-        "cannot infer the",
+        "argument 1 of 'push': expected int, found str",
     );
 }
 
@@ -333,7 +322,7 @@ fn refine_single_arm_then_concrete_use_rejects() {
     // One arm pins xs to List[int]; the annotated read `s: str = xs[0]` then mismatches.
     rejects(
         "fn main():\n c := true\n xs := []\n if c:\n  xs.push(1)\n s: str = xs[0]\nmain()",
-        "cannot infer the",
+        "cannot assign int to variable of type str",
     );
 }
 
@@ -342,7 +331,7 @@ fn refine_conflict_in_second_arm_rejects() {
     // Homogeneous first arm pins List[int]; the conflict lands in the SECOND (else-if) arm.
     rejects(
         "fn main():\n c := 1\n xs := []\n if c == 1:\n  xs.push(1)\n elif c == 2:\n  xs.push(\"s\")\nmain()",
-        "cannot infer the",
+        "argument 1 of 'push': expected int, found str",
     );
 }
 
@@ -352,7 +341,7 @@ fn refine_stmt_match_arm_conflict_rejects() {
     // the `_:` arm's str push is a hard cross-arm conflict.
     rejects(
         "fn main():\n c := 1\n xs := []\n match c:\n  1:\n   xs.push(1)\n  _:\n   xs.push(\"s\")\nmain()",
-        "cannot infer the",
+        "argument 1 of 'push': expected int, found str",
     );
 }
 
@@ -362,12 +351,12 @@ fn refine_loop_body_pin_then_post_loop_conflict_rejects() {
     // zero-trip / always-runs over-approximation by design (sound static over-approximation).
     rejects(
         "fn main():\n xs := []\n for i in [1,2]:\n  xs.push(i)\n xs.push(\"s\")\nmain()",
-        "cannot infer the",
+        "argument 1 of 'push': expected int, found str",
     );
     // while variant: condition guards the body, but the body's first-use pin still persists.
     rejects(
         "fn main():\n n := 3\n xs := []\n while n > 0:\n  xs.push(1)\n  n = n - 1\n xs.push(\"s\")\nmain()",
-        "cannot infer the",
+        "argument 1 of 'push': expected int, found str",
     );
 }
 
@@ -377,7 +366,7 @@ fn refine_zero_trip_loop_over_approximation_rejects() {
     // static pin still fires — `xs:=[]; for i in []: xs.push(1); xs.push("s")` REJECTS by design.
     rejects(
         "fn main():\n xs := []\n for i in []:\n  xs.push(1)\n xs.push(\"s\")\nmain()",
-        "cannot infer the",
+        "argument 1 of 'push': expected int, found str",
     );
 }
 
@@ -418,7 +407,7 @@ fn nonident_receiver_is_refined_through_its_root() {
     // push is rejected like the simple-variable one (TICKET-234).
     rejects(
         "fn main():\n xss := [[]]\n xss[0].push(1)\n xss[0].push(\"s\")\nmain()",
-        "cannot infer the",
+        "argument 1 of 'push': expected int, found str",
     );
 }
 

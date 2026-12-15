@@ -220,8 +220,13 @@ A separately declared fn may read a later global; a read before that global's le
 - **A fn-local (or block-local) re-declare is a fresh binding**: it may change type, and a closure made
   earlier keeps the old one (Rust's `let` shadowing). A top-level `if:`/`for:`/`while:` body is an
   inner scope too.
-- **The first declaration must be complete on its own line**: `x := []`, `y := {}` and `z := None` are
-  each an error (``cannot infer the element type of `x` ``); write `x: List[int] = []`.
+- **A module global's first declaration must be complete on its own line; a local's may stay open
+  until its scope ends**: at module level `x := []`, `y := {}` and `z := None` are each an error
+  (``cannot infer the element type of `x` ``); write `x: List[int] = []`. In a fn or block body an
+  unannotated local keeps its open slots as `Ty::Var` and later uses bind them (`xs := [];
+  xs.push(1)`); an unresolved local errors at its binding line when its scope ends (see
+  "Inference" in §10). An unbound use (`xs[0].push(1)` before any use fixes the element type)
+  errors at that use.
 - **A name is bound once per target and per parameter list.** `a, a := (1, 2)`, `for a, a in xs` and
   `[a for a, a in xs]` are `identifier 'a' is bound more than once in this pattern` (the same error as
   a match pattern `(a, a)`); `fn g(a: int, a: int)` and `fn(a: int, a: int)` are
@@ -454,8 +459,10 @@ carrier beside a plain `T` is an error that names the fix:
 - Two `T!E` values join to `T!E`; no join rewrites the error type.
 - A `??` mismatch names the operator: `'??' sides have incompatible types: int and str`.
 
-**A literal `None` needs its type on its own statement.** `z := None` is an error; write
-`z: int? = None`. Beside a carrier value it joins that value's optional: `[None, ?7]` is
+**A literal `None` needs its type from an annotation, a same-scope use, or (at module level) its own
+statement.** A top-level `z := None` is an error; write `z: int? = None`. A local `z := None` keeps
+an open payload slot that a later use in the same scope may bind (`z = ?5`); unresolved at scope end
+it errors at the binding line. Beside a carrier value it joins that value's optional: `[None, ?7]` is
 `List[int?]`, and a `match` arm or an `if` branch works the same way.
 
 - With the type written, a later plain assignment still wraps nowhere: `z: int? = None` then
@@ -467,7 +474,8 @@ carrier beside a plain `T` is an error that names the fix:
 - A required generic argument never wraps: `put(b, 7)` with `fn put[T](b: Box[T], x: T)` and
   `b: Box[int?]` is rejected.
 - A set element is never a carrier, and an open `!e` is not inferred this way.
-- `z := None` with no value beside it and no annotation is an error (see "Inference" in §10).
+- A `z := None` with no value beside it, no annotation and no later same-scope use that binds it is
+  an error at the binding line (at module level on its own line; see "Inference" in §10).
 
 **No `int`→`float` widening at any slot.** An `int` expression, literal or not, is never accepted
 where a `float` is expected: a typed binding, a reassignment / index / field assign, a call / method /

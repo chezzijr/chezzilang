@@ -192,8 +192,9 @@ struct Deque[T](Sized, Iterable[T]):
 
 # NOTE: there is no `deque()` factory — a no-argument generic factory cannot bind T (it would return
 # an uninstantiable `Deque[T]` that will not unify with a `Deque[int]` annotation). Construct directly:
-# `d: Deque[int] = Deque([], [])` or `Deque[int]([], [])`; the statement that creates the deque
-# gives T (an untyped `d := Deque([], [])` is an error on that line).
+# `d: Deque[int] = Deque([], [])` or `Deque[int]([], [])`. An unannotated local `d := Deque([], [])`
+# takes T from a later use in its scope (`d.push_back(1)`) and errors at its binding line if its
+# scope ends unresolved; at module level the type must be written on that line.
 
 # ============================================================================
 # Counter[T] — a frequency table over the builtin `Map[T, int]` (T must be Hashable;
@@ -250,4 +251,6 @@ struct Counter[T: Hashable](Iterable[(T, int)]):
         return self.data.iter()
 
 # NOTE: there is no `counter()` factory — same reason as Deque: a no-argument generic factory cannot
-# bind T. Construct directly: `c: Counter[str] = Counter({})` or `Counter[str]({})`; that statement gives T.
+# bind T. Construct directly: `c: Counter[str] = Counter({})` or `Counter[str]({})`. An unannotated
+# local `c := Counter({})` takes T from a later use in its scope (`c.add("a")`) and errors at its
+# binding line if its scope ends unresolved; at module level the type must be written on that line.

@@ -5,6 +5,7 @@ use super::expr::NativeHandleMethod;
 use super::expr::RWSHARED_VIEWS;
 use super::expr::callable_slots;
 use super::expr::concurrent_type_has;
+use super::tyvar::has_var;
 use super::*;
 use crate::base::builtin_method::RwSharedPrim;
 
@@ -103,6 +104,14 @@ impl Checker {
         hint: Option<&Ty>,
     ) -> Ty {
         let obj_ty = self.infer(obj);
+        let obj_ty = self.default_present_var(obj_ty);
+        // An unbound receiver variable has no method table to resolve against: one clear error
+        // before any resolution/table decision.
+        if matches!(obj_ty, Ty::Var(_)) {
+            self.consume_named();
+            self.infer_all(args);
+            return self.unbound_use_error(name_span, &obj_ty);
+        }
         // `x.into[T]()`: a conversion keyed by its target, picked by the `[T]` or the annotation.
         if let Some(ty) =
             self.infer_target_call(&obj_ty, method, args, &mut type_args, hint, name_span, span)
@@ -826,6 +835,16 @@ impl Checker {
                         return Ty::Unknown;
                     };
                     self.check_args_sig_coll(method, &sig, &args, span);
+                    // A `Set[T]` element must be `Hashable`: an open element var pinned to a
+                    // non-hashable type (e.g. float) by an insert is rejected here.
+                    let elem_z = self.zonk(&elem);
+                    if method == "insert"
+                        && !has_var(&elem_z)
+                        && let Some(arg) = args.first()
+                        && let Some(why) = self.key_ty_reject(&elem_z)
+                    {
+                        self.error(arg.span, format!("set element type {why}"));
+                    }
                     return sig.ret;
                 }
                 self.infer_all(args);

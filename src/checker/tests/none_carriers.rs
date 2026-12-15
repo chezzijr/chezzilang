@@ -836,11 +836,9 @@ fn carrier_wrap_check_grid() {
     cells.push((format!("{W}o: int8? = 127\nprint(o)\n"), r1()));
     cells.push((format!("{W}o: int8? = ?127\nprint(o)\n"), r1()));
 
-    // TICKET-238 -- inference never reads a later statement, so the payload-pin rows were deleted:
-    // their subject was a later use fixing an open payload (first-use pin, pin-miss texts, `??`
-    // and generic-sibling readers, alias and branch-join pins). What stays: an untyped open binder
-    // is rejected on its own line whatever writes follow, and the same writes into a TYPED binder
-    // are judged against its annotation.
+    // Local open bindings: a later use fixes the open payload slot (the scope-end rule replaces
+    // TICKET-238's reject-on-creation rule for locals). Global/closure-param/unresolved rows stay
+    // rejected; writes into the same TYPED binder are judged against its annotation.
     let hole = "cannot infer the";
     let slot = "'?' value: expected int, found str";
     // Slot matrix: writer x wrap position x {untyped binder, typed conflict, typed agree}.
@@ -874,7 +872,7 @@ fn carrier_wrap_check_grid() {
                 )
             };
             let a = write(&wrap("5"));
-            cells.push((body(&[&open, &a]), one(hole)));
+            cells.push((body(&[&open, &a]), Clean));
             for (second, want) in [("\"a\"", one(slot)), ("6", Clean)] {
                 let b = write(&wrap(second));
                 cells.push((body(&[&typed, &a, &b]), want));
@@ -882,12 +880,15 @@ fn carrier_wrap_check_grid() {
         }
     }
     for (lines, want) in [
-        (&["z := None", "z = ?5"][..], hole),
-        (&["xs := []", "xs.push(?5)"], hole),
-        (&["m := {}", "m[\"a\"] = ?5"], hole),
-        (&["s := Set()", "s.insert(5)"], hole),
-        (&["z: int? = None", "z = ?5", "z = ?\"ab\""], slot),
-        (&["z: int?? = None", "z = ?(?5)", "z = ?(?\"a\")"], slot),
+        (&["z := None", "z = ?5"][..], Clean),
+        (&["xs := []", "xs.push(?5)"], Clean),
+        (&["m := {}", "m[\"a\"] = ?5"], Clean),
+        (&["s := Set()", "s.insert(5)"], Clean),
+        (&["z: int? = None", "z = ?5", "z = ?\"ab\""], one(slot)),
+        (
+            &["z: int?? = None", "z = ?(?5)", "z = ?(?\"a\")"],
+            one(slot),
+        ),
         (
             &[
                 "a: int? = None",
@@ -895,7 +896,7 @@ fn carrier_wrap_check_grid() {
                 "a, c = ?5, ?6",
                 "a, c = ?\"x\", ?7",
             ],
-            slot,
+            one(slot),
         ),
         (
             &[
@@ -903,10 +904,10 @@ fn carrier_wrap_check_grid() {
                 "xs.push(?5)",
                 "y: List[str?] = xs",
             ],
-            "cannot assign List[int?] to variable of type List[str?]",
+            one("cannot assign List[int?] to variable of type List[str?]"),
         ),
     ] {
-        cells.push((body(lines), one(want)));
+        cells.push((body(lines), want));
     }
     cells.push(("z := None\nz = ?5\n".to_string(), one(hole)));
     cells.push((
@@ -924,15 +925,15 @@ fn carrier_wrap_check_grid() {
             "list element: expected int?, found int{CARRIER_FIX_NOTE}"
         )),
     ));
-    // A `?x` bound to a name is `T?` on its own line; a later `int!str` slot does not re-read it.
+    // A later `int!str` slot pins the local `?x` value and wraps it as Ok.
     cells.push((
         "fn f() -> int!str:\n    x := ?5\n    return x\n".to_string(),
-        Has("expected return type int!str, found int?".to_string()),
+        Clean,
     ));
     // A generic sibling argument: the typed side decides on the call's own statement.
     const G: &str = "fn mv[T](a: List[T], b: List[T]) -> None:\n    pass\nfn same[T](a: T, b: T) -> None:\n    pass\n";
     for (lines, want) in [
-        (&["xs := []", "mv([?5], xs)"][..], one(hole)),
+        (&["xs := []", "mv([?5], xs)"][..], Clean),
         (
             &["xs: List[int?] = []", "mv([?5], xs)", "xs.push(?\"a\")"],
             one(slot),
@@ -1296,11 +1297,12 @@ fn a_user_import_may_bind_the_removed_name_some() {
 }
 
 #[test]
-fn open_binding_is_rejected_on_its_own_line() {
-    // TICKET-238: the type of a value is known on the statement that creates it.
+fn open_binding_conflicts_at_the_use() {
+    // A local `[None]` keeps its open payload slot; each conflicting push reports at its own use
+    // (the first marks the owner failed, so the scope end does not repeat `cannot infer`).
     rejects(
         "fn main():\n    xs := [None]\n    ys := [xs]\n    ys[0].push(\"s\")\n    xs.push(7)\nmain()\n",
-        "cannot infer the element type",
+        "argument 1 of 'push'",
     );
 }
 
@@ -1315,11 +1317,11 @@ fn nested_statement_in_a_rolled_back_walk_keeps_the_statement_mark() {
     let msgs: Vec<&str> = errs.iter().map(|e| e.message.as_str()).collect();
     assert_eq!(msgs.len(), 2, "{msgs:?}");
     assert!(
-        msgs[0].contains("cannot infer the element type of `xs`"),
+        msgs[0].contains("branches have incompatible types"),
         "{msgs:?}"
     );
     assert!(
-        msgs[1].contains("branches have incompatible types"),
+        msgs[1].contains("cannot infer the element type of `xs`"),
         "{msgs:?}"
     );
 }
@@ -1336,11 +1338,16 @@ fn later_pin_programs_are_rejected_on_the_creation_line() {
         "fn f(xs: List[int]):\n    print(xs)\nxs := []\nf(xs)\n",
         "enum Box[T]:\n    Full(T)\n    Empty\ne := Box.Empty\ne = Box.Full(1)\n",
         "m := {}\nm[\"k\"] = 1\n",
-        "fn main():\n    xs := (if true: [] else: [])\n    xs.push(1)\nmain()\n",
-        "fn tag[U](xs: List[U]) -> List[U]:\n    return xs\nx := tag([])\nx.push(1)\n",
     ] {
         rejects(src, "cannot infer the");
     }
+    // A local open binding resolved by a later use is accepted.
+    ok("fn main():\n    xs := (if true: [] else: [])\n    xs.push(1)\nmain()\n");
+    // A global tag([]) still requires its own type on the binding line.
+    rejects(
+        "fn tag[U](xs: List[U]) -> List[U]:\n    return xs\nx := tag([])\nx.push(1)\n",
+        "cannot infer the element type of `x`",
+    );
     ok("b: List[int] = []\nc := b\nc.push(1)\n");
     ok("x: int? = None\nx = ?1\n");
     ok("m: Map[str, int] = {}\nm[\"k\"] = 1\n");

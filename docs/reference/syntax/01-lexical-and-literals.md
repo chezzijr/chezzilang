@@ -177,8 +177,10 @@ makes only an empty value: `List([1])` is a type error whose help names `List.fr
 
 - `List[T]()` / `Map[K, V]()` / `Set[T]()` take a turbofish that pins the types.
 - The bare `List()` / `Map()` / `Set()` take their type from the expected type on the same statement
-  (`xs: List[int] = List()`), like `[]` / `{}`. An untyped `xs := List()` is an error (see
-  "Inference" in §10). The literals stay the idiomatic empty forms.
+  (`xs: List[int] = List()`), like `[]` / `{}`; in a fn or block body an unannotated local binding
+  may also keep the type open and take it from a later use in its scope. A module-level untyped
+  `xs := List()` is an error on its own line, and an unresolved local errors at its binding line
+  when its scope ends (see "Inference" in §10). The literals stay the idiomatic empty forms.
 - A turbofish on the static checks the elements: `List[int].from_iter([1, 2])` is fine,
   `List[int].from_iter(["a"])` is a static error (`iterator element type str does not match the
   declared element type int`). The elements keep their own type, so `List[int?].from_iter([5])` is

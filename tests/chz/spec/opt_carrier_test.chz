@@ -535,8 +535,8 @@ test fn a_carrier_inside_a_closure_argument_still_lowers():
 
 # ---- 15: a `None` binding carries the payload type its annotation gives it ----
 #
-# TICKET-238: `x := None` is an error on its own line (no later write pins it), so the binding is
-# annotated. This file runs the SHAPE; the checker verdict lives in `tests/open_binding_grid.rs`.
+# `None` is annotated here; an unannotated local `x := None` stays open until its scope ends and
+# resolves through a later write (the checker verdict lives in `tests/open_binding_grid.rs`).
 
 test fn a_written_none_carries_its_payload_type():
     x: int? = None
