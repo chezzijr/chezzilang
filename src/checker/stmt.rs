@@ -12,15 +12,7 @@ impl Checker {
     pub(super) fn check_stmt(&mut self, stmt: &Stmt) {
         self.with_stmt_mark(stmt.span, |c| {
             let frame = c.tyvar_mark();
-            let reads0 = c.stmt_open_reads.len();
-            let errs0 = c.errors.len();
             c.check_stmt_inner(stmt);
-            if c.errors.len() > errs0 {
-                let ids: Vec<usize> = c.stmt_open_reads.drain(reads0..).collect();
-                c.fail_owners_by_ids(&ids);
-            } else {
-                c.stmt_open_reads.truncate(reads0);
-            }
             c.close_tyvar_frame(frame);
         });
     }
@@ -64,6 +56,8 @@ impl Checker {
                                     self.value_note(value, &expected, &val_ty)
                                 ),
                             );
+                            self.fail_owners_of_ty(&expected);
+                            self.fail_owners_of_ty(&val_ty);
                         }
                         expected
                     }

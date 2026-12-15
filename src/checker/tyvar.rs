@@ -17,6 +17,8 @@ pub(super) struct TyVars {
     pending: Vec<Pending>,
     /// Bounds a call could not check yet because a type argument still held a var.
     bounds: Vec<DeferredBound>,
+    /// Hashable checks skipped because the map key / set element still held an open var.
+    hashes: Vec<PendingHash>,
     /// Read node -> its `pending` index: one read keeps one set of vars across re-walks.
     reads: HashMap<u32, usize>,
     /// TICKET-227: every `?x` / `!e` built with no expected carrier, judged when its frame closes.
@@ -75,6 +77,13 @@ pub(super) struct DeferredBound {
     pub(super) span: Span,
 }
 
+/// A map-key or set-element `Hashable` check skipped while its type held an open binding var.
+pub(super) struct PendingHash {
+    pub(super) ty: Ty,
+    pub(super) span: Span,
+    pub(super) what: &'static str,
+}
+
 /// A point in the store a speculative walk can roll back to.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct TyVarMark {
@@ -83,6 +92,7 @@ pub(super) struct TyVarMark {
     pending: usize,
     bounds: usize,
     carriers: usize,
+    hashes: usize,
     open: usize,
 }
 
@@ -113,6 +123,7 @@ impl TyVars {
             pending: self.pending.len(),
             bounds: self.bounds.len(),
             carriers: self.carriers.len(),
+            hashes: self.hashes.len(),
             open: self.open.len(),
         }
     }
@@ -122,6 +133,7 @@ impl TyVars {
     pub(super) fn rollback(&mut self, m: TyVarMark) {
         self.pending.truncate(m.pending);
         self.bounds.truncate(m.bounds);
+        self.hashes.truncate(m.hashes);
         self.reads.retain(|_, i| *i < m.pending);
         self.carriers.truncate(m.carriers);
         self.carrier_reads.retain(|_, i| *i < m.carriers);
@@ -189,7 +201,12 @@ impl TyVars {
     fn take_frame_unowned(
         &mut self,
         start: TyVarMark,
-    ) -> (Vec<Pending>, Vec<DeferredBound>, Vec<PendingCarrier>) {
+    ) -> (
+        Vec<Pending>,
+        Vec<DeferredBound>,
+        Vec<PendingCarrier>,
+        Vec<PendingHash>,
+    ) {
         let mut pending = Vec::new();
         let old = std::mem::take(&mut self.pending);
         let mut remap = vec![None; old.len()];
@@ -250,7 +267,28 @@ impl TyVars {
             }
         }
         self.carrier_reads = reads;
-        (pending, bounds, carriers)
+        let mut hashes = Vec::new();
+        let old = std::mem::take(&mut self.hashes);
+        let mut kept = Vec::with_capacity(old.len());
+        for (i, h) in old.into_iter().enumerate() {
+            let owned = {
+                let z = self.zonk(&h.ty);
+                if has_var(&z) {
+                    let mut ids = Vec::new();
+                    collect_ids(&z, &mut ids);
+                    self.vars_owned(&ids)
+                } else {
+                    false
+                }
+            };
+            if i < start.hashes || owned {
+                kept.push(h);
+            } else {
+                hashes.push(h);
+            }
+        }
+        self.hashes = kept;
+        (pending, bounds, carriers, hashes)
     }
 
     /// Whether a record variable sits in `owned`: an unbound terminal var in `owned`, or, once
@@ -286,7 +324,12 @@ impl TyVars {
     fn take_owned_records(
         &mut self,
         owned: &std::collections::HashSet<u32>,
-    ) -> (Vec<Pending>, Vec<DeferredBound>, Vec<PendingCarrier>) {
+    ) -> (
+        Vec<Pending>,
+        Vec<DeferredBound>,
+        Vec<PendingCarrier>,
+        Vec<PendingHash>,
+    ) {
         let mut pending = Vec::new();
         let old = std::mem::take(&mut self.pending);
         let mut remap = vec![None; old.len()];
@@ -339,7 +382,18 @@ impl TyVars {
             }
         }
         self.carrier_reads = reads;
-        (pending, bounds, carriers)
+        let mut hashes = Vec::new();
+        let old = std::mem::take(&mut self.hashes);
+        let mut kept = Vec::with_capacity(old.len());
+        for h in old {
+            if self.ty_in_owned(&h.ty, owned) {
+                hashes.push(h);
+            } else {
+                kept.push(h);
+            }
+        }
+        self.hashes = kept;
+        (pending, bounds, carriers, hashes)
     }
 
     /// The payload of the pending `?x` whose variable is `v`: the one read of "what is known about
@@ -759,11 +813,12 @@ impl Checker {
     /// A var bound to `Unknown` (the empty-collection sentinel) accepts silently, except for a
     /// decode read, whose value is compiled per `T`.
     pub(super) fn close_tyvar_frame(&mut self, start: TyVarMark) {
-        let (pending, bounds, carriers) = {
+        let (pending, bounds, carriers, hashes) = {
             let mut s = self.tyvars.borrow_mut();
             if s.pending.len() <= start.pending
                 && s.bounds.len() <= start.bounds
                 && s.carriers.len() <= start.carriers
+                && s.hashes.len() <= start.hashes
             {
                 return;
             }
@@ -772,6 +827,27 @@ impl Checker {
         self.judge_pending_list(pending);
         self.judge_carriers_list(carriers);
         self.judge_bounds_list(bounds, start.slots);
+        self.judge_hashes_list(hashes);
+    }
+
+    /// Defer a Hashable rejection for a map key / set element whose type still holds an open var.
+    pub(super) fn defer_hashable(&mut self, ty: Ty, span: Span, what: &'static str) {
+        self.tyvars
+            .borrow_mut()
+            .hashes
+            .push(PendingHash { ty, span, what });
+    }
+
+    fn judge_hashes_list(&mut self, hashes: Vec<PendingHash>) {
+        for h in hashes {
+            let z = self.zonk(&h.ty);
+            if z.is_unknown() || has_var(&z) || z.has_hole() {
+                continue;
+            }
+            if let Some(why) = self.key_ty_reject(&z) {
+                self.error(h.span, format!("{} {why}", h.what));
+            }
+        }
     }
 
     fn judge_pending_list(&mut self, pending: Vec<Pending>) {
@@ -893,49 +969,6 @@ impl Checker {
             taken
         };
         self.judge_carriers_list(carriers);
-    }
-
-    /// Record every live open binding whose open vars `t` mentions as read in this statement.
-    pub(super) fn note_open_read(&mut self, t: &Ty) {
-        if !self.tyvars.borrow().any() {
-            return;
-        }
-        let z = self.zonk(t);
-        if !z.has_open_slot() && !has_var(&z) {
-            return;
-        }
-        let mut ids = Vec::new();
-        collect_ids(&z, &mut ids);
-        let found = {
-            let s = self.tyvars.borrow();
-            let mut out = Vec::new();
-            for (i, ob) in s.open.iter().enumerate() {
-                if !ob.live {
-                    continue;
-                }
-                let oz = s.zonk(&ob.ty);
-                if mentions_any(&oz, &ids) || mentions_any(&ob.ty, &ids) {
-                    out.push(i);
-                }
-            }
-            out
-        };
-        for i in found {
-            if !self.stmt_open_reads.contains(&i) {
-                self.stmt_open_reads.push(i);
-            }
-        }
-    }
-
-    pub(super) fn fail_owners_by_ids(&mut self, ids: &[usize]) {
-        let mut s = self.tyvars.borrow_mut();
-        for &i in ids {
-            if let Some(ob) = s.open.get_mut(i)
-                && ob.live
-            {
-                ob.failed = true;
-            }
-        }
     }
 
     fn fail_owners_of_vars(&mut self, vars: &[u32]) {
@@ -1137,13 +1170,14 @@ impl Checker {
             set.retain(|id| !outer.contains(id));
             set
         };
-        let (pending, bounds, carriers) = {
+        let (pending, bounds, carriers, hashes) = {
             let mut s = self.tyvars.borrow_mut();
             s.take_owned_records(&owned)
         };
         self.judge_pending_list(pending);
         self.judge_carriers_list(carriers);
         self.judge_bounds_list(bounds, 0);
+        self.judge_hashes_list(hashes);
         for id in ids {
             let info = {
                 let mut s = self.tyvars.borrow_mut();

@@ -644,6 +644,8 @@ impl Checker {
                         i + 1
                     ),
                 );
+                self.fail_owners_of_ty(pt);
+                self.fail_owners_of_ty(&at);
             }
         }
     }

@@ -66,7 +66,6 @@ impl Checker {
             pending_key_reject: None,
             scopes: Vec::new(),
             open_scopes: Vec::new(),
-            stmt_open_reads: Vec::new(),
             const_decls: Vec::new(),
             hole_rejected: Vec::new(),
             loop_vars: Vec::new(),

@@ -176,7 +176,6 @@ impl Checker {
             poison_reads: self.poison_reads,
             stmt_poison: self.stmt_mark.poison,
             open_scopes: self.open_scopes.clone(),
-            open_reads_len: self.stmt_open_reads.len(),
             table_conflicts: self.table_conflicts.clone(),
             kw_certain: self.kw_certain.clone(),
             kw_written: self.kw_written.clone(),
@@ -197,7 +196,6 @@ impl Checker {
         self.poison_reads = m.poison_reads;
         self.stmt_mark.poison = m.stmt_poison;
         self.open_scopes = m.open_scopes;
-        self.stmt_open_reads.truncate(m.open_reads_len);
         self.table_conflicts = m.table_conflicts;
         self.kw_certain = m.kw_certain;
         self.kw_written = m.kw_written;
@@ -826,7 +824,6 @@ pub(super) struct DiagMark {
     /// Per-scope open-binding lists, restored with the `TyVarMark` (the records themselves live in
     /// the marked `TyVars` store).
     open_scopes: Vec<Vec<usize>>,
-    open_reads_len: usize,
     table_conflicts: Vec<(Span, String)>,
     kw_certain: HashMap<(usize, String), Vec<(usize, String)>>,
     kw_written: std::collections::HashSet<(usize, String)>,

@@ -392,6 +392,89 @@ fn unbound_receiver_named_arg_no_false_error() {
     );
 }
 
+// Re-review findings: deferred Hashable checks on open map key / set element, nested tuple
+// destructure shape, and unrelated statement errors not suppressing an open binding's verdict.
+#[test]
+fn map_open_key_later_float_rejected() {
+    let t = TmpDir::new();
+    let p = t.write(
+        "map_open_key_float.chz",
+        "fn f():
+    xs := []
+    m := {}
+    m[xs[0]] = 1
+    xs.push(1.5)
+",
+    );
+    let (text, n) = errors_json(&p);
+    assert_eq!(n, 1, "expected one map key error, got: {text}");
+    assert!(
+        text.contains("map key type") && text.contains("found float"),
+        "expected deferred map key Hashable error, got: {text}"
+    );
+}
+
+#[test]
+fn set_open_elem_later_float_rejected() {
+    let t = TmpDir::new();
+    let p = t.write(
+        "set_open_elem_float.chz",
+        "fn f():
+    xs := []
+    s := Set()
+    s.insert(xs[0])
+    xs.push(1.5)
+",
+    );
+    let (text, n) = errors_json(&p);
+    assert_eq!(n, 1, "expected one set element error, got: {text}");
+    assert!(
+        text.contains("set element type") && text.contains("found float"),
+        "expected deferred set element Hashable error, got: {text}"
+    );
+}
+
+#[test]
+fn nested_tuple_destructure_open_var_accepts() {
+    let t = TmpDir::new();
+    let open = "fn f():
+    xs := []
+    a, (b, c) := xs[0]
+    xs.push((1, (2, 3)))
+";
+    write_check_ok(&t, "nested_tuple_open.chz", open);
+    let run_src = "fn f():
+    xs := [(1, (2, 3))]
+    a, (b, c) := xs[0]
+    print(a, b, c)
+f()
+";
+    write_check_ok(&t, "nested_tuple.chz", run_src);
+    write_run_prints(&t, "nested_tuple_run.chz", run_src, "1 2 3");
+}
+
+#[test]
+fn unrelated_stmt_error_keeps_open_binding_verdict() {
+    let t = TmpDir::new();
+    let p = t.write(
+        "unrelated_error.chz",
+        "fn f():
+    y := 0
+    xs := []
+    print(xs, y + \"a\")
+",
+    );
+    let (text, n) = errors_json(&p);
+    assert_eq!(
+        n, 2,
+        "expected operator error plus open-binding error, got: {text}"
+    );
+    assert!(
+        text.contains("cannot apply +") && text.contains("cannot infer the element type of `xs`"),
+        "unrelated error suppressed xs verdict: {text}"
+    );
+}
+
 #[test]
 fn grid_resolving_uses_accept() {
     let t = TmpDir::new();

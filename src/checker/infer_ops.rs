@@ -63,7 +63,6 @@ impl Checker {
                 && (self.imported_values.contains_key(name) || matches!(ty, Ty::Module(_)));
             self.reject_read_above_import(name, is_import, span);
             let ty = self.zonk(&ty);
-            self.note_open_read(&ty);
             return ty;
         }
         // A module-level fn slot, typed by its fn declaration.
@@ -768,9 +767,11 @@ impl Checker {
             And | Or => {
                 if l != Ty::Bool && !l.is_unknown() {
                     self.error(lspan, format!("logical operator expects bool, found {l}"));
+                    self.fail_owners_of_ty(&l);
                 }
                 if r != Ty::Bool && !r.is_unknown() {
                     self.error(rspan, format!("logical operator expects bool, found {r}"));
+                    self.fail_owners_of_ty(&r);
                 }
                 Ty::Bool
             }
@@ -800,6 +801,8 @@ impl Checker {
                             float_fix_note_join(&l, &r)
                         ),
                     );
+                    self.fail_owners_of_ty(&l);
+                    self.fail_owners_of_ty(&r);
                     Ty::Unknown
                 }
             }
@@ -826,6 +829,8 @@ impl Checker {
                             repeat_note(op, &l, &r)
                         ),
                     );
+                    self.fail_owners_of_ty(&l);
+                    self.fail_owners_of_ty(&r);
                     Ty::Unknown
                 }
             }
@@ -851,6 +856,8 @@ impl Checker {
                             float_fix_note_join(&l, &r)
                         ),
                     );
+                    self.fail_owners_of_ty(&l);
+                    self.fail_owners_of_ty(&r);
                     Ty::Unknown
                 }
             }
@@ -878,6 +885,8 @@ impl Checker {
                             op_sym(op)
                         ),
                     );
+                    self.fail_owners_of_ty(&l);
+                    self.fail_owners_of_ty(&r);
                     Ty::Unknown
                 }
             }
@@ -934,6 +943,8 @@ impl Checker {
                     let [l_s, r_s] = Ty::render_distinct([l, r]);
                     let note = self.hook_name_note(l, Hook::Compare);
                     self.error(lspan, format!("cannot compare {l_s} and {r_s}{note}"));
+                    self.fail_owners_of_ty(l);
+                    self.fail_owners_of_ty(r);
                 }
                 Ty::Bool
             }
@@ -1030,6 +1041,8 @@ impl Checker {
                         lspan,
                         format!("cannot compare {l_s} and {r_s} for equality — {why}"),
                     );
+                    self.fail_owners_of_ty(&l);
+                    self.fail_owners_of_ty(&r);
                     // One diagnostic per site — do not also run the co-inhabitance question.
                     return Ty::Bool;
                 }
@@ -1040,6 +1053,8 @@ impl Checker {
                         lspan,
                         format!("cannot compare {l_s} and {r_s} for equality"),
                     );
+                    self.fail_owners_of_ty(&l);
+                    self.fail_owners_of_ty(&r);
                 }
                 Ty::Bool
             }
@@ -1061,6 +1076,8 @@ impl Checker {
                             lspan,
                             format!("cannot test membership of {l_s} in {r_s}{tail}"),
                         );
+                        self.fail_owners_of_ty(l);
+                        self.fail_owners_of_ty(r);
                     }
                     return Ty::Bool;
                 }
@@ -1109,6 +1126,8 @@ impl Checker {
                                     lspan,
                                     format!("cannot test membership of {l_s} in {r_s}"),
                                 );
+                                self.fail_owners_of_ty(l);
+                                self.fail_owners_of_ty(r);
                             }
                         } else {
                             let note = self.hook_name_note(other, Hook::Contains);

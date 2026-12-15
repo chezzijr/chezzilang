@@ -549,16 +549,7 @@ impl Checker {
         };
         // A tuple target over an open element var binds the element to a tuple of fresh vars,
         // keeping the owner chain (the shape is proved by the destructuring itself).
-        let elem = if let Ty::Var(v) = &elem
-            && let Pattern::Tuple(subs) = target
-        {
-            let tys: Vec<Ty> = subs.iter().map(|_| Ty::Var(self.fresh_tyvar())).collect();
-            let shape = Ty::Tuple(tys);
-            self.solve(&Ty::Var(*v), &shape);
-            shape
-        } else {
-            elem
-        };
+        let elem = self.shape_tuple_pattern(target, &elem);
         let mut leaves = Vec::new();
         self.bind_subpattern(target, &elem, iter.span, &mut BindMode::Target(&mut leaves));
         leaves

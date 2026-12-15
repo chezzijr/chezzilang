@@ -20,18 +20,43 @@ impl Checker {
     ) {
         let mut leaves = Vec::new();
         let val_ty = self.default_present_var(val_ty.clone());
-        let val_ty = if let Ty::Var(v) = &val_ty
-            && let Pattern::Tuple(subs) = target
-        {
+        let val_ty = self.shape_tuple_pattern(target, &val_ty);
+        self.bind_subpattern(target, &val_ty, span, &mut BindMode::Target(&mut leaves));
+        self.declare_target_leaves(&leaves, stmt_span);
+    }
+
+    /// Give an open value type the tuple shape its destructuring target asks for, recursively,
+    /// so a nested tuple pattern over an open variable binds fresh element vars instead of
+    /// rejecting. A concrete tuple is returned with its elements likewise shaped.
+    pub(super) fn shape_tuple_pattern(&mut self, target: &Pattern, ty: &Ty) -> Ty {
+        let Pattern::Tuple(subs) = target else {
+            return ty.clone();
+        };
+        let z = self.zonk(ty);
+        if let Ty::Var(v) = &z {
             let tys: Vec<Ty> = subs.iter().map(|_| Ty::Var(self.fresh_tyvar())).collect();
             let shape = Ty::Tuple(tys);
             self.solve(&Ty::Var(*v), &shape);
-            shape
+            self.shape_tuple_children(subs, &shape)
+        } else if let Ty::Tuple(tys) = &z
+            && tys.len() == subs.len()
+        {
+            self.shape_tuple_children(subs, &Ty::Tuple(tys.clone()))
         } else {
-            val_ty
+            z
+        }
+    }
+
+    fn shape_tuple_children(&mut self, subs: &[Pattern], shape: &Ty) -> Ty {
+        let Ty::Tuple(tys) = shape else {
+            return shape.clone();
         };
-        self.bind_subpattern(target, &val_ty, span, &mut BindMode::Target(&mut leaves));
-        self.declare_target_leaves(&leaves, stmt_span);
+        Ty::Tuple(
+            subs.iter()
+                .zip(tys)
+                .map(|(sub, t)| self.shape_tuple_pattern(sub, t))
+                .collect(),
+        )
     }
 
     /// The one declare policy for the leaves of a binding target (`:=`, `for`, comprehension, wait
@@ -144,7 +169,6 @@ impl Checker {
                 // lvalue only (Index/Field targets are handled in their own arms below, where the
                 // receiver IS inferred).
                 self.hover_record_at(target.span, &var_ty, HoverKind::Local, None);
-                self.note_open_read(&var_ty);
                 self.check_assign_value(&var_ty, op, &val_ty, value, target.span);
             }
             // `xs[i] = v` — only lists are mutable by index. Strings are immutable; other types
@@ -166,8 +190,9 @@ impl Checker {
                         // `m:={}; m[1.5]=..` faults here (mirrors the literal `{1.5:..}` ban) rather
                         // than slipping past check.
                         let idx_z = self.zonk(&idx_ty);
-                        if !idx_z.is_unknown()
-                            && !has_var(&idx_z)
+                        if has_var(&idx_z) {
+                            self.defer_hashable(idx_z, index.span, "map key type");
+                        } else if !idx_z.is_unknown()
                             && let Some(why) = self.key_ty_reject(&idx_ty)
                         {
                             self.error(index.span, format!("map key type {why}"));
@@ -503,6 +528,8 @@ impl Checker {
                     crate::checker::ty::fn_arity_note(target_ty, &val_ty),
                 ),
             );
+            self.fail_owners_of_ty(target_ty);
+            self.fail_owners_of_ty(&val_ty);
         }
     }
 }

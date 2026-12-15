@@ -839,11 +839,15 @@ impl Checker {
                     // non-hashable type (e.g. float) by an insert is rejected here.
                     let elem_z = self.zonk(&elem);
                     if method == "insert"
-                        && !has_var(&elem_z)
                         && let Some(arg) = args.first()
-                        && let Some(why) = self.key_ty_reject(&elem_z)
                     {
-                        self.error(arg.span, format!("set element type {why}"));
+                        if has_var(&elem_z) {
+                            self.defer_hashable(elem_z, arg.span, "set element type");
+                        } else if !elem_z.is_unknown()
+                            && let Some(why) = self.key_ty_reject(&elem_z)
+                        {
+                            self.error(arg.span, format!("set element type {why}"));
+                        }
                     }
                     return sig.ret;
                 }
