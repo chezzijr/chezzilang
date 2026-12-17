@@ -52,14 +52,14 @@ fn docs_state_that_init_never_overwrites() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
 
     let syntax =
-        std::fs::read_to_string(root.join("docs/reference/syntax/13-testing-and-entry.md"))
+        std::fs::read_to_string(root.join("docs/reference/syntax/11-testing-and-entry.md"))
             .unwrap();
     assert!(
         !syntax.contains("refuses to overwrite an existing"),
-        "docs/reference/syntax/13-testing-and-entry.md still claims init merely refuses to overwrite chezzi.toml"
+        "docs/reference/syntax/11-testing-and-entry.md still claims init merely refuses to overwrite chezzi.toml"
     );
     assert!(
         syntax.contains("It never overwrites a file that is already there."),
-        "docs/reference/syntax/13-testing-and-entry.md should state that init never overwrites a file that is already there"
+        "docs/reference/syntax/11-testing-and-entry.md should state that init never overwrites a file that is already there"
     );
 }

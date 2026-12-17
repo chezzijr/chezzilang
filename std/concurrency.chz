@@ -102,3 +102,57 @@ native struct AtomicInt(Eq, Stringable):
     native fn add(self, v: int) -> int
     # subtract `v`, returning the new value (faults on i64 overflow)
     native fn sub(self, v: int) -> int
+
+# ----- scoped parallel map (formerly std.concurrency.pmap) --------------------------------------
+
+# A private tagged result: the element's submission index alongside `f`'s output. It rides a
+# `Channel[_PmapCell[U]]` by handle, and it avoids depending on tuple-field-access lowering.
+struct _PmapCell[U]:
+    idx: int
+    val: U
+
+# Map `f` over `xs` IN PARALLEL, returning the results in SUBMISSION order (`[f(xs[0]), f(xs[1]), …]`).
+# Every element is spawned as its own task; the nursery joins before the results are collected.
+fn pmap[T, U](xs: List[T], f: fn(T) -> U) -> List[U]:
+    n := xs.len()
+    results := Channel[_PmapCell[U]]()
+    parallel:
+        for i in 0..n:
+            x := xs[i]
+            spawn:
+                results.send(_PmapCell(idx=i, val=f(x)))
+    return _collect_sorted(results, n)
+
+# Like `pmap`, but at most `limit` tasks run `f` at once (the rest wait). `limit` must be `> 0`. a `T!E` value
+# is still in submission order — the limiter only bounds concurrency, not the reassembly.
+fn pmap_limited[T, U](xs: List[T], f: fn(T) -> U, limit: int) -> List[U]:
+    if limit <= 0:
+        panic("pmap_limited: limit must be > 0, got {limit}")
+    n := xs.len()
+    results := Channel[_PmapCell[U]]()
+    # Semaphore: a token bucket seeded with `limit` permits. `recv` acquires, `send` releases.
+    sem := Channel[int]()
+    for _ in 0..limit:
+        sem.send(0)
+    parallel:
+        for i in 0..n:
+            x := xs[i]
+            spawn:
+                # acquire a permit (blocks while `limit` tasks already run `f`), run, then release
+                token := sem.recv() else: panic("pmap semaphore closed")
+                results.send(_PmapCell(idx=i, val=f(x)))
+                sem.send(token)
+    return _collect_sorted(results, n)
+
+# Drain `n` cells off `results`, sort by submission index, and project the values. `results` holds all
+# `n` sends by the time this runs (the nursery has joined), so no `recv` here blocks.
+fn _collect_sorted[U](results: Channel[_PmapCell[U]], n: int) -> List[U]:
+    cells: List[_PmapCell[U]] = []
+    for _ in 0..n:
+        cell := results.recv() else: panic("pmap results closed")
+        cells.push(cell)
+    cells.sort_by_key(fn(c: _PmapCell[U]) -> int: c.idx)
+    out: List[U] = []
+    for c in cells:
+        out.push(c.val)
+    return out

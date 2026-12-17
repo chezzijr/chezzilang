@@ -308,7 +308,7 @@ impl Vm {
 
     /// Past the `--timeout` deadline, a join owed nothing (`slack == 0`) settles its jobs: it
     /// cancels scope 0 and returns the timeout the join leaves with once its jobs end, so their
-    /// `defer`s run before the test does (`docs/reference/concurrency/05-cancel.md`). The cancel is
+    /// `defer`s run before the test does (`docs/reference/concurrency/04-cancel.md`). The cancel is
     /// idempotent: a re-run of a parked join trips a tripped flag and drains nothing new. `None`:
     /// the deadline has not passed, or the joiner is a job of the joined Executor.
     fn join_deadline_cut(

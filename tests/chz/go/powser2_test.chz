@@ -18,7 +18,7 @@
 # (phase 4 Part A): nothing joins it, `main`'s end kills it, so each Go `go` is a `spawn` here.
 
 # Every Go read of an item is downcast back to *rat (`.(*rat)`), and a checked downcast is deferred
-# here (docs/reference/spec/05-conversions.md), so each channel and slice of item carries Rat; Item
+# here (docs/reference/spec/03-semantics-and-conversions.md), so each channel and slice of item carries Rat; Item
 # is the protocol Rat satisfies, and the type of eq's argument.
 protocol Item:  # Go: type item interface
     fn pr(self) -> str  # Go: pr()

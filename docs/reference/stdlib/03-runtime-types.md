@@ -93,7 +93,7 @@ against) the element type: `RwShared[T](v)` (a mismatch like `RwShared[str](0)` 
 **`RwShared[T]` has exactly these four methods, for every `T`.** It has no container methods:
 `r.len()`, `r.at(i)`, `r.fold(...)` on an `RwShared[List/Map/Set]` is a checker "no method" error whose
 help line names the collection to use (`use ConcurrentList from std.concurrency.collection`). Share a
-container through [`std.concurrency.collection`](08-pure-concurrency-utils.md#stdconcurrencycollection--thread-safe-collections-over-rwshared)
+container through [`std.concurrency.collection`](07-cli-concurrency.md#stdconcurrencycollection--thread-safe-collections-over-rwshared)
 (`ConcurrentList`, `ConcurrentMap`, `ConcurrentSet`, `ConcurrentCounter`), which owns the per-entry
 readers and the single-entry writers.
 
@@ -164,9 +164,9 @@ fn main():
   `task cancelled`); a running job's token is tripped and the job decides when to return.
 - The deadlock check is run-wide: a one-worker pool whose job `get()`s another job of the same pool
   ends with `deadlock: every task is blocked`. A partial deadlock hangs, as in Go.
-- Full rules: [`concurrency/08-executor.md`](../concurrency/08-executor.md).
+- Full rules: [`concurrency/05-blocking-tasks.md`](../concurrency/05-blocking-tasks.md).
 
-### `Socket` / `Listener` — from `std.net` (see §4)
+### `Socket` / `Listener` — from `std.net` (see §5)
 - `Socket`: `read(n: int, timeout_ms: int? = None) -> str!` · `write(s: str, timeout_ms: int? = None) -> int!` ·
   `read_bytes(n: int, timeout_ms: int? = None) -> bytes!` · `write_bytes(b: bytes, timeout_ms: int? = None) -> int!` ·
   `close() -> None`. `timeout_ms` (Python `settimeout`, Rust `set_read_timeout`): `None` (the

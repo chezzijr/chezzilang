@@ -3,7 +3,7 @@
 # A `memoize1` wrapper called in a spawned task must return its value, as CPython
 # `functools.cache` does from any thread.
 
-import memoize1 from std.memoize
+import memoize1 from std.concurrency.sync
 
 fn double(x: int) -> int:
     return x * 2

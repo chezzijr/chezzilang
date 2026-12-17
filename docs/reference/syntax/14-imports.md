@@ -93,7 +93,7 @@ with one Go-style exception: importing the same module or name twice in one file
 - `import std.math` plus `import math from std` is accepted: both name one module, bound once and
   initialized once. `import math from std` twice is the duplicate error.
 - A std protocol is a member of its std module: `import Add from std.ops`, `import Eq, Hashable from
-  std.cmp`, `import Iterator from std.iter` (the table is in [Protocols](09-protocols.md)). A bound
+  std.cmp`, `import Iterator from std.iter` (the table is in [Protocols](07-protocols.md)). A bound
   `[T: Add]` (on a fn, method, struct, enum or protocol, or in a `where` clause) or an embed of `Add`
   without the import is `unknown name 'Add'`. `Any` and `Error` need none.
 - A same-module top-level `fn`, `struct`, `enum`, `protocol` or `type` alias may not take a whole-module

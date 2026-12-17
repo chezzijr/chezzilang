@@ -1,8 +1,8 @@
-# tests/chz/stdlib/pmap_test.chz — std.concurrency.pmap module surface.
+# tests/chz/stdlib/pmap_test.chz — std.concurrency pmap surface.
 #
 # Run: `cargo run -- test tests/chz/`. Gated by `chz_suite_passes` (`tests/chz_suite.rs`).
 
-import pmap_limited from std.concurrency.pmap
+import pmap_limited from std.concurrency
 
 # `limit <= 0` deadlocks internally (`docs/reference/stdlib/` already documents this as a known
 # `limit > 0` requirement). The caller's mistake must fault as the caller's mistake — naming

@@ -45,7 +45,7 @@ declaration lists, such as `str`, `eq`, `hash`, `compare`, `add`). Those are std
 
 A protocol line is never `native`: the old runtime-answered default form is retired. `Error`'s
 `origin()` is an ordinary default whose body asks a private engine seam for the stored stamp
-([`12-errors.md`](12-errors.md)). It is checked, inherited and overridden like every default above.
+([`10-errors.md`](10-errors.md)). It is checked, inherited and overridden like every default above.
 The other std defaults are `Sized.is_empty` (`self.len() == 0`) and `Eq.ne` (`not self.eq(other)`).
 A default is declared in its protocol's module, so a program that **calls** one imports that module
 (`import Sized from std.collections`, `import Eq from std.cmp`); a bound already names it. A direct
@@ -69,7 +69,7 @@ type names it after an import (`import Add from std.ops`). Without the import th
 
 `std.prelude` also ships the universe force helpers `unwrap(x: T?) -> T` and
 `expect(x: T!E, msg: str = …) -> T`, visible with no import; both panic on failure. See
-[errors](../syntax/12-errors.md#force-helpers-unwrap-and-expect-prelude).
+[errors](../syntax/10-errors.md#force-helpers-unwrap-and-expect-prelude).
 
 `Iterator[T]` as a value type (a generator's return type) needs `import Iterator from std.iter`, or
 the qualified `iter.Iterator[T]` after `import std.iter as iter`. The `protocol` declarations in
@@ -199,7 +199,7 @@ function value, a protocol-typed (existential) value, and every handle (`Channel
   value that does not provide them (`[T: Stringable]`/`[T: Hashable]` over `Sized_` reject).
 - An `eq` (its own, or one reached through an element, entry, tuple slot, field or payload) whose
   `where` bounds fail for the instantiation revokes the grant (the `Box[Tag]` case in
-  [Generics](08-generics.md#conditional-methods-and-conformance)).
+  [Generics](06-generics.md#conditional-methods-and-conformance)).
 - A bare `T` with no bound is outside the grant.
 
 ```chezzi
@@ -294,7 +294,7 @@ print([x] == [y])      # true — the recursion reaches the element's `eq`
   `eq` coarser than `hash` can never match. Key `hash` and `eq` on the same fields: `eq` may read fewer
   fields than the struct has, never fewer than `hash` does. Chezzi does not check this.
 - **Keep `eq` reflexive.** A `Map`/`Set` key is a snapshot (see "Keys are value types" in
-  [the hooks chapter](10-protocol-hooks.md#hashing-hashable)), so the probe compares against a copy and
+  [the hooks chapter](08-protocol-hooks.md#hashing-hashable)), so the probe compares against a copy and
   the identity check cannot help:
 
   ```chezzi
@@ -586,7 +586,7 @@ b := W.parse("ab")    # the str overload
 - The key may be a later parameter: `protocol Build[S]: fn build(n: int, x: S) -> Self` picks by
   the second argument (`M.build(1, "ab")`, `M.build(1, x="ab")`, `M.build[str](1, "ab")`).
 - The declaration rules (shape, overlap) and the picks are the conversions' rules:
-  [`05-conversions.md`](../spec/05-conversions.md).
+  [`03-semantics-and-conversions.md`](../spec/03-semantics-and-conversions.md).
 
 > **A protocol crosses a module boundary like any other declaration.** `mod.Named` and
 > `import Named from mod` (with or without `as`) resolve, in a bound too: `[T: mod.Named]`,

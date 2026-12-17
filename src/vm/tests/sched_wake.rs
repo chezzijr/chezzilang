@@ -1299,7 +1299,7 @@ main()
 }
 
 /// An owner parked at an inner join, whose own nursery's child faults, is cut at that join and
-/// never runs the line after it (`docs/reference/concurrency/05-cancel.md`, "a nursery join").
+/// never runs the line after it (`docs/reference/concurrency/04-cancel.md`, "a nursery join").
 /// The child's fault trips the scope's cancel flag, and `finish` records the fault in its slot.
 /// The flag cancels the inner child, so the inner join can complete between the two. The owner's
 /// halt read there saw a tripped flag with no recorded fault and returned no halt, so the owner

@@ -1688,7 +1688,7 @@ fn two_renames_on_one_field_is_a_compile_error() {
 
 /// A module that lists the std `Schema` protocol and binds the names its generated bodies spell.
 const CODEC_ENTRY: &str = "import Schema, rename, rename_all from std.codec\n\
-     import Shape, ShapeField, Value from std.experiment\n";
+     import Shape, ShapeField, Value from std.codec\n";
 
 /// Expand `body` after [`CODEC_ENTRY`] and return the error.
 fn codec_err(body: &str) -> crate::resolver::ResolveError {
@@ -1766,7 +1766,7 @@ fn a_rename_without_its_import_is_an_unknown_macro() {
     let entry = dir.write(
         "main.chz",
         "import Schema from std.codec\n\
-         import Shape, ShapeField, Value from std.experiment\n\
+         import Shape, ShapeField, Value from std.codec\n\
          struct U(Schema):\n    @rename(\"id\")\n    name: str\n",
     );
     let e = super::build_graph(&entry, None, None, None)

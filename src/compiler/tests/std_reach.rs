@@ -144,15 +144,15 @@ const ROWS: &[Row] = &[
     },
     // reached only from a closure: the fn `memoize1` returns calls `_memo_get`
     Row {
-        src: "import std.memoize\nprint(memoize.memoize1(fn(k: int) -> int: k)(2))\n",
-        module: &["std", "memoize"],
+        src: "import std.concurrency.sync as memoize\nprint(memoize.memoize1(fn(k: int) -> int: k)(2))\n",
+        module: &["std", "concurrency", "sync"],
         kept: &["memoize1", "_memo_get"],
         skipped: &[],
     },
     // the same import with no call: the closure's callee stays unreached
     Row {
-        src: "import std.memoize\nprint(1)\n",
-        module: &["std", "memoize"],
+        src: "import std.concurrency.sync as memoize\nprint(1)\n",
+        module: &["std", "concurrency", "sync"],
         kept: &[],
         skipped: &["memoize1", "_memo_get"],
     },

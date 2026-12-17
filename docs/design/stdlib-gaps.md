@@ -76,7 +76,7 @@ beside a bytes field later: that is a second carrier and violates rule 2.
 | read-write lock over one value | `RwShared[T]` (`std/concurrency.chz:56`) |
 | atomic scalar | `AtomicInt` (lock-free int), `Atomic[T]` |
 | FIFO queue / hand-over | `Channel[T]` |
-| select | `wait:` (`docs/reference/concurrency/04-timer-wait.md`) |
+| select | `wait:` (`docs/reference/concurrency/03-shared-and-timers.md`) |
 | structured join | `parallel:` nursery |
 | background work / pool | `spawn` daemon, `Executor` |
 | pub/sub | `Broadcast[T]` (`std/concurrency/broadcast.chz`) |
@@ -92,7 +92,7 @@ beside a bytes field later: that is a second carrier and violates rule 2.
 | `cancel.current()` | Go `context` value / Python `current_task` | a running task cannot read its own token; `t.cancel()`/`ex.cancel()` cut a job at its next wait or loop back-edge without it | `cancel.current() -> Token?`; needs a per-fiber token or an opcode, so it is a design spike | P2 |
 | `Lock` (bare) | Go `sync.Mutex` | `Shared[T]` guards one value; a multi-value guard has no type. The safe idiom is `Shared`; add `Lock` only on real demand | `new()`, `lock()`, `try_lock() -> bool`, `unlock()`, `with(f)` | P3 |
 | `RwLock` (bare) | Go `sync.RWMutex` | as `Lock`, for several values | same as `RwShared` but no payload | P3 |
-| `Frozen[T]` | Erlang `persistent_term`, Rust `Arc` | owner decision, not built (`docs/design/concurrency-open.md:21`) | build once, every task reads in place, no lock | P3 (build when measured) |
+| `Frozen[T]` | Erlang `persistent_term`, Rust `Arc` | owner decision, not built (`docs/design/concurrency-runtime.md:496`) | build once, every task reads in place, no lock | P3 (build when measured) |
 
 **Landed 2026-12-05:** `std.concurrency.sync` holds `Once[T]`, `Semaphore`, `Event`, `Ticker` (plain
 Chezzi over `Shared`/`Channel`/`time.timer`). `Event` names its blocking method `wait_until_set`
@@ -108,7 +108,7 @@ because `wait` is a keyword. The remaining rows need a VM change (`cancel.curren
 | `Barrier` / cyclic barrier | low demand; `Broadcast`/`Channel` can emulate | Python `threading.Barrier` exists, but no program has needed it |
 | countdown `Latch` | a `Channel` with N sends (or `Broadcast`) is the idiom | Java `CountDownLatch` |
 | `sync.Pool` buffer reuse | `bytearray` + `Shared` is enough until a benchmark shows allocation pressure | Go `sync.Pool` |
-| priority classes / supervision | out of scope, BEAM-only | `docs/design/concurrency-open.md:36` |
+| priority classes / supervision | out of scope, BEAM-only | `docs/design/concurrency-runtime.md:490` |
 
 ### 2.4 Missing concurrent data structures
 
@@ -145,7 +145,7 @@ queue (`Deque`), priority queue (`Heap`).
 | `BitSet` | Python `int` bit ops / `bitarray`, Rust `bitvec` | compact flags and set algebra | P2 |
 | `RingBuffer[T]` | Rust `VecDeque` as a bounded buffer | last-N logs, fixed-size buffers; `Channel(cap)` blocks instead of dropping | P2 |
 | `SortedList[T]` | Python `sortedcontainers` | `bisect` + `List` is manual and O(n) per insert | P2 |
-| `LRU[K, V]` | Python `functools.lru_cache`, Rust `lru` | `memoize` is unbounded; an LRU is explicitly out of scope today (`std/collections.chz:14`) | P3 |
+| `LRU[K, V]` | Python `functools.lru_cache`, Rust `lru` | `memoize` is unbounded; an LRU is explicitly out of scope today (`std/collections.chz:15`) | P3 |
 | `Trie[K, V]` | Rust `radix_trie` | prefix search | P3 |
 | `UnionFind` | Rust `petgraph` | connectivity | P3 |
 | `Matrix[T]` | numpy (out of scope) | not a scripting-language need yet | P4 |
@@ -233,13 +233,13 @@ Correctness notes after S1-S3:
 
 | area | missing | ancestor |
 |---|---|---|
-| serialization | YAML, TOML, MessagePack, CBOR (JSON and CSV exist; `std.codec` is the experimental schema derive) | serde ecosystem |
+| serialization | YAML, TOML, MessagePack, CBOR (JSON and CSV exist; `std.codec` is the schema derive for scalar fields/payloads) | serde ecosystem |
 | testing | table-driven subtests, skip/xfail, benchmark helper | Go `testing`, pytest |
 | concurrency | a `Task` arm in `wait:` and `Task.run(f)` (see §2.2) | Rust `JoinHandle`, tokio `select!` |
 | ergonomics | receiver forwarders `List.enumerate/zip/any/all/find/flatten/reduce/take/drop` (see `backlog.md`) | Python `list`/`itertools` |
 | checksums | `crc32`, `adler32`, `fnv` | Python `zlib.crc32`, Go `hash/crc32` |
 | regex | a compiled `Regex` handle, named groups (the per-worker cache exists, the handle does not) | Python `re`, Rust `regex` |
-| json | streaming parser, JSON pointer/patch; `json.decode[T: Schema]` waits on one shared `Value` tree (a `json -> codec -> experiment -> json` cycle) | serde_json, Go `encoding/json` |
+| json | streaming parser, JSON pointer/patch; `json.decode[T: Schema]` waits on one shared `Value` tree (a `json -> codec -> json` cycle) | serde_json, Go `encoding/json` |
 | log | structured fields, handlers | Go `slog`, Python `logging` |
 | flag | subcommands, required flags, duplicate detection | Go `flag`/`cobra` |
 | os | raw argv/env bytes (the current map is deliberately lossy) | Python `os.environb`, Go `os.Environ` |

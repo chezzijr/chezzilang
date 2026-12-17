@@ -1,7 +1,7 @@
 ## 7b. Generics & protocols
 
-This chapter covers generics and type aliases. [Protocols](09-protocols.md) and the
-[operator hooks](10-protocol-hooks.md) follow.
+This chapter covers generics and type aliases. [Protocols](07-protocols.md) and the
+[operator hooks](08-protocol-hooks.md) follow.
 
 **Generic functions** take type parameters in `[…]` after the name. A parameter may carry a
 **bound**: a protocol the instantiating type must satisfy. Type arguments are inferred from the call
@@ -12,7 +12,7 @@ type; inference fills the rest.
 A bound names a std protocol, so the program imports it from the std module that declares it
 (`import Comparable from std.cmp`; `Any` and `Error` are global). An operator needs no import: `a < b`
 works on a type with a `compare` method whether or not the program names `Comparable`. The table of
-protocols and modules is in [Protocols](09-protocols.md); the import rule is in [Imports](16-imports.md).
+protocols and modules is in [Protocols](07-protocols.md); the import rule is in [Imports](14-imports.md).
 
 ```chezzi
 import Comparable from std.cmp

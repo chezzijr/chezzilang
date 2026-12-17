@@ -627,7 +627,7 @@ mod tests {
     /// the same file into `chezzi docs`), so a revert of the fix without a revert of the doc fails here.
     #[test]
     fn stdlib_doc_no_longer_claims_the_old_ok_result() {
-        let doc = include_str!("../../docs/reference/stdlib/05-native-system.md");
+        let doc = include_str!("../../docs/reference/stdlib/04-native.md");
         assert!(
             !doc.contains(r"Ok('\\2/\\1')"),
             "the regex chapter still claims replace_all(r\"(\\d+)-(\\d+)\", \"10-20\", r\"\\2/\\1\") returns Ok"

@@ -7,7 +7,7 @@
 
 import std.meta
 import Item from std.meta
-import Value from std.experiment
+import Value from std.codec
 
 protocol BlockDump:
     @generated_by(derive_block)

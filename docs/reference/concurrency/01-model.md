@@ -19,13 +19,13 @@ Chapters:
 | file | topic |
 |---|---|
 | 01-model.md (this file) | model, surface syntax, execution semantics |
-| [02-channel.md](02-channel.md) | `Channel[T]`, `pmap`, `Task`, `std.concurrency.broadcast`, `trip()` |
-| [03-shared.md](03-shared.md) | `Shared[T]`, `Atomic[T]`, `AtomicInt`, `RwShared[T]`, concurrent collections |
-| [04-timer-wait.md](04-timer-wait.md) | `timer(ms)`, `wait:` |
-| [05-cancel.md](05-cancel.md) | `std.cancel`, cancellation points, `defer` under cancel |
-| [06-blocking.md](06-blocking.md) | blocking-context table, sockets, schedule-dependence checks |
-| [07-sendability.md](07-sendability.md) | what crosses a task boundary, and how |
-| [08-executor.md](08-executor.md) | daemon tasks and the `std.concurrency.executor` pool |
+| [02-channel.md](02-channel.md) | `Channel[T]`, `std.concurrency` `pmap`, `Task`, `std.concurrency.broadcast`, `trip()` |
+| [03-shared-and-timers.md](03-shared-and-timers.md) | `Shared[T]`, `Atomic[T]`, `AtomicInt`, `RwShared[T]`, concurrent collections |
+| [03-shared-and-timers.md](03-shared-and-timers.md) | `timer(ms)`, `wait:` |
+| [04-cancel.md](04-cancel.md) | `std.cancel`, cancellation points, `defer` under cancel |
+| [05-blocking-tasks.md](05-blocking-tasks.md) | blocking-context table, sockets, schedule-dependence checks |
+| [05-blocking-tasks.md](05-blocking-tasks.md) | what crosses a task boundary, and how |
+| [05-blocking-tasks.md](05-blocking-tasks.md) | daemon tasks and the `std.concurrency.executor` pool |
 
 ---
 
@@ -173,7 +173,7 @@ visible to the second task, and a task's own write (in-place, `q.push(x)`, `m[k]
 by reassignment) is visible to the parent and to every other task once the two are ordered by a
 `Channel`, a join or a box. A pool job reads the same globals. To share mutable state that
 two tasks write concurrently, use `Shared[T]` / `RwShared[T]` / `Atomic[T]`
-([03-shared.md](03-shared.md)) or a `Channel[T]`.
+([03-shared-and-timers.md](03-shared-and-timers.md)) or a `Channel[T]`.
 
 **The trade:** a send, a spawn argument and a box store cost one word whatever the value's size,
 and a race is your bug, as in Go. Go finds a race with `go run -race`; Chezzi has no race detector
@@ -281,7 +281,7 @@ like Go. This is **structured concurrency**: Python `trio` / `asyncio.TaskGroup`
 - **A `spawn` directly in a `parallel:` block joins at the block's end**, also under an `if` or a
   `for` in that block. A nested `parallel:` joins earlier, at its own dedent.
 - **Any other `spawn` is a daemon**, as with Go's `go f()`: nothing waits for it, and it dies when
-  the main task ends. The full rule is in [§8](08-executor.md#8-daemon--background-tasks).
+  the main task ends. The full rule is in [§8](05-blocking-tasks.md#8-daemon--background-tasks).
 - **A task *starts* at its `spawn`, not at that join** — Go's `go f()` ([§4](#4-execution-semantics)).
   The join is a **completion** barrier and nothing more: it guarantees the task is *done* by the
   dedent, never that it could not have started (and printed) earlier.
@@ -311,7 +311,7 @@ like Go. This is **structured concurrency**: Python `trio` / `asyncio.TaskGroup`
   # outer dedent: logger joins here
   ```
   For a task that must outlive its block, use a daemon or an `Executor`
-  ([08-executor.md](08-executor.md#8-daemon--background-tasks)).
+  ([05-blocking-tasks.md](05-blocking-tasks.md#8-daemon--background-tasks)).
 
 ---
 
@@ -331,7 +331,7 @@ How a `parallel:` block runs (`chezzi run`):
 
 1. Executing `spawn X` **evaluates the call's callee + arguments eagerly, at the spawn point** (Go's
    arg-evaluation timing), hands them to the task by handle
-   ([§7](07-sendability.md#7-what-crosses-a-task-boundary), M3.4), and **starts** the task on the innermost nursery. **The
+   ([§7](05-blocking-tasks.md#7-what-crosses-a-task-boundary), M3.4), and **starts** the task on the innermost nursery. **The
    parent then continues to the next statement immediately** — `spawn` does not block. A `parallel:`
    nursery entered **inside a spawned task** starts the same way, at every worker count: its tasks
    run on the existing workers without adding an OS thread, and the owner parks at its join,

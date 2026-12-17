@@ -15,7 +15,7 @@
 #
 # Edge-case semantics follow Python `os.path` where it is the Chezzi-natural choice (basename/
 # dirname/split/ext/splitext) and Go `path.Clean` for `normalize` (the one fully-specified lexical
-# algorithm). Each function's contract is documented inline and in docs/reference/stdlib/ §5.
+# algorithm). Each function's contract is documented inline and in docs/reference/stdlib/ §6.
 
 # `PathLike` (W7-8) -- the INPUT position of every path-taking std fn (Python `os.PathLike`, Rust
 # `AsRef<Path>`): `as_path(self) -> bytes` hands back the RAW OS bytes, so a non-UTF-8 filename never

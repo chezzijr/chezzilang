@@ -1,8 +1,8 @@
-# std.memoize golden — proves single-eval: the memoized fn increments a shared counter, so the
+# std.concurrency.sync memoize golden — proves single-eval: the memoized fn increments a shared counter, so the
 # counter's final value == the number of DISTINCT arguments (a cache hit does NOT re-run f).
 
 import std.io
-import std.memoize
+import std.concurrency.sync as memoize
 
 struct Counter:
     count: int

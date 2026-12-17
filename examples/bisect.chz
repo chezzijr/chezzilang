@@ -1,8 +1,8 @@
-# std.bisect golden — the full boundary matrix: empty, all-equal, both ends, duplicate boundary,
+# std.collections golden — the full boundary matrix: empty, all-equal, both ends, duplicate boundary,
 # and the two in-place inserts.
 
 import std.io
-import std.bisect
+import std.collections as bisect
 
 fn main():
     empty: List[int] = []

@@ -23,7 +23,7 @@
 import std.concurrency
 import Task from std.concurrency.executor
 import Eq, Hashable from std.cmp
-import memoize1 from std.memoize
+import memoize1 from std.concurrency.sync
 import Executor from std.concurrency.executor
 
 # A handle carries a `T!E`; these tests read a job that did not fault.

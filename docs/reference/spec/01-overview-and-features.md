@@ -1,3 +1,35 @@
+# Chezzi — Language Design Spec
+
+A fast, statically-typed, Python-feel scripting language. Hand-built in Rust.
+
+> **Status:** the core language, generics and nominal protocols, modules, iterators and
+> generators, `defer` + `recover:`, and concurrency (`spawn` / `parallel:`, `Channel`/`Shared`,
+> the `std.concurrency.executor` pool, an OS-thread M:N scheduler + netpoller + `std.net`) are
+> implemented. This spec owns the
+> *language design*. Build status and what comes next live in [`PROGRESS.md`](../../../PROGRESS.md).
+
+## Goals (ranked)
+
+1. **Self-contained**: the lexer, parser, type checker, VM and GC are hand-built on Rust `std` only. No transpiling, no codegen shortcuts, minimal dependencies.
+2. **Usable tool**: a bytecode VM; real modules so programs split into files.
+3. **LLM-friendly**: static types as guardrails, explicit signatures, machine-readable compiler errors, a small orthogonal grammar.
+
+Closest existing cousins (read, don't copy): **Crystal**, **Nim**.
+
+## Locked decisions
+
+| Decision | Choice |
+|----------|--------|
+| Implementation host | **Rust** |
+| Execution model | **Bytecode stack VM** (the only engine) |
+| Type system | **Static, local inference** (explicit param and return types; inferred locals; an inline expression body takes its expression's type) |
+| Surface syntax | **Indentation blocks** (Python-feel; lexer emits INDENT/DEDENT) |
+| Errors | **`T!E` / `T?` + `?`** (errors as values, no hidden control flow) |
+| Code organization | **Composition, not inheritance**: structs + methods + interfaces (nominal `protocol`s: a type lists what it conforms to), like Rust. No classes, no
+inheritance. |
+| Memory | **Mark-sweep GC** (hand-built; primitives unboxed) |
+| Name / ext / binary | **Chezzi** / `.chz` / `chezzi run foo.chz` |
+
 ## Language v1 — feature set
 
 **Core:** `int float bool str`, `List[T]`, `Map[K,V]`, `Set[T]`, `tuple`, `fn`, `struct`, `enum`,
@@ -7,7 +39,7 @@
 **Carriers.** `T?` and `T!E` are ordinary enums that the prelude declares. User code writes the types
 `T?` / `T!E`, the values `?x`, `!e`, `None` and the patterns `?v`, `!e`, `None`, so patterns and
 exhaustiveness treat them like a user enum. Any module can import the variants of its own enum with
-`import Red, Green from Color` ([`syntax.md` §12 "Variant import"](../syntax/16-imports.md)).
+`import Red, Green from Color` ([`syntax.md` §12 "Variant import"](../syntax/14-imports.md)).
 - `T!E` has two params, and `T!` = `T!Error` (E defaults to the built-in `Error` protocol).
   Diagnostics print types in this sugar (`int?`, `str!IoErr`, `int!`, `None!E`).
 - `None` as a type means "returns nothing". A `None!E` fn (also written `!E`) succeeds by a bare
@@ -43,7 +75,7 @@ exhaustiveness treat them like a user enum. Any module can import the variants o
   truncates. An unknown type char or a type/value mismatch is reported before any output
   (runtime-prefixed; `check` does not catch it). A bare interpolated ternary works; parenthesize it to
   give it a spec (`{(if b: 1 else: 2):>5}`). One module (`src/fmtspec.rs`) parses and formats specs.
-  Full grammar in [`syntax.md` §10](../syntax/14-strings.md).
+  Full grammar in [`syntax.md` §10](../syntax/12-strings.md).
 - **Literal forms**: int (`42`, `0xFF`/`0b1010`/`0o17`, `_` separators); float (`3.14`, scientific
   `6.022e23`/`1e3`/`1.5e-9`; any exponent ⇒ float); str in `"…"` or `'…'` (same escapes and
   interpolation), also **triple-quoted** `"""…"""` / `'''…'''` (unescaped quotes allowed inside), with
@@ -75,7 +107,7 @@ exhaustiveness treat them like a user enum. Any module can import the variants o
 methods; static methods and static protocol requirements through a bound; the `Iterator[T]` /
 `Iterable[T]` protocols and `yield` generators; match guards + range patterns; slicing + indexing
 protocols (`xs[a..b]`, negative indexing, `Index`/`IndexSet`/`Slice`); concurrency and `defer`; an
-in-language test framework (`assert`, `test fn`, `chezzi test`, see [`syntax.md §9c`](../syntax/13-testing-and-entry.md)).
+in-language test framework (`assert`, `test fn`, `chezzi test`, see [`syntax.md §9c`](../syntax/11-testing-and-entry.md)).
 Milestone history: [`PROGRESS.md`](../../../PROGRESS.md).
 
 **Non-goals (by design):** classes & inheritance (Chezzi is composition-only with nominal
@@ -147,7 +179,7 @@ at every instruction.
 
 **Still deferred:** a package registry and a native (AOT) backend; the Cranelift method
 JIT is the CLI's default engine since 2026-12-08. Dynamic C-ABI FFI (`extern "lib":`) is partly shipped; see
-[Native FFI](04-semantics.md#native-ffi) and the open design in
+[Native FFI](03-semantics-and-conversions.md#native-ffi) and the open design in
 [`ffi-and-packaging.md`](../../design/ffi-and-packaging.md).
 
 **`yield` / generators.** Any `fn` that uses `yield` is a generator; calling it returns a suspendable
@@ -263,7 +295,7 @@ collection/`<params>`/`<argList>` productions in [`grammar.bnf`](../grammar.bnf)
 - **A bare discarded `T!E`/`T?`** (at module top level, inside a function, or inside a `spawn:`/`defer:`
   block) is thrown away at run time, in every position alike. `chezzi check` **warns** on exactly those
   positions (Rust's `unused_must_use`; `r := …` / `_ := …` are the escapes). See
-  [`syntax.md` §9](../syntax/12-errors.md) for the position table.
+  [`syntax.md` §9](../syntax/10-errors.md) for the position table.
 - `?` is valid at module top level (the runtime unwinds the propagated `!e`/`None` at the program
   boundary) and inside a `T!E`/`T?`-returning fn. A **None-returning fn (a `main` you write included)
   may not use `?`**: it would swallow the error.

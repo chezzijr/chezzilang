@@ -3,7 +3,7 @@
 import Iterator from std.iter
 import std.concurrency
 import std.time as time
-import memoize1 from std.memoize
+import memoize1 from std.concurrency.sync
 import Executor from std.concurrency.executor
 
 # A handle carries a `T!E`; these tests read a job that did not fault.

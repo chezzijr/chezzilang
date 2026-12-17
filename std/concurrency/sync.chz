@@ -1,4 +1,4 @@
-# std.concurrency.sync — small synchronization primitives: `Once[T]`, `Semaphore`, `Event`, `Ticker`.
+# std.concurrency.sync — small synchronization primitives (`Once[T]`, `Semaphore`, `Event`, `Ticker`) and `memoize1`.
 # Pure Chezzi over the existing `Shared`, `Channel` and `time.timer`; no runtime or opcode support.
 #
 # WHY: `Shared[T]` is a mutex over ONE value, a `Channel` is a queue/hand-over, and `Broadcast` is
@@ -198,3 +198,22 @@ fn _tick_loop(ms: int, ticks: Channel[bool], stop: Channel[bool]):
                 return
             _ := time.timer(ms).recv():
                 _ := ticks.try_send(true)
+
+# ============================================================================
+# memoize1 — functools.cache-style result caching over one shared map.
+# ============================================================================
+# Cache lookup-or-compute, split out because a closure body is a single expression: the returned
+# wrapper delegates here so it can do the `T?` match + compute + store.
+fn _memo_get[K: Hashable, V](shared: concurrency.RwShared[Map[K, V]], f: fn(K) -> V, k: K) -> V:
+    match shared._get_key(k):
+        ?v:
+            return v
+        None:
+            pass
+    return shared._get_or_insert(k, f(k))
+
+# Wrap `f` so each distinct argument is computed once and cached. Returns a fn with the same
+# signature as `f`.
+fn memoize1[K: Hashable, V](f: fn(K) -> V) -> fn(K) -> V:
+    shared: concurrency.RwShared[Map[K, V]] = concurrency.RwShared({})
+    return fn(k: K) -> V: _memo_get(shared, f, k)

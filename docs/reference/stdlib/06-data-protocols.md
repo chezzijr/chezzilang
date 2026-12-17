@@ -1,4 +1,4 @@
-## 5. Pure-Chezzi modules
+## 6. Data, text and protocols
 
 These modules are written in Chezzi (`std/*.chz`) and use the same `import std.<name>` surface.
 
@@ -340,6 +340,44 @@ factory, for the same reason as `Deque`.)
 **Counter tie-break:** equal counts keep **insertion order**, because `map.keys()` yields insertion
 order **and** the list `sort_by` is a **stable** merge sort. Do not swap `sort_by` to an unstable sort.
 
+**Sorted-list binary-search helpers (formerly `std.bisect`):** `bisect_left(xs, x) -> int` (leftmost
+insertion index), `bisect_right(xs, x) -> int` (alias `bisect(xs, x)`, rightmost), `insort_left(xs, x)`
+and `insort_right(xs, x)` (insert in place, keeping the list sorted). They take a `List[T: Comparable]`
+that is already sorted ascending and compare with `<`; there is no `key` variant.
+
 **No ordered-map wrapper:** the builtin `map` is **already insertion-ordered**
 (`map.keys()`/`values()`/`for k,v in m` iterate in insertion order; `std.json`'s round-trip relies on
 it). Use the builtin `map`. There is no `OrderedMap` (and no move-to-end / LRU `popitem` primitive).
+
+### `std.codec` — schema derive, `Value` and `Shape`
+`import std.codec`. Declares the `Schema` protocol (`shape`, `build`, `dump`), the attribute macros
+`@rename("wire")` and `@rename_all("style")`, and the derive that generates the protocol methods for
+a struct or enum that lists `Schema`. `decode[T: Schema](s: str) -> T!` and
+`encode[T: Schema](v: T) -> str!` are the JSON-string pair.
+
+The module also owns the document model the derive works over (previously `std.experiment`):
+`Value` (`Null`, `Bool`, `Int`, `Float`, `Str`, `Arr`, `Obj` with checked `as_*`/`field` accessors),
+`Shape`, `ShapeField`, `ShapeVariant`, and the converters `value_of(json.Json) -> Value!` and
+`json_of_value(Value) -> json.Json!`. A listing module imports these names from `std.codec` too,
+because the protocol signatures and generated bodies spell them there. The derive handles scalar
+struct fields and scalar enum payloads only.
+
+### `std.meta` — compile-time macro syntax tree
+`import std.meta`. The AST types a `@macro` receives and returns: `Span`, `Stmt`, `Expr`,
+`ExprKind`, `Pat`, `Arm`, `TypeExpr`, `Attr`, `Field`, `Param`, `Member`, `Struct`, `Variant`,
+`Enum`, `Item`. Helpers: `ident(name)`, `gensym(prefix)`, `with_span(expr, span)`, `render(kind)`,
+`to_source` (on `Expr`), `pat_source(pat)` (on `Pat`), `quote_str`, and `compile_error[T](msg, span)` which stops expansion
+with a diagnostic. Attribute macros return `Attr`; declaration-position macros return `Item` or
+`Expr` as the marking requires. See [macros](../syntax/16-macros.md).
+
+### `std.ops` — operator and container protocols
+`import Add, Sub, ... from std.ops`. Protocol declarations only; operators need no import when the
+type lists the protocol. Arithmetic: `Add`, `Sub`, `Mul`, `Div`, `Mod`, `Neg`, `BitAnd`, `BitOr`,
+`BitXor`, `Shl`, `Shr`, the bundle `Arithmetic`, and `Num` (sealed to `int` and `float`).
+Containers: `Index[K, V]`, `IndexSet[K, V]`, `Slice[R]`, `Contains[Item]`.
+
+### `std.convert` — conversions between types
+`import From, TryFrom, Into, TryInto from std.convert`. `From[S]` (`from(x: S) -> Self`) and
+`TryFrom[S]` (`try_from(x: S) -> Self!`) are static; `Into[T]` (`into(self) -> T`) and
+`TryInto[T]` (`try_into(self) -> T!`) are instance methods overloaded by target type. A pair has at
+most one conversion direction.

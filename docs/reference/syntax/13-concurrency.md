@@ -32,9 +32,9 @@ main()
 - **Any other `spawn` is a daemon**, as with Go's `go f()`. A helper called from the block, a
   closure, a `spawn:` body and a `defer:` body are their own bodies, so a `spawn` there is a daemon.
   Nothing waits for a daemon. It dies when the main task ends, without running its `defer`s, and its
-  fault ends the run. The full rule: [`08-executor.md`](../concurrency/08-executor.md).
+  fault ends the run. The full rule: [`05-blocking-tasks.md`](../concurrency/05-blocking-tasks.md).
 - **The call form takes a call**, as `defer` does (one rule and one message for both, see
-  [`12-errors.md`](12-errors.md) "What `defer` (and `spawn`) can call"): `spawn x` is a parse error,
+  [`10-errors.md`](10-errors.md) "What `defer` (and `spawn`) can call"): `spawn x` is a parse error,
   ``spawn requires a function or method call (`spawn f(x)`) or a block (`spawn:`) ``.
 - **`return`, `break` and `continue` inside a `spawn:` block are compile errors**
   (`'return' is not allowed inside a spawn block: a spawned task has no caller to return to`;
@@ -81,7 +81,7 @@ fn start_logger(log: Channel[str]):
 - `net.Socket` / `net.Listener` and `std.ffi`'s `ptr` / `owned_str` / widths are type-only:
   `net.Socket(...)` is rejected. `time.timer` in type position is `module 'time' has no type 'timer'`.
 - The ladder: a value one task writes → a value tasks share and order by a join or a `Channel` →
-  `Shared[T]` (writes under a guard). See [`03-shared.md`](../concurrency/03-shared.md).
+  `Shared[T]` (writes under a guard). See [`03-shared-and-timers.md`](../concurrency/03-shared-and-timers.md).
 
 **`wait:` (select)** races channel `recv` and `send` arms; the first ready arm wins, in source order.
 
@@ -106,4 +106,4 @@ fn start_logger(log: Channel[str]):
 local, an argument and a spawned receiver are the parent's own, so a write in the task is seen after
 the join (§3, "Closure capture"). A module global is the run's one copy (M3.1). Every value can
 cross; a module is a qualifier, not a value. Two tasks that write one value with no join, `Channel`
-or box between them race (see [§7](../concurrency/07-sendability.md)).
+or box between them race (see [§7](../concurrency/05-blocking-tasks.md)).

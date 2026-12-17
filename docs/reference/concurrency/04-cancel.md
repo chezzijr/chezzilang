@@ -86,7 +86,7 @@ At larger depth `cancelled()` is quadratic: 0.53 µs at depth 0, 178 µs at 100,
 
 **Deterministic deadline.** A timeout's deadline is checked via `monotonic()` *at poll time* — no
 background canceller task — so a self-polling timeout loop stops on time identically across runs.
-(`done()`'s deadline delivery rides the `timer(ms)` path, [§6c](04-timer-wait.md).)
+(`done()`'s deadline delivery rides the `timer(ms)` path, [§6c](03-shared-and-timers.md).)
 
 **Cooperative contract.** A token *signals* cancellation; it cannot forcibly interrupt. The kernel
 preempts a pure-CPU sibling on its OS thread and the cancel lands, but WHERE it lands is a scheduling

@@ -13,11 +13,11 @@
 To force a parse in a script, call the prelude's universe helpers (no import needed):
 `expect("42".to_int(), "day 1")` returns `42` or panics with the message and the parse error;
 `unwrap` is the `T?` form
-([errors](../syntax/12-errors.md#force-helpers-unwrap-and-expect-prelude)).
+([errors](../syntax/10-errors.md#force-helpers-unwrap-and-expect-prelude)).
 
 Display is interpolation, `"{n}"`, or the intrinsic method `n.str()` (wave 24 F4): a scalar's
 `str`/`eq`/`hash`/`compare` and operator methods (`(5).add(3)`) are ordinary methods, read from its
-std protocol's requirement (`docs/reference/syntax/07-structs.md`, "A type's method set"). The prelude's
+std protocol's requirement (`docs/reference/syntax/05-structs.md`, "A type's method set"). The prelude's
 `native struct` headers own those protocol lists: `int` lists `Comparable`, `Eq`, `Stringable`,
 `Hashable`, all eleven arithmetic/operator protocols, `From[bool]` and `TryFrom[str]`; `float` lists the
 same comparisons and `Add`/`Sub`/`Mul`/`Div`/`Mod`/`Neg` plus its two conversions; `bool` lists `Eq`,
@@ -162,7 +162,7 @@ Index a map with `m[k]` (read/write); iterate with `for k, v in m:`.
 
 > **Set operators.** `\| & - ^` on two `Set[T]` are union / intersection / difference /
 > symmetric-difference, identical to the methods above (`^` has no method form). Lists support `+`
-> (concat); a list repeats with `repeat`, not `*`; see [`syntax.md` §4](../syntax/03-operators.md).
+> (concat); a list repeats with `repeat`, not `*`; see [`syntax.md` §4](../syntax/03-operators-and-functions.md).
 
 > **Cyclic keys fault (recoverably).** Map/Set membership and key-equality (`contains`, `get`, `remove`,
 > `insert`, `m[k]`, `in`, set algebra, and `List.contains`/`index_of`/`unique`/`dedup`) are *defined by*

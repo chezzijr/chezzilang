@@ -3113,7 +3113,7 @@ fn optional_int_has_no_ordering() {
 
 /// One program per way to order an optional: every operator, `.compare()`, `sort`/`min`/`max`, the
 /// `Comparable` and `Num` bounds, nested tuple and `List`, the `[K: Comparable]` methods and the
-/// `std.cmp` / `std.bisect` generics. `p` is the payload type. Returns `(cell name, imports, body)`.
+/// `std.cmp` / `std.collections` bisect generics. `p` is the payload type. Returns `(cell name, imports, body)`.
 fn optional_order_cells(p: &str) -> Vec<(String, &'static str, String)> {
     let mut cells: Vec<(String, &'static str, String)> = Vec::new();
     for op in ["<", "<=", ">", ">="] {
@@ -3124,7 +3124,7 @@ fn optional_order_cells(p: &str) -> Vec<(String, &'static str, String)> {
     let key = format!("xs: List[{p}], f: fn({p}) -> {p}?");
     let none = "";
     let cmp = "import std.cmp\n";
-    let bis = "import std.bisect\n";
+    let bis = "import std.collections as bisect\n";
     let rows: Vec<(&str, &str, String)> = vec![
         (
             "compare",

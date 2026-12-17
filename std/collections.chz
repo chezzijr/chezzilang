@@ -1,7 +1,8 @@
 # std.collections — pure-Chezzi single-threaded generic data structures.
 #
 # A pure-Chezzi dogfood module: NO native Rust, NO seam. Three generic structs over T built on the
-# builtin `list`/`map`, deterministic at every worker count on the sole M:N engine.
+# builtin `list`/`map`, deterministic at every worker count on the sole M:N engine, plus sorted-list
+# binary-search helpers (`bisect_left`/`bisect_right`/`insort_*`, formerly `std.bisect`).
 #
 # ===== EMPTY SEMANTICS (load-bearing, consistent across all three types) =====
 # Every removal/peek returns T? — Heap.pop/peek, Deque.pop_front/pop_back/peek_front/peek_back.
@@ -13,7 +14,7 @@
 # insertion order; std.json's round-trip relies on it). So there is no ordered-map wrapper here — use
 # the builtin `map` directly. (No move-to-end/popitem LRU primitive is provided either; out of scope.)
 #
-# See docs/reference/stdlib/ §5 for the full contract.
+# See docs/reference/stdlib/ §6 for the full contract.
 
 # `Sized` — a finite size (Python `collections.abc.Sized`). A bound needs
 # `import Sized from std.collections`. `is_empty` is a default: every sized type gets it, and
@@ -254,3 +255,56 @@ struct Counter[T: Hashable](Iterable[(T, int)]):
 # bind T. Construct directly: `c: Counter[str] = Counter({})` or `Counter[str]({})`. An unannotated
 # local `c := Counter({})` takes T from a later use in its scope (`c.add("a")`) and errors at its
 # binding line if its scope ends unresolved; at module level the type must be written on that line.
+
+# ----- sorted-list binary search (formerly std.bisect) ------------------------------------------
+# Leftmost index `i` in `[0, len]` such that inserting `x` at `i` keeps `xs` sorted and every element
+# before `i` is `< x` (equal elements end up to the RIGHT of `i`).
+fn bisect_left[T: Comparable](xs: List[T], x: T) -> int:
+    lo := 0
+    hi := xs.len()
+    while lo < hi:
+        mid := (lo + hi) / 2
+        if xs[mid] < x:
+            lo = mid + 1
+        else:
+            hi = mid
+    return lo
+
+# Rightmost index `i` in `[0, len]` such that inserting `x` at `i` keeps `xs` sorted and every element
+# before `i` is `<= x` (equal elements end up to the LEFT of `i`).
+fn bisect_right[T: Comparable](xs: List[T], x: T) -> int:
+    lo := 0
+    hi := xs.len()
+    while lo < hi:
+        mid := (lo + hi) / 2
+        if x < xs[mid]:
+            hi = mid
+        else:
+            lo = mid + 1
+    return lo
+
+# Alias for `bisect_right` (Python's `bisect.bisect`).
+fn bisect[T: Comparable](xs: List[T], x: T) -> int:
+    return bisect_right(xs, x)
+
+# Insert `x` into `xs` before any equal elements, keeping it sorted. O(n) grow-then-shift, same cost
+# as Python's `insort`. (`List.insert` exists and would do the same shift; the hand-rolled loop is
+# kept only because it is already here and equally O(n).)
+fn insort_left[T: Comparable](xs: List[T], x: T):
+    i := bisect_left(xs, x)
+    xs.push(x)
+    j := xs.len() - 1
+    while j > i:
+        xs[j] = xs[j - 1]
+        j = j - 1
+    xs[i] = x
+
+# Insert `x` into `xs` after any equal elements, keeping it sorted.
+fn insort_right[T: Comparable](xs: List[T], x: T):
+    i := bisect_right(xs, x)
+    xs.push(x)
+    j := xs.len() - 1
+    while j > i:
+        xs[j] = xs[j - 1]
+        j = j - 1
+    xs[i] = x

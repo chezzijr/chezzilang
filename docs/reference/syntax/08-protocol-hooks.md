@@ -195,7 +195,7 @@ The prebuilt **`Hashable`** protocol (`hash(self) -> int`, and it embeds `Eq`) g
   protocols (owner decision 2026-10-21; Rust accepts a nullable wrapper of an integer as a key).
 - A struct or enum key is hashed by `hash()` and confirmed by its own `eq`.
 - Contract: two keys that `==` calls equal must hash equal (see the `eq` limits in
-  [Protocols](09-protocols.md#equality-eq)).
+  [Protocols](07-protocols.md#equality-eq)).
 - In a `[T: Hashable]` body `x.hash()` is the hash the container uses. The number is unspecified (a
   build-dependent 64-bit value, possibly negative).
 

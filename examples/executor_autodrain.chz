@@ -2,7 +2,7 @@
 # C5 concurrency: Go's exit rule. A pool the program never shuts down is a set of daemon workers:
 # nothing waits for it, so the program ends at once and queued jobs never run. The idiom is
 # `defer ex.shutdown()` — then every submitted job runs before the function returns. A test's end
-# cancels the pool's daemons instead (see docs/reference/concurrency/08-executor.md).
+# cancels the pool's daemons instead (see docs/reference/concurrency/05-blocking-tasks.md).
 
 import Executor from std.concurrency.executor
 import std.time

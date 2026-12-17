@@ -60,6 +60,7 @@ The core language is implemented through M24 and still evolves:
   infallible, decompression is `!e` on corrupt/truncated input (gzip CRC-32, zlib Adler-32, raw
   DEFLATE truncation only), `gunzip` decodes every concatenated member and rejects trailing garbage,
   and every decoder caps output at 256 MiB per call so a bomb is `!e`;
+- stdlib module cleanup (2026-12-17): `std.experiment` merged into `std.codec`, `std.concurrency.pmap` into `std.concurrency`, `std.bisect` into `std.collections`, `std.memoize` into `std.concurrency.sync`; the module index is `docs/reference/stdlib/00-modules.md`. Docs subdirs were also consolidated the same day (69 -> 56 files; see `docs/README.md`).
 - the P2 `std.datetime` timezones (2026-12-13, plan `2026-12-12-stdlib-p2`): a pure-Chezzi TZif
   reader (v1/v2+ transition tables and the POSIX footer rule) over `/usr/share/zoneinfo`;
   `zone(name)`, `Zone.offset_at(epoch)` (seconds east of UTC), `DateTime.in_zone` returning a
@@ -142,7 +143,7 @@ for a pool the program never shut down, as Go's exit rule; under `chezzi test` i
 test's daemons. The VM keeps no Executor machinery: `Obj::Executor`, `Op::NewExecutor`, the
 scheduler job slots, the `ExecutorJoin` wait, the held-job cap and the per-test and exit joins are
 gone, and `tests/owner_guards.rs` bans their symbols. Docs:
-[`08-executor.md`](docs/reference/concurrency/08-executor.md). Tests:
+[`05-blocking-tasks.md`](docs/reference/concurrency/05-blocking-tasks.md). Tests:
 `tests/chz/stdlib/executor_std_test.chz`, `src/vm/tests/executor_std.rs`.
 
 `chezzi test` shows a failing test's captured stdout under its line and its stderr on fd 2 by

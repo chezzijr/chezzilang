@@ -82,9 +82,9 @@ signature, `Error.origin` is one, and the std set is `Sized.is_empty` and `Eq.ne
 |---|---|
 | `ref T` / `Ref[T]` | removed: scalar aliasing only; use a one-field `struct` in a task, `Shared[T]` across tasks |
 | `cast[T](val: Any) -> T?` | no consumer: the owner ruled against leaning on `Any`. If it returns, only `cast[Scalar]`, `cast[str]`, a bare container kind and a named struct/enum are sound; a parameterized target needs runtime type tags |
-| `Into` | done (2026-11-06): an instance `into(self) -> T` / `try_into(self) -> T!` per target, picked by `x.into[T]()` (bottom-up inference, so the target is written); no blanket `into` from a `from`; several owners of one conversion pair are allowed (no blanket impl). `Into[T]`/`TryInto[T]` are bounds too: the type lists the target it provides ([`05-conversions.md`](../reference/spec/05-conversions.md)) |
-| `TryFrom` | done (2026-11-05): `try_from(x: S) -> Self!`, the fallible twin of `from`, as a bound `[T: TryFrom[S]]`; a `Self!` `from` cannot meet `From[S]`. `int`/`float` witness `From[bool]` and `TryFrom[str]` ([`05-conversions.md`](../reference/spec/05-conversions.md)) |
-| multi-source `From` | done (2026-11-05): one static `from` overload per source type, picked by the argument's type ([`05-conversions.md`](../reference/spec/05-conversions.md)); since 2026-11-06 any parameterized protocol the declaring module sees keys overloads ([`09-protocols.md`](../reference/syntax/09-protocols.md#a-parameterized-protocol-keys-overloads)); free overloading of plain methods stays banned |
+| `Into` | done (2026-11-06): an instance `into(self) -> T` / `try_into(self) -> T!` per target, picked by `x.into[T]()` (bottom-up inference, so the target is written); no blanket `into` from a `from`; several owners of one conversion pair are allowed (no blanket impl). `Into[T]`/`TryInto[T]` are bounds too: the type lists the target it provides ([`03-semantics-and-conversions.md`](../reference/spec/03-semantics-and-conversions.md)) |
+| `TryFrom` | done (2026-11-05): `try_from(x: S) -> Self!`, the fallible twin of `from`, as a bound `[T: TryFrom[S]]`; a `Self!` `from` cannot meet `From[S]`. `int`/`float` witness `From[bool]` and `TryFrom[str]` ([`03-semantics-and-conversions.md`](../reference/spec/03-semantics-and-conversions.md)) |
+| multi-source `From` | done (2026-11-05): one static `from` overload per source type, picked by the argument's type ([`03-semantics-and-conversions.md`](../reference/spec/03-semantics-and-conversions.md)); since 2026-11-06 any parameterized protocol the declaring module sees keys overloads ([`07-protocols.md`](../reference/syntax/07-protocols.md#a-parameterized-protocol-keys-overloads)); free overloading of plain methods stays banned |
 
 ---
 
@@ -152,7 +152,7 @@ counts, a measurement on `benches/run.chz`, and the delta recorded in `benchmark
 | **Shrink `Obj` below 64 B** | `Module` is boxed (88 → 64 B). Below 64 B needs `MapData`/`SetData` boxed too, but SSO sized strings to fill the inline `Obj`. A trade-off: measure first |
 | **HOF borrow-release clone** | `map`/`filter`/`fold` clone the list (`self.heap.get(h).clone()`) to release the heap borrow before `invoke_value`. A `Vm` split (`&mut ExecState` + `&Heap`) removes it. Structural refactor |
 | `for`-loop snapshot (`ListClone`) + per-char alloc | blocked by the for-loop's observable snapshot semantics |
-| value structs, packed storage | see [`value-structs.md`](value-structs.md) and [`packed-storage.md`](packed-storage.md) |
+| value structs, packed storage | see [`value-structs.md`](value-structs.md) and [`value-structs.md`](value-structs.md) |
 
 ### Leads
 

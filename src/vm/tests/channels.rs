@@ -351,13 +351,13 @@ fn bounded_channel_inline_builder_full_send_faults_not_hang() {
     }
 }
 
-// ----- std.concurrency.pmap: scoped parallel-map helpers (Item 2) -----
+// ----- std.concurrency pmap: scoped parallel-map helpers (Item 2) -----
 
 /// `pmap` returns results in SUBMISSION order (sort-by-index, never completion order), asserted
 /// against a literal golden. Uses the real embedded std module, so it also proves discovery.
 #[test]
 fn pmap_submission_order() {
-    let src = "import pmap from std.concurrency.pmap\n\
+    let src = "import pmap from std.concurrency\n\
                fn main():\n\
                \x20   print(pmap([1, 2, 3, 4], fn(x: int) -> int: x * 2))\n\
                main()\n";
@@ -367,7 +367,7 @@ fn pmap_submission_order() {
 /// `pmap_limited` gives the same submission-order result as `pmap` regardless of the in-flight cap.
 #[test]
 fn pmap_limited_matches_pmap() {
-    let src = "import pmap_limited from std.concurrency.pmap\n\
+    let src = "import pmap_limited from std.concurrency\n\
                fn main():\n\
                \x20   print(pmap_limited([1, 2, 3, 4, 5, 6, 7, 8], fn(x: int) -> int: x + 100, 2))\n\
                main()\n";
@@ -667,7 +667,7 @@ fn pmap_limited_bounds_in_flight() {
     // and decremented on exit, so it never exceeds the number of tasks running `f` at once — which the
     // token bucket caps at `limit`. `mx` records the peak, so `mx <= limit` proves the bound holds.
     let src = "import std.concurrency\n\
-               import pmap_limited from std.concurrency.pmap\n\
+               import pmap_limited from std.concurrency\n\
                fn main():\n\
                \x20   cur := concurrency.Atomic(0)\n\
                \x20   mx := concurrency.Atomic(0)\n\

@@ -2141,7 +2141,7 @@ fn a_type_import_and_a_later_value_bind_the_name_twice() {
 
 /// A second import of one name is one error, not one per pass over the import. Two modules that
 /// share a last segment are legal, and a bare read of that segment is ambiguous (TICKET-175,
-/// `docs/reference/syntax/16-imports.md`).
+/// `docs/reference/syntax/14-imports.md`).
 #[test]
 fn a_second_import_of_a_name_is_reported_once() {
     let count = |files: &[(&str, &str)], needle: &str| {

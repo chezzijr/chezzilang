@@ -2,12 +2,12 @@
 # its derive from `std.codec` and declares NO local protocol and NO local derive copy — the
 # generated `shape`/`build`/`dump` come from the marking on the std protocol.
 #
-# `Value`/`Shape`/`ShapeField` are imported from `std.experiment` because the protocol's
+# `Value`/`Shape`/`ShapeField` are imported from `std.codec` because the protocol's
 # signatures (and the generated bodies spliced into this module) spell those names here.
 
 import std.json
 import Schema, rename, rename_all, decode, encode from std.codec
-import Shape, ShapeField, ShapeVariant, Value, value_of from std.experiment
+import Shape, ShapeField, ShapeVariant, Value, value_of from std.codec
 
 struct User(Schema):
     id: int

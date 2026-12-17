@@ -45,7 +45,7 @@ fn std_internal_names_are_hidden_from_user_modules() {
     // caller exists.
     let callers = [
         include_str!("../../../std/concurrency/collection.chz"),
-        include_str!("../../../std/memoize.chz"),
+        include_str!("../../../std/concurrency/sync.chz"),
     ];
     for (head, coll, names) in super::expr::RWSHARED_VIEWS {
         let init = match *head {
@@ -123,7 +123,7 @@ fn std_internal_names_are_hidden_from_user_modules() {
         ("std.concurrency.executor", "_run_job"),
         ("std.concurrency.executor", "_Job"),
         ("std.fs", "_exists"),
-        ("std.concurrency.pmap", "_PmapCell"),
+        ("std.concurrency", "_PmapCell"),
     ] {
         assert!(
             members
@@ -275,7 +275,7 @@ fn std_internal_names_are_hidden_from_user_modules() {
     entry_ok(
         "struct S:\n    n: int\n    fn _helper(self) -> int:\n        return self.n\nprint(S(1)._helper())\n",
     );
-    entry_ok("import pmap from std.concurrency.pmap\nprint(pmap([1], fn(x: int) -> int: x))\n");
+    entry_ok("import pmap from std.concurrency\nprint(pmap([1], fn(x: int) -> int: x))\n");
     // The seal is for EVERY module: a user module's `_` member and `_` type are private too.
     let errs = check_files(&[
         (

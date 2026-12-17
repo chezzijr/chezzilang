@@ -158,7 +158,7 @@ fn mk_sched_with(total: usize, cancel: Arc<AtomicBool>) -> MnSched {
 }
 
 /// Run `src` from a temp entry file (a real graph resolve, so `import … from
-/// std.concurrency.pmap` pulls the embedded module), for the caller to assert against a literal
+/// std.concurrency` pulls the embedded module), for the caller to assert against a literal
 /// expected. Asserts the run itself was clean.
 #[cfg(test)]
 fn pmap_both(tag: &str, src: &str) -> String {

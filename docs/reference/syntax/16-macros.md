@@ -162,8 +162,7 @@ and the checker then reports the missing member.
 `std.codec` owns such a marking for its `Schema` protocol, so a type needs no local derive copy:
 
 ```chezzi
-import Schema from std.codec
-import Shape, ShapeField, Value from std.experiment
+import Schema, Shape, ShapeField, Value from std.codec
 
 struct User(Schema):
     id: int
@@ -175,9 +174,9 @@ User(1, "ann").dump()          # generated Value.Obj({"id": Value.Int(1), "name"
 
 `Shape`/`ShapeField`/`Value` are imported in the listing module because the protocol's signatures
 — and the generated bodies spliced into it — spell those names there. `std.codec` also provides the
-generic `decode[T: Schema]` / `encode[T: Schema]` pair over `Value`. `std.json` itself has no
-`Schema` adapter yet: that waits for one shared `Value`/`Json` tree (`std.experiment` imports
-`std.json`, so json → codec → experiment → json would be a cycle).
+generic `decode[T: Schema](s: str) -> T!` / `encode[T: Schema](v: T) -> str!` pair over JSON
+text. `std.json` itself has no `Schema` adapter yet: that waits for one shared `Value`/`Json` tree
+(`std.codec` imports `std.json`, so json → codec → json would be a cycle).
 
 `std.codec`'s derive handles a struct or an enum. In a struct, the document is an object of its
 fields. In an enum, a variant travels as its bare wire name (a unit variant), `{"V": p}` (one

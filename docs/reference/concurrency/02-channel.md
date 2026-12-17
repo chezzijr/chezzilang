@@ -58,7 +58,7 @@ c := bch.cap()             # capacity: 2 here; 0 for a rendezvous Channel[T](0);
   every task of the run is blocked: one global check, Go's own detector (`fatal error: all
   goroutines are asleep - deadlock!`). A run-wide count of the tasks that are not asleep drops to 0
   while tasks are still alive, and the run ends with `deadlock: every task is blocked`, then every
-  task listed at its wait (`05-cancel.md`, the deadlock report). A task running, runnable, asleep
+  task listed at its wait (`04-cancel.md`, the deadlock report). A task running, runnable, asleep
   on a timer, or waiting on IO, stdin or a C call is awake. A `spawn`ed producer is already running
   when the body reaches its `recv`, so Go's plainest channel idiom works verbatim.
 
@@ -107,7 +107,7 @@ c := bch.cap()             # capacity: 2 here; 0 for a rendezvous Channel[T](0);
   a ticker, a server), the run hangs, as in Go. `chezzi test --timeout` is the backstop.
 
   No task runs its `defer`s on a fatal deadlock: the frames are dropped where they stand, as Go's
-  `fatal error` does ([05-cancel.md](05-cancel.md#6e-stdcancel--cooperative-cancellation--timeouts),
+  `fatal error` does ([04-cancel.md](04-cancel.md#6e-stdcancel--cooperative-cancellation--timeouts),
   "a genuine deadlock does not run `defer`s"). A cleanup that blocks forever after a fault or a
   cancel, with every task asleep, is the deadlock, and the fault text is not printed (Go: a
   panicking goroutine blocked in a deferred call ends `all goroutines are asleep`).
@@ -173,7 +173,7 @@ c := bch.cap()             # capacity: 2 here; 0 for a rendezvous Channel[T](0);
   `T!RecvError`, what `recv` returns). It is picked like any ready arm, in source order, after the
   buffered values drain; in a loop it fires on every pass until a guard switches it off (Go's `select`
   picks `<-closed` the same way). Rules and examples:
-  [04-timer-wait.md](04-timer-wait.md#6d-wait--racing-multiple-channel-receives).
+  [03-shared-and-timers.md](03-shared-and-timers.md#6d-wait--racing-multiple-channel-receives).
 
   ```chezzi
   done := Channel[bool](0)
@@ -187,24 +187,14 @@ c := bch.cap()             # capacity: 2 here; 0 for a rendezvous Channel[T](0);
   it until it is closed and empty (Rust `rx.iter().collect()`, Go `for v := range ch`), so `List.from_iter(ch)`
   blocks until a sender closes it.
 
-### 5a. `std.concurrency.pmap` — scoped parallel map (the ergonomic wrapper)
+### 5a. Scoped parallel map (`pmap`)
 
-The report-channel + one-`spawn`-per-element + join + reassemble pattern is common enough that
-`std.concurrency.pmap` bakes it in (pure Chezzi over a `parallel:` nursery + `Channel`):
-
-- `pmap[T, U](xs, f) -> List[U]` — spawn a task per element, run `f` in parallel, results in
-  **submission order**.
-- `pmap_limited[T, U](xs, f, limit) -> List[U]` — same, capping in-flight `f`-executions at `limit`
-  via a channel-as-semaphore token bucket (also the standard **concurrency limiter**; `limit > 0`).
-
-Both live in the **submodule** `std.concurrency.pmap`, not on `std.concurrency` itself, so the
-spelling is `import std.concurrency.pmap` then `pmap.pmap(xs, f)` / `pmap.pmap_limited(xs, f, n)` —
-`concurrency.pmap(...)` is a `module 'concurrency' has no member 'pmap'` type error.
-
-Determinism comes from reassembling by submission INDEX (`sort_by_key`), never completion order — so
-the result is byte-identical at every worker count. The nursery lives inside the helper and joins
-before the collect (a task can't outlive the call); each task holds `f` by handle (M3.4).
-See [`stdlib.md`](../stdlib/01-builtins.md) for signatures.
+The report-channel + one-`spawn`-per-element + join + reassemble pattern is baked into
+`std.concurrency` as `pmap` and `pmap_limited` (formerly the `std.concurrency.pmap` submodule):
+`import pmap, pmap_limited from std.concurrency`. Results come back in submission order (the helper
+sorts by index, so the output is byte-identical at every worker count), and the nursery lives inside
+the helper, so a task can never outlive the call. See
+[`07-cli-concurrency.md`](../stdlib/07-cli-concurrency.md) for signatures and the limiter semantics.
 
 ### 5b. `std.concurrency.executor.Task` — result handles for `Executor` work
 

@@ -1,26 +1,26 @@
 # Chezzi — Syntax Reference
 
 A scannable cheat-sheet for the whole language. Revise from this; feed it to an LLM as context.
-For the *why* behind each choice see [`spec.md`](../spec/01-overview.md); for token names see
+For the *why* behind each choice see [`spec.md`](../spec/01-overview-and-features.md); for token names see
 [`src/lexer/mod.rs`](../../../src/lexer/mod.rs).
 
 Chapters (`chezzi docs syntax` prints them in this order):
 
 1. [Lexical basics and literals](01-lexical-and-literals.md) (§1, §2)
 2. [Variables and types](02-variables-and-types.md) (§3)
-3. [Operators](03-operators.md) (§4)
-4. [Functions](04-functions.md) and [function values](05-function-values.md) (§5)
-5. [Control flow, indexing, comprehensions](06-control-flow.md) (§6, §6b, §6c)
-6. [Structs](07-structs.md) (§7)
-7. [Generics](08-generics.md), [protocols](09-protocols.md) and [protocol hooks](10-protocol-hooks.md) (§7b)
-8. [Enums and pattern matching](11-enums-and-match.md) (§8)
-9. [Errors](12-errors.md) (§9)
-10. [Testing and program entry](13-testing-and-entry.md) (§9c, §9b)
-11. [Strings and interpolation](14-strings.md) (§10)
-12. [Concurrency](15-concurrency.md) (§11b)
-13. [Imports and modules](16-imports.md) (§12)
-14. [FFI](17-ffi.md) (§12b)
-15. [Native declarations, stdlib, full example](18-native-decls-and-example.md) (§12c to §13)
+3. [Operators](03-operators-and-functions.md) (§4)
+4. [Functions](03-operators-and-functions.md) and [function values](04-function-values-and-control-flow.md) (§5)
+5. [Control flow, indexing, comprehensions](04-function-values-and-control-flow.md) (§6, §6b, §6c)
+6. [Structs](05-structs.md) (§7)
+7. [Generics](06-generics.md), [protocols](07-protocols.md) and [protocol hooks](08-protocol-hooks.md) (§7b)
+8. [Enums and pattern matching](09-enums-and-match.md) (§8)
+9. [Errors](10-errors.md) (§9)
+10. [Testing and program entry](11-testing-and-entry.md) (§9c, §9b)
+11. [Strings and interpolation](12-strings.md) (§10)
+12. [Concurrency](13-concurrency.md) (§11b)
+13. [Imports and modules](14-imports.md) (§12)
+14. [FFI](15-ffi-and-native-decls.md) (§12b)
+15. [Native declarations, stdlib, full example](15-ffi-and-native-decls.md) (§12c to §13)
 
 ---
 
@@ -55,7 +55,7 @@ struct Point:
   deeper and either it opens with `.` / `?.` or the line before ends with `.` / `?.`. Those lines emit
   no NEWLINE / INDENT / DEDENT: the chain is one logical line. Any other next line ends the statement.
   A same-indent or dedented dot stays a syntax error. See
-  [operators](03-operators.md#4-operators--precedence).
+  [operators](03-operators-and-functions.md#4-operators--precedence).
 - **Identifiers:** letter or `_`, then letters/digits/`_`. Case-sensitive.
 - **Doc-comments:** the plain `#` lines *immediately above* a declaration (`fn`/method, `struct`,
   `enum`, `protocol`, `type` alias, top-level binding) are its doc.

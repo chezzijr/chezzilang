@@ -3,7 +3,7 @@
 
 import std.json
 import Schema, decode, encode, rename, rename_all from std.codec
-import Shape, ShapeField, Value, value_of from std.experiment
+import Shape, ShapeField, Value, value_of from std.codec
 
 @rename_all("camelCase")
 struct User(Schema):

@@ -2,7 +2,7 @@
 
 **Status: proposal, not started** (stored/cross-thread callbacks, the opaque-handle "userdata" value,
 and the package registry). The shipped FFI surface is in
-[`spec.md`](../reference/spec/01-overview.md) "Native FFI" and the `extern "lib":` chapter of the syntax
+[`spec.md`](../reference/spec/01-overview-and-features.md) "Native FFI" and the `extern "lib":` chapter of the syntax
 reference.
 
 ## TL;DR
@@ -233,7 +233,7 @@ recompile-from-source        = pip sdist fallback
 
 ## See also
 
-- [`spec.md`](../reference/spec/01-overview.md): "Native FFI" (Level-2/3 detail, v1 limits FFI-2/3/7) and
+- [`spec.md`](../reference/spec/01-overview-and-features.md): "Native FFI" (Level-2/3 detail, v1 limits FFI-2/3/7) and
   "Still deferred".
 - [`roadmap.md` §4](roadmap.md#4-optimizations-open-levers): perf levers and the Cranelift JIT.
 - `src/native/mod.rs`: the `Host`/`NativeRet`/`NativeFn` seam.

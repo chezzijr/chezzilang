@@ -15,7 +15,7 @@ import RwShared, Shared from std.concurrency
 import Executor from std.concurrency.executor
 import Task from std.concurrency.executor
 import Broadcast from std.concurrency.broadcast
-import memoize1 from std.memoize
+import memoize1 from std.concurrency.sync
 import std.time as time
 
 test fn shared_get_then_a_write_is_seen_by_the_box():

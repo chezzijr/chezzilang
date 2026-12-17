@@ -58,7 +58,7 @@ field, mutated through `self`.
   `  also <STATUS> (file:line:col) msg` with its frames (an `after_each` that fails after the body
   did, a daemon that faults after the test failed), and `--errors=json` lists them in the test's
   `"also"` array. The counts stay one per test. The rule per source:
-  [08-executor.md](../concurrency/08-executor.md#daemons-under-chezzi-test).
+  [05-blocking-tasks.md](../concurrency/05-blocking-tasks.md#daemons-under-chezzi-test).
   A test that does not pass (`FAIL`, `ERROR`, `TIMED-OUT`, `OVER-MEMORY`) shows its captured stdout
   indented under its line and its stderr on fd 2, as `cargo test` does; `--show-output` also shows
   a passing test's output. Output from shared setup (module top-level code, a suite's fields,

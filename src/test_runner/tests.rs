@@ -1813,7 +1813,7 @@ fn a_netpoller_aborted_task_still_runs_its_defers() {
 /// A `--timeout` join waits for the jobs it cancelled, so their `defer`s run before the test ends,
 /// and a job inside a blocking host call delays that end until the call returns, as a `parallel:`
 /// task does (owner, 2026-11-25, plan `2026-11-25-timeout-executor-settle`;
-/// `docs/reference/syntax/13-testing-and-entry.md`). This reverses W7-60 (`919cd9d6`), whose join
+/// `docs/reference/syntax/11-testing-and-entry.md`). This reverses W7-60 (`919cd9d6`), whose join
 /// left at the deadline (509 ms) and freed the job unrun.
 ///
 /// **`process.run` is the point, not a detail.** It has no cancellation checkpoint until it
