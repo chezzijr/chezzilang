@@ -349,8 +349,9 @@ Methods follow the same rules. A method's return type reaches call sites and pro
 value on every path:
 
 ```chezzi
-fn a() -> int:             # ERROR: 'a' can fall off the end without returning a value
-    10                     #   (a multiline 1-stmt body does NOT implicitly return)
+fn a() -> int:             # ERROR: function 'a' has return type int but can fall off the end
+    10                     #   without returning a value (a multiline 1-stmt body does NOT
+                           #   implicitly return)
 fn a() -> int:
     return 10              # fix: an explicit `return`
 fn a() -> int: 10          # OK: an inline-expr body implicitly returns its expression
@@ -362,7 +363,9 @@ These terminate:
 - `while true:` with no `break` of its own (a `break` in an `if`/`match`/`wait:` arm or a `parallel:` body counts)
 - a tail call to `panic`. Any other call does not terminate, however its callee ends: `os.exit(n)`
   and a `die()` helper that only panics are ordinary calls (Go has no never type). Write
-  `panic("unreachable")` after such a call; the error says so when the last statement is a call.
+  `panic("unreachable")` after such a call; the error says so when the last statement is a direct
+  user or std-module call (builtins, methods and calls through a binding get no hint; std calls
+  other than `os.exit` are treated as returning).
   A user fn, method, local or parameter named `panic` does not count.
 
 A `for` body may run zero times, so a `return` in it does not terminate. Inline-expr bodies are exempt.

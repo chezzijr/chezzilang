@@ -132,6 +132,39 @@ impl Checker {
         flow::block(body, &|e| self.call_diverges(e))
     }
 
+    /// TICKET-263 — could this trailing callee be a call that never returns? Only a direct user
+    /// or std-module call is given the hint (`os.exit`, a user `die()` helper); builtins, methods,
+    /// calls through a binding, and std-library calls other than `std.os.exit` get none. The
+    /// missing-return hint names `panic(...)` only when this answers true.
+    fn callee_may_not_return(&self, callee: &Expr) -> bool {
+        match self.resolutions.get(&(self.graph_module_idx, callee.id.0)) {
+            Some(Resolution::Fn { module, name } | Resolution::ModuleMember { module, name }) => {
+                let label = self.module_label_at(*module);
+                (label == "std.os" && name == "exit") || !label.starts_with("std.")
+            }
+            Some(Resolution::Local)
+            | Some(Resolution::Global { .. })
+            | Some(Resolution::Builtin(_))
+            | Some(Resolution::StructCtor(_))
+            | Some(Resolution::Provider)
+            | Some(Resolution::ParamMethodFn { .. })
+            | Some(Resolution::IndexCall)
+            | Some(Resolution::TypeArgsCall)
+            | Some(Resolution::Variant { .. })
+            | Some(Resolution::MethodFn { .. })
+            | Some(Resolution::NativeStatic(_))
+            | Some(Resolution::VariantFn { .. })
+            | Some(Resolution::WitnessStatic(_))
+            | Some(Resolution::Module(_))
+            | Some(Resolution::Member)
+            | Some(Resolution::PatBinding)
+            | Some(Resolution::PatStruct(_))
+            | Some(Resolution::ProtocolMember { .. })
+            | Some(Resolution::Decode(_))
+            | None => false,
+        }
+    }
+
     /// `yield <expr>` — legal only inside a generator function (one whose return type is
     /// `Iterator[T]`); the operand must be assignable to the element type `T`.
     pub(super) fn check_yield(&mut self, e: &Expr, span: Span) {
@@ -800,22 +833,24 @@ impl Checker {
         if must_return
             && falls_through
             && !ok_nil
-            && let Some(span) = decl.body.first().map(|s| s.span)
+            && let Some(span) = decl.body.last().map(|s| s.span)
         {
             let ret = &sig.ret;
             // TICKET-263: a call the checker does not know never returns (`os.exit`, a `die()`
             // helper) leaves the fn falling off; the hint names the fix.
             let hint = match decl.body.last().and_then(|s| s.kind.as_expr()) {
                 Some(Expr {
-                    kind: ExprKind::Call { .. },
+                    kind: ExprKind::Call { callee, .. },
                     ..
-                }) => "; if a call above never returns, write `panic(...)` after it",
+                }) if self.callee_may_not_return(callee) => {
+                    "; if a call above never returns, write `panic(...)` after it"
+                }
                 _ => "",
             };
             self.error(
                 span,
                 format!(
-                    "function '{}' has return type {ret} but can fall off the end without returning a value; add an explicit `return`, or use a closure `fn() -> {ret}: <expr>` which implicitly returns its expression body{hint}",
+                    "function '{}' has return type {ret} but can fall off the end without returning a value; add an explicit `return`, or write the body as an inline expression after `:` (it returns that expression implicitly){hint}",
                     decl.name
                 ),
             );

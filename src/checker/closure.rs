@@ -672,11 +672,12 @@ impl Checker {
             // A block with no `-> T` already reported its one error; its value is None, matching a
             // named fn's block body.
             (ClosureBody::Block(_), None) => Ty::Nil,
-            (ClosureBody::Block(_), Some(_)) => {
+            (ClosureBody::Block(block), Some(_)) => {
                 let declared = declared_ret.clone();
                 if block_falls_through && declared != Ty::Nil && !declared.is_unknown() {
+                    let span = block.last().map_or(body_span, |s| s.span);
                     self.error(
-                        body_span,
+                        span,
                         format!(
                             "closure has return type {declared} but can fall off the end without returning a value; add an explicit `return`, or use an expression body"
                         ),

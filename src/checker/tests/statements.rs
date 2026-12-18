@@ -150,6 +150,67 @@ fn block_closure_with_a_return_on_every_path_is_ok() {
 }
 
 #[test]
+fn falloff_errors_point_at_the_last_statement() {
+    let errs = check_src("fn a() -> int:\n    print(\"first\")\n    print(\"last\")\n");
+    assert_eq!(errs.len(), 1, "{errs:?}");
+    assert_eq!((errs[0].span.line, errs[0].span.col), (3, 5), "{errs:?}");
+    assert!(errs[0].message.contains("fall off the end"), "{errs:?}");
+
+    let errs = check_src("f := fn() -> int:\n    print(\"first\")\n    print(\"last\")\n");
+    assert_eq!(errs.len(), 1, "{errs:?}");
+    assert_eq!((errs[0].span.line, errs[0].span.col), (3, 5), "{errs:?}");
+    assert!(errs[0].message.contains("fall off the end"), "{errs:?}");
+}
+
+#[test]
+fn fn_falloff_suggests_an_inline_body_not_a_closure() {
+    let errs = check_src("fn a() -> int:\n    print(\"hi\")\n");
+    assert_eq!(errs.len(), 1, "{errs:?}");
+    assert!(
+        errs[0]
+            .message
+            .contains("write the body as an inline expression"),
+        "{errs:?}"
+    );
+    assert!(!errs[0].message.contains("closure"), "{errs:?}");
+    assert!(
+        !errs[0].message.contains("write `panic(...)`"),
+        "a builtin call like print returns; it must not get the panic hint: {errs:?}"
+    );
+}
+
+#[test]
+fn falloff_hint_skips_builtins_methods_aliases_and_std_calls() {
+    for (src, why) in [
+        (
+            "fn a() -> int:\n    xs := [1]\n    xs.push(2)\n",
+            "builtin method",
+        ),
+        (
+            "fn a() -> int:\n    p := print\n    p(\"hi\")\n",
+            "aliased builtin",
+        ),
+        (
+            "import std.math\nfn a() -> int:\n    math.sqrt(2.0)\n",
+            "std module call",
+        ),
+    ] {
+        let errs = check_src(src);
+        assert_eq!(errs.len(), 1, "{why}: {errs:?}");
+        assert!(
+            !errs[0].message.contains("write `panic(...)`"),
+            "{why} must not get the panic hint: {errs:?}"
+        );
+    }
+    let errs = check_src("import std.os\nfn a() -> int:\n    os.exit(1)\n");
+    assert_eq!(errs.len(), 1, "{errs:?}");
+    assert!(
+        errs[0].message.contains("write `panic(...)`"),
+        "os.exit must keep the panic hint: {errs:?}"
+    );
+}
+
+#[test]
 fn list_filter_ok() {
     ok("xs := [1,2,3]\nys := xs.filter(fn(x: int) -> bool: x > 1)\n");
 }
