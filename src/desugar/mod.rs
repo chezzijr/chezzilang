@@ -2027,7 +2027,7 @@ mod tests {
     #[test]
     fn a_spliced_default_gets_fresh_node_ids() {
         let stmts = desugar_ok("fn f(x: int = 5) -> int:\n    return x\nprint(f())\nprint(f())\n");
-        let m = crate::ast::Module { stmts };
+        let m = crate::ast::Module { stmts, doc: None };
         assert_eq!(crate::ast::duplicate_ids(&m), vec![]);
     }
 

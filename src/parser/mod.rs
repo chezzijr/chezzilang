@@ -146,9 +146,28 @@ pub fn parse_with_docs(
     tokens: Vec<Tok>,
     comments: Vec<crate::lexer::DocComment>,
 ) -> PResult<Module> {
+    let doc = leading_doc(&comments);
     let mut p = Parser::new(tokens);
     p.docs = comments.into_iter().collect();
-    p.parse_module()
+    let mut module = p.parse_module()?;
+    module.doc = doc;
+    Ok(module)
+}
+
+/// The module-header doc: the contiguous run of comment-only lines starting at line 1, joined
+/// top-down with `\n`. A non-comment line detaches everything below it.
+fn leading_doc(comments: &[crate::lexer::DocComment]) -> Option<String> {
+    let lines: Vec<&str> = comments
+        .iter()
+        .enumerate()
+        .take_while(|(i, (line, _))| *line == i + 1)
+        .map(|(_, (_, text))| text.as_str())
+        .collect();
+    if lines.is_empty() {
+        None
+    } else {
+        Some(lines.join("\n"))
+    }
 }
 
 /// Parses one `<item>`: the parser [`Parser::item_keyword`] pairs with an item keyword.

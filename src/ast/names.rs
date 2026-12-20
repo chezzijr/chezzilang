@@ -190,6 +190,12 @@ pub fn unprivate(name: &str) -> &str {
     name.strip_prefix(PRIVATE_SIGIL).unwrap_or(name)
 }
 
+/// Whether `name` is one of the compiler's two carrier enums (`Option`, `Result`), whose surface
+/// spellings are `T?` and `T!E` and whose bare names are not user syntax.
+pub fn is_carrier_enum(name: &str) -> bool {
+    matches!(unprivate(name), "Option" | "Result")
+}
+
 /// Whether `name` is a private spelling (`$opt12`, `$Option`): only code the compiler writes
 /// binds one.
 pub fn is_private_name(name: &str) -> bool {

@@ -1645,7 +1645,10 @@ fn nested_fn_decl_check_is_not_exponential() {
 /// native-struct methods). Subtracted from a count so a bound measures the ENTRY module's bodies
 /// only: adding a prelude function must not move a nesting-cost bound.
 fn prelude_fn_body_baseline() -> usize {
-    match check_counting_fn_body_checks(&crate::ast::Module { stmts: Vec::new() }) {
+    match check_counting_fn_body_checks(&crate::ast::Module {
+        stmts: Vec::new(),
+        doc: None,
+    }) {
         (Ok(()), n) => n,
         other => panic!("the empty program must check clean, got: {other:?}"),
     }

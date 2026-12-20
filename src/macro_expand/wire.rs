@@ -71,6 +71,8 @@ pub(crate) struct QuotedMember {
     pub(crate) where_bounds: Vec<String>,
     pub(crate) body: Option<Vec<Stmt>>,
     pub(crate) span: Span,
+    /// The member's doc comment (empty when the macro returned none).
+    pub(crate) doc: String,
 }
 
 /// The driver form chosen at synthesis from the macro's DECLARED return type (plan D36/T33): the
@@ -449,8 +451,8 @@ impl<'a> Wire<'a> {
         Ok(QuotedAttr { name, args })
     }
 
-    /// `(member <span> |name| <nparams> <param>… |ret| <ret span> <ntp> |tp|… <nwb> |wb|… <0|1 block>)`
-    /// — one returned member, rebuilt as an ordinary function this splice can use.
+    /// `(member <span> |name| |doc| <nparams> <param>… |ret| <ret span> <ntp> |tp|… <nwb> |wb|…
+    /// <0|1 block>)` — one returned member, rebuilt as an ordinary function this splice can use.
     fn member(&mut self) -> Result<QuotedMember, String> {
         self.ws();
         self.expect(b'(')?;
@@ -462,6 +464,7 @@ impl<'a> Wire<'a> {
         }
         let span = self.span()?;
         let name = self.wire()?;
+        let doc = self.wire()?;
         let n = self.count("parameter count")?;
         let mut params = Vec::with_capacity(n);
         for _ in 0..n {
@@ -496,6 +499,7 @@ impl<'a> Wire<'a> {
             where_bounds,
             body,
             span,
+            doc,
         })
     }
 

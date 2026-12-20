@@ -47,4 +47,7 @@ pub struct MethodSig {
     /// Parser-set, exactly as on [`FnDecl`]: the body contains a `yield`. `false` for a required
     /// method.
     pub is_generator: bool,
+    /// Doc-comment (see `Let::doc`): the contiguous `#` comment run immediately above this protocol
+    /// member. Surfaced by `std.meta.Member.doc` and generated docs; runtime-inert.
+    pub doc: Option<String>,
 }

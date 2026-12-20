@@ -1213,8 +1213,8 @@ fn a_member_body_is_freshened_before_splicing() {
 
 #[test]
 fn decodes_a_returned_member_with_every_field() {
-    // `(member span |name| nparam… |ret| retspan ntp |tp|… nwb |wb|… <0|1 block>)`.
-    let text = "(member 2:3 |dump| 2 \
+    // `(member span |name| |doc| nparam… |ret| retspan ntp |tp|… nwb |wb|… <0|1 block>)`.
+    let text = "(member 2:3 |dump| |the dump member| 2 \
                 (param |self| 2:3 |None| 2:3) \
                 (param |n| 2:4 |int| 2:5) \
                 |str| 2:6 1 |T| 1 |T: Schema| 1 \
@@ -1223,6 +1223,7 @@ fn decodes_a_returned_member_with_every_field() {
         panic!("expected a member")
     };
     assert_eq!(m.name, "dump");
+    assert_eq!(m.doc, "the dump member");
     assert_eq!(m.params.len(), 2);
     assert!(m.params[0].is_self());
     assert!(m.params[0].ty.is_none(), "self stays un-annotated");
@@ -2419,4 +2420,59 @@ fn a_dep_type_annotation_resolves_in_the_dep() {
     let graph = super::build_graph(&entry, None, None, None).expect("expands");
     let attrs = field_attrs(&graph, "Tagged", "x");
     assert_eq!(attrs[0].name, "tag", "the dep's own scope resolves `tag`");
+}
+
+#[test]
+fn a_generated_member_inherits_the_marked_members_doc() {
+    let src = "import std.meta\n\
+               import Item from std.meta\n\
+               protocol P:\n    \
+                   @generated_by(m)\n    \
+                   # the marked doc\n    \
+                   fn dump(self) -> str\n\
+               struct S(P):\n    x: int\n\
+               @macro\n\
+               fn m(sig: std.meta.Member, item: Item) -> std.meta.Expr:\n    \
+                   return @quote: \"x\"\n";
+    let dir = crate::test_support::TmpDir::new();
+    let entry = dir.write("main.chz", src);
+    let graph = super::build_graph(&entry, None, None, None).expect("expands");
+    let last = graph.modules.len() - 1;
+    let mut doc = None;
+    for stmt in &graph.modules[last].ast.stmts {
+        if let StmtKind::Struct { methods, .. } = &stmt.kind
+            && let Some(dump) = methods.iter().find(|m| m.name == "dump")
+        {
+            doc = dump.doc.clone();
+        }
+    }
+    assert_eq!(doc.as_deref(), Some("the marked doc"));
+}
+
+#[test]
+fn a_returned_member_keeps_its_doc() {
+    let src = "import std.meta\n\
+               import Item from std.meta\n\
+               protocol P:\n    \
+                   @generated_by(m)\n    \
+                   # the marked doc\n    \
+                   fn dump(self) -> str\n\
+               struct S(P):\n    x: int\n\
+               @macro\n\
+               fn m(sig: std.meta.Member, item: Item) -> std.meta.Member:\n    \
+                   s := std.meta.Span(1, 1)\n    \
+                   return std.meta.Member(sig.name, sig.params, std.meta.TypeExpr(\"str\", s), [], [], None, s, \"the returned doc\")\n";
+    let dir = crate::test_support::TmpDir::new();
+    let entry = dir.write("main.chz", src);
+    let graph = super::build_graph(&entry, None, None, None).expect("expands");
+    let last = graph.modules.len() - 1;
+    let mut doc = None;
+    for stmt in &graph.modules[last].ast.stmts {
+        if let StmtKind::Struct { methods, .. } = &stmt.kind
+            && let Some(dump) = methods.iter().find(|m| m.name == "dump")
+        {
+            doc = dump.doc.clone();
+        }
+    }
+    assert_eq!(doc.as_deref(), Some("the returned doc"));
 }

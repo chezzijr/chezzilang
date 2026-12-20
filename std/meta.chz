@@ -1,85 +1,108 @@
 # std.meta — compile-time syntax values for `@quote:` and the macro runner.
 #
 # A macro sees code as ordinary data through these types: `@quote: 1 + 2` builds an `Expr` whose
-# `kind` is `ExprKind.Binary("+", Expr(1), Expr(2))`, and `to_source()` renders it back to text.
-# `$(…)` holes inside a quote evaluate their expression at macro-run time and splice that `Expr`
-# (or literal) into the tree. Everything here is PURE DATA — no handles, no engine types — so a
-# macro value can be printed, compared and (unlike a native handle) inspected by ordinary code.
+# `kind` is `ExprKind.Binary("+", Expr(1), Expr(2))`, and `to_source()` renders it back to source
+# text. `$(…)` holes inside a quote evaluate their expression at macro-run time and splice that
+# `Expr` (or literal) into the tree.
 #
-# Kind variants not listed here are not capturable yet: the quote lowering refuses them with a
-# compile error instead of faking them. `Other(text)` is the catch-all a future lowering may emit so
-# a new AST node never breaks a macro's exhaustive match.
+# Values here are ordinary pure data: a macro value can be printed, compared and inspected by
+# ordinary code. `Span` locates a node in source, `Field` / `Member` expose declarations, and
+# `ident`, `gensym`, `with_span` and `compile_error` help a macro build and report code.
+
+# Internal: kind variants not listed here are not capturable yet; the quote lowering refuses them
+# with a compile error instead of faking them. `Other(text)` is the catch-all a future lowering
+# may emit so a new AST node never breaks a macro's exhaustive match.
 
 import AtomicInt from std.concurrency
 
-# A source position. `file` is the span's OWNING module (0 = synthesized); it is what lets
-# `compile_error` report a span in the file that owns it: a field handed to a derive is the listing
-# type's file, a protocol member's signature is the marking's file, and `Span(0, 0)` falls back to
-# the invocation (plan D28, D42's sibling).
+# Internal: `file` is the span's owning module (0 = synthesized), so `compile_error` reports a
+# span in the file that owns it: a field handed to a derive is the listing type's file, a protocol
+# member's signature is the marking's file, and `Span(0, 0)` falls back to the invocation (plan
+# D28, D42's sibling).
+
+# A source position: 1-based `line` and `col`, plus `file` (0 for a synthesized position).
 struct Span:
+    # The 1-based source line.
     line: int
+    # The 1-based source column.
     col: int
+    # The id of the owning module, or 0 when synthesized.
     file: int = 0
 
+    # Render the position as `"line:col"`.
     fn to_source(self) -> str:
         return "{self.line}:{self.col}"
 
-# One statement of a generated body (plan D35). The set is deliberately tiny: a derive's body is
-# what the quote can capture, and anything outside it is refused at the statement by the lowering.
-# `Ret(None)` is a bare `return`.
+# One statement of a generated body. Only statements a quote can capture are represented; any
+# other statement is refused with a compile error. `Ret(None)` is a bare `return`.
 enum Stmt:
+    # A local binding: `name := expr`.
     Let(str, Expr)
+    # A return of an optional expression; `Ret(None)` is a bare `return`.
     Ret(Expr?)
+    # An expression used as a statement.
     Plain(Expr)
 
-# The expression kinds a quote can capture. Keep `Other` LAST: it is the catch-all.
+# The expression kinds a quote can capture. `Other` holds any kind not otherwise represented;
+# it is kept last as the catch-all.
 enum ExprKind:
+    # An integer literal.
     Int(int)
+    # A float literal.
     Float(float)
+    # A string literal.
     Str(str)
+    # A boolean literal.
     Bool(bool)
+    # The `None` literal.
     NoneLit
+    # An identifier name.
     Ident(str)
+    # A list literal.
     List(List[Expr])
+    # A tuple literal.
     Tuple(List[Expr])
-    # Flattened key/value pairs: `{k: v}` is `Map([k, v])`. A list (not a map) keeps source order
-    # and needs no `Hashable` key type at macro-run time.
+    # A map literal as flattened key/value pairs: `{k: v}` is `Map([k, v])`, in source order.
     Map(List[Expr])
+    # A call: the callee followed by its arguments.
     Call(Expr, List[Expr])
+    # Field access: the object and the field name.
     Field(Expr, str)
+    # Index access: the object and the index expression.
     Index(Expr, Expr)
-    # The operator is its source spelling (`+`, `and`, `==`, …), not a numbering: a macro can print
-    # and compare it without knowing this module's enum layout.
+    # A binary operation: operator source spelling (`+`, `and`, `==`, ...) and its operands.
     Binary(str, Expr, Expr)
+    # A unary operation: operator source spelling and its operand.
     Unary(str, Expr)
+    # A `?` try expression wrapping an inner expression.
     Try(Expr)
-    # `match scrutinee: pat: body …` — arms in source order, no guards. Added in M6 because a
-    # generated enum `dump` must branch on `self`'s variant, and a body is always ONE expression.
+    # A `match` expression: scrutinee and arms in source order (no guards).
     Match(Expr, List[Arm])
-    # A statement list, captured from an INDENTED `@quote:`. Legal only as the body of a
-    # `@generated_by` member; a block returned to an expression call site is refused at the splice
-    # (an expression macro's result stays one expression).
+    # A statement block captured from an indented `@quote:`. Legal only as the body of a
+    # `@generated_by` member; a block at an expression call site is a compile error.
     Block(List[Stmt])
+    # An expression kind not otherwise represented, holding its source text.
     Other(str)
 
+# An expression node: its source span and kind.
 struct Expr:
+    # Source span of the expression.
     span: Span
+    # The expression's kind and children.
     kind: ExprKind
 
+    # Render the expression back to Chezzi source text.
     fn to_source(self) -> str:
         return render(self.kind)
 
-    # The macro runner's wire form (M3): a canonical text the compiler decodes back into AST after
-    # running the macro. Every node carries its span, so a spliced hole keeps the field's own span.
-    # Format: `(tag line:col payload)` with payloads space-separated; strings/names/operators are
-    # `|escaped|` (a `|` or `\` is backslash-escaped), lists are `count expr…`.
+    # Encode the expression in wire form.
     fn encode(self) -> str:
         return "(" + tag(self.kind) + " " + "{self.span.line}:{self.span.col}" + payload(self.kind) + ")"
 
 # ----- item views (M4): a macro reads a declaration as pure data ----------------------------
 
-# A pattern a generated `match` arm can use. Deliberately tiny: the derive needs a variant (with
-# bindings), a string literal and the catch-all, so that is all M6 can express.
+# A pattern a generated `match` arm can use: a variant with bindings, a string
+# literal, or the wildcard.
 enum Pat:
     # `Enum.Variant(a, b)` / qualified unit `Enum.Variant`: the enum name, the variant name and
     # its binding names, in order. The enum name is required: a bare variant name is not a legal
@@ -87,20 +110,26 @@ enum Pat:
     Variant(str, str, List[str])
     # A `str` literal arm (`"Red":`).
     Str(str)
+    # Any value; the wildcard pattern `_`.
     Wild
 
 # One `match` arm: a pattern and its body expression.
 struct Arm:
+    # The arm's pattern.
     pat: Pat
+    # The arm's result expression.
     body: Expr
 
 # A type as written in source: its text plus a span. `to_source()` is the text itself; the view is
 # deliberately flat (no structural type enum yet), so a macro that needs the head name can split
 # the text on '['.
 struct TypeExpr:
+    # The type as written in source.
     text: str
+    # Source span of the type.
     span: Span
 
+    # Return the type's source text.
     fn to_source(self) -> str:
         return self.text
 
@@ -108,36 +137,50 @@ struct TypeExpr:
 # rendered source text in source order, so `@rename("user_name")` reaches a derive as
 # `["\"user_name\""]` and needs no second parser. `to_source()` renders the attribute back.
 struct Attr:
+    # The attribute name.
     name: str
+    # Rendered source text of each argument.
     args: List[str]
 
+    # Render the attribute back to source text.
     fn to_source(self) -> str:
         if self.args.len() == 0:
             return "@" + self.name
         return "@" + self.name + "(" + ", ".join(self.args) + ")"
 
-    # The attribute's wire form (T2): `(attr |name| <n> |arg|…)`. One field order, decoded by
-    # `src/macro_expand.rs`'s `Wire::attr`; each argument is source text the decoder parses back.
+    # Encode the attribute in the macro wire format.
     fn encode(self) -> str:
         return "(attr " + wire(self.name) + " " + enc_strs(self.args) + ")"
 
-# One struct field: its name, its declared type and the span of the field's name. `attrs` holds
-# the field's attributes in source order, as data a derive can read (`@rename("wire")`).
+# One struct field: its name, its declared type, the span of the field's name and the doc comment
+# immediately above it (empty when there is none). `attrs` holds the field's attributes in source
+# order, as data a derive can read (`@rename("wire")`).
 struct Field:
+    # The field's name.
     name: str
+    # The field's declared type.
     ty: TypeExpr
+    # The field's attributes in source order.
     attrs: List[Attr]
+    # Source span of the field's name.
     span: Span
+    # The field's doc comment, or empty when absent.
+    doc: str = ""
 
+    # Render the field as `name: type`.
     fn to_source(self) -> str:
         return self.name + ": " + self.ty.to_source()
 
 # One parameter of a protocol member: its name, its declared type and the span of the name.
 struct Param:
+    # The parameter name.
     name: str
+    # The parameter's declared type.
     ty: TypeExpr
+    # Source span of the parameter name.
     span: Span
 
+    # Render the parameter as it appears in a signature.
     fn to_source(self) -> str:
         # `self` is written bare; its view carries the void text `None`, which is not a source
         # annotation (the checker accepts an un-annotated receiver).
@@ -145,31 +188,42 @@ struct Param:
             return "self"
         return self.name + ": " + self.ty.to_source()
 
-    # The member wire's parameter cell: `(param |name| namespan |type| typespan)`.
+    # Encode the parameter in the macro wire format.
     fn encode(self) -> str:
         return "(param " + wire(self.name) + " " + "{self.span.line}:{self.span.col}" + " " + wire(self.ty.text) + " " + "{self.ty.span.line}:{self.ty.span.col}" + ")"
 
-# One protocol member signature as a macro sees it: the name, the parameters, the return type, the
-# type-parameter names, the rendered `where` bounds, an optional body and the span. Generated members
-# take this signature as written, so a body-only macro (plan D16) reads a parameter's name from here.
-#
-# A derive may RETURN members too (plan D36): `body` holds the indented `@quote:`'s statement list as
-# an `ExprKind.Block` when it builds one, and an input view of a just-announced signature carries
-# `None`. `type_params` are names; `where_bounds` are source texts such as `"T: Schema"`. On the way
-# back in a returned member, T34 converts those texts into real `TypeParam` bounds with the one type
-# parser (`src/macro_expand/generated.rs`).
+# One protocol member signature as a macro sees it: its name, parameters, return
+# type, type parameter names, where bounds, optional body and span.
+# A derive may return new members too: `body` holds the indented `@quote:` block
+# for a generated member, or None for a signature only. `type_params` are names;
+# `where_bounds` are source texts such as `"T: Schema"`.
 struct Member:
+    # The member's name.
     name: str
+    # The member's parameters in order.
     params: List[Param]
+    # The member's return type.
     ret: TypeExpr
     # Type-parameter NAMES (`fn f[T]` → `["T"]`).
+
+    # The member's type parameter names.
     type_params: List[str]
     # Rendered `where` entries (`where T: Schema` → `["T: Schema"]`), in source order.
+
+    # Rendered where-clause bounds in source order.
     where_bounds: List[str]
     # The member's body, as an `Expr` whose kind is `Block`, or `None` for a declaration only.
-    body: Expr?
-    span: Span
 
+    # The member's body block, or None for a declaration only.
+    body: Expr?
+    # Source span of the member's name.
+    span: Span
+    # The member's doc comment immediately above its signature (empty when there is none).
+
+    # The member's doc comment, or empty when absent.
+    doc: str = ""
+
+    # Render the member signature and optional body.
     fn to_source(self) -> str:
         tparams := ""
         if self.type_params.len() > 0:
@@ -185,10 +239,9 @@ struct Member:
                 body = ""
         return "fn " + self.name + tparams + "(" + join_params(self.params) + ") -> " + self.ret.text + where_text + body
 
-    # The member's wire form (T33): `(member span |name| n param… |ret| retspan ntp |tp|… nwb |wb|…
-    # <0|1 block>)`. One field order, decoded by `src/macro_expand.rs`'s `Wire::member`.
+    # Encode the member in the macro wire format.
     fn encode(self) -> str:
-        out := "(member " + "{self.span.line}:{self.span.col} " + wire(self.name)
+        out := "(member " + "{self.span.line}:{self.span.col} " + wire(self.name) + " " + wire(self.doc)
         out = out + " {self.params.len()}" + enc_params(self.params)
         out = out + " " + wire(self.ret.text) + " " + "{self.ret.span.line}:{self.ret.span.col}"
         out = out + " " + enc_strs(self.type_params)
@@ -201,23 +254,41 @@ struct Member:
 # A derive compares a field's `ty.text` against `type_params` to know whether the field is an erased
 # parameter.
 struct Struct:
+    # The struct's name.
     name: str
+    # The struct's type parameter names.
     type_params: List[str]
+    # The struct's fields in declaration order.
     fields: List[Field]
+    # Source span of the struct's name.
     span: Span
+    # The struct's attributes in source order.
     attrs: List[Attr]
+    # The struct declaration's doc comment (empty when there is none).
 
+    # The struct's doc comment, or empty when absent.
+    doc: str = ""
+
+    # Render the struct declaration header.
     fn to_source(self) -> str:
         return "struct " + self.name
 
-# One enum variant: its name, its positional payload types, its attributes and the span of the
-# name. `attrs` holds the variant's attributes in source order, as data a derive can read.
+# One enum variant: its name, its positional payload types, its attributes, the span of the name
+# and its doc comment (empty when there is none). `attrs` holds the variant's attributes in source
+# order, as data a derive can read.
 struct Variant:
+    # The variant's name.
     name: str
+    # The variant's positional payload types.
     payload: List[TypeExpr]
+    # The variant's attributes in source order.
     attrs: List[Attr]
+    # Source span of the variant's name.
     span: Span
+    # The variant's doc comment, or empty when absent.
+    doc: str = ""
 
+    # Render the variant as it appears in the declaration.
     fn to_source(self) -> str:
         if self.payload.len() == 0:
             return self.name
@@ -229,19 +300,39 @@ struct Variant:
 # An enum declaration as a macro sees it: its name, its type-parameter NAMES, its variants, the
 # span of its name and the declaration's own attributes in source order.
 struct Enum:
+    # The enum's name.
     name: str
+    # The enum's type parameter names.
     type_params: List[str]
+    # The enum's variants in declaration order.
     variants: List[Variant]
+    # Source span of the enum's name.
     span: Span
+    # The enum's attributes in source order.
     attrs: List[Attr]
+    # The enum declaration's doc comment (empty when there is none).
 
+    # The enum's doc comment, or empty when absent.
+    doc: str = ""
+
+    # Render the enum declaration header.
     fn to_source(self) -> str:
         return "enum " + self.name
 
 # The declaration a `@generated_by` macro is deriving for: `Struct(s)` or `Enum(e)`.
 enum Item:
+    # A struct declaration.
     Struct(Struct)
+    # An enum declaration.
     Enum(Enum)
+
+    # The type declaration's doc comment (empty when there is none).
+    fn doc(self) -> str:
+        match self:
+            Item.Struct(s):
+                return s.doc
+            Item.Enum(e):
+                return e.doc
 
 # `@quote: …` node → rendered source. A nested `Binary`/`Unary` is parenthesized so the text parses
 # back with the same shape; every other group is already atomic (literals, calls, fields, lists).
@@ -293,6 +384,7 @@ fn render(k: ExprKind) -> str:
         ExprKind.Other(s):
             return s
 
+# Render a pattern back to source text.
 fn pat_source(p: Pat) -> str:
     match p:
         Pat.Variant(enm, name, bindings):
@@ -305,6 +397,7 @@ fn pat_source(p: Pat) -> str:
         Pat.Wild:
             return "_"
 
+# Render an expression, parenthesizing binary and unary children.
 fn group(e: Expr) -> str:
     match e.kind:
         ExprKind.Binary(_, _, _):
@@ -314,6 +407,7 @@ fn group(e: Expr) -> str:
         _:
             return render(e.kind)
 
+# Render a comma-separated expression list.
 fn join_exprs(xs: List[Expr]) -> str:
     out := ""
     first := true
@@ -335,6 +429,7 @@ fn join_entries(xs: List[Expr]) -> str:
         i = i + 2
     return out
 
+# Render a comma-separated parameter list.
 fn join_params(params: List[Param]) -> str:
     out := ""
     first := true
@@ -356,6 +451,7 @@ fn join_stmts(stmts: List[Stmt]) -> str:
         out = out + stmt_source(s)
     return out
 
+# Render one statement back to source text.
 fn stmt_source(s: Stmt) -> str:
     match s:
         Stmt.Let(name, e):
@@ -369,6 +465,7 @@ fn stmt_source(s: Stmt) -> str:
         Stmt.Plain(e):
             return render(e.kind)
 
+# Quote a string as a Chezzi string literal.
 fn quote_str(s: str) -> str:
     escaped := s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t")
     # `{`/`}` open an interpolation hole in a normal string literal, so they must be doubled for the
@@ -378,6 +475,7 @@ fn quote_str(s: str) -> str:
 
 # ----- wire form for the macro runner (M3) ------------------------------------------------
 
+# The wire tag of an expression kind.
 fn tag(k: ExprKind) -> str:
     match k:
         ExprKind.Int(_):
@@ -417,6 +515,7 @@ fn tag(k: ExprKind) -> str:
         ExprKind.Other(_):
             return "other"
 
+# The wire payload text of an expression kind.
 fn payload(k: ExprKind) -> str:
     match k:
         ExprKind.Int(n):
@@ -461,6 +560,7 @@ fn payload(k: ExprKind) -> str:
         ExprKind.Other(s):
             return " " + wire(s)
 
+# Encode a pattern in wire form.
 fn enc_pat(p: Pat) -> str:
     match p:
         Pat.Variant(enm, name, bindings):
@@ -473,9 +573,11 @@ fn enc_pat(p: Pat) -> str:
         Pat.Wild:
             return "(wild)"
 
+# Encode a list of expressions in wire form.
 fn enc_list(xs: List[Expr]) -> str:
     return "{xs.len()}" + enc_tail(xs)
 
+# Encode a parameter list in wire form.
 fn enc_params(params: List[Param]) -> str:
     out := ""
     for p in params:
@@ -497,6 +599,7 @@ fn enc_body(b: Expr?) -> str:
         None:
             return "0"
 
+# Encode a statement list in wire form.
 fn enc_stmts(stmts: List[Stmt]) -> str:
     out := ""
     for s in stmts:
@@ -517,12 +620,14 @@ fn enc_stmt(s: Stmt) -> str:
         Stmt.Plain(e):
             return "(stmt-plain " + e.encode() + ")"
 
+# Encode a list of expressions as trailing wire cells.
 fn enc_tail(xs: List[Expr]) -> str:
     out := ""
     for x in xs:
         out = out + " " + x.encode()
     return out
 
+# Encode a string as a wire-escaped cell.
 fn wire(s: str) -> str:
     out := "|"
     for ch in s:
@@ -548,13 +653,8 @@ fn ident(name: str) -> Expr:
 
 _GENSYM_COUNTER := AtomicInt(0)
 
-# A fresh identifier per call: `prefix$<n>`. The `$` makes it unspellable in Chezzi source, so a
-# generated local can never capture a name the user wrote.
-#
-# The counter is a per-VM `AtomicInt`: task-safe within a run, so concurrent `gensym` calls never
-# repeat a name (an ordinary int global's load/add/store raced — 69 distinct of 100 under four
-# tasks). Each macro run starts at 1 again (a fresh VM per call site); splice freshening in the
-# expander separates equal mints across sites, so the repeat across runs is harmless.
+# A fresh identifier per call: `prefix$<n>`. The `$` makes it unspellable in Chezzi
+# source, so a generated local can never capture a name the user wrote.
 fn gensym(prefix: str) -> Expr:
     n := _GENSYM_COUNTER.add(1)
     return Expr(Span(0, 0), ExprKind.Ident(prefix + "$" + "{n}"))
@@ -564,9 +664,6 @@ fn with_span(e: Expr, s: Span) -> Expr:
     return Expr(s, e.kind)
 
 # Abort compilation with `msg` at `span`. A macro calls this in return position, so `T` is the
-# enclosing function's return type. The runner turns the panic into a compile error AT `span`: the
-# `[compile_error]` prefix carries `line:col:file` so the error lands in the file that owns the span
-# (a listing field vs. the marking's signature), and a `Span(0, 0)` is synthesized, so the error
-# lands on the invocation instead.
+# enclosing function's return type.
 fn compile_error[T](msg: str, span: Span) -> T:
     panic("[compile_error] {span.line}:{span.col}:{span.file} {msg}")

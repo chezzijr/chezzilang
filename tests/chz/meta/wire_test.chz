@@ -403,9 +403,10 @@ test fn a_member_encodes_its_new_fields():
         ["T: Schema"],
         ?body,
         s,
+        "the dump member",
     )
     wire := m.encode()
-    assert wire.starts_with("(member 4:5 |dump|"), wire
+    assert wire.starts_with("(member 4:5 |dump| |the dump member|"), wire
     assert wire.contains("(param |self| 4:5 |None| 4:5)"), wire
     assert wire.contains("|str| 4:5"), wire
     assert wire.contains("1 |T|"), wire

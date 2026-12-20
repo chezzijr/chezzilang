@@ -1,0 +1,50 @@
+# Macro-visible docs: declaration, field, variant and protocol-member docs reach the std.meta
+# views, and `Item.doc()` returns the declaration doc.
+
+import std.meta
+import Item from std.meta
+
+protocol Documented:
+    @generated_by(derive_docs)
+    # Summarize the documented declaration.
+    fn docs() -> str
+
+# A documented user record.
+struct User(Documented):
+    # The user id.
+    id: int
+    # The display name.
+    name: str
+
+# A documented choice.
+enum Choice(Documented):
+    # The first choice.
+    First
+    # The second choice.
+    Second(int)
+
+struct Plain(Documented):
+    pass
+
+@macro
+fn derive_docs(sig: std.meta.Member, item: Item) -> std.meta.Expr:
+    out := sig.doc + "|" + item.doc()
+    match item:
+        Item.Struct(s):
+            out = out + "|" + s.doc
+            for f in s.fields:
+                out = out + "|" + f.name + ":" + f.doc
+        Item.Enum(e):
+            out = out + "|" + e.doc
+            for v in e.variants:
+                out = out + "|" + v.name + ":" + v.doc
+    return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Str(out))
+
+test fn a_struct_exposes_its_own_and_its_fields_docs():
+    assert User.docs() == "Summarize the documented declaration.|A documented user record.|A documented user record.|id:The user id.|name:The display name."
+
+test fn an_enum_exposes_its_own_and_its_variants_docs():
+    assert Choice.docs() == "Summarize the documented declaration.|A documented choice.|A documented choice.|First:The first choice.|Second:The second choice."
+
+test fn an_undocumented_declaration_reports_empty_docs():
+    assert Plain.docs() == "Summarize the documented declaration.||"

@@ -22,7 +22,8 @@ pub use expr_kind::{
 
 pub use carrier_temp::CarrierTemp;
 pub use names::{
-    bound_text, dotted_path, is_private_name, private_name, type_param_text, type_source, unprivate,
+    bound_text, dotted_path, is_carrier_enum, is_private_name, private_name, type_param_text,
+    type_source, unprivate,
 };
 pub use protocol::{Bound, ListedProtocol, MethodSig};
 pub use visit::{visit_expr_all, visit_exprs, visit_exprs_in_block, visit_exprs_in_block_all};
@@ -31,6 +32,10 @@ pub use visit::{visit_expr_all, visit_exprs, visit_exprs_in_block, visit_exprs_i
 #[derive(Debug, Clone, PartialEq, borsh::BorshSerialize, borsh::BorshDeserialize)]
 pub struct Module {
     pub stmts: Vec<Stmt>,
+    /// Module-header doc-comment: the contiguous run of `#` comment lines starting at line 1
+    /// (blank/non-comment line detaches; one leading `# ` stripped per line). Runtime-inert;
+    /// surfaced by generated docs.
+    pub doc: Option<String>,
 }
 
 /// A block is just a list of statements (a function body, an `if` arm, a loop body, …).
@@ -294,6 +299,9 @@ pub enum StmtKind {
         /// common bodyless-only native struct. Kept LAST so `..`-destructures elsewhere are untouched.
         bodied_methods: Vec<FnDecl>,
         span: Span,
+        /// Doc-comment (see `Let::doc`): the contiguous `#` comment run immediately above the
+        /// `native struct`. Surfaced by generated docs; runtime-inert.
+        doc: Option<String>,
     },
     /// `native enum NAME[T…]:` with an indented block of body-less variants — the ENUM analog of
     /// [`StmtKind::NativeStruct`] (prelude/std-only; rejected in user modules). Declares a reserved
@@ -312,6 +320,9 @@ pub enum StmtKind {
         variants: Vec<Variant>,
         methods: Vec<NativeDecl>,
         span: Span,
+        /// Doc-comment (see `Let::doc`): the contiguous `#` comment run immediately above the
+        /// `native enum`. Surfaced by generated docs; runtime-inert.
+        doc: Option<String>,
     },
     /// `native type NAME` / `native type NAME = int|float` (TICKET-218) — a bodyless std-only type
     /// export. `underlying: None` is an opaque handle (`ptr`); `Some(int|float)` is a C width the
@@ -322,6 +333,9 @@ pub enum StmtKind {
         name_span: Span,
         underlying: Option<Type>,
         span: Span,
+        /// Doc-comment (see `Let::doc`): the contiguous `#` comment run immediately above the
+        /// `native type`. Surfaced by generated docs; runtime-inert.
+        doc: Option<String>,
     },
     /// `assert <cond>` or `assert <cond>, <msg>` — fault with the assertion's source span if `cond`
     /// is false. `cond` must be `Bool`; `msg` (if present) must be `str`. If `cond` is a comparison
@@ -638,6 +652,9 @@ pub struct Field {
     pub name_span: Span,
     pub ty: Type,
     pub default: Option<Expr>,
+    /// Doc-comment (see `Let::doc`): the contiguous `#` comment run immediately above the field.
+    /// Surfaced by `std.meta.Field.doc` and generated docs; runtime-inert.
+    pub doc: Option<String>,
 }
 
 /// An enum variant: `Circle(int)` → payload `[int]`; `Point` → payload `[]`.
@@ -652,6 +669,9 @@ pub struct Variant {
     /// variants (none today) should use `Span::default()`.
     pub name_span: Span,
     pub payload: Vec<Type>,
+    /// Doc-comment (see `Let::doc`): the contiguous `#` comment run immediately above the variant.
+    /// Surfaced by `std.meta.Variant.doc` and generated docs; runtime-inert.
+    pub doc: Option<String>,
 }
 
 /// One arm of a `match`: `pattern [if guard]: body`.

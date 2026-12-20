@@ -202,6 +202,7 @@ impl Parser {
     /// exactly like an [`parse_fn`] body (inline single statement or indented block). A `native fn`
     /// line is not a protocol method (the mechanism is retired), so `native` fails `expect(fn)`.
     fn parse_fn_sig(&mut self) -> PResult<MethodSig> {
+        let doc = self.doc_above(self.cur_span().line);
         self.expect(&Token::Fn)?;
         let name_span = self.cur_span();
         let name = self.expect_member_name()?;
@@ -239,6 +240,7 @@ impl Parser {
             body,
             inline_expr_body,
             is_generator,
+            doc,
         })
     }
 
@@ -369,6 +371,7 @@ impl Parser {
     /// type export. The checker restricts the underlying type to `int`/`float`.
     fn parse_native_type(&mut self) -> PResult<StmtKind> {
         let span = self.cur_span();
+        let doc = self.doc_above(span.line);
         self.expect(&Token::Native)?;
         self.expect(&Token::Type)?;
         let name_span = self.cur_span();
@@ -384,6 +387,7 @@ impl Parser {
             name_span,
             underlying,
             span,
+            doc,
         })
     }
 
@@ -478,6 +482,7 @@ impl Parser {
     /// follow-up). Mirrors [`parse_struct`]'s field loop but with no methods/defaults.
     fn parse_native_struct(&mut self) -> PResult<StmtKind> {
         let span = self.cur_span();
+        let doc = self.doc_above(span.line);
         self.expect(&Token::Native)?;
         self.expect(&Token::Struct)?;
         let name_span = self.cur_span();
@@ -510,6 +515,7 @@ impl Parser {
                 methods,
                 bodied_methods,
                 span,
+                doc,
             });
         }
         while !self.check(&Token::Dedent) && !self.check(&Token::Eof) {
@@ -542,6 +548,7 @@ impl Parser {
                 ));
             }
             let fname_span = self.cur_span();
+            let fdoc = self.doc_above(fname_span.line);
             let fname = self.expect_ident()?;
             self.expect(&Token::Colon)?;
             let ty = self.parse_type()?;
@@ -558,6 +565,7 @@ impl Parser {
                 name_span: fname_span,
                 ty,
                 default: None,
+                doc: fdoc,
             });
             self.skip_newlines();
         }
@@ -571,6 +579,7 @@ impl Parser {
             methods,
             bodied_methods,
             span,
+            doc,
         })
     }
 
@@ -589,6 +598,7 @@ impl Parser {
     #[inline(never)]
     fn parse_native_enum(&mut self) -> PResult<StmtKind> {
         let span = self.cur_span();
+        let doc = self.doc_above(span.line);
         self.expect(&Token::Native)?;
         self.expect(&Token::Enum)?;
         let name_span = self.cur_span();
@@ -633,6 +643,7 @@ impl Parser {
                 return Err(self.err("enum variants must be declared before methods".to_string()));
             }
             let vname_span = self.cur_span();
+            let vdoc = self.doc_above(vname_span.line);
             let vname = self.expect_ident_or_none()?;
             let mut payload = Vec::new();
             if self.eat(&Token::LParen) {
@@ -652,6 +663,7 @@ impl Parser {
                 attrs: Vec::new(),
                 name_span: vname_span,
                 payload,
+                doc: vdoc,
             });
             self.skip_newlines();
         }
@@ -665,6 +677,7 @@ impl Parser {
             variants,
             methods,
             span,
+            doc,
         })
     }
 
@@ -882,6 +895,7 @@ impl Parser {
                 methods.push(method);
             } else {
                 let fname_span = self.cur_span();
+                let fdoc = self.doc_above(fname_span.line);
                 let fname = self.expect_ident()?;
                 self.expect(&Token::Colon)?;
                 let ty = self.parse_type()?;
@@ -907,6 +921,7 @@ impl Parser {
                     name_span: fname_span,
                     ty,
                     default,
+                    doc: fdoc,
                 });
             }
             self.skip_newlines();
@@ -1002,6 +1017,7 @@ impl Parser {
                     );
                 }
                 let vname_span = self.cur_span();
+                let vdoc = self.doc_above(vname_span.line);
                 let vname = self.expect_ident()?;
                 let mut payload = Vec::new();
                 if self.eat(&Token::LParen) {
@@ -1021,6 +1037,7 @@ impl Parser {
                     attrs,
                     name_span: vname_span,
                     payload,
+                    doc: vdoc,
                 });
             }
             self.skip_newlines();

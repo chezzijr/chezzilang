@@ -604,6 +604,7 @@ pub fn standalone_graph(stmts: &[crate::ast::Stmt]) -> ModuleGraph {
                 dotted: Vec::new(),
                 ast: Module {
                     stmts: stmts.to_vec(),
+                    doc: None,
                 },
                 file: 0,
                 imports: vec![prelude_import(

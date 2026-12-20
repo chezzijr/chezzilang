@@ -1390,6 +1390,83 @@ fn plain_parse_has_no_docs() {
 }
 
 #[test]
+fn field_variant_and_protocol_member_carry_docs() {
+    let StmtKind::Struct { fields, .. } =
+        first_with_docs("# A point\nstruct P:\n    # the x coordinate\n    x: int\n")
+    else {
+        panic!("expected struct");
+    };
+    assert_eq!(fields[0].doc.as_deref(), Some("the x coordinate"));
+
+    let StmtKind::NativeStruct { fields, .. } =
+        first_with_docs("native struct N:\n    # native field doc\n    n: int\n")
+    else {
+        panic!("expected native struct");
+    };
+    assert_eq!(fields[0].doc.as_deref(), Some("native field doc"));
+
+    let StmtKind::Enum { variants, .. } =
+        first_with_docs("enum E:\n    # one\n    # two\n    A\n    B(int)\n")
+    else {
+        panic!("expected enum");
+    };
+    assert_eq!(variants[0].doc.as_deref(), Some("one\ntwo"));
+    assert_eq!(variants[1].doc, None);
+
+    let StmtKind::NativeEnum { variants, .. } =
+        first_with_docs("native enum NE:\n    # native variant doc\n    A\n")
+    else {
+        panic!("expected native enum");
+    };
+    assert_eq!(variants[0].doc.as_deref(), Some("native variant doc"));
+
+    let StmtKind::Protocol { methods, .. } = first_with_docs(
+        "# a protocol\nprotocol P:\n    # required doc\n    fn f(self) -> int\n    # default doc\n    fn g(self) -> int: 1\n",
+    ) else {
+        panic!("expected protocol");
+    };
+    assert_eq!(methods[0].doc.as_deref(), Some("required doc"));
+    assert_eq!(methods[1].doc.as_deref(), Some("default doc"));
+}
+
+#[test]
+fn field_or_variant_doc_detaches_on_blank_line() {
+    let StmtKind::Struct { fields, .. } =
+        first_with_docs("struct P:\n    # detached\n\n    # attached\n    x: int\n")
+    else {
+        panic!("expected struct");
+    };
+    assert_eq!(fields[0].doc.as_deref(), Some("attached"));
+
+    let StmtKind::Enum { variants, .. } = first_with_docs("enum E:\n    # detached\n\n    A\n")
+    else {
+        panic!("expected enum");
+    };
+    assert_eq!(variants[0].doc, None);
+}
+
+#[test]
+fn module_header_doc_is_leading_comment_run() {
+    let src = "# std.example — a header.\n# Second line.\n\n# decl doc\nfn f():\n    1\n";
+    let (toks, comments) = lexer::tokenize_with_comments(src, 0).unwrap();
+    let m = parse_with_docs(toks, comments).unwrap();
+    assert_eq!(
+        m.doc.as_deref(),
+        Some("std.example — a header.\nSecond line.")
+    );
+
+    let src = "# Copyright note.\n\n# std.example — the module.\nfn f():\n    1\n";
+    let (toks, comments) = lexer::tokenize_with_comments(src, 0).unwrap();
+    let m = parse_with_docs(toks, comments).unwrap();
+    assert_eq!(m.doc.as_deref(), Some("Copyright note."));
+
+    let src = "fn f():\n    1\n# trailing\n";
+    let (toks, comments) = lexer::tokenize_with_comments(src, 0).unwrap();
+    let m = parse_with_docs(toks, comments).unwrap();
+    assert_eq!(m.doc, None);
+}
+
+#[test]
 fn raw_str_parses_to_rawstr_expr() {
     // A raw string parses to a distinct `ExprKind::RawStr` carrying verbatim text.
     match only("r\"{}\"\n") {

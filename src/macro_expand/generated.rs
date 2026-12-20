@@ -214,15 +214,17 @@ pub(super) fn expand_generated_members(
             let g = &marked[j];
             let (item, owner_tps, type_span) = match target {
                 Target::Struct(idx) => {
-                    let (name, type_params, fields, span, attrs) =
+                    let (name, type_params, fields, span, attrs, doc) =
                         struct_decl(&graph.modules[entry], idx);
-                    let view = struct_view(&name, &type_params, &fields, span, &attrs, &names)?;
+                    let view =
+                        struct_view(&name, &type_params, &fields, span, &attrs, &doc, &names)?;
                     (names.item("Struct", view, span)?, type_params, span)
                 }
                 Target::Enum(idx) => {
-                    let (name, type_params, variants, span, attrs) =
+                    let (name, type_params, variants, span, attrs, doc) =
                         enum_decl(&graph.modules[entry], idx);
-                    let view = enum_view(&name, &type_params, &variants, span, &attrs, &names)?;
+                    let view =
+                        enum_view(&name, &type_params, &variants, span, &attrs, &doc, &names)?;
                     (names.item("Enum", view, span)?, type_params, span)
                 }
             };
@@ -422,6 +424,7 @@ fn struct_decl(
     Vec<crate::ast::Field>,
     Span,
     Vec<Attr>,
+    Option<String>,
 ) {
     let StmtKind::Struct {
         name,
@@ -429,6 +432,7 @@ fn struct_decl(
         fields,
         name_span,
         attrs,
+        doc,
         ..
     } = &module.ast.stmts[idx].kind
     else {
@@ -440,6 +444,7 @@ fn struct_decl(
         fields.clone(),
         *name_span,
         attrs.clone(),
+        doc.clone(),
     )
 }
 
@@ -452,6 +457,7 @@ fn enum_decl(
     Vec<crate::ast::Variant>,
     Span,
     Vec<Attr>,
+    Option<String>,
 ) {
     let StmtKind::Enum {
         name,
@@ -459,6 +465,7 @@ fn enum_decl(
         variants,
         name_span,
         attrs,
+        doc,
         ..
     } = &module.ast.stmts[idx].kind
     else {
@@ -470,6 +477,7 @@ fn enum_decl(
         variants.clone(),
         *name_span,
         attrs.clone(),
+        doc.clone(),
     )
 }
 
@@ -564,13 +572,14 @@ impl<'a> MetaNames<'a> {
     }
 }
 
-/// `std.meta.Struct(name, [type_params], [fields], span, [attrs])` for a struct declaration.
+/// `std.meta.Struct(name, [type_params], [fields], span, [attrs], doc)` for a struct declaration.
 fn struct_view(
     name: &str,
     type_params: &[TypeParam],
     fields: &[crate::ast::Field],
     span: Span,
     attrs: &[Attr],
+    doc: &Option<String>,
     names: &MetaNames,
 ) -> Result<Expr, ResolveError> {
     let mut field_values = Vec::with_capacity(fields.len());
@@ -585,6 +594,7 @@ fn struct_view(
                 ty,
                 attr_list(&f.attrs, f.name_span, names)?,
                 span_value(f.name_span, names)?,
+                doc_str(f.doc.as_deref(), f.name_span),
             ],
             f.name_span,
         ));
@@ -600,18 +610,20 @@ fn struct_view(
             list,
             span_value(span, names)?,
             attr_list(attrs, span, names)?,
+            doc_str(doc.as_deref(), span),
         ],
         span,
     ))
 }
 
-/// `std.meta.Enum(name, [type_params], [variants], span, [attrs])` for an enum declaration.
+/// `std.meta.Enum(name, [type_params], [variants], span, [attrs], doc)` for an enum declaration.
 fn enum_view(
     name: &str,
     type_params: &[TypeParam],
     variants: &[crate::ast::Variant],
     span: Span,
     attrs: &[Attr],
+    doc: &Option<String>,
     names: &MetaNames,
 ) -> Result<Expr, ResolveError> {
     let mut variant_values = Vec::with_capacity(variants.len());
@@ -629,6 +641,7 @@ fn enum_view(
                 payload,
                 attr_list(&v.attrs, v.name_span, names)?,
                 span_value(v.name_span, names)?,
+                doc_str(v.doc.as_deref(), v.name_span),
             ],
             v.name_span,
         ));
@@ -644,9 +657,15 @@ fn enum_view(
             list,
             span_value(span, names)?,
             attr_list(attrs, span, names)?,
+            doc_str(doc.as_deref(), span),
         ],
         span,
     ))
+}
+
+/// A doc-comment view value: the doc text, or `""` when the declaration has none.
+fn doc_str(doc: Option<&str>, span: Span) -> Expr {
+    str_lit(doc.unwrap_or(""), span)
 }
 
 /// `["T", "U"]` from a declaration's type parameters.
@@ -697,8 +716,8 @@ fn to_source_call(arg: &Expr, span: Span) -> Expr {
     )
 }
 
-/// `std.meta.Member(name, [params], ret, [type_params], [where_bounds], body, span)` for a protocol
-/// member signature. A generic protocol's parameters are in scope in every member, so its
+/// `std.meta.Member(name, [params], ret, [type_params], [where_bounds], body, span, doc)` for a
+/// protocol member signature. A generic protocol's parameters are in scope in every member, so its
 /// `type_params`/`where_bounds` are rendered from the protocol header's own AST `TypeParam`s (no
 /// text round-trip on this, the INPUT, side).
 fn member_view(
@@ -740,6 +759,7 @@ fn member_view(
             where_bounds,
             body,
             span_value(sig.name_span, names)?,
+            doc_str(sig.doc.as_deref(), sig.name_span),
         ],
         sig.name_span,
     ))
@@ -895,7 +915,8 @@ fn generated_method(sig: &MethodSig, where_bounds: &[TypeParam], result: Decoded
         is_generator: false,
         is_test: false,
         inline_expr_body: false,
-        doc: None,
+        // A generated method inherits the marked member's doc, so hover still explains it.
+        doc: sig.doc.clone().filter(|d| !d.trim().is_empty()),
     }
 }
 
@@ -972,7 +993,8 @@ fn spliced_member(
         is_generator: false,
         is_test: false,
         inline_expr_body: false,
-        doc: None,
+        // A macro-returned member keeps its doc when spliced into the declaration.
+        doc: (!m.doc.trim().is_empty()).then(|| m.doc.clone()),
     })
 }
 

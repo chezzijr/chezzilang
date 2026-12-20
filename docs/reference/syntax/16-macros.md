@@ -264,6 +264,51 @@ points at the marking. Every view also has `to_source()`; `Expr` has the `kind` 
 argument as its rendered source text; whether an attribute means anything is the macro's decision.
 `Struct.type_params` and `Enum.type_params` list the declaration's type-parameter names.
 
+**Doc comments are data too.** The contiguous `#` lines immediately above a declaration are
+available to macros: `Struct.doc`, `Enum.doc`, `Field.doc`, `Variant.doc` and `Member.doc` hold
+the doc text as a `str` (empty when there is none), and `Item.doc()` returns the type declaration's
+doc. A returned member's `doc` travels back into the generated method, so a derive can preserve or
+add documentation. Expressions, parameters and attributes have no doc slot: comments attach to
+declarations, fields, variants and protocol members only.
+
+### `std.doc`
+
+`std.doc` renders the `std.meta` views as Markdown, for a derive that generates documentation from
+the declarations:
+
+- `std.doc.field(f: std.meta.Field) -> str` — one list item ``- `name: type` — doc``.
+- `std.doc.variant(v: std.meta.Variant) -> str` — one list item ``- `Name(T)` — doc``.
+- `std.doc.member(m: std.meta.Member) -> str` — a ``### `fn ...` `` heading and its doc paragraph.
+- `std.doc.item(it: std.meta.Item) -> str` — a type heading (`# \`struct Name\`` or
+  `# \`enum Name\``), its doc paragraph, and a `## Fields` or `## Variants` bullet list.
+
+A `@generated_by` derive can return the rendered text as a generated method's body:
+
+```chezzi
+import std.meta
+import std.doc
+import Item from std.meta
+
+protocol Documented:
+    @generated_by(derive_markdown)
+    # Render this declaration as Markdown.
+    fn markdown() -> str
+
+# A documented user record.
+struct Profile(Documented):
+    # The profile id.
+    id: int
+
+@macro
+fn derive_markdown(sig: std.meta.Member, item: Item) -> std.meta.Expr:
+    text := std.doc.item(item) + "\n\n" + std.doc.member(sig)
+    return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Str(text))
+```
+
+`Profile.markdown()` then returns the declaration's doc, a ``- `id: int` — The profile id.`` bullet,
+and the generated member's heading and doc. The declaration stays the one source for both the
+generated method and its Markdown.
+
 ### Limits in this build
 
 - A quotation's statements are `let`, `return` and expression statements only: a loop, assignment

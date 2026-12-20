@@ -61,7 +61,7 @@ impl Parser {
             stmts.push(self.parse_item()?);
             self.skip_newlines();
         }
-        Ok(Module { stmts })
+        Ok(Module { stmts, doc: None })
     }
 
     /// THE list of top-level-only declarations (`<item>` in `docs/reference/grammar.bnf`): each item keyword,
