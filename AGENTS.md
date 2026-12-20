@@ -1,7 +1,7 @@
 # Chezzi — Agent Guide
 
 Chezzi is a fast, statically-typed, Python-feel scripting language, hand-built in Rust.
-Docs index (every doc, by audience): **[`docs/README.md`](docs/README.md)**. Language reference, one folder of chapter files per topic: **[`docs/reference/`](docs/reference/)** (`spec/`, `syntax/`, `stdlib/`, `concurrency/`). Canonical grammar: **[`docs/reference/grammar.bnf`](docs/reference/grammar.bnf)** (executed + drift-checked by `cargo test conformance`). Progress tracker: **[`PROGRESS.md`](PROGRESS.md)**. Bug-discovery strategy (fuzzing / CPython differential / sanitizers, pre-JIT): **[`docs/contributing/bug-discovery.md`](docs/contributing/bug-discovery.md)**. Hard-won engineering rules (distilled from working memory — read the section for the area you touch): **[`docs/contributing/lessons.md`](docs/contributing/lessons.md)**. **Where each fact lives (its one owner) and which file owns each topic: [`docs/contributing/owners.md`](docs/contributing/owners.md) — read it before you grep.** The docs are also emitted by the CLI: `chezzi docs <topic>` / `chezzi docs` (full LLM bundle).
+Docs index (every doc, by audience): **[`docs/README.md`](docs/README.md)**. Language reference, one folder of chapter files per topic: **[`docs/reference/`](docs/reference/)** (`spec/`, `syntax/`, `concurrency/`); the stdlib reference is generated from `std/**/*.chz` by `chezzi docs std` / `chezzi docs std.<module>`. Canonical grammar: **[`docs/reference/grammar.bnf`](docs/reference/grammar.bnf)** (executed + drift-checked by `cargo test conformance`). Progress tracker: **[`PROGRESS.md`](PROGRESS.md)**. Bug-discovery strategy (fuzzing / CPython differential / sanitizers, pre-JIT): **[`docs/contributing/bug-discovery.md`](docs/contributing/bug-discovery.md)**. Hard-won engineering rules (distilled from working memory — read the section for the area you touch): **[`docs/contributing/lessons.md`](docs/contributing/lessons.md)**. **Where each fact lives (its one owner) and which file owns each topic: [`docs/contributing/owners.md`](docs/contributing/owners.md) — read it before you grep.** The docs are also emitted by the CLI: `chezzi docs <topic>` / `chezzi docs` (full LLM bundle).
 
 This file is the one owner of project agent instructions. `CLAUDE.md` is a symlink to it, so
 Claude Code and OpenCode read the same text. Global rules (commit hygiene, plan/session rules)
@@ -19,7 +19,8 @@ The agent implements directly. Ship working, tested code each session.
 - **Docs are part of the change, not a follow-up.** When a change adds/alters/removes observable
   behavior — syntax, stdlib/builtin surface, engine semantics, a flag, a limit lifted/added, or a perf
   delta — update the affected `.md` in the **same commit**: `PROGRESS.md` always, plus as relevant
-  the chapter that owns the topic under `docs/reference/{syntax,spec,stdlib,concurrency}/`,
+  the chapter that owns the topic under `docs/reference/{syntax,spec,concurrency}/`,
+  the `std/*.chz` declaration doc comments (which generate `chezzi docs std.<module>`),
   `docs/reference/grammar.bnf`, `docs/design/roadmap.md`, `docs/contributing/benchmarks.md`. Grep the docs for any now-stale claim about what you changed (`deferred`,
   `experimental`, `not yet`, `follow-up`, `mooted`) and fix or delete it. A green build with stale docs
   is not done.

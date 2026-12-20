@@ -1,4 +1,17 @@
-# std.request — HTTP client, declared in Chezzi (phase 4f).
+# std.request — a minimal HTTP client.
+#
+# Import-gated: `ClientResponse` and the request functions are in scope after
+# `import std.request` (or an `import … from std.request`).
+#
+# `get`, `post`, `request`, `put`, `patch`, `delete` and `head` return a `ClientResponse` with the
+# status, raw body bytes and response headers; a non-2xx status is a normal response, not an
+# error. `get_bytes` returns only the raw body bytes and fails on a non-2xx status. Transport
+# failures return an error.
+#
+# `get`, `get_bytes`, `post` and `request` accept `timeout_ms`: a positive value is the limit in
+# milliseconds for that call; `0` or a negative value keeps the client's default timeout.
+
+# Implementation notes (internal):
 #
 # FILE-BACKED, IMPORT-GATED native module (like std/regex.chz). Its native TYPE (`ClientResponse`) +
 # functions are in scope ONLY after `import std.request` (bare `ClientResponse`) or an `import … from std.request`.
@@ -19,12 +32,14 @@
 # (`NATIVE_STRUCT_LAYOUTS`) for the runtime; `native/request.rs` response_ret names each field
 # (`native_layout_is_the_std_decl` checks the set), and the checker harvests their types.
 
-# The body is RAW BYTES (the binary-carrier standard, docs/design/stdlib-gaps.md §1). A text body is
-# `body.decode()` (strict, `str!`) or `body.decode_lossy()` (display only). `get_bytes` stays as the
-# "download or fail on non-2xx" convenience; it is not a second body carrier.
+# The response to an HTTP request: `status`, raw `body` bytes and `headers`.
+# A text body is `body.decode()` (strict) or `body.decode_lossy()` (display only).
 native struct ClientResponse:
+    # HTTP status code
     status: int
+    # raw response body bytes
     body: bytes
+    # response headers, names lowercased
     headers: Map[str, str]
 
 # a GET of `url` (`!e` on a transport error; a non-2xx status is a normal `ClientResponse`)

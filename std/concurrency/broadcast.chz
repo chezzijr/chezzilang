@@ -28,8 +28,10 @@ import std.concurrency
 # The error a receive returns when the receiver fell behind: `missed` values were dropped before
 # the value the next receive returns.
 struct Lagged(Error):
+    # Number of values dropped before the next value.
     missed: int
 
+    # The error text shown for a lagged receiver.
     fn error(self) -> str:
         return "receiver lagged by {self.missed} values"
 
@@ -37,9 +39,12 @@ struct Lagged(Error):
 # is closed and the receiver drained, on every later receive too; `Lagged(l)` when `l.missed` values
 # were dropped before the value the next receive returns.
 enum BroadcastError(Error):
+    # The broadcast is closed and the receiver is drained.
     Closed
+    # The receiver fell behind by the given count.
     Lagged(Lagged)
 
+    # The error text for the broadcast error.
     fn error(self) -> str:
         match self:
             BroadcastError.Closed: return "receiving on a closed channel"
@@ -57,6 +62,7 @@ struct _Hub[T]:
     closed: bool
     subs: List[Channel[_Stamped[T]]]
 
+# A subscriber's receive handle for one Broadcast.
 struct Receiver[T](Iterable[T!Lagged]):
     _ch: Channel[_Stamped[T]]
     # The send number this receiver expects next.
@@ -131,6 +137,7 @@ fn _drain[T](rx: Receiver[T]) -> Iterator[T!Lagged]:
             ?r: yield r
             None: return
 
+# A pub/sub channel; each receiver gets every value sent after it subscribes.
 struct Broadcast[T]:
     _cap: int
     _hub: concurrency.Shared[_Hub[T]]
@@ -150,10 +157,11 @@ struct Broadcast[T]:
         lock.send(0)
         return Receiver(_ch=ch, _next=next, _held=concurrency.Shared(None), _lock=lock)
 
-    # Give every receiver `v`, by handle, as a channel send does (M3.3): every receiver gets the one
-    # object, so a write to it is seen by all. Does not wait for receivers: a full mailbox drops its
-    # oldest value. It waits for the hub guard while another `send`, `subscribe` or `close` holds it.
-    # With no receiver the value is dropped. After `close` it faults `send on a closed Broadcast`.
+    # Give every receiver `v`, by handle, as a channel send does: every receiver gets
+    # the same object, so a write to it is seen by all. Does not wait for receivers: a
+    # full mailbox drops its oldest value. It waits for the hub guard while another
+    # `send`, `subscribe` or `close` holds it. With no receiver the value is dropped.
+    # After `close` it faults `send on a closed Broadcast`.
     fn send(self, v: T):
         self._hub.update(fn(h): _publish(h, v))
 

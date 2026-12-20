@@ -1,6 +1,9 @@
-# std.binary — byte-string search, split/join, transform and hex helpers. Pure Chezzi over the
-# builtin `bytes`/`bytearray` primitives (indexing, slicing, `len`, `+`, `extend`).
+# std.binary — byte-string helpers: search, split/join, transform and hex conversion.
 #
+# Every function works on raw `bytes` and returns `bytes`; convert text explicitly with
+# `decode()` or `decode_lossy()`. `find`/`rfind` return `int?` (`None` when absent).
+# Import with `import std.binary`.
+
 # WHY: `bytes` had only `decode`/`len`/index/slice/`+`/`in`/`copy`/`push`/`extend`. Protocol and
 # file work needs the `str`-shaped helpers over bytes without a lossy `str` round trip. This module
 # is the byte twin of `std.string`, with the binary-carrier rule (docs/design/stdlib-gaps.md §1):

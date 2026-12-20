@@ -1,25 +1,30 @@
-# std.cmp — comparison helpers as generic functions over the `Comparable` protocol (M7-G3).
+# std.cmp — comparison helpers and protocols (`Eq`, `Comparable`, `Hashable`).
 #
-# Written entirely in Chezzi: `<` dispatches through `Comparable.compare`, so these work for every
-# Comparable type — int, float, str, AND any user struct that lists `Comparable` and writes both
-# `compare(self, other) -> int` and `eq(self, other) -> bool` (M23: `Comparable` embeds `Eq`).
-# This replaces the old numeric-only `std.math.min`/`max` (the gap-#12 ad-hoc int/float overload)
-# with one real, extensible implementation.
+# The generic helpers `max`, `min` and `clamp` work on any `Comparable` type, including `int`,
+# `float`, `str` and user structs that list `Comparable`. Bounds need
+# `import Eq, Comparable, Hashable from std.cmp`; operators `==` and `<` and map keys need no
+# import. `Comparable` and `Hashable` embed `Eq`, so a type that orders or hashes also compares
+# equal.
 
 # The comparison protocols. A bound needs `import Eq, Comparable, Hashable from std.cmp`; the
 # operators `==` and `<` and a `Map` key need no import. `Comparable` and `Hashable` embed `Eq` (a type
 # that orders, or hashes, also compares equal).
 protocol Eq:
+    # True when two values are equal.
     fn eq(self, other: Self) -> bool
     # The negation of `eq`, as a method (`a != b` is this answer negated, not a call to it). A
     # listing type inherits it; writing it wins, and a type with only `eq` needs nothing else.
     fn ne(self, other: Self) -> bool:
         return not self.eq(other)
 
+# Total ordering: compare returns negative, zero, or positive.
 protocol Comparable(Eq):
+    # Compare two values: negative when self < other, zero when equal, positive when greater.
     fn compare(self, other: Self) -> int
 
+# A value usable as a Map or Set key.
 protocol Hashable(Eq):
+    # Hash value for linear-time lookup; equal values must hash equal.
     fn hash(self) -> int
 
 # The larger of `a` and `b`. On a tie (neither is smaller) returns the first argument, `a`

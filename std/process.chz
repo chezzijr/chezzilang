@@ -1,4 +1,27 @@
-# std.process — subprocess execution, declared in Chezzi (phase 4f).
+# std.process — run subprocesses and interact with child processes.
+#
+# Import-gated: `ProcResult`, `Child` and the functions below are in scope after
+# `import std.process` (or an `import … from std.process`).
+#
+# `cmd` runs a shell command and returns stdout as text. `run` and `run_args` run a command through
+# a shell or directly with an argument list, capturing stdout, stderr and the exit code in a
+# `ProcResult`. `run_bytes` and `run_args_bytes` are stdout-only byte conveniences: a non-zero exit
+# returns an error. `spawn_child` starts a process with piped stdin/stdout/stderr for incremental
+# interaction.
+#
+# Streams are raw `bytes`; decode text explicitly with `.decode()` (strict) or `.decode_lossy()`
+# (display only).
+#
+# Optional controls on `run`, `run_args` and `spawn_child` use sentinel defaults:
+#   * `stdin = b""` — no input; the child's stdin is closed and reads EOF. A non-empty buffer is
+#     written, then the pipe is closed.
+#   * `env = {}` — keep the inherited environment. A non-empty map replaces the whole child
+#     environment (it is not a patch).
+#   * `cwd = ""` — keep the parent's working directory.
+#   * `timeout_ms = 0` — no deadline. A positive value kills the child and returns a `"timeout"`
+#     error.
+
+# Implementation notes (internal):
 #
 # FILE-BACKED, IMPORT-GATED native module (like std/regex.chz). Its native TYPES (`ProcResult`,
 # `Child`) + functions are in scope ONLY after `import std.process` (bare `ProcResult`/`Child`) or an
@@ -18,23 +41,16 @@
 # The two streams are RAW BYTES (the binary-carrier standard, docs/design/stdlib-gaps.md §1). Text is
 # `.decode()` (strict, `str!`) or `.decode_lossy()` (display only). `cmd` is the text convenience and
 # decodes strictly; `run_bytes`/`run_args_bytes` stay as the "succeed or fail" stdout-only twins.
-#
-# S2 — CONTROL. The optional controls are non-optional parameters with a SENTINEL default, so a call
-# spells the value directly (`stdin=b"hi\n"`, `env=Map.from_iter(…), cwd=some_dir, timeout_ms=50`):
-#   * `stdin = b""`        – no input; the child's stdin is closed (it reads EOF). A non-empty buffer
-#                            is written, then the pipe is closed.
-#   * `env = {}`           – keep the inherited environment. A NON-empty map REPLACES the whole child
-#                            environment (it is not a patch).
-#   * `cwd = ""`           – keep the parent's working directory. An empty path is never a valid cwd.
-#   * `timeout_ms = 0`     – no deadline. A positive value kills the child and yields `!e "timeout"`.
-# (The language spells an optional `T?` value `?x`, so `timeout_ms=50` would otherwise need `?50`;
-# `std.request` already uses this `0 = unset` convention.)
 
 import std.path
 
+# The captured outcome of a finished child: raw `stdout` and `stderr` bytes and the exit `code`.
 native struct ProcResult:
+    # raw bytes written to stdout
     stdout: bytes
+    # raw bytes written to stderr
     stderr: bytes
+    # process exit code (0 on success)
     code: int
 
 # A running child with piped stdin/stdout/stderr, produced by `spawn_child`. Every stream is RAW
@@ -79,10 +95,15 @@ fn spawn_child(command: str, args: List[str] = [], env: Map[str, str] = {},
                cwd: PathLike = "") -> Child!:
     return _spawn(command, args, env, cwd.as_path())
 
-# W6-4 — stdout-only byte capture on SUCCESS. `ProcResult` now carries both streams byte-exactly, so
-# this is the no-status-channel convenience: any failed child is `!e` (stderr as the message, else a
-# status line) — `?bytes` means the command SUCCEEDED. A non-zero exit with meaningful stdout
-# (`grep`/`diff`) belongs on `run`/`run_args`, which carry `code` + both byte streams.
+# Internal: W6-4 — stdout-only byte capture on success. `ProcResult` carries both streams
+# byte-exactly, so this is the no-status-channel convenience: any failed child is `!e` (stderr as
+# the message, else a status line) — `?bytes` means the command succeeded. A non-zero exit with
+# meaningful stdout (`grep`/`diff`) belongs on `run`/`run_args`, which carry `code` and both byte
+# streams.
+
+# run `command` through the shell, returning stdout bytes on success (`!e` on a non-zero exit,
+# with stderr as the error message when present). A command whose non-zero exit still has
+# meaningful stdout should use `run`, which carries the exit code and both streams.
 native fn run_bytes(command: str) -> bytes!
 # run `command` with `args` (no shell), returning stdout bytes or `!e` on a non-zero exit
 native fn run_args_bytes(command: str, args: List[str]) -> bytes!

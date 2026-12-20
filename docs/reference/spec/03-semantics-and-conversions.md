@@ -1,8 +1,9 @@
 ## Standard library
 
 The library surface (global builtins, methods on the built-in types, the runtime types, the native
-`std.*` modules written in Rust and the pure-Chezzi `std.*` modules) is specified in the
-[standard library reference](../stdlib/01-builtins.md). In short:
+`std.*` modules written in Rust and the pure-Chezzi `std.*` modules) is generated from the
+`std/**/*.chz` declarations: `chezzi docs std` prints the module index and `chezzi docs std.<module>`
+prints one module page. In short:
 
 - **Builtins (no import):** `print`, `Range`, the zero values (`int()`/`str()`/`float()`/`bool()`), `ord`/`chr`,
   the container constructors, `panic(msg)`, and the core-type methods (`s.upper()`, `xs.push()`,
@@ -151,7 +152,7 @@ checking apply. The checker enforces **C-marshallability** on the resolved type,
 non-marshallable param is a compile error. The user surface (marshalling types, `owned_str`, `str?`,
 `ptr`, fixed-width integers, `float32`, structs by value, callbacks, varargs) is in
 [`syntax.md` §12b](../syntax/15-ffi-and-native-decls.md); the `load_*`/`store_*`/`alloc` builtins are in
-[`std.ffi`](../stdlib/05-network-http.md#stdffi).
+`chezzi docs std.ffi`.
 
 | Shipped | Notes |
 |---|---|

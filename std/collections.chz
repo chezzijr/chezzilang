@@ -1,26 +1,18 @@
-# std.collections — pure-Chezzi single-threaded generic data structures.
+# std.collections — single-threaded generic data structures and sorted-list helpers.
 #
-# A pure-Chezzi dogfood module: NO native Rust, NO seam. Three generic structs over T built on the
-# builtin `list`/`map`, deterministic at every worker count on the sole M:N engine, plus sorted-list
-# binary-search helpers (`bisect_left`/`bisect_right`/`insort_*`, formerly `std.bisect`).
-#
-# ===== EMPTY SEMANTICS (load-bearing, consistent across all three types) =====
-# Every removal/peek returns T? — Heap.pop/peek, Deque.pop_front/pop_back/peek_front/peek_back.
-# An empty container yields `None` (never a fault), matching the builtin `list.pop() -> T?`.
-# Each type is Iterable (an `iter` hook): see each type's `iter` for its order.
-#
-# ===== ORDERED MAP: intentionally NOT provided =====
-# The builtin `map` is ALREADY insertion-ordered (map.keys()/values()/`for k,v in m` all iterate in
-# insertion order; std.json's round-trip relies on it). So there is no ordered-map wrapper here — use
-# the builtin `map` directly. (No move-to-end/popitem LRU primitive is provided either; out of scope.)
-#
-# See docs/reference/stdlib/ §6 for the full contract.
+# Provides Heap, Deque and Counter, plus binary-search helpers over sorted lists
+# (`bisect_left`, `bisect_right`, `bisect`, `insort_left`, `insort_right`).
+# Every removal and peek returns `T?`: an empty container yields `None`, never a fault.
+# Each container is iterable; the builtin `Map` is already insertion-ordered, so no
+# ordered-map wrapper is provided here.
 
 # `Sized` — a finite size (Python `collections.abc.Sized`). A bound needs
 # `import Sized from std.collections`. `is_empty` is a default: every sized type gets it, and
 # `Heap`/`Deque` (which listed `Sized` and used to write it) inherit it too.
 protocol Sized:
+    # Number of elements.
     fn len(self) -> int
+    # True when there are no elements.
     fn is_empty(self) -> bool:
         return self.len() == 0
 
@@ -40,7 +32,9 @@ protocol Collection[T](Sized, Iterable[T], Contains[T])
 #
 # COMPLEXITY: push O(log n) (sift-up), pop O(log n) (sift-down), peek/len/is_empty O(1).
 struct Heap[T](Sized, Iterable[T]):
+    # Backing list of heap elements.
     data: List[T]
+    # Comparator: less(a, b) true means a pops before b.
     less: fn(T, T) -> bool
 
     # Insert `x`, restoring the heap invariant by sifting it up. O(log n).
@@ -128,7 +122,9 @@ fn from_list[T](xs: List[T], less: fn(T, T) -> bool) -> Heap[T]:
 #
 # COMPLEXITY: push_front/push_back O(1); pop_front/pop_back amortized O(1); peek_*/len/is_empty O(1).
 struct Deque[T](Sized, Iterable[T]):
+    # Stack holding the front half.
     front: List[T]
+    # Stack holding the back half.
     back: List[T]
 
     # Push `x` onto the front (it becomes the new head). O(1).
@@ -204,6 +200,7 @@ struct Deque[T](Sized, Iterable[T]):
 #
 # COMPLEXITY: add/add_n/count O(1); total O(n); most_common O(n log n) (stable sort).
 struct Counter[T: Hashable](Iterable[(T, int)]):
+    # Counts by element.
     data: Map[T, int]
 
     # Increment the count of `x` by 1. O(1).
@@ -257,6 +254,7 @@ struct Counter[T: Hashable](Iterable[(T, int)]):
 # binding line if its scope ends unresolved; at module level the type must be written on that line.
 
 # ----- sorted-list binary search (formerly std.bisect) ------------------------------------------
+
 # Leftmost index `i` in `[0, len]` such that inserting `x` at `i` keeps `xs` sorted and every element
 # before `i` is `< x` (equal elements end up to the RIGHT of `i`).
 fn bisect_left[T: Comparable](xs: List[T], x: T) -> int:

@@ -62,8 +62,8 @@ Any other param or return (list/map/set/tuple/enum/generic struct/…) is a *not
 A `str`/`bool` where a number is expected is rejected. A call runs on the calling thread and keeps
 its runner permit; the watcher hands over the permit of a long call, so other tasks run meanwhile
 (Go's sysmon does the same for a cgo call). A cancel, a child's fault or an `os.exit` that arrives
-during a call takes effect when the call returns
-([Blocking calls cannot be interrupted](../stdlib/04-native.md#blocking-calls-cannot-be-interrupted)).
+during a call takes effect when the call returns (blocking calls have no cancellation checkpoint
+until they return; see `chezzi docs std.io` / `chezzi docs std.fs`).
 
 **Structs by value.** A `struct` as an extern param or return passes a C struct by value. Field order
 and types define the C layout; libffi computes size, alignment and offsets for the platform ABI:
@@ -265,7 +265,7 @@ width plus `load_str`, each with an `_at(p, off)` byte-offset form). `alloc(nbyt
 (libc `malloc`/`calloc`) make a buffer you release with `free(p)` (`defer ffi.free(p)`). This is unsafe
 like `ctypes`: a bad pointer segfaults; double-free, use-after-free and out-of-bounds are undefined;
 only a NULL base pointer is guarded (recoverable error). A `ptr` cannot be made from an int. See
-[`stdlib.md`](../stdlib/01-builtins.md) §std.ffi.
+`chezzi docs std.ffi`.
 
 ### `str` returns: borrowed, owned, nullable
 
@@ -519,8 +519,9 @@ native enum Carrier[T]:    # the shape of a declaration; the prelude's two are t
 
 ## 13. Standard library (v1)
 
-The library reference (every builtin, type method, runtime type and `std.*` module) is
-[`stdlib.md`](../stdlib/01-builtins.md).
+The library reference (every builtin, type method, runtime type and `std.*` module) is generated from
+the `std/**/*.chz` declarations: `chezzi docs std` lists the pages and `chezzi docs std.<module>` prints
+one module page.
 
 - Always available: `print`, `Range`, the zero values `int()`/`float()`/`str()`, the conversions
   `n.to_float()`/`f.to_int()`/`s.to_int()`, `ord(s)→int` (a 1-character `s`;

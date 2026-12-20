@@ -1,37 +1,65 @@
-# std.fs — filesystem operations, declared in Chezzi (phase 4d).
+# std.fs — filesystem operations: list, walk, glob, stat, create, remove, rename, copy, link,
+# permissions, temporary files, and atomic writes.
+#
+# Import-gated: the functions are in scope after `import std.fs` (or an `import … from std.fs`),
+# or usable qualified as `fs.exists(...)`. Path arguments accept anything `PathLike` (`str`,
+# `bytes`, `bytearray`, or `path.Path`), and path-returning functions return a `path.Path`.
+#
+# Fallible operations return `T!E`; the error message says what failed. `mkdir` is recursive,
+# `remove_dir` refuses a non-empty directory, `remove_dir_all` removes a tree, and `append`
+# creates a missing file without truncating it.
+
+# Implementation notes (internal):
 #
 # FILE-BACKED, IMPORT-GATED native module (like std.regex). Functions are in scope ONLY after
-# `import std.fs` (or an `import … from std.fs`) or qualified as `fs.exists`. The resolver loads this
-# real file (keeping the `native` marker); the checker harvests the `native fn` decls below as the
-# module's SIGNATURE source — retiring the hand-built `native_module_sig` fs arm.
+# `import std.fs` (or an `import … from std.fs`) or qualified as `fs.exists`. The resolver loads
+# this real file (keeping the `native` marker); the checker harvests the `native fn` decls below as
+# the module's SIGNATURE source — retiring the hand-built `native_module_sig` fs arm.
 #
 # HYBRID module: the `_`-prefixed decls are BODY-LESS natives (name-keyed in `src/native/fs.rs`,
-# dispatched via `native_members("std.fs")`); the public functions are BODIED pure-Chezzi wrappers over
-# them. The backends compile NOTHING for a `native fn`.
+# dispatched via `native_members("std.fs")`); the public functions are BODIED pure-Chezzi wrappers
+# over them. The backends compile NOTHING for a `native fn`.
 #
 # Mutations are all `None!`. `mkdir` is recursive (mkdir -p); `remove_dir` is non-recursive
 # (faults on a non-empty dir); `append` creates-if-absent + never truncates.
 
 import std.path
 
-# FileInfo — filesystem metadata read by `stat`. This decl is its one layout: the build reads its
-# field names in order (`NATIVE_STRUCT_LAYOUTS`) for the runtime; the `native/fs.rs` stat builder
-# names each field (its test checks the set), and the checker harvests their types. `mode` is the raw unix st_mode (perm + type bits; 0 on non-unix);
-# `mtime`/`atime`/`ctime` are UNIX-epoch seconds (0 if pre-epoch/unsupported). `uid`/`gid`/`ino`/
-# `dev`/`nlink` are the unix identity fields (0 on non-unix).
+# Internal layout note: this decl is the one layout for the runtime; the build reads its field
+# names in order (`NATIVE_STRUCT_LAYOUTS`), the `native/fs.rs` stat builder names each field (its
+# test checks the set), and the checker harvests their types.
+
+# FileInfo — filesystem metadata returned by `stat`.
+#
+# `mode` is the raw unix mode (permission and file-type bits; 0 on non-unix); `mtime`, `atime` and
+# `ctime` are UNIX-epoch seconds (0 if pre-epoch or unsupported); `uid`, `gid`, `ino`, `dev` and
+# `nlink` are the unix identity fields (0 on non-unix).
 native struct FileInfo:
+    # total size in bytes
     size: int
+    # last modification time, UNIX-epoch seconds
     mtime: int
+    # last access time, UNIX-epoch seconds
     atime: int
+    # status-change time, UNIX-epoch seconds
     ctime: int
+    # raw unix mode bits: permission and file-type bits (0 on non-unix)
     mode: int
+    # user id (uid; 0 on non-unix)
     uid: int
+    # group id (gid; 0 on non-unix)
     gid: int
+    # inode number (0 on non-unix)
     ino: int
+    # device id (0 on non-unix)
     dev: int
+    # hard-link count (0 on non-unix)
     nlink: int
+    # true when the entry is a directory
     is_dir: bool
+    # true when the entry is a regular file
     is_file: bool
+    # true when the entry is a symbolic link
     is_symlink: bool
 
 # --- the INTERNAL byte seam (W7-8) ---
@@ -100,15 +128,19 @@ native fn _atomic_write(path: bytes, contents: str) -> None!
 fn list_dir(p: PathLike) -> List[path.Path]!:
     return _wrap_many(_list_dir(p.as_path()))
 
+# true when the path names an existing entry
 fn exists(p: PathLike) -> bool:
     return _exists(p.as_path())
 
+# true when the path names an existing regular file
 fn is_file(p: PathLike) -> bool:
     return _is_file(p.as_path())
 
+# true when the path names an existing directory
 fn is_dir(p: PathLike) -> bool:
     return _is_dir(p.as_path())
 
+# the file size in bytes (`!e` when the path is missing or unreadable)
 fn size(p: PathLike) -> int!:
     return _size(p.as_path())
 
@@ -140,12 +172,15 @@ fn canonicalize(p: PathLike) -> path.Path!:
         ?b: return ?path.Path(b)
         !e: return !e
 
+# create the directory and any missing parents (`!e` on failure)
 fn mkdir(p: PathLike) -> None!:
     return _mkdir(p.as_path())
 
+# remove the file (`!e` on failure)
 fn remove_file(p: PathLike) -> None!:
     return _remove_file(p.as_path())
 
+# remove an empty directory (`!e` when it is not empty or on failure)
 fn remove_dir(p: PathLike) -> None!:
     return _remove_dir(p.as_path())
 
@@ -187,12 +222,15 @@ fn truncate(p: PathLike, len: int) -> None!:
 fn utime(p: PathLike, mtime: int) -> None!:
     return _utime(p.as_path(), mtime)
 
+# rename `src` to `dst`, replacing `dst` (`!e` on failure)
 fn rename(src: PathLike, dst: PathLike) -> None!:
     return _rename(src.as_path(), dst.as_path())
 
+# copy `src`'s bytes over `dst` (`!e` on failure)
 fn copy(src: PathLike, dst: PathLike) -> None!:
     return _copy(src.as_path(), dst.as_path())
 
+# append `text` to the file, creating it if absent (`!e` on failure)
 fn append(p: PathLike, text: str) -> None!:
     return _append(p.as_path(), text)
 

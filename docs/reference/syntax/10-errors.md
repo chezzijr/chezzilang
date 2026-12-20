@@ -71,7 +71,8 @@ rs: List[int!str] = [?1, !"disk", ?3]   # [1, !disk, 3]
   `int!E`; `x: int?? = ?None` is `?None`.
 - **No expected type.** `y := ?5` defaults to `int?` when its uses only need an optional; a
   concrete later slot in the same scope (e.g. `take(y)` with `take(r: int!str)`) pins the success
-  carrier to `int!str` and wraps it as `Ok`. At module level it is fixed on its own statement.
+  carrier to `int!str` and wraps it as a success value. At module level it is fixed on its own
+  statement.
   Inside one statement `?x` meets its sibling: `r == ?2` beside an `int!` compares as `int!`.
   `w := !"disk"` with no later type is the error
   ``a `!` value needs its type from an annotation: add `-> T!E` to the function, or annotate the binding, e.g. `w: int!str = !e` ``.

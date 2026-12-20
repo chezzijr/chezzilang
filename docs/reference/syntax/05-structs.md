@@ -73,7 +73,7 @@ A struct has a `copy()` only when it declares one (wave 24 F4, owner 2026-11-09;
 opt-in): the author picks shallow or deep. An undeclared `p.copy()` is `type P has no method 'copy'`
 in every use (a call, a protocol bound, `P.copy`), a native struct's (`regex.Match`) included. A
 fn-typed `copy` field is a field, called as `s.copy(x)`. `List`, `Map` and `Set` keep their shallow
-`copy()` (see [`stdlib.md`](../stdlib/01-builtins.md) §2).
+`copy()` (see `chezzi docs std.prelude` for the container methods).
 
 ```chezzi
 struct P:

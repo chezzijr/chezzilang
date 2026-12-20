@@ -1,30 +1,17 @@
-# std.codec — the std-owned `Schema` protocol and its derive (importable markers, T5).
+# std.codec — the `Schema` protocol and its derive for typed values over JSON-shaped data.
 #
-# `Schema` is marked with `@generated_by(derive_schema)` HERE, beside the macro, so a type in any
-# module that lists it gets `shape`/`build`/`dump` generated with no local derive copy:
+# List `Schema` on a struct or enum and import the generated members' types:
 #
-#     import Schema from std.codec
+#     import Schema, Shape, ShapeField, Value from std.codec
 #     struct User(Schema): ...
 #
-# The protocol's signatures name `Value`/`Shape`/`ShapeField`/`ShapeVariant` from this module, and
-# the generated bodies are spliced into the listing module, where those same names must be bound —
-# so a listing module imports them from `std.codec` alongside `Schema`. An enum's derived `shape`
-# also names `ShapeVariant` (see `tests/chz/macro/std_codec_test.chz`).
+# The derive generates `shape()` (a `Shape` description), `build(v)` (decode a `Value`) and
+# `dump(self)` (encode to a `Value`). An enum's shape also names `ShapeVariant`, so import it
+# alongside the others. `decode[T]` and `encode(v)` are the string-level helpers.
 #
-# `std.json` deliberately does NOT import this module: the `json.decode[T: Schema]` adapter waits
-# for one shared Value/Json tree (this module imports `std.json`, so json -> codec -> json would be
-# a cycle). `decode`/`encode` below are the codec-side pair over `Value` in the meantime.
-#
-# The derive started as the proofs in `tests/chz/macro/schema_test.chz` (structs) and
-# `enum_schema_test.chz` (enums); the shipped copy adds the `@rename_all` policy. It handles a struct
-# or an enum, with scalar fields and scalar payloads. An enum's document is `"V"` (unit),
-# `{"V": p}` (one payload) or `{"V": [p0, p1, …]}` (two or more); `@rename` on a variant changes
-# only the tag, and `@rename_all` on the type header renames every variant by convention.
-#
-# Wire names are chosen by two ATTRIBUTE MACROS: `@rename("key")` on a field and
-# `@rename_all("style")` on the type header. Every `@name` is a macro call, so a module imports the
-# macros it uses (`import Schema, rename, rename_all from std.codec`); each returns the `Attr` the
-# expander attaches and this derive reads.
+# Wire names: `@rename("key")` on a field or variant sets one name, and `@rename_all("style")` on
+# the type header applies `snake_case`, `camelCase`, `PascalCase` or `kebab-case` to every member.
+# An enum's document is `"V"` (unit), `{"V": p}` (one payload) or `{"V": [p0, p1, …]}` (two or more).
 
 import std.meta
 import std.json
@@ -35,12 +22,19 @@ import Item from std.meta
 
 # A decoded JSON value.
 enum Value:
+    # JSON null.
     Null
+    # JSON boolean.
     Bool(bool)
+    # JSON integer.
     Int(int)
+    # JSON floating-point number.
     Float(float)
+    # JSON string.
     Str(str)
+    # JSON array.
     Arr(List[Value])
+    # JSON object.
     Obj(Map[str, Value])
 
     # The value's shape as a word, for a diagnostic ("expected an int, found str").
@@ -83,6 +77,7 @@ enum Value:
             Value.Arr(_):
                 return !("expected an object for field '" + name + "', found list")
 
+    # The value as an int, or an error naming the actual value kind.
     fn as_int(self) -> int!:
         match self:
             Value.Int(n):
@@ -118,6 +113,7 @@ enum Value:
             Value.Obj(_):
                 return !"expected a float, found object"
 
+    # The value as a str, or an error naming the actual value kind.
     fn as_str(self) -> str!:
         match self:
             Value.Str(s):
@@ -135,6 +131,7 @@ enum Value:
             Value.Obj(_):
                 return !"expected a str, found object"
 
+    # The value as a bool, or an error naming the actual value kind.
     fn as_bool(self) -> bool!:
         match self:
             Value.Bool(b):
@@ -197,17 +194,23 @@ enum Value:
 
 # One field of a derived `Shape`: its name and its declared type as source text.
 struct ShapeField:
+    # The field's wire name in the document.
     name: str
+    # The field's declared Chezzi type as source text.
     ty: str
 
+    # Render the field as `name: type`.
     fn to_source(self) -> str:
         return self.name + ": " + self.ty
 
 # One variant of a derived enum `Shape`: its name and its positional payload types as text.
 struct ShapeVariant:
+    # The variant's wire tag in the document.
     name: str
+    # The variant's positional payload types as source text.
     payload: List[str]
 
+    # Render the variant declaration.
     fn to_source(self) -> str:
         if self.payload.len() == 0:
             return self.name
@@ -216,10 +219,14 @@ struct ShapeVariant:
 # What a derived `shape()` returns: the type's name, its struct fields (empty for an enum) and its
 # enum variants (empty for a struct), in declaration order.
 struct Shape:
+    # The type's Chezzi name.
     name: str
+    # The struct fields in declaration order; empty for an enum.
     fields: List[ShapeField]
+    # The enum variants in declaration order; empty for a struct.
     variants: List[ShapeVariant]
 
+    # Render the shape as a source-shaped type description.
     fn to_source(self) -> str:
         if self.variants.len() > 0:
             parts: List[str] = []
@@ -231,6 +238,7 @@ struct Shape:
             parts.push(f.to_source())
         return self.name + "(" + ", ".join(parts) + ")"
 
+# Convert a codec Value into a json.Json tree.
 fn json_of_value(v: Value) -> json.Json!:
     match v:
         Value.Null:
@@ -284,6 +292,7 @@ fn value_of(j: json.Json) -> Value!:
 # `@rename("wire")` on a field: the field's document key, overriding the type policy. The macro
 # validates its argument, so `@rename(42)` is refused at the annotation, not in the derive.
 @macro
+# Macro for `@rename("wire")` on a field, giving its document key.
 fn rename(wire: std.meta.Expr) -> Attr:
     match wire.kind:
         std.meta.ExprKind.Str(_):
@@ -297,36 +306,44 @@ fn rename(wire: std.meta.Expr) -> Attr:
 # `@rename_all("style")` on the type header: the default key for every field. The style itself is
 # checked by the derive, which reads it at the type's name span.
 @macro
+# Macro for `@rename_all("style")` on a type header.
 fn rename_all(style: std.meta.Expr) -> Attr:
     return Attr("rename_all", [style.to_source()])
 
+# A type that can describe its shape and convert to and from Value.
 protocol Schema:
     @generated_by(derive_schema)
+    # The type's Shape description.
     fn shape() -> Shape
     @generated_by(derive_schema)
+    # Build a value of this type from a decoded Value.
     fn build(v: Value) -> Self!
     @generated_by(derive_schema)
+    # Dump a value of this type to a Value.
     fn dump(self) -> Value
 
 # ----- the derive ------------------------------------------------------------------------------
 
-# A `str` as a string-literal syntax node. A runtime `str` hole is not auto-wrapped (M2 lowers only
-# literal holes), so a macro that wants a name or literal in its output builds one here.
+# Build a string-literal syntax node. A macro that wants a name or literal in its
+# output builds one here, since runtime `str` holes are not auto-wrapped.
 fn str_expr(s: str) -> std.meta.Expr:
     return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Str(s))
 
+# Build an integer literal expression node.
 fn int_expr(n: int) -> std.meta.Expr:
     return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Int(n))
 
 # ----- the wire name ---------------------------------------------------------------------------
 
-# The styles `@rename_all` accepts (D6).
+# True when `s` is one of the supported `@rename_all` styles.
 fn is_wire_style(s: str) -> bool:
     return s == "snake_case" or s == "camelCase" or s == "PascalCase" or s == "kebab-case"
 
+# True when `c` is an uppercase letter.
 fn is_upper(c: str) -> bool:
     return c.upper() == c and c.lower() != c
 
+# True when `c` is a lowercase letter.
 fn is_lower(c: str) -> bool:
     return c.lower() == c and c.upper() != c
 
@@ -435,10 +452,12 @@ fn wire_name(name: str, attrs: List[std.meta.Attr], style: str, span: std.meta.S
         return name
     return styled(words_of(name), style)
 
+# Build the ShapeField expression for one struct field.
 fn shape_field(f: std.meta.Field, style: str) -> std.meta.Expr:
     key := wire_name(f.name, f.attrs, style, f.span)
     return @quote: ShapeField($(str_expr(key)), $(str_expr(f.ty.text)))
 
+# Build the Shape expression for a struct.
 fn struct_shape(s: std.meta.Struct, style: str) -> std.meta.Expr:
     parts: List[std.meta.Expr] = []
     for f in s.fields:
@@ -464,10 +483,12 @@ fn read_scalar(v: std.meta.Expr, key: str, ty: str, span: std.meta.Span) -> std.
                 "derive_schema: unsupported type '" + ty + "'", span
             )
 
+# Build the expression that reads one struct field from a Value.
 fn read_field(v: std.meta.Expr, f: std.meta.Field, style: str) -> std.meta.Expr:
     key := wire_name(f.name, f.attrs, style, f.span)
     return read_scalar(v, key, f.ty.text, f.span)
 
+# Build the expression for a generated struct build().
 fn struct_build(s: std.meta.Struct, sig: std.meta.Member, style: str) -> std.meta.Expr:
     if sig.params.len() != 1:
         return std.meta.compile_error("build must take one `Value` parameter", sig.span)
@@ -477,14 +498,17 @@ fn struct_build(s: std.meta.Struct, sig: std.meta.Member, style: str) -> std.met
         reads.push(read_field(v, f, style))
     return @quote: ?$(std.meta.ident(s.name))($(reads...))
 
+# Build a `self.field` expression node.
 fn self_field(f: std.meta.Field) -> std.meta.Expr:
     return std.meta.Expr(
         std.meta.Span(0, 0), std.meta.ExprKind.Field(std.meta.ident("self"), f.name)
     )
 
+# Build the dump expression for one struct field.
 fn dump_field(f: std.meta.Field) -> std.meta.Expr:
     return dump_scalar(f.ty.text, self_field(f), f.span)
 
+# Build the Value expression for one scalar field.
 fn dump_scalar(ty: str, access: std.meta.Expr, span: std.meta.Span) -> std.meta.Expr:
     match ty:
         "int":
@@ -500,6 +524,7 @@ fn dump_scalar(ty: str, access: std.meta.Expr, span: std.meta.Span) -> std.meta.
                 "derive_schema: unsupported type '" + ty + "'", span
             )
 
+# Build the expression for a generated struct dump().
 fn struct_dump(s: std.meta.Struct, style: str) -> std.meta.Expr:
     flat: List[std.meta.Expr] = []
     for f in s.fields:
@@ -518,6 +543,7 @@ fn variant_shape(v: std.meta.Variant, style: str) -> std.meta.Expr:
     key := wire_name(v.name, v.attrs, style, v.span)
     return @quote: ShapeVariant($(str_expr(key)), [$(parts...)])
 
+# Build the Shape expression for an enum.
 fn enum_shape(e: std.meta.Enum, style: str) -> std.meta.Expr:
     parts: List[std.meta.Expr] = []
     for v in e.variants:
@@ -556,12 +582,14 @@ fn variant_value(ty: str, variant: str, args: List[std.meta.Expr]) -> std.meta.E
         inner = std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Call(head, args))
     return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Unary("?", inner))
 
+# Build the expression for an unknown-variant error.
 fn unknown_variant() -> std.meta.Expr:
     return std.meta.Expr(
         std.meta.Span(0, 0),
         std.meta.ExprKind.Unary("!", str_expr("unknown variant for this type")),
     )
 
+# Build the expression for a generated enum build().
 fn enum_build(e: std.meta.Enum, sig: std.meta.Member, style: str) -> std.meta.Expr:
     if sig.params.len() != 1:
         return std.meta.compile_error("build must take one `Value` parameter", sig.span)
@@ -630,6 +658,7 @@ fn enum_dump(e: std.meta.Enum, style: str) -> std.meta.Expr:
     return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Match(std.meta.ident("self"), arms))
 
 @macro
+# Derive shape, build and dump for a struct or enum that lists Schema.
 fn derive_schema(sig: std.meta.Member, item: Item) -> std.meta.Expr:
     match item:
         Item.Struct(s):
@@ -682,6 +711,7 @@ fn derive_schema(sig: std.meta.Member, item: Item) -> std.meta.Expr:
 
 # ----- the codec-side decode/encode pair --------------------------------------------------------
 
+# Decode a JSON string into a Schema type.
 fn decode[T: Schema](s: str) -> T!:
     return T.build(value_of(json.parse(s)?)?)
 

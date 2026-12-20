@@ -1,5 +1,8 @@
-# std.uuid — random UUID generation, declared in Chezzi (phase 4e).
+# std.uuid — random UUID generation.
 #
+# Import with `import std.uuid`. `v4()` returns a fresh random version-4 UUID string drawn from
+# the OS secure random source.
+
 # FILE-BACKED, IMPORT-GATED native module (same pattern as std/regex.chz). Its functions are in scope
 # ONLY after `import std.uuid` (or an `import … from std.uuid`). The resolver loads this real file
 # (keeping the `native` marker), and the checker harvests the `native fn` declarations below as the

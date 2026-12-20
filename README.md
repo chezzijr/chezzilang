@@ -17,7 +17,7 @@ fn main():
 - [`PROGRESS.md`](PROGRESS.md): current status and what is next
 - [`docs/README.md`](docs/README.md): index of every doc
 - [Syntax reference](docs/reference/syntax/01-lexical-and-literals.md): every construct, by example
-- [Standard library](docs/reference/stdlib/01-builtins.md)
+- [Standard library](docs/README.md#reference-for-people-who-write-chezzi): generated from `std/**/*.chz` by `chezzi docs std` / `chezzi docs std.<module>`
 - [Concurrency](docs/reference/concurrency/01-model.md): `spawn`, `parallel:`, channels
 - [Lessons](docs/contributing/lessons.md): engineering rules; read them before you contribute
 

@@ -1,5 +1,10 @@
-# std.compression — one-shot gzip / zlib / raw DEFLATE (P2 Unit 4).
+# std.compression — one-shot gzip, zlib and raw DEFLATE compression.
 #
+# Import with `import std.compression`. Each compressor returns `bytes`; each decompressor
+# returns `bytes!`, reporting corrupt or truncated input as a recoverable error. gzip and zlib
+# verify their checksums; raw DEFLATE has no checksum. Decompressed output is capped at 256 MiB
+# per call. There is no streaming handle; for files use `std.io` `read_bytes` / `write_bytes`.
+
 # FILE-BACKED, IMPORT-GATED native module (same pattern as std/crypto.chz). Its functions are in
 # scope ONLY after `import std.compression` (or an `import … from std.compression`). The resolver
 # loads this real file (keeping the `native` marker), and the checker harvests the `native fn`

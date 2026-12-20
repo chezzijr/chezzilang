@@ -1,5 +1,9 @@
-# std.encoding — reversible text codecs, declared in Chezzi (phase 4e).
+# std.encoding — reversible text encodings: base64, hex, percent-encoding and query/URL helpers.
 #
+# Import with `import std.encoding`. Encoders take a `str` and return an encoded `str`;
+# decoders return `str!` and report malformed input or undecodable bytes as a recoverable error.
+# The `*_bytes` forms carry arbitrary binary data as raw `bytes`.
+
 # FILE-BACKED, IMPORT-GATED native module (same pattern as std/regex.chz). Its functions are in scope
 # ONLY after `import std.encoding` (or an `import … from std.encoding`). The resolver loads this real file
 # (keeping the `native` marker), and the checker harvests the `native fn` declarations below as the
@@ -20,9 +24,8 @@ native fn base64_encode_url(s: str) -> str
 native fn base64_decode(s: str) -> str!
 # decode URL-safe base64 (`!e` on bad input or undecodable bytes)
 native fn base64_decode_url(s: str) -> str!
-# Binary base64 (R1): these carry raw `bytes` across the native seam, so ARBITRARY binary data
-# round-trips (the str forms UTF-8-validate the decode and so err on binary). `base64_encode_bytes`
-# takes a `bytes`; convert a `bytearray` buffer with `bytes.from_iter(ba)`.
+# Encode arbitrary binary data as standard base64. Unlike the str forms, this
+# accepts bytes that are not valid UTF-8; pass a bytearray via bytes.from_iter(ba).
 native fn base64_encode_bytes(b: bytes) -> str
 # decode base64 to raw bytes, arbitrary data included (`!e` on bad input)
 native fn base64_decode_bytes(s: str) -> bytes!

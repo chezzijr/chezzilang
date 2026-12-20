@@ -1,7 +1,13 @@
-# std.cancel — cooperative task cancellation & timeouts (a Go `context`-inspired token, adapted to
-# Chezzi). A `Token` is an explicit handle you thread down a call tree: poll `cancelled()`
-# in CPU loops, race `done()` in a `wait:` for IO loops, and `cancel()` it from anywhere.
+# std.cancel — cooperative task cancellation and timeouts.
 #
+# A `Token` is a shared handle threaded through a call tree: poll `cancelled()` in CPU loops,
+# wait on `done()` in IO loops, and call `cancel()` from anywhere. `manual()` makes a token
+# cancelled only by hand; `timeout(ms)` adds a deadline. `derive()` links a child to a parent
+# so cancelling or timing out a parent cancels every descendant, never the reverse.
+#
+# A token signals cancellation; it cannot forcibly interrupt a task. CPU loops must poll
+# `cancelled()` and IO loops must wait on `done()`.
+
 # Written entirely in Chezzi over existing primitives: `Shared[bool]` (the manual-cancel bit),
 # `monotonic()` (the deadline, checked AT POLL TIME so it is deterministic on every run — no
 # background canceller task), and a level-triggered channel for `done()` (`timer(ms)` for a timeout,
@@ -49,11 +55,17 @@ import std.time
 # entry program's import order. Without it, `self.flag.get()`/`.set()`/`.update()` can fail to resolve.
 import std.concurrency
 
+# A shared cancellation handle threaded through a call tree.
 struct Token:
+    # The cancellation bit, shared across tasks.
     flag: concurrency.Shared[bool]     # cancel bit (one box, writes under its guard)
+    # Absolute monotonic deadline in seconds, or 0.0 for none.
     deadline: float        # absolute monotonic() secs; 0.0 == no deadline; checked at POLL TIME
+    # Channel returned by done().
     dl: Channel[bool]      # done(): a timer channel (timeout) or a trip()-able latch channel (manual)
+    # Parent token, when derived from another token.
     parent: Token?         # the live derivation link (None for a root); cancelled()/reason() fall back to it
+    # Channel of immediate child tokens registered by derive().
     kids: Channel[Token]   # IMMEDIATE children only (Go context.WithCancel) — cancel() drains + recurses
     # ponytail: an uncancelled long-lived parent still retains its children's handles (the registry only
     # grows until cancel drains it) — same SHAPE as v1 but HEAVIER entries: v1 retained one

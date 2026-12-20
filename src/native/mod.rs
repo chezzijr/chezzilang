@@ -256,7 +256,7 @@ impl HostConfig {
         // `vars_os`, not `vars`: `std::env::vars()` PANICS on a non-UTF-8 key or value, so one
         // hostile variable anywhere in the environment aborted startup with rc=101 — even for a
         // program that never touches `std.os`. Decoding is LOSSY (invalid bytes → U+FFFD, so two
-        // raw keys can collide, last wins); documented in docs/reference/stdlib/ under std.os.
+        // raw keys can collide, last wins); documented in `std.os` docs (`chezzi docs std.os`).
         // Collection ORDER is irrelevant here — `os.environ` sorts by key before lowering.
         std::sync::Arc::new(std::sync::Mutex::new(
             std::env::vars_os()

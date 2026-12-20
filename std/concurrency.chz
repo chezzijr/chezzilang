@@ -1,46 +1,15 @@
-# std.concurrency — the cross-task box primitives, declared in Chezzi (phase 4c-concurrency).
+# std.concurrency — cross-task shared boxes and scoped parallel map helpers.
 #
-# FILE-BACKED native module (like std/net.chz). Its native TYPES (`Shared`/`RwShared`/`Atomic`/
-# `AtomicInt`) are ordinary members: `concurrency.Shared` after `import std.concurrency`, or
-# `import Shared from std.concurrency` (an alias works). The resolver loads this real file (keeping
-# the `native` marker), and the checker harvests the `native struct` declarations below as the module's
-# SIGNATURE source — retiring the hand-built `native_module_sig` concurrency arm AND the bespoke
-# `shared_method_sig`/`rwshared_method_sig`/`atomic_method_sig` method arms (their
-# sigs now come from the `native fn` methods below, harvested into each type's method table — the
-# phase-4c native-method-binding capability, EXTENDED here to GENERIC native structs).
-#
-# Every declaration is BODY-LESS: `Shared`/`RwShared`/`Atomic` stay the opaque VM handles
-# `Ty::Shared`/`Ty::RwShared`/`Ty::Atomic` (NOT nominal structs — no field layout), and a
-# ctor call (bare, aliased or qualified) resolves to `Resolution::Builtin` and lowers to
-# `Op::NewShared`/`NewRwShared`/`NewAtomic` (NOT off-heap host natives). The method calls stay VM-
-# intercepted at runtime by name. The backends compile NOTHING for a `native fn`/`native struct` — the
-# front-end reads ONLY the signature.
-#
-# ONE method sig a plain harvested sig cannot express (ported as post-harvest metadata in the checker's
-# `attach_native_module_metadata`): `RwShared.read(f)` recovers its return type R from the closure
-# argument's return type (`read(fn(T) -> R) -> R`), so `f` is declared UNANNOTATED and the metadata step
-# retypes it to `fn(T) -> ?` (any return). `Atomic.add`/`sub` exist
-# only for a numeric `T` — a dispatch-time constraint the `Ty::Atomic` arm keeps as a residual gate.
+# Provides Shared, RwShared, Atomic and AtomicInt, plus pmap and pmap_limited.
+# Import the module (`import std.concurrency`, then `concurrency.Shared`) or import
+# members by name (`import Shared from std.concurrency`).
 
-# `Shared[T]` holds ONE value by handle behind one guard (Go `struct { mu sync.Mutex; v T }`), one
-# user at a time (M3.3). Every method runs in the caller's task on the live value.
-#   - `update(f)` runs `f` on the live value under the guard: `fn(t): t.hits += 1` then returning
-#     `t` copies nothing. The value `f` returns is the new value.
-#   - `read(f)` runs `f` under the guard and returns its result (`read(fn(T) -> R) -> R`, `f`
-#     declared unannotated and retyped like `RwShared.read`). A mutation `f` makes persists.
-#   - `get()` returns the live value; write it only inside `update`. `set(v)` stores `v`.
-# A closure given to `update` / `read` is an ordinary call in the caller's task: its captures are
-# the caller's bindings. It may block (a channel wait, a sleep); the guard stays with the task.
-# `get`/`read`/`set`/`update` of a box inside its own `update`/`read` closure is a fatal deadlock
-# (`already holds the update guard`; no `recover:` catches it). A slow closure blocks every other user.
-# `StructuralEq` -- the SEALED bound an `Atomic[T]` payload parameter must carry (TICKET-250). A type
-# satisfies it only when `==` on it is structural: it reaches no type that has the `eq` hook. The
-# checker answers that itself, so the body is empty. `Atomic.cas` compares stored values
-# structurally; the bound keeps `==` and `cas` in agreement for a payload built by substitution.
-# Import-gated like `Atomic`: `import std.concurrency` or `import StructuralEq from std.concurrency`.
+# A bound for `Atomic[T]` payloads: types whose `==` is structural and reaches no
+# user `eq` hook. Import `StructuralEq` from `std.concurrency` to use it as a bound.
 protocol StructuralEq:
     pass
 
+# A cross-task shared cell holding one value behind a guard.
 native struct Shared[T](Eq, Stringable):
     # the live value (write it only inside `update`)
     native fn get(self) -> T
@@ -51,12 +20,8 @@ native struct Shared[T](Eq, Stringable):
     # run `f` under the guard and return its result (a mutation it makes persists)
     native fn read(self, f)
 
-# `RwShared[T]` has exactly four methods for every `T`: `get`, `set`, `read`, `write`. A shared
-# container is used through `std.concurrency.collection` (`ConcurrentList`, `ConcurrentMap`,
-# `ConcurrentSet`, `ConcurrentCounter`), which owns the per-element readers and single-entry writers.
-# A `_` name a std module declares is internal to std: the checker hides it from user modules
-# (TICKET-243). The `_` container primitives of a box (`RWSHARED_VIEWS`, `src/checker/expr.rs`) are
-# such names; only std calls them.
+# A cross-task shared cell with many concurrent readers or one exclusive writer.
+# The four methods are get, set, write and read.
 native struct RwShared[T](Eq, Stringable):
     # the live value under a shared read (write it only inside `write`)
     native fn get(self) -> T
@@ -67,6 +32,7 @@ native struct RwShared[T](Eq, Stringable):
     # run `f` under a read guard and return its result
     native fn read(self, f)
 
+# A cross-task atomic value supporting load/store/exchange/cas and numeric add/sub.
 native struct Atomic[T](Eq, Stringable):
     # the current value
     native fn load(self) -> T
@@ -76,19 +42,13 @@ native struct Atomic[T](Eq, Stringable):
     native fn exchange(self, v: T) -> T
     # store `new` when the value equals `expected`; true when it did
     native fn cas(self, expected: T, new: T) -> bool
-    # An `int` `T` FAULTS `integer overflow in Add`/`integer overflow in Sub` on i64 overflow (same
-    # checked path `AtomicInt` uses below). Go's `atomic.Int64.Add` WRAPS and never panics — a stated
-    # divergence for concurrency specifically, justified by Chezzi's language-wide recoverable-overflow
-    # rule (measured, Go 1.26: `add(i64::MAX, 1)` wraps to `i64::MIN`).
+    # Add `v`, returning the new value (numeric `T` only; integer overflow faults).
     native fn add(self, v: T) -> T
     # subtract `v`, returning the new value (numeric `T` only)
     native fn sub(self, v: T) -> T
 
-# `AtomicInt` — the monomorphic, LOCK-FREE int atomic (Rust `AtomicI64` / Java `AtomicInteger` /
-# Go `atomic.Int64` style). Distinct from the generic reference cell `Atomic[T]` (Mutex-backed): no
-# `[T]`, nothing to widen, so it is ALWAYS a lock-free `std::sync::atomic::AtomicI64`. `add`/`sub` are
-# ALWAYS valid (int is always numeric — no residual numeric gate) and keep the i64-overflow FAULT via a
-# checked compare_exchange CAS-loop (NOT raw fetch_add, which wraps silently).
+# A single integer shared across tasks, with atomic load/store/exchange/cas/add/sub.
+# Add and sub fault on i64 overflow rather than wrapping.
 native struct AtomicInt(Eq, Stringable):
     # the current value
     native fn load(self) -> int

@@ -1,5 +1,10 @@
-# std.math — floating-point math, declared in Chezzi (phase 4d).
+# std.math — floating-point math, integer number theory and numeric constants.
 #
+# Import with `import std.math` (or qualify as `math.sqrt`). Numeric constants are module
+# constants (`math.PI`, `math.E`, `math.INF`, `math.NAN`, `math.MAX_INT`, `math.MIN_INT`).
+# `abs` and `sign` work on int or float; most other functions take floats. Fallible integer
+# functions return `int!` and report domain errors or overflow as a recoverable error.
+
 # FILE-BACKED, IMPORT-GATED native module (like std.regex). Its functions are in scope ONLY after
 # `import std.math` (bare `sqrt` needs an `import sqrt from std.math`) or qualified as `math.sqrt`.
 # The resolver loads this real file (keeping the `native` marker); the checker harvests the
@@ -15,15 +20,20 @@
 # constants below (`math.PI`) are ordinary `NAME: const T = value` lets: the checker harvests each as a
 # const member, and running this module's toplevel binds its value.
 
+# Pi (3.141592653589793).
 PI: const float = 3.141592653589793
+# Euler's number (2.718281828459045).
 E: const float = 2.718281828459045
+# Positive infinity.
 INF: const float = 1.0 / 0.0
+# Not-a-number (NaN).
 NAN: const float = 0.0 / 0.0
 
 # The widest `int` values (Go `math.MaxInt64`/`MinInt64`, Rust `i64::MAX`/`MIN`). `MIN_INT` is the
 # boundary literal, legal because it is written directly negated (a bare 9223372036854775808 is
 # "number too large"). Arithmetic past either bound faults (`integer overflow`), it never wraps.
 MAX_INT: const int = 9223372036854775807
+# The smallest int value.
 MIN_INT: const int = -9223372036854775808
 
 # absolute value (int→int, float→float)

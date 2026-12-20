@@ -128,7 +128,7 @@ entry-task-owned). Any task may `io.read_line()` / `io.input()`; a line goes to 
 (never duplicated, never dropped); **which** task gets it is nondeterministic — order it
 yourself (entry task reads, fans out over a `Channel[str]`), exactly as with concurrent `print`. `None`
 means stdin is exhausted. A blocked read demotes its worker, so it pins no core worker; details in
-[`stdlib.md`](../stdlib/01-builtins.md) §`std.io`.
+`chezzi docs std.io`.
 
 ### Tasks share the parent's values (the Go rule)
 

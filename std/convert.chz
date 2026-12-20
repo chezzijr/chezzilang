@@ -1,25 +1,30 @@
-# std.convert -- the From, TryFrom, Into and TryInto protocols (Rust From, TryFrom, Into, TryInto).
+# std.convert — the From, TryFrom, Into and TryInto conversion protocols.
 #
-# `from(x: S) -> Self` is STATIC (the first param is `x`, not `self`), so it is called
-# `Target.from(src)` and produces a fresh `Self`. `S`, the source type, is the one arity param, so
-# the bound reads `[T: From[str]]`. A conversion that can fail is `try_from(x: S) -> Self!`
-# (`[T: TryFrom[str]]`): a `from` never returns `Self!`. A bound needs
-# `import From, TryFrom from std.convert`.
-#
-# `into(self) -> T` is an INSTANCE method on the source type, overloaded by its return type `T`,
-# so it is called `x.into[T]()`; the fallible one is `try_into(self) -> T!`. At most one of
-# `B.from(A)`, `B.try_from(A)`, `A.into -> B`, `A.try_into -> B!` converts one pair. `Into` and
-# `TryInto` are not bounds yet.
+# `from(x: S) -> Self` is static (the first param is `x`, not `self`), so it is called
+# `Target.from(src)`. A bound reads `[T: From[str]]`; an import is
+# `import From, TryFrom from std.convert`. `into(self) -> T` is an instance method overloading
+# by its return type `T`, called `x.into[T]()`; the fallible forms are
+# `try_from(x: S) -> Self!` and `try_into(self) -> T!`. At most one of the four spellings should
+# convert a pair. `Into` and `TryInto` are not allowed as bounds yet.
+
+# A type that can be built from a value of type `S` with `Target.from(src)`.
 protocol From[S]:
+    # Build `Self` from `x`.
     fn from(x: S) -> Self
 
+# A type that can fallibly be built from a value of type `S` with `Target.try_from(src)`.
 protocol TryFrom[S]:
+    # Build `Self` from `x`, or return an error.
     fn try_from(x: S) -> Self!
 
+# A source type that can convert itself into `T` with `x.into[T]()`.
 protocol Into[T]:
+    # Convert `self` into `T`.
     fn into(self) -> T
 
+# A source type that can fallibly convert itself into `T` with `x.try_into[T]()`.
 protocol TryInto[T]:
+    # Convert `self` into `T`, or return an error.
     fn try_into(self) -> T!
 
 # The carrier force forms (`unwrap`, `expect`) are prelude functions, so every module sees them

@@ -194,7 +194,7 @@ The report-channel + one-`spawn`-per-element + join + reassemble pattern is bake
 `import pmap, pmap_limited from std.concurrency`. Results come back in submission order (the helper
 sorts by index, so the output is byte-identical at every worker count), and the nursery lives inside
 the helper, so a task can never outlive the call. See
-[`07-cli-concurrency.md`](../stdlib/07-cli-concurrency.md) for signatures and the limiter semantics.
+`chezzi docs std.concurrency` for signatures and the limiter semantics.
 
 ### 5b. `std.concurrency.executor.Task` — result handles for `Executor` work
 

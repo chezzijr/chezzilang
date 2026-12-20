@@ -1,28 +1,29 @@
-# std.http — a minimal HTTP/1.1 server over std.net (P2 Unit 2).
+# std.http — a minimal HTTP/1.1 server built on std.net.
 #
-# One request per connection (Python `http.server`'s default): a response always sends a
+# Serves one request per connection (the Python `http.server` default): each response sends a
 # `Content-Length` and `Connection: close`, and the serve loop accepts until the listener closes.
-# The request body is raw `bytes` (the binary-carrier standard); text is an explicit `.decode()`.
+# Request bodies are raw `bytes`; decode text explicitly with `.decode()`.
 #
 #   l := net.listen("127.0.0.1:8080")?
 #   http.serve(l, fn (q: http.Request) -> http.Response: http.text(200, "hi"))
 #
-# The handler returns a `Response`, NOT `Response!`: the serve loop runs the call under `recover:`
-# and answers a fault with a `500` whose body carries the fault text. A malformed request is a
-# `400` BEFORE the handler runs.
+# The handler always returns a `Response`: the serve loop runs the call under `recover:` and
+# answers a fault with a `500` whose body carries the fault text. A malformed request is a `400`
+# before the handler runs.
 #
 # Stopping the loop: a sibling task closes the listener; `accept` then reports "accept on a closed
-# listener" and `serve` returns `?`. Every other accept error is `!e`.
+# listener" and `serve` returns successfully. Every other accept error returns the error.
 #
-# `read_timeout_ms` (default 30000) is the budget for RECEIVING one request (head + body), so a peer
-# that goes silent OR dribbles a byte under the budget is cut with a 408, not extended per byte.
-# Each response write gets the same bound. `0` (or a negative value) disables it.
+# `read_timeout_ms` (default 30000) is the budget for receiving one request (head and body), so a
+# peer that goes silent or dribbles a byte under the budget is cut with a 408, not extended per
+# byte. Each response write gets the same bound. `0` (or a negative value) disables it.
 #
-# Limits, all RFC-mandated or Go-net/http rules: a head over 64 KiB or a body over 64 MiB is a 400
-# (the head is still drained to its terminator, up to 1 MiB, so the reply is not lost to a reset);
-# `Content-Length` must be `1*DIGIT` and may not appear with two different values; a header name is
-# an RFC 9110 token with no whitespace before its ':'; any `Transfer-Encoding` but `identity` is a
-# 400; a CR or LF in a handler header value becomes a space (no response splitting).
+# Limits: a head over 64 KiB or a body over 64 MiB is a 400 (the head is still drained to its
+# terminator, up to 1 MiB, so the reply is not lost to a reset); `Content-Length` must be `1*DIGIT`
+# and may not appear with two different values; a header name is an RFC 9110 token with no
+# whitespace before its `:`; any `Transfer-Encoding` but `identity` is a 400; a CR or LF in a
+# handler header value becomes a space (no response splitting).
+
 import std.net
 import std.binary as bin
 import std.time as time
@@ -32,30 +33,45 @@ import Json, stringify from std.json
 # A head is still DRAINED to its `\r\n\r\n` up to HARD_HEAD so the 400 reaches a client that is
 # still writing (closing mid-write resets the connection and the reply is lost).
 MAX_HEAD: const int = 65536
+# The largest head still drained so an oversized request receives its 400, bytes.
 HARD_HEAD: const int = 1048576
 # The largest request BODY buffered, bytes. A `Content-Length` past it is a 400 before any body is
 # read (the whole body is buffered, so an unbounded length would let one peer drain the process).
 MAX_BODY: const int = 67108864
 
+# One HTTP request parsed by the server.
 struct Request:
+    # request method, e.g. `"GET"` or `"POST"`
     method: str
+    # request target path (before the query)
     path: str
+    # raw query string after `?` (empty when absent)
     query: str
+    # protocol version, `"HTTP/1.1"` or `"HTTP/1.0"`
     version: str
+    # header names lowercased, mapped to trimmed values
     headers: Map[str, str]
+    # raw request body bytes
     body: bytes
 
+# An HTTP response produced by a handler.
 struct Response:
+    # HTTP status code
     status: int
+    # extra response headers; `Content-Length` and `Connection` are set by the server
     headers: Map[str, str]
+    # raw response body bytes
     body: bytes
 
+# a `Response` with status `status`, a plain-text UTF-8 body, and a matching `content-type`
 fn text(status: int, body: str) -> Response:
     return Response(status, {"content-type": "text/plain; charset=utf-8"}, body.encode())
 
+# a `Response` with status `status` and a raw-bytes body
 fn bytes(status: int, body: bytes) -> Response:
     return Response(status, {}, body)
 
+# a `Response` with status `status`, a JSON body, and `content-type: application/json`
 fn json(status: int, value: Json) -> Response:
     return Response(status, {"content-type": "application/json"}, stringify(value).encode())
 
@@ -300,6 +316,9 @@ fn _handle(sock: net.Socket, handler: fn(Request) -> Response, timeout_ms: int) 
             else:
                 _send(sock, text(400, e.error()), false, timeout_ms)
 
+# Serve `handler` on `l` until the listener closes, spawning a task per connection. Each request
+# gets `read_timeout_ms` milliseconds to arrive; `0` or a negative value disables the timeout.
+# Returns when a sibling closes the listener; any other accept error returns `!e`.
 fn serve(
     l: net.Listener,
     handler: fn(Request) -> Response,

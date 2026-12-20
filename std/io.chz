@@ -1,5 +1,10 @@
-# std.io — basic input/output, declared in Chezzi (phase 4d).
+# std.io — console, whole-file and streaming I/O.
 #
+# Import with `import std.io` (or qualify as `io.print`). Console helpers write to stdout/stderr
+# and read stdin. `read_file`, `write_file`, `read_bytes` and `write_bytes` handle a whole
+# `PathLike`; `open`, `create` and `append` return a streaming `Reader` or `Writer`. `Writer` is
+# write-only; `Reader` supports line and chunk reads plus `seek`/`tell`.
+
 # FILE-BACKED, IMPORT-GATED native module (like std.regex). Functions are in scope ONLY after
 # `import std.io` (or an `import … from std.io`) or qualified as `io.print`. The resolver loads this
 # real file (keeping the `native` marker); the checker harvests the `native fn` decls below as the
@@ -14,20 +19,17 @@ native fn print(s: str) -> None
 native fn eprint(s: str) -> None
 # one line from stdin, newline stripped (`None` at EOF)
 native fn read_line() -> str?
-# Drain ALL remaining stdin to EOF as one str (Python `sys.stdin.read()`); "" at a clean EOF. Shares
-# the ONE stdin source with `read_line` (a later read then sees EOF). Non-UTF-8 real stdin is a
-# runtime FAULT (`stdin: stream is not valid UTF-8`) — there is no stdin `read_bytes` hatch. A mid-read
-# I/O error is a separate, rarer fault on the same call; both are recoverable. See docs/reference/stdlib/ §1
-# "Which failures fault…" for the sibling `Reader` (R2b) discussion — `read_line`/`read_char`/`input`
-# return `str?` and can STILL fault on the same non-UTF-8 condition.
+# Drain all remaining stdin to EOF as one str ("" at a clean EOF). Shares the one stdin
+# source with read_line, so a later read then sees EOF. Non-UTF-8 stdin and a mid-read I/O
+# error are recoverable faults; there is no stdin read_bytes helper.
 native fn read_all() -> str
 # Read one Unicode scalar as a 1-char str (Chezzi has no `char` scalar); None at a clean EOF, a
 # runtime FAULT on a partial/invalid UTF-8 sequence at EOF.
 native fn read_char() -> str?
 # flush stdout (a no-op: output through this module is unbuffered)
 native fn flush() -> None
-# TTY detection (gaps §6) — true when the given stream is a real terminal, false when piped/redirected
-# (Python `sys.stdout.isatty()`, Go `isatty`-equivalent). Lets a CLI colorize only when not piped.
+# True when stdout is a terminal, false when piped or redirected. Use it to enable
+# color output only on a terminal.
 native fn isatty() -> bool
 # true when stdin is a terminal
 native fn isatty_stdin() -> bool
@@ -55,31 +57,19 @@ fn read_file(p: PathLike) -> str!:
 fn write_file(p: PathLike, text: str) -> None!:
     return _write_file(p.as_path(), text)
 
-# Binary whole-file I/O (R1). `read_file` DECODES UTF-8, so it errs on a binary file — `read_bytes`
-# is the escape hatch. Same 64 MB read cap as `read_file`; `write_bytes` (like `write_file`) has none.
-# `write_bytes` takes a `bytes` DATA arg — convert a `bytearray` buffer with `bytes.from_iter(ba)` (an explicit
-# copy, like CPython's `bytes(ba)`; `bytearray` is deliberately NOT assignable to a `bytes` sink).
+# Read a whole file as raw bytes (up to 64 MB). Unlike read_file, this does not decode
+# UTF-8, so it handles binary files.
 fn read_bytes(p: PathLike) -> bytes!:
     return _read_bytes(p.as_path())
 
+# Write a whole file as raw bytes; creates or overwrites it.
 fn write_bytes(p: PathLike, data: bytes) -> None!:
     return _write_bytes(p.as_path(), data)
 
-# Writer / file-handle type (R2) — buffered + streaming write-only output. `Writer` is a RESERVED
-# opaque VM handle (`Ty::Writer`, NOT a nominal struct — no field layout), and the openers + methods
-# stay VM-intercepted at runtime (they allocate a handle over an `Arc`'d core). The backends compile
-# NOTHING for a `native fn`/`native struct` — the front-end reads ONLY the signature.
-#
-# Two verbs, not a mode string: `create` = truncate+create, `append` = append (create-if-absent,
-# never truncates) — Go-consistent (`os.Create`). Text vs binary is per-CALL: `write(str)` UTF-8-
-# encodes, `write_bytes(bytes)` is raw — byte-exact on EVERY backing, console included (W6-9), like
-# Python's `sys.stdout.buffer.write` / Go's `os.Stdout.Write`. `stdout()`/`stderr()` route through the SAME sink as
-# `io.print` (byte-identical to `io.print(s, end="")`), NOT a raw fd. `buffered(w, size = 8192)` is
-# the Go `bufio.NewWriter` escape hatch: it accumulates in the VM and does ONE host/fd write per
-# `flush` / buffer-full / `close` (8 KiB default). Forgetting `flush`/`close` on a buffered writer
-# loses the tail (Go's footgun) — mitigated by a best-effort flush on the handle's drop, but explicit
-# `close()` is the contract. `flush()` on unbuffered `stdout` is an honest no-op; `buffered(...).flush()`
-# is the real thing. Every fallible entry returns a `T!E` (open: perms/missing dir; write: ENOSPC).
+# A streaming, write-only output handle over a file or standard stream.
+# create() truncates and append() appends; write() encodes text as UTF-8 and
+# write_bytes() writes raw bytes. Wrap a writer with buffered() to batch writes;
+# call flush() or close() to send buffered bytes. Methods return !e on an I/O error.
 native struct Writer(Eq, Stringable):
     # write `data` as UTF-8, returning the byte count (`!e` on an I/O error)
     native fn write(self, data: str) -> int!
@@ -95,9 +85,11 @@ native fn _create(path: bytes) -> Writer!
 # open the path bytes for appending, creating if absent (`!e` on an error)
 native fn _append(path: bytes) -> Writer!
 
+# Open a file for writing, truncating it (create or truncate).
 fn create(p: PathLike) -> Writer!:
     return _create(p.as_path())
 
+# Open a file for appending, creating it if absent.
 fn append(p: PathLike) -> Writer!:
     return _append(p.as_path())
 
@@ -108,43 +100,12 @@ native fn stderr() -> Writer
 # wrap `w` so writes accumulate and reach the host once per flush, full buffer, or close
 native fn buffered(w: Writer, size: int = 8192) -> Writer
 
-# Reader / file-handle type (R2b) — the READ twin of `Writer`: line/chunk streaming of a large file,
-# so a big file need not be slurped whole (unlike `read_file`/`read_bytes`, capped at 64 MiB). `Reader`
-# is a RESERVED opaque VM handle (`Ty::Reader`, NOT a nominal struct) opened read-only by `open(path)`.
-#
-# `read_line()` has THREE outcomes, not two — the `str?` in the signature only spells two of
-# them. `?line` (trailing `\n`, and a preceding `\r`, STRIPPED — the module-level `read_line()`
-# shape), `None` at EOF, and a recoverable FAULT on a mid-read I/O error or an undecodable line. It is
-# `str?`, NOT a `T!E`: a mid-read
-# I/O error or a non-UTF-8 file surfaces as a runtime FAULT pointing at `read_bytes` (mirroring
-# `read_file`'s non-UTF-8 fault); `read_bytes(n) -> bytes!` is the binary + error-distinguishing
-# escape hatch (at-most-n bytes; empty bytes = EOF; `!e` on a closed reader / I/O). `close()` releases
-# the fd (idempotent). A method on a closed reader is clean: `read_bytes`/`close` return ``!e`` /
-# `?v`, `read_line` faults cleanly (a `T?` can't carry the error).
-#
-# The non-UTF-8 fault is NON-DESTRUCTIVE (W7-9): the line `read_line` could not decode is CARRIED —
-# its raw bytes, terminator included — and `read_bytes` hands them back byte-exactly as a carry-only
-# SHORT read (the fd is untouched until the carry drains), exactly like `Socket.read`'s carry. So the
-# fault's advice actually works. The carry makes the fault STICKY (a re-read re-decodes and re-faults,
-# it never skips the bad line — draining it with `read_bytes`, or `close`, is how you move on) and
-# SELF-HEALING (a partial drain leaves a remainder that, if it decodes, becomes the next line).
-# `close()` discards the carry; a carry is never served after close nor resurrected after EOF.
-#
-# The stickiness is DELIBERATE and ancestor-checked (measured 2026-08-17 on `b"alpha\nbad\xff\xfebytes\n
-# gamma\n"`; the full transcripts are in the W8 dogfood session log). CPython 3.14 `open(...,'r')` is
-# WORSE, not better: the very first `readline()` raises `UnicodeDecodeError` — losing the valid line
-# BEFORE the bad one, because `TextIOWrapper` decodes a whole chunk — and every subsequent `readline()`
-# then returns `''`, i.e. a SILENT EOF claim over data that is still in the file. Go `bufio.Scanner`
-# advances and hands back the raw bytes, but only because a Go `string` may hold invalid UTF-8; a Chezzi
-# `str` may not, so that option does not exist here. Chezzi's fault therefore loses nothing and stays
-# loud (`correct > silent > wrong`) — do NOT "fix" it into a skip.
-#
-# `lines()` (Python `for l in f` / Go `bufio.Scanner` / Rust `BufRead::lines`) is the idiomatic method
-# form of line-streaming: a BODIED Chezzi generator method on the native handle (mixing Rust-backed
-# `native fn` sigs with a pure-Chezzi `fn` on one native struct). It streams lazily over `read_line()`
-# — the file is NOT snapshotted; the generator suspends between lines. A mid-read non-UTF-8 fault
-# surfaces from the underlying `read_line()` exactly as the `while` form — carry and stickiness
-# included, so a `lines()` loop cannot step over an undecodable line (drain it with `read_bytes`).
+# A streaming, read-only file handle opened by open().
+# read_line() returns a line with its terminator stripped, None at EOF, and faults
+# recoverably on a non-UTF-8 line or a read error. On a non-UTF-8 line, the raw bytes
+# are kept and returned by read_bytes(n), so no data is lost. read_bytes(n) returns up
+# to n bytes (empty at EOF; !e on a closed handle or I/O error); seek() and tell()
+# position the handle; close() releases it.
 native struct Reader(Eq, Stringable):
     # the next line with its terminator stripped (`None` at EOF; faults on non-UTF-8)
     native fn read_line(self) -> str?
@@ -157,6 +118,7 @@ native struct Reader(Eq, Stringable):
     native fn tell(self) -> int!
     # release the file descriptor (idempotent)
     native fn close(self) -> None!
+    # Iterate over the handle's lines lazily; a non-UTF-8 fault ends the loop.
     fn lines(self) -> Iterator[str]:
         while true:
             match self.read_line():
@@ -166,5 +128,6 @@ native struct Reader(Eq, Stringable):
 # open the path bytes read-only (`!e` on a permissions/missing-file error)
 native fn _open(path: bytes) -> Reader!
 
+# Open a file read-only for streaming reads.
 fn open(p: PathLike) -> Reader!:
     return _open(p.as_path())

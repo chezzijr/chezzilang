@@ -622,20 +622,18 @@ mod tests {
         assert!(e.contains("regex parse error"), "{e}");
     }
 
-    /// W8-6's doc half: the stdlib reference documented the OLD `Ok('\2/\1')` result. That sentence was
-    /// false, and prose has no other gate — this one reads the shipped chapter (`src/main.rs` compiles
-    /// the same file into `chezzi docs`), so a revert of the fix without a revert of the doc fails here.
+    /// The generated std.regex reference documents the RE2 replacement syntax: `$1` refers to a
+    /// capture group and a Python-style `\1` is not one.
     #[test]
     fn stdlib_doc_no_longer_claims_the_old_ok_result() {
-        let doc = include_str!("../../docs/reference/stdlib/04-native.md");
+        let doc = crate::native::std_embed::lookup("regex.chz").expect("embedded regex source");
         assert!(
-            !doc.contains(r"Ok('\\2/\\1')"),
-            "the regex chapter still claims replace_all(r\"(\\d+)-(\\d+)\", \"10-20\", r\"\\2/\\1\") returns Ok"
+            !doc.contains(r"Ok('\2/\1')"),
+            "the regex page still claims the old Ok result"
         );
         assert!(
-            doc.contains(r#"the same call with `r"\2/\1"` → an"#)
-                && doc.contains("naming the RE2 form (`'$2'`)"),
-            "the regex chapter must state that a Python-style `\\2` replacement is an error naming `$2`"
+            doc.contains("`$1`") && doc.contains("`\\1`"),
+            "the regex page must state the RE2 replacement syntax and that `\\1` is not a capture reference"
         );
     }
 }

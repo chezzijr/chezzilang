@@ -1,52 +1,38 @@
-# std.flag — a Go-`flag`-style CLI argument parser, written entirely in Chezzi over `os.args()`.
+# std.flag — a Go-`flag`-style command-line argument parser.
 #
 # Build a `FlagSet` with `flag.new()`, register `str`/`bool`/`int` flags on it, then `parse` a
-# `List[str]` (typically `os.args()`, which is already the program args WITHOUT argv[0] — the direct
-# Go `flag.Parse(os.Args[1:])` analog). Read values back with `get_str`/`get_bool`/`get_int`, the
-# leftover positionals with `positionals()`, and print a Go-`PrintDefaults`-style help with `usage()`.
+# `List[str]` (typically `os.args()`, which excludes the program name). Read values back with
+# `get_str`/`get_bool`/`get_int`, the leftover positionals with `positionals()`, and a
+# Go-`PrintDefaults`-style help block with `usage()`.
 #
-# Recognised syntax (Go conventions, with the one documented divergence below):
-#   --name value      # str/int consume the NEXT token
+# Recognised syntax:
+#   --name value      # str/int consume the next token
 #   --name=value      # or an inline `=` value
-#   --verbose         # a bool flag is presence => true
-#   --verbose=false   # ...or set explicitly
+#   --verbose         # a bool flag is true when present
+#   --verbose=false   # or set explicitly
 #   --                # terminator: every later token is a positional, even if it starts with `-`
 #   --help / -h       # returns !("flag: help requested\n" + usage()) unless the caller registered
-#                      # their own `help`/`h` flag, in which case that registration wins (Go's rule)
-# One or two leading dashes are stripped, so a flag named `n` answers to BOTH `-n` and `--n` (a
-# deliberate v1 simplification vs strict Go, which registers each spelling separately — add explicit
-# short-alias params only if a real need appears). A third dash, or `-=x` / `--=x`, is Go's
-# `bad flag syntax: <tok>` (Go 1.27). A lone `-` (len 1) is a positional.
-# An int flag takes Go's `ParseInt(s, 0, 64)` syntax: `0x`/`0o`/`0b` prefixes, a leading `0` is octal
-# (`010` = 8), `_` between digits, no whitespace; out of i64 range is an error.
+#                     # their own `help`/`h` flag, in which case that registration wins
 #
-# Divergence from Go, deliberate: flags are still recognised AFTER the first positional.
-# `parse(["a", "--name", "x", "b"])` is `?["a", "b"]` with `name = "x"`. Measured Go 1.26.6 stops
-# at the first non-flag, leaving `name` unchanged and `Args() = [a --name x b]`. Measured CPython
-# 3.14.7 `argparse.parse_known_args` does NOT stop there either — it matches this parser. Adopting
-# Go's rule would silently stop parsing flags that working programs pass today, with no error.
+# One or two leading dashes are stripped, so a flag named `n` answers to both `-n` and `--n`.
+# A third dash, or `-=x` / `--=x`, is `bad flag syntax: <tok>`. A lone `-` is a positional.
+# Flags are still recognised after the first positional argument.
+# An int flag accepts Go's `ParseInt(s, 0, 64)` syntax: `0x`/`0o`/`0b` prefixes, a leading `0` is
+# octal (`010` = 8), `_` between digits, no whitespace; out of i64 range is an error.
 #
-# Bad USER input never faults: an unknown flag, a missing value, or a non-int for an int flag all
-# return a clean `!e`. `get_*` on an UNREGISTERED name is a programmer error and panics — the closer
-# analogue is Python's `argparse`, which raises `AttributeError` from `getattr(args, name)` on an
-# unregistered destination. (NOT Go-parity: Go's `flag.Lookup` on an unknown name returns `None`, no
-# panic, and has no name-keyed typed getter at all — measured, Go 1.26.)
+# Bad user input never faults: an unknown flag, a missing value, or a non-int for an int flag
+# returns a clean `!e`. `get_*` on an unregistered name is a programmer error and panics.
+# `--help`/`-h` return `!e` without printing or exiting, so the caller decides what to do.
+# `parse` replaces the positionals on every call but never resets flag values.
 #
-# `--help`/`-h` return the `ContinueOnError` analog of Go's `ErrHelp`: no printing, no exit, just an
-# `!e` the caller can match on. `parse` REPLACES the positionals on every call (Go `FlagSet.Parse`),
-# but never resets flag VALUES — those persist across calls, matching Go.
-#
-# ponytail: v1 scope is str/bool/int + long/short + `=`-form + positionals + `--` + a usage line.
-# Deferred (add when a real need appears): required-flag enforcement, subcommands, duplicate-
-# registration detection.
+# Only str, bool and int flags are supported; there are no subcommands or required-flag checks.
 
 import std.math as math
 
-# Go `strconv.ParseInt(s, 0, 64)` — what Go 1.27 `flag.Int` runs. NOT `str.to_int` (decimal only,
-# trims) and NOT `math.parse_int_base(s, 0)` (Python-style: no leading-0 octal, trims). Base from the
-# prefix: `0x`/`0o`/`0b` (any case) or a leading `0` = octal, else decimal. `_` is allowed only
-# between digits, or straight after a base prefix (Go `underscoreOK`). No whitespace, no second sign.
-# an error texts keep the `to_int` family wording (`cannot parse`) so scripts that grep it stay stable.
+# Parse an int like Go's `strconv.ParseInt(s, 0, 64)`: base from `0x`/`0o`/`0b` (any case) or a
+# leading `0` (octal), otherwise decimal. `_` is allowed only between digits or right after a base
+# prefix; no whitespace or second sign. Errors use the "cannot parse" wording of the `to_int`
+# family.
 fn _parse_go_int(s: str) -> int!str:
     bad := "cannot parse '" + s + "' as an integer"
     body := s
@@ -104,15 +90,24 @@ fn _parse_go_int(s: str) -> int!str:
         ?v: return ?v
         !_: return !("'" + s + "' overflows i64 (range -9223372036854775808..=9223372036854775807)")
 
+# A set of command-line flags and the values parsed for them.
 struct FlagSet:
-    names: List[str]        # registration order → deterministic usage()
-    kind: Map[str, str]     # name -> "str" | "bool" | "int" (also the "is registered?" set)
-    help: Map[str, str]     # name -> help text
-    defs: Map[str, str]     # name -> the default RENDERED at registration (the Go Flag.DefValue analog); parse never writes it
-    strs: Map[str, str]     # str values (seeded with the default at registration)
+    # Registered flag names in registration order (used by `usage()`).
+    names: List[str]
+    # Registered flag kind by name: `"str"`, `"bool"` or `"int"`.
+    kind: Map[str, str]
+    # Help text by flag name.
+    help: Map[str, str]
+    # Default values by flag name, rendered as strings for `usage()`; `parse` never changes them.
+    defs: Map[str, str]
+    # Current string flag values by name (seeded with defaults at registration).
+    strs: Map[str, str]
+    # Current bool flag values by name.
     bools: Map[str, bool]
+    # Current int flag values by name.
     ints: Map[str, int]
-    pos: List[str]          # filled by parse() (the leftover non-flag args)
+    # Leftover non-flag arguments from the last `parse`.
+    pos: List[str]
 
     # Register a string flag with a default value and help text.
     fn str_flag(self, name: str, default: str, help: str):
@@ -138,9 +133,8 @@ struct FlagSet:
         self.ints[name] = default
         self.defs[name] = "{default}"
 
-    # Parse `args` into the registered flags. Returns `?positionals` on success (folding Go's
-    # `Parse()` + `Args()` into one), or a clean `!e` on an unknown flag / missing value / non-int.
-    # Never faults on bad input.
+    # Parse `args` into the registered flags. Returns `?positionals` on success, or `!e` on an
+    # unknown flag, a missing value or an invalid int. Never faults on bad input.
     fn parse(self, args: List[str]) -> List[str]!:
         # Go's FlagSet.Parse REPLACES the positionals on every call. Rebind (never `.clear()`): `pos`
         # is a reference value, so `clear()` would retroactively empty the list a PREVIOUS call
@@ -220,8 +214,7 @@ struct FlagSet:
         return ?self.pos
 
     # The string value of registered flag `name` (its default until parse overwrites it). Panics on
-    # an unregistered name — a programmer error, closer to Python argparse's `AttributeError` than
-    # to Go (which returns `None` from `flag.Lookup` on an unknown name, never panics).
+    # an unregistered name.
     fn get_str(self, name: str) -> str:
         match self.strs.get(name):
             ?v: return v
@@ -243,8 +236,8 @@ struct FlagSet:
     fn positionals(self) -> List[str]:
         return self.pos
 
-    # The default value REGISTERED for `name` (of kind `kind`), never the parsed value, rendered as
-    # a string for `usage()` (the Go `Flag.DefValue` analog — captured once at registration).
+    # The default value registered for `name` (of kind `kind`), rendered as a string for `usage()`;
+    # never the parsed value.
     fn default_str(self, name: str, kind: str) -> str:
         match self.defs.get(name):
             ?v: return v

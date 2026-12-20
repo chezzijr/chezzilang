@@ -1,66 +1,104 @@
-# std.ops -- the operator and container protocols; a bound needs an import, an operator does not.
+# std.ops -- the operator and container protocols.
 #
-# `[T: Add]` needs `import Add from std.ops`. The operator `+` needs no import: it lowers to the
-# `add` hook whether or not the name `Add` is bound, when the type LISTS `Add`. These `protocol`
-# declarations are the one source of each shape (`Checker::seed_std_protocols`). Conformance is
-# nominal: `int` and `float` list the arithmetic protocols in their `native struct`, and a user
-# struct satisfies one by listing it (`struct V(Add):`) and writing `add`.
+# Operators need no import: `a + b` lowers to `add(self, other)` when the type lists `Add`, and
+# `x in obj` lowers to `contains(self, item)` when it lists `Contains`. A bound or a protocol name
+# does need an import (`import Add from std.ops`).
+#
+# Conformance is nominal: `int` and `float` list the arithmetic protocols, and a user type
+# satisfies a protocol by listing it and writing its method:
+#
+#     import Add from std.ops
+#
+#     struct V(Add):
+#         x: int
+#         fn add(self, other: Self) -> Self:
+#             return V(self.x + other.x)
 
+# Addition: `a + b` lowers to `add(self, other)`.
 protocol Add:
+    # The sum of `self` and `other`.
     fn add(self, other: Self) -> Self
 
+# Subtraction: `a - b` lowers to `sub(self, other)`.
 protocol Sub:
+    # `self` minus `other`.
     fn sub(self, other: Self) -> Self
 
+# Multiplication: `a * b` lowers to `mul(self, other)`.
 protocol Mul:
+    # The product of `self` and `other`.
     fn mul(self, other: Self) -> Self
 
+# Division: `a / b` lowers to `div(self, other)`.
 protocol Div:
+    # `self` divided by `other`.
     fn div(self, other: Self) -> Self
 
+# Remainder: `a % b` lowers to `mod(self, other)`.
 protocol Mod:
+    # The remainder of `self` divided by `other`.
     fn mod(self, other: Self) -> Self
 
+# Unary negation: `-a` lowers to `neg(self)`.
 protocol Neg:
+    # `self` negated.
     fn neg(self) -> Self
 
+# Bitwise and: `a & b` lowers to `bitand(self, other)`.
 protocol BitAnd:
+    # The bitwise and of `self` and `other`.
     fn bitand(self, other: Self) -> Self
 
+# Bitwise or: `a | b` lowers to `bitor(self, other)`.
 protocol BitOr:
+    # The bitwise or of `self` and `other`.
     fn bitor(self, other: Self) -> Self
 
+# Bitwise xor: `a ^ b` lowers to `bitxor(self, other)`.
 protocol BitXor:
+    # The bitwise xor of `self` and `other`.
     fn bitxor(self, other: Self) -> Self
 
+# Left shift: `a << b` lowers to `shl(self, other)`.
 protocol Shl:
+    # `self` shifted left by `other`.
     fn shl(self, other: Self) -> Self
 
+# Right shift: `a >> b` lowers to `shr(self, other)`.
 protocol Shr:
+    # `self` shifted right by `other`.
     fn shr(self, other: Self) -> Self
 
+# The arithmetic operators as one bundle: `Add`, `Sub`, `Mul` and `Div`. A bundle declares no methods
+# of its own; a `T: Arithmetic` bound gives all four.
 protocol Arithmetic(Add, Sub, Mul, Div)
 
-# `Num` -- int and float only (sealed in satisfies_args_d); the operators a [T: Num] body may use.
+# The numeric operators: arithmetic, remainder, negation and ordering. Satisfied by `int` and
+# `float` only. A `T: Num` body gets `+ - * / %`, unary `-` and the comparisons.
 protocol Num(Arithmetic, Mod, Neg, Comparable)
 
+# Indexing: `obj[k]` lowers to `index(self, k)`.
 protocol Index[K, V]:
+    # The value at `k`.
     fn index(self, k: K) -> V
 
-# `IndexSet` is `Index` plus `set_index` (Rust `IndexMut: Index`): a compound `b[k] += v` reads first.
+# Assignable indexing: `obj[k] = v` lowers to `set_index(self, k, v)`. It embeds `Index`, so a
+# compound `obj[k] += v` reads first.
 protocol IndexSet[K, V](Index[K, V]):
+    # Store `v` at `k`.
     fn set_index(self, k: K, v: V) -> None
 
 # Slicing: `xs[a..b]`, `xs[a..]`, `xs[..b]`, `xs[..]` and `xs[(a..b).by(step)]` hand the `Range` value
-# to `slice`; a built-in container resolves it with the same rules (a negative bound counts from the
-# end, an inclusive end adds one after that, both bounds clamp). `R` is the slice result type,
-# recovered at call sites.
+# to `slice(self, r)`; a built-in container resolves it with the same rules (a negative bound counts
+# from the end, an inclusive end adds one after that, both bounds clamp). `R` is the slice result
+# type, inferred at the call site.
 protocol Slice[R]:
+    # The slice of `self` selected by `r`.
     fn slice(self, r: Range) -> R
 
-# `Contains[Item]` -- the membership protocol (Python `__contains__`): `x in obj` dispatches to
-# `contains(self, item) -> bool`. Built-in list/set/map/str list it in their `native struct`; a
-# user struct/enum satisfies it by listing it (`struct Bag(Contains[int]):`). `Item` (the element
-# type) is recovered at the `in` site.
+# Membership: `x in obj` lowers to `contains(self, item)`. Built-in `list`, `set`, `map` and `str`
+# list it, and a user type satisfies it by listing it and writing `contains`. `Item` is inferred at
+# the `in` site.
 protocol Contains[Item]:
+    # Whether `item` is a member of `self`.
     fn contains(self, item: Item) -> bool

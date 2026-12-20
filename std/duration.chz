@@ -1,35 +1,42 @@
-# std.duration — Go-like first-class time spans (pure-Chezzi, no native seam).
+# std.duration — signed time spans with millisecond precision.
 #
-# A pure-Chezzi dogfood module: NO native Rust. `Duration` is a plain user struct over a single int
-# of MILLISECONDS. Millis (not nanos) is the base unit deliberately: it matches `sleep_ms`/`timer(ms)`,
-# and an i64 of ms overflows only at ~292 million years (a Go nanos i64 caps at ~292 YEARS). The cost
-# is a SUB-MILLISECOND CEILING: microseconds/nanoseconds are unrepresentable — `parse("1us")` /
-# `parse("1ns")` are a clean an error, and a fractional literal below 1ms (e.g. "0.0005s") floors to 0ms.
+# `Duration` stores a signed integer number of milliseconds. Build one with `millis`,
+# `seconds`, `minutes`, `hours`, `parse`, or `since`, then format it with `to_string`
+# or inspect it with `as_millis`, `as_seconds`, `as_minutes`, `as_hours`. Use `add`,
+# `sub`, and `scale` to combine or scale spans, and `sleep` to pause for a span.
 #
-# `to_string` emits Go's `time.Duration.String()` decimal-seconds shape: "1h30m0s", "1.5s", "250ms",
-# "0s", "-1.5s". `parse` is its inverse and also accepts the looser forms Go accepts ("1h30m", ".5s",
-# "0.25s", unordered/summed units). Round-trips exactly because the source is integer ms (fractions are
-# at most 3 decimals, exact). See docs/reference/stdlib/ §7 for the full contract.
+# `to_string` emits the familiar decimal-seconds shape ("1h30m0s", "1.5s", "250ms",
+# "0s", "-1.5s"). `parse` accepts those strings and looser Go-style forms ("1h30m",
+# ".5s", "0.25s", unordered/summed units). Microseconds and nanoseconds are below the
+# millisecond ceiling and are not representable: sub-millisecond fractions floor to 0 ms,
+# and `parse` rejects `us`/`ns` with a clean error.
+
+# Internal notes: pure-Chezzi module; `Duration` is one i64 of milliseconds, matching
+# `sleep_ms`/`timer(ms)` and overflowing only at about 292 million years.
 
 import std.string as s
 import std.time as time
 
 # ---- the Duration value (access as duration.Duration) ----
 
+# A signed time span stored as a whole number of milliseconds.
 struct Duration(Add, Sub):
-    ms: int    # milliseconds; sub-ms is unrepresentable (see header)
+    # Milliseconds in the span; sub-millisecond values are unrepresentable.
+    ms: int
 
     # Whole milliseconds (the exact stored value).
     fn as_millis(self) -> int:
         return self.ms
 
-    # Seconds as a float (float-convert BEFORE dividing — int `/` would truncate).
+    # Seconds as a float.
     fn as_seconds(self) -> float:
         return self.ms.to_float() / 1000.0
 
+    # Minutes as a float.
     fn as_minutes(self) -> float:
         return self.ms.to_float() / 60000.0
 
+    # Hours as a float.
     fn as_hours(self) -> float:
         return self.ms.to_float() / 3600000.0
 
@@ -59,15 +66,19 @@ struct Duration(Add, Sub):
 
 # ---- constructors (free fns, like Go's time.Millisecond * n idiom) ----
 
+# A span of `n` milliseconds.
 fn millis(n: int) -> Duration:
     return Duration(n)
 
+# A span of `n` seconds.
 fn seconds(n: int) -> Duration:
     return Duration(n * 1000)
 
+# A span of `n` minutes.
 fn minutes(n: int) -> Duration:
     return Duration(n * 60000)
 
+# A span of `n` hours.
 fn hours(n: int) -> Duration:
     return Duration(n * 3600000)
 
@@ -189,9 +200,9 @@ fn _num_ms(numstr: str, unit_ms: int, neg: bool) -> int!:
         return !("duration out of range '" + numstr + "'")
     return ?(-mag)
 
-# Parse a Go-style duration string -> Duration. Accepts an optional leading '+'/'-', one or more
-# `<number><unit>` groups (units h/m/s/ms, unordered and summed), decimal magnitudes ("1.5h", ".5s"),
-# and a bare "0". Sub-ms units (us/ns/µs) and anything malformed are a clean an error.
+# Parse a Go-style duration string into a Duration. Accepts an optional leading '+'/'-', one or
+# more `<number><unit>` groups (units h/m/s/ms, unordered and summed), decimal magnitudes ("1.5h",
+# ".5s"), and a bare "0". Sub-ms units (us/ns/µs) and anything malformed are clean errors.
 fn parse(input: str) -> Duration!:
     if input.len() == 0:
         return !"empty duration string"

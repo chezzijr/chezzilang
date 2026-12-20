@@ -34,6 +34,7 @@ The core language is implemented through M24 and still evolves:
   macro returns `std.meta.Attr`, and `std.codec`'s `rename`/`rename_all` set Schema wire names;
 - a list or string repeat/pad larger than the memory available to the run (host free memory or a
   smaller cgroup limit) is a recoverable fault (`src/vm/alloc_budget.rs`);
+- generated stdlib docs and macro-visible docs (2026-12-20): `chezzi docs std` and `chezzi docs std.<module>` render from `std/**/*.chz`; the hand-written `docs/reference/stdlib/` chapters are gone, `std.meta` exposes `doc` on `Struct`/`Enum`/`Field`/`Variant`/`Member` plus `Item.doc()`, and `std.doc` renders those views as Markdown for a derive.
 - the P1 system surface (2026-12-12, plan `2026-12-12-stdlib-p1`): `std.fs` mutations, symlinks,
   temp files/dirs, `truncate`/`utime`, `Reader.seek`/`tell`, and the full `FileInfo`; `std.process`
   one-shot `stdin`/`env`/`cwd`/`timeout_ms` and a live `Child` handle with streaming pipes; `std.os`
@@ -60,7 +61,7 @@ The core language is implemented through M24 and still evolves:
   infallible, decompression is `!e` on corrupt/truncated input (gzip CRC-32, zlib Adler-32, raw
   DEFLATE truncation only), `gunzip` decodes every concatenated member and rejects trailing garbage,
   and every decoder caps output at 256 MiB per call so a bomb is `!e`;
-- stdlib module cleanup (2026-12-17): `std.experiment` merged into `std.codec`, `std.concurrency.pmap` into `std.concurrency`, `std.bisect` into `std.collections`, `std.memoize` into `std.concurrency.sync`; the module index is `docs/reference/stdlib/00-modules.md`. Docs subdirs were also consolidated the same day (69 -> 56 files; see `docs/README.md`).
+- stdlib module cleanup (2026-12-17): `std.experiment` merged into `std.codec`, `std.concurrency.pmap` into `std.concurrency`, `std.bisect` into `std.collections`, `std.memoize` into `std.concurrency.sync`; the module index is the generated `chezzi docs std` page. Docs subdirs were also consolidated the same day (69 -> 56 files; see `docs/README.md`).
 - the P2 `std.datetime` timezones (2026-12-13, plan `2026-12-12-stdlib-p2`): a pure-Chezzi TZif
   reader (v1/v2+ transition tables and the POSIX footer rule) over `/usr/share/zoneinfo`;
   `zone(name)`, `Zone.offset_at(epoch)` (seconds east of UTC), `DateTime.in_zone` returning a

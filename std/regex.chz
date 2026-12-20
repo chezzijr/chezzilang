@@ -1,5 +1,8 @@
-# std.regex — regular expressions, declared in Chezzi (phase 4b).
+# std.regex — regular expression matching and replacement.
 #
+# Import with `import std.regex`; `Match` and the functions are in scope after the import.
+# A bad pattern returns a recoverable error (`!e`) from every function.
+
 # FILE-BACKED, IMPORT-GATED native module. Unlike the always-linked universe prelude (std/prelude.chz),
 # std.regex is a NORMAL importable module: its native type + functions are in scope ONLY after
 # `import std.regex` (bare `Match`/`find`) or an `import … from std.regex`. The resolver loads this real
@@ -15,10 +18,15 @@
 # (`NATIVE_STRUCT_LAYOUTS`) for the runtime; `native/regex.rs` match_to_ret names each field
 # (`native_layout_is_the_std_decl` checks the set), and the checker harvests their types.
 
+# One regex match: the matched text and its capture groups.
 native struct Match:
+    # The matched text.
     text: str
+    # Start character index of the match.
     start: int
+    # End character index of the match.
     end: int
+    # Capture groups in order (group 0 is the whole match).
     groups: List[str]
 
 # true when `pat` matches anywhere in `s` (`!e` on a bad pattern)
@@ -29,7 +37,10 @@ native fn find(pat: str, s: str) -> Match?!
 native fn find_all(pat: str, s: str) -> List[Match]!
 # the TEXT of every non-overlapping match of `pat` in `s` (`!e` on a bad pattern)
 native fn find_all_text(pat: str, s: str) -> List[str]!
-# `s` with every match of `pat` replaced by `repl` (`!e` on a bad pattern)
+# `s` with every match of `pat` replaced by `repl` (`!e` on a bad pattern).
+# Replacement syntax is RE2: `$1` / `${name}` refers to a capture group and `$$` is a
+# literal `$`. A Python-style backreference such as `\1` is not a capture reference; write
+# `$1` instead. Patterns are RE2 (no lookaround or backreferences).
 native fn replace_all(pat: str, s: str, repl: str) -> str!
 # split `s` on every match of `pat` (`!e` on a bad pattern)
 native fn split(pat: str, s: str) -> List[str]!

@@ -1,4 +1,24 @@
-# std.net — minimal TCP client/server, declared in Chezzi (phase 4c-net).
+# std.net — minimal TCP, Unix-domain, and UDP sockets.
+#
+# Import-gated: `Socket`, `Listener`, `UdpSocket` and the functions below are in scope after
+# `import std.net` (or an `import … from std.net`).
+#
+# A `Socket` is a TCP or Unix-domain stream. `read(n, timeout_ms)` returns up to `n` bytes decoded
+# as UTF-8 and must produce whole characters: invalid UTF-8 returns an error and leaves the
+# undecodable bytes pending for `read_bytes`, which never decodes. `read_bytes(n)` returns at most
+# `n` raw bytes and `?b""` at EOF. `write(text)` encodes as UTF-8 and `write_bytes(data)` writes
+# bytes unchanged; both return the byte count.
+#
+# `read`/`write`/`read_bytes`/`write_bytes`/`accept`/`recv_from` take an optional `timeout_ms`
+# (default `None`): `None` waits, `0` (or a negative value) polls once, and `n > 0` waits at most
+# `n` milliseconds before returning a timeout error.
+#
+# `local_addr`/`peer_addr` return the raw address as a `path.Path` (`host:port` for TCP, the
+# socket path for Unix). `listen` takes `reuseaddr` because `SO_REUSEADDR` must be set before
+# binding. `UdpSocket` transfers one datagram per call: `send_to` sends bytes and `recv_from`
+# returns `(data, peer)`, truncated to the requested size.
+
+# Implementation notes (internal):
 #
 # FILE-BACKED, IMPORT-GATED native module (like std/regex.chz). Its native TYPES (`Socket`/`Listener`)
 # + functions are in scope ONLY after `import std.net` (bare `Socket`/`Listener`) or an `import … from std.net`.
@@ -47,6 +67,7 @@
 
 import std.path
 
+# A TCP or Unix-domain stream socket.
 native struct Socket(Eq, Stringable):
     # up to `n` bytes decoded as UTF-8 (`!e` on binary data, EOF, or a timeout)
     native fn read(self, n: int, timeout_ms: int? = None) -> str!
@@ -56,9 +77,8 @@ native struct Socket(Eq, Stringable):
     native fn read_bytes(self, n: int, timeout_ms: int? = None) -> bytes!
     # write `data` byte-for-byte, returning the count (`!e` on a socket error or timeout)
     native fn write_bytes(self, data: bytes, timeout_ms: int? = None) -> int!
-    # `None`, never `T!E` — a flush error on close is SWALLOWED (matches CPython's `socket.close()`,
-    # also `-> None`; Go's `Close() error` reports it, a divergence). Contrast `io.Writer.close(self) ->
-    # None!`, which gets this right.
+    # `None`, never `T!E` — a flush error on close is swallowed (matches CPython's `socket.close()`;
+    # Go's `Close() error` reports it, a divergence).
     native fn close(self) -> None
     # TCP_NODELAY on the live fd (`!e` after `close`, or on a socket that cannot set it)
     native fn set_nodelay(self, on: bool) -> None!
@@ -75,12 +95,13 @@ native struct Socket(Eq, Stringable):
     fn peer_addr(self) -> path.Path!:
         return ?path.Path(self._peer_addr_bytes()?)
 
+# A bound listening socket.
 native struct Listener(Eq, Stringable):
     # the next connection (`!e` on a socket error or timeout)
     native fn accept(self, timeout_ms: int? = None) -> Socket!
-    # the local address as `host:port` (the TCP-friendly form; stays `str!` for compatibility)
+    # the local address as `host:port` (the TCP-friendly form; returns `str!`)
     native fn addr(self) -> str!
-    # Same swallow as `Socket.close` above.
+    # close the listener, swallowing any flush error (like `Socket.close`)
     native fn close(self) -> None
     # the raw local address bytes (`host:port` for TCP, the path for Unix)
     native fn _local_addr_bytes(self) -> bytes!
@@ -88,13 +109,13 @@ native struct Listener(Eq, Stringable):
     fn local_addr(self) -> path.Path!:
         return ?path.Path(self._local_addr_bytes()?)
 
-# `UdpSocket` — a bound, non-blocking datagram socket (P2). `send_to`/`recv_from` are one datagram;
-# `recv_from` truncates the payload to `n` and reports the peer's `host:port`. `timeout_ms` mirrors
-# the stream ops (`0` polls once, `n > 0` waits, `None` waits). `close` is a plain `None`, like
-# `Socket.close`.
+# `UdpSocket` — a bound UDP datagram socket. `send_to` and `recv_from` transfer one datagram each;
+# `recv_from` truncates the payload to `n` and reports the peer as `host:port`. `timeout_ms`
+# follows the stream ops (`0` polls once, `n > 0` waits, `None` waits). `close` swallows any
+# error, like `Socket.close`.
 native struct UdpSocket(Eq, Stringable):
     # send one datagram to `addr`, returning the byte count (`!e` on a socket error). A hostname is
-    # resolved off the worker; the address is picked from the socket's own family.
+    # resolved before sending; the address is picked from the socket's own family.
     native fn send_to(self, data: bytes, addr: str) -> int!
     # receive one datagram (up to `n` bytes) as `(data, peer)` (`!e` on a socket error or timeout)
     native fn recv_from(self, n: int, timeout_ms: int? = None) -> (bytes, str)!
@@ -103,7 +124,7 @@ native struct UdpSocket(Eq, Stringable):
     # the local address as a `path.Path`
     fn local_addr(self) -> path.Path!:
         return ?path.Path(self._local_addr_bytes()?)
-    # Same swallow as `Socket.close` above.
+    # close the socket, swallowing any flush error (like `Socket.close`)
     native fn close(self) -> None
 
 # open a TCP connection to `addr` (`!e` when the dial fails)

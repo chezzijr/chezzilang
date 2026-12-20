@@ -443,7 +443,7 @@ Rules:
   at the call site. `s.insert(x=3)` is `unknown named argument 'x' (its parameters are: v)`. A builtin
   with no decl (`Set[int](..)`, `Channel[T](..)`) and an `extern` take no named arguments:
   `'Set' takes no named arguments; pass its arguments positionally`. `print` takes `sep=` (default
-  `" "`) and `end=` (default `"\n"`), both `str` (see [`stdlib.md`](../stdlib/01-builtins.md)):
+  `" "`) and `end=` (default `"\n"`), both `str` (see `chezzi docs std.prelude`):
   `print("a", end="")` writes `a` with no newline; `print("a","b", sep="-", end="!")` writes `a-b!`.
   Its decl is `native fn print(...args: Any, sep: str = " ", end: str = "\n") -> None`.
 - A static method (no `self`) takes defaults; `S.mk()` fills them.

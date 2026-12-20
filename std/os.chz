@@ -1,5 +1,10 @@
-# std.os — operating-system interface, declared in Chezzi (phase 4d).
+# std.os — operating-system queries and process controls.
 #
+# Import with `import std.os` (or qualify as `os.getcwd`). Provides program arguments,
+# environment variables, process/user ids, the working directory, temporary directory, and
+# `which` to locate an executable on `PATH`. `exit(code)` terminates the process immediately
+# without running `defer` blocks.
+
 # FILE-BACKED, IMPORT-GATED native module (like std.regex). Functions are in scope ONLY after
 # `import std.os` (or an `import … from std.os`) or qualified as `os.getcwd`. The resolver loads this
 # real file (keeping the `native` marker); the checker harvests the `native fn` decls below as the
@@ -55,10 +60,7 @@ fn getcwd() -> path.Path!:
         ?b: return ?path.Path(b)
         !e: return !e
 
-# System queries (gaps §6). getpid/platform/temp_dir are engine-agnostic process reads;
-# home_dir reads the HostConfig `HOME` (same source as `env`), so it's None when unset.
-# hostname is `str?`: `None` on the rare `gethostname` syscall failure — a `""` fallback was
-# indistinguishable from a real, if absurd, hostname.
+# The current process id.
 native fn getpid() -> int
 # the OS this binary was built for: `"linux"`, `"macos"`, `"windows"`, …
 native fn platform() -> str
@@ -70,23 +72,20 @@ native fn home_dir() -> str?
 # OS bytes, so decoding it would leave a path-returning API through which a U+FFFD path — one that
 # names nothing — is still constructible. `.str()` for display, `.decode()` for an exact `str`.
 # (`home_dir()` stays `str?`: it reads the HostConfig env map, which is a DELIBERATELY lossy
-# surface — see the argv/env decoding rule in docs/reference/stdlib/.)
+# surface — see the argv/env decoding rule in `chezzi docs std.os`.)
 native fn _temp_dir() -> bytes
 
+# Return the system temporary directory as a Path.
 fn temp_dir() -> path.Path:
     return path.Path(_temp_dir())
-# `environ()` (sorted by key) reads the SAME HostConfig env map `env` reads, and `setenv` WRITES it —
-# so a `setenv` is observed by both `env` and `environ` (no third disagreeing source). The map is
-# shared across M:N workers, so a `setenv` from inside a task is visible to the parent + siblings
-# (process-global, like Python/Go). Children spawned via `std.process.cmd` still inherit the REAL
-# process env (that axis is unchanged).
+# All environment variables as a Map sorted by key. Reads the same in-process
+# environment map as env; a setenv is visible here and across tasks. Children spawned
+# with std.process still inherit the real process environment.
 native fn environ() -> Map[str, str]
-# `None`, never `T!E` — an invalid `key`/`value` (e.g. a key containing `=`) is accepted silently
-# (this writes an in-process `Map`, not the real OS environment, so there is nothing to reject). Go's
-# `os.Setenv` returns `error` there and CPython's `os.environ[...]` raises `ValueError: illegal
-# environment variable name` (measured) — both a divergence.
+# Set an environment variable in the in-process environment map. env and environ see
+# it. An invalid key or value is accepted silently.
 native fn setenv(key: str, value: str) -> None
-# `chdir` mutates the REAL process cwd (like `getcwd` reads it). Process-global: shared by all M:N
-# workers, so a task's `chdir` affects sibling tasks' relative paths (Python/Go have the same ceiling).
+# Change the process working directory (`!e` on failure). Process-global: a task's
+# chdir affects every task's relative paths.
 fn chdir(p: PathLike) -> None!:
     return _chdir(p.as_path())

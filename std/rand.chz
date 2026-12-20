@@ -1,5 +1,9 @@
-# std.rand — SplitMix64 pseudo-random scalars, declared in Chezzi (phase 4d).
+# std.rand — pseudo-random scalars backed by a process-wide SplitMix64 generator.
 #
+# Import with `import std.rand` (or qualify as `rand.int`). `seed(n)` resets the shared stream;
+# `float()`, `int(lo, hi)` and `bool()` draw from it. Generic collection helpers (`shuffle`,
+# `choice`, `sample`) live in `std.iter` and use this stream.
+
 # FILE-BACKED, IMPORT-GATED native module (like std.regex). Functions are in scope ONLY after
 # `import std.rand` (or an `import … from std.rand`) or qualified as `rand.int`. The resolver loads this
 # real file (keeping the `native` marker); the checker harvests the `native fn` decls below as the

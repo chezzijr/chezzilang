@@ -268,8 +268,8 @@ function bodies are typed before top-level statements.
 | `xs := [1, 2]`, `[None, ?7]` (`List[int?]`), `if c: None else: ?7`, `z := ?5` (`int?`), lambdas, `id(5)` | accepted: same-line inference |
 | `print(None)`, `print([])`, `[] == []`, `for x in []:`, `[].len()` | accepted: the open value is consumed, never stored |
 
-Known heads work with open parts: `List[T].push`, `Map[K, V]` index/assignment, `Set[T].insert`,
-`Option[T]` and structs. A concrete expected slot (an `int` index, an argument's parameter type, a
+Known heads work with open parts: `List[T].push`, `Map[K, V]` index/assignment, `Set[T].insert`
+and structs. A concrete expected slot (an `int` index, an argument's parameter type, a
 return or field annotation) binds an open variable through the same `assignable` relation.
 
 A use that needs a concrete type on a completely unbound variable (a method, field, index, operator

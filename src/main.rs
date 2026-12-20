@@ -44,7 +44,7 @@ COMMANDS:
     tokens  <file>   Print the token stream
     ast     <file>   Print the parsed AST
     expand  <file>   Type-check nothing: run the macros and print each expansion, in source order
-    docs    [topic]  Print language docs (no topic → full reference, for piping to an LLM)
+    docs    [topic]  Print docs: language topics, generated stdlib pages, or the full bundle
     version          Print the toolchain version (also chezzi --version / -V)
     help             Show this message
 
@@ -86,7 +86,7 @@ fn main() -> ExitCode {
     // `args_os`, not `args`: `std::env::args()` PANICS on a non-UTF-8 argument, so hostile bytes in
     // argv (or in the script path) aborted the CLI with rc=101 before the program ever started.
     // Decoding is LOSSY (invalid bytes → U+FFFD) — argv reaches Chezzi as `str`; documented in
-    // docs/reference/stdlib/ under std.os.
+    // Generated stdlib docs (`chezzi docs std.os`).
     let args: Vec<String> = std::env::args_os()
         .skip(1)
         .map(|a| a.to_string_lossy().into_owned())
@@ -1130,26 +1130,6 @@ const DOC_TOPICS: &[(&str, &str)] = &[
         ),
     ),
     (
-        "stdlib",
-        concat!(
-            include_str!("../docs/reference/stdlib/00-modules.md"),
-            "\n",
-            include_str!("../docs/reference/stdlib/01-builtins.md"),
-            "\n",
-            include_str!("../docs/reference/stdlib/02-methods.md"),
-            "\n",
-            include_str!("../docs/reference/stdlib/03-runtime-types.md"),
-            "\n",
-            include_str!("../docs/reference/stdlib/04-native.md"),
-            "\n",
-            include_str!("../docs/reference/stdlib/05-network-http.md"),
-            "\n",
-            include_str!("../docs/reference/stdlib/06-data-protocols.md"),
-            "\n",
-            include_str!("../docs/reference/stdlib/07-cli-concurrency.md"),
-        ),
-    ),
-    (
         "concurrency",
         concat!(
             include_str!("../docs/reference/concurrency/01-model.md"),
@@ -1167,9 +1147,9 @@ const DOC_TOPICS: &[(&str, &str)] = &[
 ];
 
 /// The topics, in order, that make up the `llms` bundle (`chezzi docs` with no topic): the essentials
-/// an LLM needs to write correct Chezzi — language overview, full syntax, the library surface and the
-/// concurrency model.
-const LLMS_BUNDLE: &[&str] = &["spec", "syntax", "stdlib", "concurrency"];
+/// an LLM needs to write correct Chezzi — language overview, full syntax, the generated stdlib
+/// reference and the concurrency model.
+const LLMS_BUNDLE: &[&str] = &["spec", "syntax", "std", "concurrency"];
 
 fn doc_topic(name: &str) -> Option<&'static str> {
     DOC_TOPICS
@@ -1178,11 +1158,21 @@ fn doc_topic(name: &str) -> Option<&'static str> {
         .map(|(_, body)| *body)
 }
 
+/// The body of one bundle topic: hand-written chapters come from [`DOC_TOPICS`], `std` is generated
+/// from the embedded stdlib ASTs.
+fn doc_body(name: &str) -> Option<String> {
+    if name == "std" {
+        return Some(chezzi::docgen::render_bundle());
+    }
+    doc_topic(name).map(str::to_string)
+}
+
 /// Build the text `chezzi docs <topic>` prints, or a ready-to-print error message. Pure (no I/O) so
 /// it is unit-testable. Topics:
 /// - `llms` / `all` → the full reference bundle (every topic in `LLMS_BUNDLE`).
-/// - `topics` / `list` → the available topic names.
-/// - `<topic>` → that one embedded document. Unknown topic / any flag → `Err`.
+/// - `topics` / `list` / `--list` → the available topics and generated stdlib pages.
+/// - `std` / `stdlib` → the generated stdlib index; `std.<module>` → one generated module page.
+/// - `<topic>` → that one embedded language chapter. Unknown topic / any flag → `Err`.
 fn render_docs(topic: &str) -> Result<String, String> {
     match topic {
         "llms" | "all" => {
@@ -1193,29 +1183,41 @@ fn render_docs(topic: &str) -> Result<String, String> {
                 LLMS_BUNDLE.join(", ")
             );
             for name in LLMS_BUNDLE {
-                let body = doc_topic(name).expect("bundle topic must be embedded");
+                let body = doc_body(name).expect("bundle topic must be embedded or generated");
                 out.push_str(&format!("# ===== Chezzi reference: {name} =====\n\n"));
-                out.push_str(body);
+                out.push_str(&body);
                 out.push('\n');
             }
             Ok(out)
         }
-        "topics" | "list" => {
+        "topics" | "list" | "--list" => {
             let mut out = String::from("available docs topics:\n");
             for (name, _) in DOC_TOPICS {
                 out.push_str(&format!("    {name}\n"));
             }
+            out.push_str("    std      generated standard library reference (index; alias: stdlib)\n");
             out.push_str(&format!(
                 "    llms     full reference bundle ({})\n",
                 LLMS_BUNDLE.join(" + ")
             ));
+            out.push_str("    topics   this list\n\ngenerated stdlib pages (`chezzi docs <page>`):\n");
+            for name in chezzi::docgen::page_names() {
+                out.push_str(&format!("    {name}\n"));
+            }
             Ok(out)
         }
+        "std" | "stdlib" => Ok(chezzi::docgen::render_index()),
+        other if other.starts_with("std.") => chezzi::docgen::render_topic(other).ok_or_else(|| {
+            format!(
+                "chezzi docs: unknown stdlib page '{other}'\nvalid pages: {}",
+                chezzi::docgen::page_names().join(", ")
+            )
+        }),
         other if other.starts_with("--") => Err(format!("chezzi docs: unknown flag '{other}'")),
         other => doc_topic(other).map(str::to_string).ok_or_else(|| {
             let names: Vec<&str> = DOC_TOPICS.iter().map(|(n, _)| *n).collect();
             format!(
-                "chezzi docs: unknown topic '{other}'\nvalid topics: {}, llms, topics",
+                "chezzi docs: unknown topic '{other}'\nvalid topics: {}, std, std.<module>, llms, topics",
                 names.join(", ")
             )
         }),
@@ -2013,15 +2015,15 @@ mod init_tests {
 
     #[test]
     fn llms_bundle_topics_all_resolve() {
-        // Every name in the bundle must be a real embedded topic (the bundle uses expect()).
+        // Every name in the bundle must be an embedded topic or the generated std page.
         for name in LLMS_BUNDLE {
             assert!(
-                doc_topic(name).is_some(),
-                "bundle topic {name} not embedded"
+                doc_body(name).is_some(),
+                "bundle topic {name} not embedded or generated"
             );
         }
-        // The bundle pulls together the language + library reference.
-        for name in ["spec", "syntax", "stdlib"] {
+        // The bundle pulls together the language + generated library reference.
+        for name in ["spec", "syntax", "std"] {
             assert!(LLMS_BUNDLE.contains(&name), "bundle should include {name}");
         }
     }
@@ -2029,19 +2031,30 @@ mod init_tests {
     #[test]
     fn render_docs_topics_and_bundle() {
         // A known topic returns its body; an unknown topic errors with guidance.
-        assert!(render_docs("stdlib").unwrap().contains("Standard library"));
+        assert!(render_docs("spec").unwrap().contains("Chezzi"));
+        let stdlib = render_docs("std").unwrap();
+        assert!(stdlib.contains("# Chezzi standard library"));
+        assert!(stdlib.contains("std.math"));
+        assert!(render_docs("std.map").is_err());
+        assert!(
+            render_docs("std.math")
+                .unwrap()
+                .contains("### `native fn sqrt(x: float) -> float`")
+        );
         let err = render_docs("definitely-not-a-topic").unwrap_err();
         assert!(err.contains("unknown topic"), "got: {err}");
-        // A flag is rejected.
+        // A flag is rejected, but `--list` is the topics alias.
         assert!(render_docs("--full").is_err());
-        // The listing names the topics.
+        assert!(render_docs("--list").is_ok());
+        // The listing names the topics and generated pages.
         let list = render_docs("topics").unwrap();
-        assert!(list.contains("stdlib") && list.contains("syntax"));
-        // The default bundle stitches spec + syntax + stdlib together with banners.
+        assert!(list.contains("syntax") && list.contains("std.math"));
+        // The default bundle stitches spec + syntax + generated stdlib together with banners.
         let bundle = render_docs("llms").unwrap();
         assert!(bundle.contains("# ===== Chezzi reference: spec ====="));
         assert!(bundle.contains("# ===== Chezzi reference: syntax ====="));
-        assert!(bundle.contains("# ===== Chezzi reference: stdlib ====="));
+        assert!(bundle.contains("# ===== Chezzi reference: std ====="));
+        assert!(bundle.contains("# ===== std.math ====="));
     }
 
     #[test]

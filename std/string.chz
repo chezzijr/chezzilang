@@ -1,21 +1,23 @@
-# std.string — string helpers written in Chezzi (M6c dogfooding).
+# std.string — string helpers and the `Stringable` protocol.
 #
-# Built entirely on the core-type str methods (len/split/...) and indexing — no native code. This
-# is the "some written in Chezzi" half of the stdlib: it imports nothing native itself, but proves
-# Chezzi std modules coexist with the native ones (std.io/math/os) in the same program.
+# Free-function forms of many `str` methods plus case, padding, splitting, searching and
+# predicate helpers. `Stringable` is satisfied by any type with `str(self) -> str`.
+# Import with `import std.string`.
+
+# Built on the core `str` methods (len/split/...) and indexing. This is the "some written in
 
 # `Stringable` -- anything with `str(self) -> str`. A bound needs `import Stringable from std.string`;
 # interpolation (`"{x}"`) needs no import.
 protocol Stringable:
+    # Render the value as a string.
     fn str(self) -> str
 
 # Is the string empty?
 fn is_empty(s: str) -> bool:
     return s.len() == 0
 
-# `s` repeated `n` times ("ab", 3 -> "ababab"). n <= 0 yields "". A huge `n` faults recoverably
-# (`string repeat capacity overflow`) instead of exhausting memory — delegates to the native
-# `str.repeat` method, which has the same guard the O(n) concat loop here didn't.
+# `s` repeated `n` times ("ab", 3 -> "ababab"). `n <= 0` yields "". A huge `n` faults
+# recoverably (`string repeat capacity overflow`) instead of exhausting memory.
 fn repeat(s: str, n: int) -> str:
     return s.repeat(n)
 
@@ -28,29 +30,19 @@ fn reverse(s: str) -> str:
         i -= 1
     return out
 
-# Left-pad `s` with `fill` to exactly `width` codepoints ("7", 3, "0" -> "007"). Never shrinks: a
-# `width` at or below `s.len()` returns `s` unchanged. A multi-char `fill` is a repeating cycle
-# truncated to fit ("a", 4, "xy" -> "xyxa"). An empty `fill` can never reach `width`, so it faults
-# `pad_left: fill must not be empty`. A `width` too large to allocate faults `string pad capacity
-# overflow` — recoverable via `recover:`, like every other fault in docs/reference/stdlib/'s fault table.
-#
-# Delegates to the native `s.pad_left(...)` receiver method — it is the free-function form of that
-# method, not a reimplementation of it. This used to be
-# a hand-written `while pad.len() < need: pad = pad + fill` loop with NO capacity guard, so a huge
-# `width` HUNG (measured 2026-08-18: still running at 15s, rc=124) where the method faults cleanly —
-# the same free-fn-vs-method split that `string.repeat` had. Verified byte-identical on every
-# documented case before delegating: "007", the "xyxa" cycle, the no-shrink early-out, and the same
-# empty-fill message.
+# Left-pad `s` with `fill` to exactly `width` codepoints ("7", 3, "0" -> "007").
+# Never shrinks: a width at or below `s.len()` returns `s` unchanged. A multi-char
+# `fill` repeats as a cycle truncated to fit. An empty `fill` faults; a huge `width`
+# faults recoverably ("string pad capacity overflow").
 fn pad_left(s: str, width: int, fill: str) -> str:
     return s.pad_left(width, fill)
 
-# Right-pad: the mirror of `pad_left` (CPython `str.ljust`), same guards and faults
-# ("ab", 5, "." -> "ab..."). Delegates to the native `s.pad_right(...)` method.
+# Right-pad `s` with `fill` to exactly `width` codepoints ("ab", 5, "." -> "ab..."),
+# with the same guards and faults as `pad_left`.
 fn pad_right(s: str, width: int, fill: str) -> str:
     return s.pad_right(width, fill)
 
-# Split `s` on "\r\n", "\n" or a lone "\r" into a list of lines (delegates to the native method
-# per DEC-068 rather than re-implementing the loop here).
+# Split `s` on "\r\n", "\n" or a lone "\r" into a list of lines.
 fn split_lines(s: str) -> List[str]:
     return s.split_lines()
 
@@ -83,11 +75,9 @@ fn count(s: str, sub: str) -> int:
             i += 1
     return n
 
-# Replace every non-overlapping occurrence of `old` in `s` with `new`, left to right. Delegates to
-# the native `str.replace` receiver method (`src/vm/call.rs:3004`), the same move `repeat` and
-# `pad_left` made on 2026-08-18: an empty `old` interleaves `new` between every codepoint and at
-# both ends, matching CPython's and Go's `str.replace("", X)`, so both spellings stay
-# byte-identical. Replaced text is never re-scanned.
+# Replace every non-overlapping occurrence of `old` in `s` with `new`, left to right.
+# An empty `old` inserts `new` between every codepoint and at both ends. Replaced text
+# is never re-scanned.
 fn replace(s: str, old: str, new: str) -> str:
     return s.replace(old, new)
 
@@ -103,15 +93,12 @@ fn strip_suffix(s: str, p: str) -> str:
         return s[0..s.len() - p.len()]
     return s
 
-# Is codepoint `c` cased? (has distinct upper/lower forms). ASCII letters + accented letters are
-# cased; digits, punctuation and whitespace are not. Reused by title/swapcase for case-detection.
+# True when codepoint `c` is cased (has distinct upper and lower forms).
 fn is_cased(c: str) -> bool:
     return c.upper() != c.lower()
 
 # Python `str.capitalize`: first char upper, the rest lower ("hello WORLD" -> "Hello world").
 # Empty string is unchanged.
-# ponytail: ASCII-guaranteed; exotic case-folding follows Rust Unicode (ß->SS, dotted-I), may differ
-# from Python's codepoint behavior on those.
 fn capitalize(s: str) -> str:
     if s.len() == 0:
         return s
@@ -119,7 +106,6 @@ fn capitalize(s: str) -> str:
 
 # Python `str.title`: upper-case the first cased char of each word, lower-case the rest. A "word"
 # boundary is any uncased char (space, digit, apostrophe): "they're" -> "They'Re".
-# ponytail: ASCII-guaranteed; full-Unicode case-folding follows Rust, may differ from Python.
 fn title(s: str) -> str:
     out := ""
     prev_cased := false
@@ -139,7 +125,6 @@ fn title(s: str) -> str:
     return out
 
 # Python `str.swapcase`: upper-case chars become lower and vice-versa; uncased chars unchanged.
-# ponytail: ASCII-guaranteed; full-Unicode case-folding follows Rust, may differ from Python.
 fn swapcase(s: str) -> str:
     out := ""
     i := 0
@@ -212,9 +197,7 @@ fn rsplit(s: str, sep: str, maxsplit: int = -1) -> List[str]:
     return out
 
 # Split `s` on runs of whitespace, dropping empty pieces (Python no-arg `str.split()`):
-# "  a  b " -> ["a", "b"], "" -> []. Whitespace is what the native `trim` treats as blank.
-# ponytail: whitespace class is Rust's Unicode White_Space (native trim), not byte-identical to
-# Python's str.isspace on a few exotic codepoints; ASCII whitespace is identical.
+# "  a  b " -> ["a", "b"], "" -> [].
 fn split_whitespace(s: str) -> List[str]:
     out: List[str] = []
     cur := ""
@@ -258,11 +241,9 @@ fn rpartition(s: str, sep: str) -> (str, str, str):
         i -= 1
     return ("", "", s)
 
-# Center `s` in exactly `width` codepoints, padding with `fill` (Python `str.center`), using
-# CPython's split `left = gap//2 + (gap & width & 1)` so the odd pad goes left only when both the
-# gap and `width` are odd (`"abc".center(6, "-")` → `"-abc--"`, `"abcd".center(7, "-")` →
-# `"--abcd-"`). `width` at or below `s.len()` returns `s` unchanged. `fill` must be exactly one
-# codepoint (Python's rule); anything else faults `center: fill must be exactly one character`.
+# Center `s` in exactly `width` codepoints, padding with `fill` (Python `str.center`).
+# The odd pad goes left only when both the gap and `width` are odd. A width at or
+# below `s.len()` returns `s` unchanged; `fill` must be exactly one character.
 fn center(s: str, width: int, fill: str = " ") -> str:
     if fill.len() != 1:
         panic("center: fill must be exactly one character")
@@ -286,11 +267,8 @@ fn zfill(s: str, width: int) -> str:
         return s[0..1] + "0".repeat(need) + s[1..n]
     return "0".repeat(need) + s
 
-# Predicates on a WHOLE string, all false for the empty string (Python `str.isalpha`/`isdigit`/
-# `isspace`/`isalnum`). `is_digit` accepts ASCII `0`-`9` only (Chezzi's `to_int` is ASCII-only
-# too); `is_space` uses the native `trim` blank class; `is_alpha` is true for a cased codepoint
-# (`upper != lower`), so accented Latin letters count but uncased scripts (e.g. CJK) do not.
-# `is_alnum` is `is_alpha` or `is_digit`.
+# True when `s` is non-empty and every character is a letter (has distinct upper and lower
+# case; accented Latin letters count, uncased scripts such as CJK do not).
 fn is_alpha(s: str) -> bool:
     if s.len() == 0:
         return false
@@ -299,6 +277,7 @@ fn is_alpha(s: str) -> bool:
             return false
     return true
 
+# True when `s` is non-empty and all ASCII digits.
 fn is_digit(s: str) -> bool:
     if s.len() == 0:
         return false
@@ -307,6 +286,7 @@ fn is_digit(s: str) -> bool:
             return false
     return true
 
+# True when `s` is non-empty and all whitespace.
 fn is_space(s: str) -> bool:
     if s.len() == 0:
         return false
@@ -315,6 +295,7 @@ fn is_space(s: str) -> bool:
             return false
     return true
 
+# True when `s` is non-empty and all letters or ASCII digits.
 fn is_alnum(s: str) -> bool:
     if s.len() == 0:
         return false
@@ -323,11 +304,9 @@ fn is_alnum(s: str) -> bool:
             return false
     return true
 
-# Case folding for caseless comparison (Python `str.casefold`), approximated as Rust
-# `to_uppercase` then `to_lowercase`. This expands the common full folds (`"Straße"` → `"strasse"`,
-# the `ﬁ` ligature → `"fi"`, dotted `İ` → `"i"` + combining dot) and is exactly Python's answer for
-# ASCII. It is NOT a complete fold: a codepoint already uppercase-special (e.g. `ẞ`) lowercases to
-# `ß` here where Python folds it to `ss`. Use `lower` when you only need simple lowercasing.
+# Case folding for caseless comparison (Python `str.casefold`), expanding common full folds
+# (`"Straße"` → `"strasse"`, the `ﬁ` ligature → `"fi"`) and exact for ASCII. A few special
+# uppercase codepoints may fold differently from Python. Use `lower` for simple lowercasing.
 fn casefold(s: str) -> str:
     return s.upper().lower()
 

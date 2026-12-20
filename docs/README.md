@@ -2,7 +2,11 @@
 
 Start with the [syntax reference](reference/syntax/01-lexical-and-literals.md). The project status is in [PROGRESS.md](../PROGRESS.md).
 
-`chezzi docs <topic>` prints a reference topic (`spec`, `syntax`, `stdlib`, `concurrency`). `chezzi docs` with no topic prints all of them. The binary embeds the chapter files below, in file-name order.
+`chezzi docs <topic>` prints a reference topic (`spec`, `syntax`, `concurrency`). `chezzi docs std`
+prints the generated standard-library index, and `chezzi docs std.<module>` prints one generated
+module page from the `std/*.chz` declarations. `chezzi docs` with no topic prints the full bundle.
+The binary embeds the chapter files below, in file-name order, and renders the stdlib pages from the
+embedded declaration ASTs.
 
 ## Reference (for people who write Chezzi)
 
@@ -10,7 +14,7 @@ Start with the [syntax reference](reference/syntax/01-lexical-and-literals.md). 
 |---|---|
 | Spec | [overview and features](reference/spec/01-overview-and-features.md) · [imports and architecture](reference/spec/02-imports-and-architecture.md) · [semantics and conversions](reference/spec/03-semantics-and-conversions.md) |
 | Syntax | [lexical and literals](reference/syntax/01-lexical-and-literals.md) · [variables and types](reference/syntax/02-variables-and-types.md) · [operators and functions](reference/syntax/03-operators-and-functions.md) · [function values and control flow](reference/syntax/04-function-values-and-control-flow.md) · [structs](reference/syntax/05-structs.md) · [generics](reference/syntax/06-generics.md) · [protocols](reference/syntax/07-protocols.md) · [protocol hooks](reference/syntax/08-protocol-hooks.md) · [enums and match](reference/syntax/09-enums-and-match.md) · [errors](reference/syntax/10-errors.md) · [testing and entry](reference/syntax/11-testing-and-entry.md) · [strings](reference/syntax/12-strings.md) · [concurrency](reference/syntax/13-concurrency.md) · [imports](reference/syntax/14-imports.md) · [FFI and native declarations](reference/syntax/15-ffi-and-native-decls.md) · [macros](reference/syntax/16-macros.md) |
-| Stdlib | [module index](reference/stdlib/00-modules.md) · [builtins](reference/stdlib/01-builtins.md) · [methods](reference/stdlib/02-methods.md) · [runtime types](reference/stdlib/03-runtime-types.md) · [native modules](reference/stdlib/04-native.md) · [network, FFI and HTTP](reference/stdlib/05-network-http.md) · [data, text and protocols](reference/stdlib/06-data-protocols.md) · [CLI, JSON and concurrency utilities](reference/stdlib/07-cli-concurrency.md) |
+| Stdlib | Generated on demand from the embedded `std/**/*.chz` declarations: `chezzi docs std` (index) and `chezzi docs std.<module>` (one module page, e.g. `std.math`, `std.concurrency.collection`). The chapters that used to live under `docs/reference/stdlib/` are gone; the declarations own their API docs. |
 | Concurrency | [model](reference/concurrency/01-model.md) · [channel](reference/concurrency/02-channel.md) · [shared state and timers](reference/concurrency/03-shared-and-timers.md) · [cancellation](reference/concurrency/04-cancel.md) · [blocking, sendability and executor](reference/concurrency/05-blocking-tasks.md) |
 | Grammar | [grammar.bnf](reference/grammar.bnf): the canonical grammar; `cargo test conformance` runs it against the parser |
 

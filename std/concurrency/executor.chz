@@ -1,33 +1,21 @@
-# std.concurrency.executor — `Executor`, a work queue in plain Chezzi (phase 4 Part B).
+# std.concurrency.executor — an Executor work pool and its Task handles.
 #
-# The pool is a fixed set of daemon workers reading one job queue, so the VM keeps no Executor
-# machinery at all: no scheduler slots, no `Obj::Executor`, no `Op::NewExecutor`. Every field here
-# is a `Channel`, a `Shared`, an `AtomicInt` or a fixed int, so an `Executor` and a `Task` cross a
-# task boundary by handle exactly as a `Channel` does.
+# Executor.new(n) starts `n` worker tasks over one job queue. submit(f) queues a job
+# immediately and returns a Task[T]. shutdown() stops accepting work and waits for
+# the workers; the idiom is `defer ex.shutdown()`. A job that faults does not fault the
+# run: the outcome is delivered by Task.get(), and shutdown() raises nothing.
 #
-# `Executor.new(n)` starts `n` worker daemons and returns the pool. `submit(f)` queues a job and
-# returns its `Task[T]` at once; it never blocks (the queue is an unbounded channel). `shutdown()`
-# stops accepting work, closes the queue and waits for the `n` workers. Nothing else waits: a pool
-# the program never shuts down is a set of plain daemons (Go's exit rule), killed at `main`'s end
-# and cancelled at a test's end. The idiom is `defer ex.shutdown()`.
-#
-# A job that faults does not fault the run: the worker calls the job under `recover:` and puts the
-# outcome (`?value` or `!e`) in the Task's channel. `t.get()` is the only place a job's fault or a
-# cancel appears; `shutdown()` raises nothing.
-#
-# `t.get()` does NOT flatten a job's own `U!`: a job returning `int!` gives `t.get() -> int!!`
-# (Rust's `JoinHandle`: the job's own error nests inside the join error). The caller writes `t.get()??` or matches twice.
-#
-# Cancellation is cooperative (std.cancel): `t.cancel()` drops a queued job (its `get()` is
-# `!TaskCancelled`) and trips a running job's token; a running job is never cut and decides for
-# itself. `ex.cancel()` drops every queued job, trips every running token, and stops accepting
-# work without waiting; call `shutdown()` after it to wait for the workers.
+# `t.get()` does not flatten a job's own error: a job returning `T!` gives `t.get()` a
+# nested result. Cancellation is cooperative through std.cancel: Task.cancel() drops a
+# queued job or trips a running job's token; Executor.cancel() cancels queued and
+# running jobs without waiting. Call shutdown() after cancel() to wait for the workers.
 
 import std.concurrency
 import std.cancel
 
 # `t.get()`'s error when the job was dropped before it started (`t.cancel()` or `ex.cancel()`).
 struct TaskCancelled(Error, Stringable):
+    # The error text for a cancelled task.
     fn error(self) -> str:
         return "task cancelled"
 

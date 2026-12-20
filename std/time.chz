@@ -1,5 +1,9 @@
-# std.time — wall-clock + monotonic time, declared in Chezzi (phase 4e).
+# std.time — wall-clock and monotonic clocks, sleeping and timers.
 #
+# Import with `import std.time`. `now()` and `now_ms()` read wall-clock Unix-epoch time; use
+# `monotonic()` for elapsed-time measurement. `sleep_ms(ms)` suspends the current task, and
+# `timer(ms)` returns a channel that delivers `true` once after the delay.
+
 # FILE-BACKED, IMPORT-GATED native module (same pattern as std/regex.chz). Its functions are in scope
 # ONLY after `import std.time` (or an `import … from std.time`). The resolver loads this real file
 # (keeping the `native` marker), and the checker harvests the `native fn` declarations below as the

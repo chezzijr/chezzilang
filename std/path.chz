@@ -1,5 +1,10 @@
-# std.path — unix path manipulation written in Chezzi (pure-Chezzi dogfood).
+# std.path — lexical Unix path manipulation over raw OS bytes.
 #
+# `Path` is the path value type; helpers accept any `PathLike` and return `Path`:
+# `basename`, `dirname`, `split`, `ext`, `stem`, `with_ext`, `normalize` and `join`. No filesystem
+# I/O is performed. Paths use `/` as the separator, and raw bytes are preserved so non-UTF-8
+# names survive operations.
+
 # LEXICAL path ops only — NO filesystem I/O (that's std.fs). No native code, no seam.
 #
 # W7-8 — every helper is `PathLike -> Path`: it takes anything spelled as a path (a bare `str`
@@ -15,36 +20,23 @@
 #
 # Edge-case semantics follow Python `os.path` where it is the Chezzi-natural choice (basename/
 # dirname/split/ext/splitext) and Go `path.Clean` for `normalize` (the one fully-specified lexical
-# algorithm). Each function's contract is documented inline and in docs/reference/stdlib/ §6.
+# algorithm). Each function's contract is documented inline.
 
-# `PathLike` (W7-8) -- the INPUT position of every path-taking std fn (Python `os.PathLike`, Rust
-# `AsRef<Path>`): `as_path(self) -> bytes` hands back the RAW OS bytes, so a non-UTF-8 filename never
-# round-trips through the validated-UTF-8 `str`. `str`/`bytes`/`bytearray` list it in their native
-# declarations; `path.Path` -- what `fs`/`os` hand BACK -- lists it and writes its own `as_path`.
-# Deliberately distinct from a byte-DATA `as_bytes` so a type satisfying
-# both has no method ambiguity. A bound needs `import PathLike from std.path`.
+# A value usable where a filesystem path is expected: `as_path(self) -> bytes`
+# returns the raw OS bytes. `str`, `bytes`, `bytearray` and `Path` satisfy it.
+# Import `PathLike` from `std.path` to use it as a bound.
 protocol PathLike:
+    # Return the path's raw OS bytes.
     fn as_path(self) -> bytes
 
-# `Path` (W7-8) — the OUTPUT position of the filesystem surface: what `fs.list_dir`/`walk`/`glob`/
-# `canonicalize` and `os.getcwd()` hand back. An ORDINARY Chezzi struct over the RAW OS bytes, so a
-# non-UTF-8 filename survives a round-trip that a validated-UTF-8 `str` would destroy (`fs.exists` on
-# a U+FFFD-substituted name is FALSE — the W7-8 bug).
-#
-# DISPLAY and CONVERSION are deliberately two different methods (Rust makes the same split — its
-# `Path` implements no `Display`):
-#   p.str()    lossy display, U+FFFD substituted, NEVER faults  (satisfies `Stringable`)
-#   p.decode() EXACT, `str!`: an error on non-UTF-8             (inherits `bytes.decode()` verbatim)
-#   p.bytes()  the raw OS bytes                                 (never faults)
-# Listing `PathLike` and writing `as_path` lets `fs.exists(p)` take it directly — which is what keeps
-# the natural spelling off the lossy `fs.exists(p.str())` route.
-# There is no `bytearray` conversion method: `bytearray.from_iter(p.bytes())` already works.
+# A filesystem path stored as raw OS bytes, so non-UTF-8 names survive every operation.
+# `str()` is the lossy display form; `bytes()` is byte-exact; `decode()` returns a
+# `str!` that errors on non-UTF-8. Paths order and hash by their raw bytes.
 struct Path(PathLike, Stringable, Hashable, Comparable, Eq):
+    # The raw path bytes.
     raw: bytes
 
-    # `Path.new` normalizes every `PathLike` (str, bytes, bytearray, another `Path`) to raw OS bytes
-    # via `as_path()`, so `Path.new("/a/b")` and `Path.new(b"/a/b")` are the same value; `Path(raw)`
-    # only sets the field (owner rule 2026-10-16).
+    # Create a Path from any PathLike, copying its raw OS bytes via as_path().
     fn new(p: PathLike) -> Path:
         return Path(p.as_path())
 
@@ -61,18 +53,12 @@ struct Path(PathLike, Stringable, Hashable, Comparable, Eq):
     fn decode(self) -> str!:
         return self.raw.decode()
 
-    # LOSSY display (`Stringable`): each maximal invalid UTF-8 subsequence becomes one U+FFFD, so
-    # `print(p)` / interpolation always work and never fault. Delegates to `bytes.decode_lossy()`
-    # rather than re-deriving the substitution rule here.
+    # LOSSY display (`Stringable`): invalid UTF-8 becomes U+FFFD, so print and
+    # interpolation always work and never fault.
     fn str(self) -> str:
         return self.raw.decode_lossy()
 
-    # `Hashable` — so `Set[Path]` and `Map[Path, V]` work, which they did when these fns returned
-    # `str`. Computed over the RAW bytes, never the lossy display: two distinct paths that both
-    # decode to the same U+FFFD-substituted string must not be forced to collide. A polynomial
-    # rolling hash mod a prime, kept under the modulus every step so `h * 31` can never overflow i64.
-    # `bytes` has no callable `.hash()` to delegate to, so this is written out.
-    # ponytail: O(n) per hash in Chezzi; move it to a native byte-hash if path-keyed maps get hot.
+    # A hash of the raw path bytes for Set and Map keys.
     fn hash(self) -> int:
         h := 0
         i := 0
@@ -104,8 +90,7 @@ struct Path(PathLike, Stringable, Hashable, Comparable, Eq):
             return 1
         return 0
 
-    # `Eq` (M23 — `Comparable` embeds `Eq`) — same raw bytes as `compare` keys on, so `==` agrees
-    # with `compare(...) == 0`.
+    # True when both paths have the same raw bytes, consistent with compare.
     fn eq(self, other: Path) -> bool:
         return self.raw == other.raw
 
@@ -114,7 +99,9 @@ struct Path(PathLike, Stringable, Hashable, Comparable, Eq):
 # toolbox the helpers below are written against. Concatenation goes through a `bytearray` (the one
 # route that exists). They are `_`-prefixed by convention only — there is no privacy mechanism.
 
+# Byte value of the Unix path separator '/'.
 SEP := 47    # '/'
+# Byte value of the dot '.'.
 DOT := 46    # '.'
 
 fn _cat(a: bytes, b: bytes) -> bytes:
@@ -250,8 +237,7 @@ fn stem(p: PathLike) -> Path:
 # non-empty ("md" and ".md" both yield ".md"); a run of leading dots collapses to one ("..d" -> ".d");
 # an empty `e` strips the extension. Faults on an extension that is all dots or contains a path
 # separator. CPython `PurePath.with_suffix` raises `ValueError: Invalid suffix` only for the
-# separator case (measured: ".", "..", "..d" all succeed there); the all-dots fault is our own
-# choice, not a CPython citation. Trailing `/` and `/.` are trimmed first, like `pathlib`
+# separator case; the all-dots fault here is stricter. Trailing `/` and `/.` are trimmed first, like `pathlib`
 # (`with_ext("a/", "txt")` and `with_ext("a/.", "txt")` -> "a.txt"; `"/a/"` -> "/a.txt"), and a path
 # with no name left (`""`, `"."`, `"./"`, `"/"`, `"//"`, `"/."`) faults `path has an empty name`
 # (`ValueError: has an empty name`); `".."` is a name (`with_ext("..", "txt")` -> "...txt").

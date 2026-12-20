@@ -1817,7 +1817,7 @@ fn a_netpoller_aborted_task_still_runs_its_defers() {
 /// left at the deadline (509 ms) and freed the job unrun.
 ///
 /// **`process.run` is the point, not a detail.** It has no cancellation checkpoint until it
-/// returns (`docs/reference/stdlib/` §std.process), so only the join's wait can end the test before
+/// returns (generated `std.process` docs), so only the join's wait can end the test before
 /// it. The job's `defer` runs after the call returns, so its line in the report shows the join
 /// waited. Kept SHORT (`sleep 2`): the test waits the child out.
 #[test]
@@ -1903,7 +1903,7 @@ fn a_finished_jobs_output_survives_a_timeout_bail() {
 /// `drain_live_executors` never revisits it — the bail is the last chance to ask.
 ///
 /// The first `process.run` is deliberately uninterruptible (it has no checkpoint, so it runs to
-/// completion either way — that ceiling is `docs/reference/stdlib/`'s, not this rung's); the assertion is
+/// completion either way — that ceiling is the std.process contract's, not this rung's); the assertion is
 /// about the SECOND one, which must never start.
 #[test]
 fn a_bailed_join_stops_its_jobs_from_starting_new_work() {

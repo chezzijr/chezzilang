@@ -58,13 +58,17 @@ struct Point:
   [operators](03-operators-and-functions.md#4-operators--precedence).
 - **Identifiers:** letter or `_`, then letters/digits/`_`. Case-sensitive.
 - **Doc-comments:** the plain `#` lines *immediately above* a declaration (`fn`/method, `struct`,
-  `enum`, `protocol`, `type` alias, top-level binding) are its doc.
+  `enum`, `protocol`, `type` alias, top-level binding, struct field, enum variant or protocol
+  member) are its doc; one leading `# ` is stripped, and a blank line detaches the comment.
   - LSP hover shows the doc for free functions, methods, struct constructors and top-level bindings.
     For `enum`, `protocol` and `type` aliases the doc is parsed and attached but does not show on hover.
+  - Macros read docs through `std.meta`: `Struct.doc`, `Enum.doc`, `Field.doc`, `Variant.doc`,
+    `Member.doc` and `Item.doc()` (see [macros](16-macros.md#stdmeta)).
   - The stdlib follows the same rule: the `#` line above a `native fn` / `native ctor` in
     `std/*.chz` is what hover shows for that builtin or std function (`math.sqrt`, `xs.push`,
-    `s.upper`), and it is the only copy of that one-line text. `std/` is embedded in the binary as
-    source, so no reinstall is needed after a plain `cargo build`.
+    `s.upper`), and it is the only copy of that one-line text. The same declarations generate the
+    stdlib reference (`chezzi docs std.<module>`). `std/` is embedded in the binary as source, so
+    no reinstall is needed after a plain `cargo build`.
   - LSP completion offers the members of the expression left of a `.` in code (`xs.`, `self.cfg.`,
     `math.`, `f().`, `xs[0].`, `xs.map(f).`), each with the same signature and doc hover shows. A `.`
     inside a string literal or a comment is not a member access and completes nothing.

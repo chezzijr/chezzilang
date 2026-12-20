@@ -146,8 +146,8 @@ Use this list as the "what am I hunting" checklist:
 2. **Build, then fan out.** Run `cargo build --release`. Dispatch one agent per feature domain in
    parallel (`superpowers:dispatching-parallel-agents`). Use the domains below.
 3. **Per-agent protocol** (put it in every prompt):
-   - Read the spec first (`docs/reference/syntax/`, `docs/reference/spec/`,
-     `docs/reference/stdlib/`) to tell a bug from intended design. The intended divergences from
+   - Read the spec first (`docs/reference/syntax/`, `docs/reference/spec/`, and `chezzi docs std`)
+     to tell a bug from intended design. The intended divergences from
      Python (i64 not bignum, truncating `/` and `%`, static typing) are not bugs. Silent wrapping, UB,
      or a run-time fault on an accepted program is a bug.
    - Write tiny `.chz` probes, one angle each.

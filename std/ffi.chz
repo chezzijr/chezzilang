@@ -1,39 +1,36 @@
-# std.ffi — the C-ABI vocabulary that pairs with the opaque `ptr` handle type, declared in Chezzi
-# (phase 4c).
+# std.ffi — the C-ABI vocabulary that pairs with the opaque `ptr` handle type.
 #
-# FILE-BACKED, IMPORT-GATED native module (same pattern as std/regex.chz, std/math.chz). Its functions
-# are in scope ONLY after `import std.ffi` (or an `import … from std.ffi`), qualified as `ffi.null()` etc.
-# The resolver loads this real file (keeping the `native` marker), and the checker harvests the
-# `native fn` declarations below as the module's SIGNATURE source — retiring the callable half of the
-# hand-built `native_module_sig` ffi arm.
+# Import with `import std.ffi`, or import individual names (`import int32 from std.ffi`).
+# Declares the opaque pointer and C string types, fixed-width C integers and float32,
+# raw memory load/store helpers, buffer allocation and explicit integer/float casts,
+# and the C range constants.
 #
-# Every declaration is BODY-LESS: the implementations stay native (name-keyed in `src/native/ffi.rs`,
-# dispatched via `native_members("std.ffi")`). The backends compile NOTHING for a `native fn` — the
-# front-end reads ONLY the signature. FFI is layout-dependent UB, so the sigs here are the checker's only
-# guard: a wrong param/ret would pass the type-checker but marshal wrong bytes at runtime.
-#
-# The TYPE names std.ffi exports are declared here too, as `native type`: this file is the one list of
-# everything `import … from std.ffi` accepts. `native type ptr` is the opaque handle (a whole-module
-# `import std.ffi` licenses it); `native type int8 = int` … `float32 = float` are the fixed-width C types,
-# each licensed per name (`import int32 from std.ffi`). A width carries NO runtime value of its own: the
-# program sees the scalar after `=`, and the C type each name marshals as lives in `cffi::width_ctype`.
-#
-# `extern "libc":` / `extern "libm":` name two LOGICAL library aliases the loader (`Cffi::new`,
-# `src/native/cffi.rs`) resolves to a real shared library per platform; every other `extern` string
-# still goes to `dlopen` verbatim. This module declares no callable for that resolution — it lives
-# entirely in the loader, not in std.ffi.
+# `extern "libc":` and `extern "libm":` are portable logical library aliases; every
+# other extern library name is passed to dlopen as written.
 
 # --- the exported types ---
+
+# Opaque C pointer handle.
 native type ptr                 # opaque C pointer handle; no Chezzi underlying value
+# A C string returned by an extern function; Chezzi sees str.
 native type owned_str           # an extern return only: a C string the caller frees; Chezzi sees str
+# Fixed-width C int8_t type; Chezzi sees int.
 native type int8 = int          # C int8_t; Chezzi sees int
+# Fixed-width C int16_t type; Chezzi sees int.
 native type int16 = int         # C int16_t; Chezzi sees int
+# Fixed-width C int32_t type; Chezzi sees int.
 native type int32 = int         # C int32_t; Chezzi sees int
+# Fixed-width C int64_t type; Chezzi sees int.
 native type int64 = int         # C int64_t; Chezzi sees int
+# Fixed-width C uint8_t type; Chezzi sees int.
 native type uint8 = int         # C uint8_t; Chezzi sees int
+# Fixed-width C uint16_t type; Chezzi sees int.
 native type uint16 = int        # C uint16_t; Chezzi sees int
+# Fixed-width C uint32_t type; Chezzi sees int.
 native type uint32 = int        # C uint32_t; Chezzi sees int
+# Fixed-width C uint64_t type; Chezzi sees int.
 native type uint64 = int        # C uint64_t; Chezzi sees int
+# Fixed-width C float type; Chezzi sees float.
 native type float32 = float     # C float; Chezzi sees float
 
 # --- the NULL sentinel + its test ---
@@ -48,7 +45,7 @@ native fn is_null(p: ptr) -> bool
 #     `float`, and `bool`/`ptr`/`str` as their own kind. A NULL base is a recoverable runtime error.
 #     A non-null but DANGLING, MISALIGNED, or out-of-bounds `ptr` is NOT: it is a raw C dereference,
 #     so it is a SIGSEGV (or silent memory corruption) like the equivalent `ctypes`/`cgo` call — there
-#     is nothing for `recover:` to catch, unlike every other fault in this file/docs/reference/stdlib/'s fault
+#     is nothing for `recover:` to catch, unlike the recoverable faults in this module.
 #     table. `store_*`/`alloc`/`free` below carry the identical hazard.
 
 # read a C int at `p` (a NULL `p` is an error)
@@ -204,17 +201,30 @@ native fn cast_float32(v: float) -> float
 # --- range constants, like C's <stdint.h>/<float.h>. The C-boundary check reads each width's range
 #     from Rust's primitive bounds (`cffi::CType::int_range`); these literals are the user-facing copy
 #     and the runtime grid (`tests/ffi_width_range_grid.rs`) pins each one against it.
+
+# Minimum value of a C int8.
 INT8_MIN: const int = -128
+# Maximum value of a C int8.
 INT8_MAX: const int = 127
+# Minimum value of a C int16.
 INT16_MIN: const int = -32768
+# Maximum value of a C int16.
 INT16_MAX: const int = 32767
+# Minimum value of a C int32.
 INT32_MIN: const int = -2147483648
+# Maximum value of a C int32.
 INT32_MAX: const int = 2147483647
+# Minimum value of a C int64.
 INT64_MIN: const int = -9223372036854775808
+# Maximum value of a C int64.
 INT64_MAX: const int = 9223372036854775807
+# Maximum value of a C uint8.
 UINT8_MAX: const int = 255
+# Maximum value of a C uint16.
 UINT16_MAX: const int = 65535
+# Maximum value of a C uint32.
 UINT32_MAX: const int = 4294967295
 # C's UINT64_MAX as its i64 bit pattern: a uint64 read back from C above INT64_MAX arrives negative.
 UINT64_MAX: const int = -1
+# Maximum finite value of a C float.
 FLT_MAX: const float = 3.4028234663852886e38

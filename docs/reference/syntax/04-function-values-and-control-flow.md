@@ -300,7 +300,7 @@ for k in m.keys():         # runs ONCE. Chezzi: 1 visit, m.len() ends at 2, rc=0
   in place (`ps[1].v = 20`) is visible.
 - Collect additions and apply them after the loop if you need them.
 - The same rule holds for a `.iter()` cursor and for the callback methods listed under
-  "snapshotting" in [`stdlib.md`](../stdlib/01-builtins.md).
+  "snapshotting" in the `std.prelude` declarations (`chezzi docs std.prelude`).
 
 ### Iterators, `Iterable[T]` and `Iterator[T]`
 

@@ -139,7 +139,7 @@ its std module: `Add`, `Sub`, `Mul`, `Div`, `Mod`, `Neg`, `BitAnd`, `BitOr`, `Bi
   (`[T: From[str]]`; a value annotation is rejected) and callable through the bound (§7a).
 - `PathLike` (`fn as_path(self) -> bytes`) is the path input of the std filesystem surface:
   `str`/`bytes`/`bytearray` list it and `path.Path` lists it, so `fs.exists("x")`,
-  `fs.exists(b"x")` and `fs.exists(p)` all work. See [`stdlib.md`](../stdlib/01-builtins.md).
+  `fs.exists(b"x")` and `fs.exists(p)` all work. See `chezzi docs std.path`.
 - A new protocol that does not back syntax belongs in its owning module, imported by its consumers.
 
 **A keyword cannot be bound, by any form.** `None`, `Self`, `true`, `false` and the other keywords are rejected

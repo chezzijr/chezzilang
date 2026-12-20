@@ -1,5 +1,10 @@
-# std.crypto — digests, HMAC, password hashing / KDF, AEAD (phase 4e + P2 Unit 3).
+# std.crypto — cryptographic digests, HMAC, password hashing/KDF and AEAD.
 #
+# Import with `import std.crypto`. Digest functions take a `str` and hash its UTF-8 bytes to
+# lowercase hex; the `_bytes` variants take raw `bytes` and do the same. Passwords and keys use
+# raw `bytes` (convert a `str` with `.encode()`). Invalid keys, nonces or parameters return a
+# recoverable error rather than panicking.
+
 # FILE-BACKED, IMPORT-GATED native module (same pattern as std/regex.chz). Its functions are in scope
 # ONLY after `import std.crypto` (or an `import … from std.crypto`). The resolver loads this real file
 # (keeping the `native` marker), and the checker harvests the `native fn` declarations below as the

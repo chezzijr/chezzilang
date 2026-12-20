@@ -6,7 +6,7 @@
 > bare name. `Channel` is global; `timer(ms)` is an ordinary `std.time` function
 > ([03-shared-and-timers.md](03-shared-and-timers.md)). The small sync helpers (`Once[T]`, `Semaphore`, `Event`,
 > `Ticker`) live in `std.concurrency.sync`
-> ([07-cli-concurrency.md](../stdlib/07-cli-concurrency.md#stdconcurrencysync--once-semaphore-event-ticker-memoize1)).
+> (`chezzi docs std.concurrency.sync`).
 > The constructors lower to dedicated opcodes, so the import costs nothing at run time.
 
 A task shares the parent's captured locals and arguments by handle ([§7](05-blocking-tasks.md#7-what-crosses-a-task-boundary),
@@ -346,8 +346,7 @@ structs — **`ConcurrentList[E]`**, **`ConcurrentMap[K, V]`**, **`ConcurrentSet
 every value (M3.4), so the wrappers keep the cross-task sharing; `get`/`len`/`count`/`snapshot` are
 concurrent reads and `insert`/`push`/`add`/`increment`/`get_or_insert` are exclusive writes (the compound
 ones atomic in one lock). See
-[`07-cli-concurrency.md`](../stdlib/07-cli-concurrency.md) → `std.concurrency.collection` and
-`examples/concurrent_collection.chz`.
+`chezzi docs std.concurrency.collection` and `examples/concurrent_collection.chz`.
 
 ## 6c. `timer(ms)` — the one-shot timeout channel
 

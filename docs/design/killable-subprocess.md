@@ -12,7 +12,7 @@ Measured on the release binary, a nursery task running `process.cmd("sleep 5")`:
 
 Every `Kind::Blocking` native is offloaded to the dirty pool *precisely so it never pins a core
 worker*; the price is that a thread inside the libc call has no cancellation checkpoint until it
-returns (`docs/reference/stdlib.md` → *Blocking calls cannot be interrupted*). Nothing in the VM can fix that
+returns (the generated `std.fs` / `std.io` / `std.process` docs state the rule). Nothing in the VM can fix that
 from the outside — the fix has to be to **end the thing being waited on**.
 
 For a subprocess we own the PID, so we can. This is exactly Go's answer: `exec.CommandContext` kills
@@ -82,7 +82,7 @@ case — the one that motivated this milestone — still broken.
   `wait()` the group so no zombie survives — including on the `os.exit` path, where the run is ending
   anyway.
 - **Non-unix.** `process_group`/`kill(-pgid)` are unix-only. Decide the Windows story (job objects) or
-  state the platform limit in `docs/reference/stdlib.md`; do not leave it implied.
+  state the platform limit in the generated stdlib docs; do not leave it implied.
 
 ### Phases
 
@@ -91,7 +91,7 @@ case — the one that motivated this milestone — still broken.
 | **M25a** | `spawn_shell` → `spawn()` + retained `Child` + `process_group(0)`; pipe draining on the handle | every existing `std.process` test unchanged, no behaviour change yet |
 | **M25b** | group kill on the **ambient** scope cancel, TERM→grace→KILL | the three rows in the table above abort in ~ms instead of running to completion; `chezzi test --timeout` reports a real abort, not the `W7-57` post-hoc `TIMED-OUT` |
 | **M25c** | explicit `Token` parameter, precedence over ambient | a `cancel.timeout(200)` threaded into a `cmd` kills it; a derived child token cascades (§6e) |
-| **M25d** | docs + the `std.request` follow-on decision | `docs/reference/stdlib.md`'s *Blocking calls cannot be interrupted* note narrows to `fs`/`io`/`request`; `std.cancel` §6e gains the effective-cancellation case |
+| **M25d** | docs + the `std.request` follow-on decision | the generated stdlib docs' blocking-call note narrows to `fs`/`io`/`request`; `std.cancel` §6e gains the effective-cancellation case |
 
 ### Verification bar
 
@@ -111,5 +111,5 @@ Same bar the `W7-47`→`W7-57` chain was held to, because this is the same subsy
 ### What this does NOT close
 
 `std.fs` / `std.io` file seams stay uninterruptible, by the ancestor argument above. `std.request`
-stays uninterruptible until its own follow-on. Both remain documented in `docs/reference/stdlib.md`; neither is
+stays uninterruptible until its own follow-on. Both remain documented in the generated stdlib docs; neither is
 a residual of this milestone.

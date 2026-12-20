@@ -1,35 +1,24 @@
-# std.csv — RFC 4180 CSV read/write, pure Chezzi (no native seam).
+# std.csv — RFC 4180 CSV parsing and formatting.
 #
-# A dogfood module: parse/format are plain string-scanning over the core str primitives
-# (indexing s[i:i+1], len, concat, join) plus std.string.replace/index_of for the quote-doubling
-# in format. Deterministic at every worker count — pure compute, no IO.
+# `parse(text)` returns records as `List[List[str]]`; `format(rows)` serializes records to CSV,
+# terminating each with CRLF. Import with `import std.csv`.
 #
-# ===== CONTRACT (load-bearing semantics) =====
-# * SEPARATOR: comma. Fields are separated by `,`, records by CRLF or LF (parse accepts both; a
-#   lone CR is field data, Go `encoding/csv` parity, except a final CR at end of input, which ends
-#   the record as in Go — W12-20b; format emits CRLF per RFC 4180). A field wrapped in
-#   double-quotes may contain commas, CR, LF and escaped quotes (`""` inside a quoted field = one
-#   literal `"`).
-# * BARE QUOTES (W7-10): a `"` opens a quoted field ONLY at FIELD START. Anywhere else it is an
-#   ORDINARY character kept LITERALLY — `a,b"c` -> ["a", "b\"c"], `a,b""c` -> ["a", "b\"\"c"] (two
-#   literal quotes: `""` collapses to one only INSIDE a quoted field). This is CPython
-#   `csv.reader` parity; Go's `bare " in non-quoted-field` error was rejected because `parse`
-#   returns a bare `List[List[str]]` with no error channel. A quote that STARTS the field still
-#   opens a quoted one, so `a,"b"c` -> ["a", "bc"] and `"a"b,c` -> ["ab", "c"] are unchanged.
-# * SPACES are significant — never trimmed (leading/trailing spaces are ordinary chars).
-# * A trailing record separator does NOT produce a spurious empty final record.
-# * EMPTY input -> [] (empty list); format([]) -> "".
-# * BLANK line -> an EMPTY record [] (CPython csv.reader parity). format encodes a
-#   single-empty-field record `[""]` as a quoted empty field (`""`) so the two shapes stay distinct
-#   on the wire — this is what makes the round-trip below total.
-# * ROUND-TRIP is TOTAL: format TERMINATES each record with CRLF (not separator-joins), and quotes a
-#   single-empty-field record as `""`, so format([[]]) == "\r\n" / parse("\r\n") == [[]], while
-#   format([[""]]) == "\"\"\r\n" / parse("\"\"\r\n") == [[""]] — parse(format(rows)) == rows always.
-#
-# ponytail: no streaming/Reader, no header->Map mapping, no custom-delimiter/TSV arg (v1 YAGNI).
-# A `sep` param would thread through both the parser branch and needs_quote and complicate the
-# (fiddly) quote machine for a v1 nobody asked for — add a `parse_sep(text, sep)` follow-up if TSV
-# is ever actually needed.
+# Contract:
+# * Separator is comma; records end with CRLF or LF (parse accepts both, format emits CRLF).
+# * A field is quoted when it contains a comma, quote, CR or LF; `""` inside a quoted field is
+#   one literal quote. A bare `"` not at field start is ordinary data.
+# * Spaces are significant and never trimmed.
+# * A trailing record separator does not add an extra empty record; empty input parses to `[]`.
+# * A blank line is an empty record `[]`; a single empty field formats as `""`, so
+#   `parse(format(rows)) == rows`.
+
+# Implementation notes: pure-Chezzi string scanning, deterministic at every worker count.
+# No streaming reader, header-to-Map mapping or custom delimiter/TSV argument yet; a
+# `parse_sep(text, sep)` helper can be added if TSV is needed.
+# parse accepts a leading lone CR as field data except a final CR at end of input, which ends the
+# record; a `"` opens a quoted field only at field start, anywhere else it is a literal character;
+# a quote that starts the field still opens a quoted one, so `a,"b"c` -> ["a", "bc"].
+# format encodes a single-empty-field record `[""]` as a quoted empty field (`""`).
 
 import std.string as s
 
