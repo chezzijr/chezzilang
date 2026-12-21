@@ -1468,7 +1468,7 @@ fn executor_submit_accepts_any_return_rejects_arity() {
     );
 }
 
-/// EXACT SIGS (phase 4c) — the 68 harvested std.ffi fn sigs must byte-match what the deleted
+/// EXACT SIGS (phase 4c) — the 70 harvested std.ffi fn sigs must byte-match what the deleted
 /// `native_module_sig("std.ffi")` arm used to hand-build (the load_*/store_* for-loops, expanded here).
 /// Also asserts the type-license tail (`ptr` + the 8 fixed-width names) survives in `sig.types`.
 #[test]
@@ -1525,13 +1525,30 @@ fn ffi_fn_sigs_exact() {
         expected.push((format!("cast_{w}"), vec![Ty::Int], Ty::Int));
     }
     expected.push(("cast_float32".to_string(), vec![Ty::Float], Ty::Float));
+    // pin/unpin are the generic callback-pinning pair: `pin[F](cb: F) -> F`, `unpin[F](cb: F) -> None`.
+    let fparam = Ty::Param("F".to_string());
+    expected.push(("pin".to_string(), vec![fparam.clone()], fparam.clone()));
+    expected.push(("unpin".to_string(), vec![fparam], Ty::Nil));
 
-    assert_eq!(expected.len(), 68, "expected exactly 68 std.ffi fns");
+    assert_eq!(expected.len(), 70, "expected exactly 70 std.ffi fns");
     assert_eq!(
         sig.fns().count(),
-        68,
-        "std.ffi must harvest exactly 68 native fns from std/ffi.chz"
+        70,
+        "std.ffi must harvest exactly 70 native fns from std/ffi.chz"
     );
+    for name in ["pin", "unpin"] {
+        let fs = sig
+            .certain_fn(name)
+            .unwrap_or_else(|| panic!("std.ffi missing fn '{name}'"));
+        assert_eq!(
+            fs.type_params
+                .iter()
+                .map(|tp| tp.name.as_str())
+                .collect::<Vec<_>>(),
+            vec!["F"],
+            "std.ffi.{name} must declare its generic type parameter F"
+        );
+    }
     for (name, params, ret) in &expected {
         let fs = sig
             .certain_fn(name)
@@ -1557,8 +1574,8 @@ fn ffi_fn_sigs_exact() {
     // The runtime member table cross-checks the harvested surface 1:1.
     assert_eq!(
         crate::native::native_members("std.ffi").len(),
-        68,
-        "std.ffi runtime MEMBERS must match the 68 harvested fns"
+        70,
+        "std.ffi runtime MEMBERS must match the 70 harvested fns"
     );
 }
 

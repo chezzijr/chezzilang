@@ -13,7 +13,7 @@
 //! A `ptr` is opaque, untyped, and never auto-freed: call the library's own destroy
 //! (e.g. `fclose`) explicitly. See `docs/reference/spec/` §Level-3 FFI.
 
-use super::{Host, HostError, Kind, NativeFn, NativeRet, expect_args};
+use super::{FfiOp, Host, HostError, Kind, NativeFn, NativeRet, expect_args};
 
 /// Resolve the base address of a deref builtin's `ptr` arg (`args[0]`), failing with a *recoverable*
 /// [`HostError`] (NOT a segfault) when it is the NULL pointer. This is the one cheaply-checkable
@@ -764,7 +764,18 @@ pub const MEMBERS: &[(&str, NativeFn, Kind)] = &[
     ("cast_uint32", cast_uint32, Kind::Inline),
     ("cast_uint64", cast_uint64, Kind::Inline),
     ("cast_float32", cast_float32, Kind::Inline),
+    // --- stored callback pinning: the VM owns the run-shared pin table and roots (Kind::InterceptFfi) ---
+    ("pin", intercepted, Kind::InterceptFfi(FfiOp::Pin)),
+    ("unpin", intercepted, Kind::InterceptFfi(FfiOp::Unpin)),
 ];
+
+/// Placeholder for the engine-intercepted `pin`/`unpin`: `Vm::invoke_native` runs them itself
+/// (they mutate the run-shared pin table and root a closure), so this body must never run.
+fn intercepted(_h: &mut dyn Host) -> Result<NativeRet, HostError> {
+    Err(HostError {
+        message: "std.ffi.pin/unpin are handled by the engine and must not run as natives".into(),
+    })
+}
 
 /// Define `cast_<w>(v: int) -> int`, which wraps `v` to the C width `$ct` (`CType::wrap_int`).
 macro_rules! cast_fn {
@@ -1337,9 +1348,11 @@ mod tests {
     fn members_registers_every_builtin() {
         let names: std::collections::HashSet<&str> = MEMBERS.iter().map(|(n, _, _)| *n).collect();
         // null/is_null + 14 loads × 2 forms + 13 stores × 2 forms + alloc/alloc_zeroed/free + 9 casts
-        // = 2 + 28 + 26 + 3 + 9 = 68.
-        assert_eq!(MEMBERS.len(), 68, "expected exactly 68 std.ffi members");
+        // + pin/unpin = 2 + 28 + 26 + 3 + 9 + 2 = 70.
+        assert_eq!(MEMBERS.len(), 70, "expected exactly 70 std.ffi members");
         for n in [
+            "pin",
+            "unpin",
             "load_int",
             "load_int_at",
             "load_uint64_at",
@@ -1435,7 +1448,7 @@ mod tests {
     #[test]
     fn members_registers_alloc_layer() {
         let names: std::collections::HashSet<&str> = MEMBERS.iter().map(|(n, _, _)| *n).collect();
-        assert_eq!(MEMBERS.len(), 68, "expected exactly 68 std.ffi members");
+        assert_eq!(MEMBERS.len(), 70, "expected exactly 70 std.ffi members");
         for n in ["alloc", "alloc_zeroed", "free"] {
             assert!(names.contains(n), "MEMBERS missing {n}");
         }

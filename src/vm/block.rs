@@ -114,7 +114,8 @@ impl WaitSpec {
             | Kind::InterceptIo(_)
             | Kind::InterceptNet(_)
             | Kind::InterceptProcess(_)
-            | Kind::InterceptTimer => None,
+            | Kind::InterceptTimer
+            | Kind::InterceptFfi(_) => None,
         }
     }
 

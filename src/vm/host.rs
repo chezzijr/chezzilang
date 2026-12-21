@@ -407,6 +407,25 @@ impl Vm {
             .map_err(|e| crate::native::HostError { message: e.message })?;
         Ok(self.value_to_native_ret(result))
     }
+
+    /// Run the closure rooted by the run-shared `ffi.pin` `pin_id` on the C scalars a pinned
+    /// trampoline received. The pin table roots the closure (its captures included), so no per-call
+    /// arg pins are needed; the same `guarded`+`invoke_value` re-entry path as a sync callback.
+    fn run_pinned_callback(
+        &mut self,
+        pin_id: u64,
+        args: &[crate::native::NativeRet],
+    ) -> Result<crate::native::NativeRet, crate::native::HostError> {
+        let g = self
+            .callback_pins
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .closure(pin_id)
+            .ok_or_else(|| crate::native::HostError {
+                message: "ffi.pin: this callback is no longer pinned".into(),
+            })?;
+        self.run_c_callback(Value::obj(g), args)
+    }
 }
 
 /// `std.os.getenv` from the run's shared env.
@@ -472,6 +491,12 @@ pub(super) struct DoorHost<'d, 'v> {
     /// The call's arg values, read only attached: the callee of a C callback (an extern call
     /// pins them in its door). Empty for a native.
     pub(super) vals: Vec<Value>,
+    /// Stable per-arg callback identities interned before the door opened (`None` for non-callback
+    /// args). An extern call's callback trampoline cache keys on these.
+    pub(super) callback_ids: Vec<Option<u64>>,
+    /// Per-arg `ffi.pin` ids precomputed before the door opened (`None` for unpinned/non-callback
+    /// args). A pinned callback argument gets a process-lifetime trampoline resolved via these.
+    pub(super) pinned_ids: Vec<Option<u64>>,
 }
 
 impl DoorHost<'_, '_> {
@@ -519,6 +544,21 @@ impl crate::native::Host for DoorHost<'_, '_> {
     }
     fn arg_str_list(&mut self, i: usize) -> Result<Vec<String>, crate::native::HostError> {
         self.arg(i)?.str_list(i)
+    }
+    fn callback_identity(&self, i: usize) -> Option<u64> {
+        self.callback_ids.get(i).copied().flatten()
+    }
+    fn pinned_callback_id(&self, i: usize) -> Option<u64> {
+        self.pinned_ids.get(i).copied().flatten()
+    }
+    fn invoke_pinned_callback(
+        &mut self,
+        pin_id: u64,
+        args: &[crate::native::NativeRet],
+    ) -> Result<crate::native::NativeRet, crate::native::HostError> {
+        // The pin table roots the closure; nothing extra to pin across the door.
+        self.door
+            .reenter(&[], |vm| vm.run_pinned_callback(pin_id, args))
     }
     fn invoke_callback(
         &mut self,

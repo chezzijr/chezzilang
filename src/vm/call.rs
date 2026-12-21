@@ -69,6 +69,36 @@ pub(super) fn py_blank(c: char) -> bool {
 }
 
 impl Vm {
+    /// Intern a callable (`Obj::Func`/`Obj::Closure`) argument in the run-shared rooted callback
+    /// table and return its stable process-unique token; `None` for every non-callable argument.
+    fn callback_identity_of(&self, v: Value) -> Option<u64> {
+        let h = v.as_obj()?;
+        if !matches!(self.heap.get(h), Obj::Func { .. } | Obj::Closure { .. }) {
+            return None;
+        }
+        Some(
+            self.callback_roots
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .intern(h),
+        )
+    }
+
+    /// The run-shared `ffi.pin` id for a callback argument, if it is currently pinned; `None` for
+    /// every non-callable and unpinned argument. Precomputed before the extern door opens (the
+    /// door body cannot touch the heap/pin table); a pinned callback gets a process-lifetime
+    /// trampoline rooted by the pin table instead of a per-call cached sync one.
+    fn pinned_callback_id_of(&self, v: Value) -> Option<u64> {
+        let h = v.as_obj()?;
+        if !matches!(self.heap.get(h), Obj::Func { .. } | Obj::Closure { .. }) {
+            return None;
+        }
+        self.callback_pins
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .pin_of(h)
+    }
+
     pub(super) fn do_call(&mut self, argc: usize, span: Span) -> Result<(), RuntimeError> {
         let at = self.stack.len() - argc;
         // Fast path — a plain `Func`/`Closure` runs directly over the args already contiguous on the
@@ -426,7 +456,22 @@ impl Vm {
                 // Go `cgocall`: a C call runs detached and returns an off-heap `NativeRet`; nothing
                 // allocates. It reads the args copied out before the door opens. A callback that C
                 // calls meanwhile runs attached (`DoorHost::invoke_callback`, Go `cgocallback`) on
-                // the arg values, which the door pins.
+                // the arg values, which the door pins. Callback args are interned in the run-shared
+                // rooted identity table BEFORE the door opens, so the trampoline cache keys on a
+                // stable token and the closure (with its captures) stays rooted for the cache life.
+                let mut callback_ids: Vec<Option<u64>> = Vec::with_capacity(args.len());
+                let mut pinned_ids: Vec<Option<u64>> = Vec::with_capacity(args.len());
+                for &v in &args {
+                    let pinned = self.pinned_callback_id_of(v);
+                    pinned_ids.push(pinned);
+                    // A pinned callback is rooted by the pin table, not the sync cache identity
+                    // table: do not intern it there (unpin must be able to drop its only root).
+                    callback_ids.push(if pinned.is_some() {
+                        None
+                    } else {
+                        self.callback_identity_of(v)
+                    });
+                }
                 let pins: Vec<GcRef> = args.iter().filter_map(|v| v.child_gcref()).collect();
                 let copies = self.copy_args(&args);
                 let ret = self.wait_call(
@@ -439,6 +484,8 @@ impl Vm {
                             door,
                             args: copies,
                             vals: args,
+                            callback_ids,
+                            pinned_ids,
                         })
                     },
                 )?;
@@ -542,6 +589,62 @@ impl Vm {
         args
     }
 
+    /// `std.ffi.pin` / `std.ffi.unpin` (`Kind::InterceptFfi`): the engine owns the run-shared pin
+    /// table, so it runs these itself. `pin(cb)` roots the callback closure (rejecting a double pin)
+    /// and returns the SAME value so its function type is unchanged; `unpin(cb)` unroots it and
+    /// poisons the pin's stored trampolines (rejecting an unpinned callback).
+    fn ffi_pin_native(
+        &mut self,
+        op: crate::native::FfiOp,
+        args: Vec<Value>,
+        span: Span,
+    ) -> Result<Value, RuntimeError> {
+        let label = match op {
+            crate::native::FfiOp::Pin => "ffi.pin",
+            crate::native::FfiOp::Unpin => "ffi.unpin",
+        };
+        if args.len() != 1 {
+            return Err(self.err(
+                format!("{label}() expects 1 argument(s), got {}", args.len()),
+                span,
+            ));
+        }
+        let cb = args[0];
+        let Some(h) = cb.as_obj() else {
+            return Err(self.err(format!("{label}: expected a function value"), span));
+        };
+        if !matches!(self.heap.get(h), Obj::Func { .. } | Obj::Closure { .. }) {
+            return Err(self.err(format!("{label}: expected a function value"), span));
+        }
+        match op {
+            crate::native::FfiOp::Pin => {
+                let r = self
+                    .callback_pins
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .pin(h);
+                match r {
+                    Ok(_) => Ok(cb),
+                    Err(msg) => Err(self.err(msg, span)),
+                }
+            }
+            crate::native::FfiOp::Unpin => {
+                let r = self
+                    .callback_pins
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .unpin(h);
+                match r {
+                    Ok(pin) => {
+                        crate::native::cffi::poison_pin(pin);
+                        Ok(Value::nil())
+                    }
+                    Err(msg) => Err(self.err(msg, span)),
+                }
+            }
+        }
+    }
+
     /// Invoke a native (Rust) function value (M6c). Builds a [`VmHost`] over the evaluated args,
     /// runs the binding, then lowers its engine-neutral [`NativeRet`] into a heap-allocated `Value`
     /// and pushes it. Lowering (the only allocation) happens here — at an instruction boundary,
@@ -578,6 +681,7 @@ impl Vm {
                 return self.process_spawn(op, args, span);
             }
             Kind::InterceptTimer => return self.new_timer(&args, span),
+            Kind::InterceptFfi(op) => return self.ffi_pin_native(op, args, span),
             Kind::Inline | Kind::Blocking | Kind::TimedWait | Kind::HostWait => {}
         }
         // D5 — under the M:N engine, a blocking native call (`read_file` / `sleep_ms` / `fs.*`) is
@@ -642,7 +746,8 @@ impl Vm {
                 | Kind::InterceptNet(_)
                 | Kind::InterceptProcess(_)
                 | Kind::HostWait
-                | Kind::InterceptTimer => Some(OffloadReq {
+                | Kind::InterceptTimer
+                | Kind::InterceptFfi(_) => Some(OffloadReq {
                     func,
                     args: nargs,
                     span,
@@ -690,6 +795,8 @@ impl Vm {
                     door,
                     args: copies,
                     vals: Vec::new(),
+                    callback_ids: Vec::new(),
+                    pinned_ids: Vec::new(),
                 })
             })?
         } else {

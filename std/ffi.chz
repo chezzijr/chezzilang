@@ -198,6 +198,20 @@ native fn cast_uint64(v: int) -> int
 # round `v` to the nearest C float, like a C cast to float (`inf` when out of range)
 native fn cast_float32(v: float) -> float
 
+# --- stored callback pinning: `pin` keeps a callback closure rooted so C may store its function
+#     pointer and call it back during a LATER extern call on the SAME thread (`signal`/`raise`,
+#     …). The pinned trampoline is valid only while the current thread has an active extern call;
+#     `unpin` poisons it (the pointer is never freed, because C may still hold it) — invoking a
+#     pinned callback after `ffi.unpin`, with no active extern call, or from another thread aborts
+#     the process loudly. `pin` errors if the callback is already pinned; `unpin` errors if it is
+#     not.
+
+# pin callback `cb` so C may store and later call its function pointer on the same thread (returns
+# `cb`; `ffi.unpin` releases it)
+native fn pin[F](cb: F) -> F
+# release the pin from `ffi.pin` on `cb` (poisons its stored trampolines; a later C call aborts)
+native fn unpin[F](cb: F) -> None
+
 # --- range constants, like C's <stdint.h>/<float.h>. The C-boundary check reads each width's range
 #     from Rust's primitive bounds (`cffi::CType::int_range`); these literals are the user-facing copy
 #     and the runtime grid (`tests/ffi_width_range_grid.rs`) pins each one against it.

@@ -34,8 +34,10 @@
 //! reads each surplus arg through `Host::arg_c_value`, types it with [`vararg_ctype_of`] — C's default
 //! argument promotions — and calls through `ffi_prep_cif_var`).
 //!
-//! `str` struct fields, stored/cross-thread callbacks, the rich Rust `Arc<dyn Any>` userdata handle,
-//! and a custom user-named deallocator are deferred (documented limits).
+//! Same-thread STORED callbacks use `ffi.pin`/`ffi.unpin` (`PinnedTrampoline`, `poison_pin`, and the
+//! thread-local `ACTIVE_EXTERN` frame); cross-thread VM re-entry, `str` struct fields, the rich Rust
+//! `Arc<dyn Any>` userdata handle, and a custom user-named deallocator are deferred (documented
+//! limits).
 //!
 //! ## Send/Sync (for `--parallel`)
 //! The VM stores `Obj::Cffi(Arc<Cffi>)`, and the M:N engine shares the parent address space across
@@ -48,6 +50,7 @@
 use std::collections::HashMap;
 use std::ffi::{CStr, CString, c_void};
 use std::mem::ManuallyDrop;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use libffi::middle::{Cif, CodePtr, Type, arg};
@@ -119,15 +122,21 @@ pub enum CType {
     /// NaN and inf pass through. Valid as param, return and field.
     Float32,
     /// A C function pointer passed as a PARAM (callbacks #4): a Chezzi closure marshalled into a
-    /// libffi closure trampoline whose code address is the `void*` C receives. Params and the return
-    /// are restricted to C SCALARS only (`is_scalar`) — no `str`/struct/nested callback. Sync +
-    /// same-thread, and now ENFORCED as such: the trampoline is NOT freed when `call` returns — it is
-    /// POISONED (its armed flag cleared) and LEAKED, and it also checks the invoking thread, so a C
-    /// library that STORED the pointer (`signal`, `atexit`, GLib) and calls back later — or calls it
-    /// from its own thread at any time — hits a named `abort()` instead of executing freed memory or
-    /// re-entering the engine off-thread (gaps.md W6-8). See [`CallbackClosure`]. RETURN
-    /// position is rejected by the checker (a callback can only be a parameter). The C signature is a
-    /// plain `void*` to libffi, so `ffi_type` is `Type::pointer()`.
+    /// libffi closure trampoline whose code address is the `void*` C receives. Params are restricted
+    /// to C SCALARS (`is_scalar`) or a borrowed `str` (`const char*`, copied into an owned Chezzi
+    /// str for the call; NULL/non-UTF-8 is a callback fault), and the return to C SCALARS/void — no
+    /// `str`/struct/nested callback. Sync +
+    /// same-thread, and ENFORCED as such: the trampoline is CACHED per `(callback identity, C
+    /// signature, owner thread)` and reused by repeated calls with the same closure. When `call`
+    /// returns it is DISARMED (armed flag cleared) but kept alive for the cache lifetime, and it
+    /// checks the invoking thread, so a C library that STORED the pointer (`signal`, `atexit`,
+    /// GLib) and calls back later — or calls it from its own thread at any time — hits a named
+    /// `abort()` instead of executing freed memory or re-entering the engine off-thread (gaps.md
+    /// W6-8); `ffi.pin` instead registers a process-lifetime [`PinnedTrampoline`] that C may call
+    /// during a later extern call on the same thread. See [`CallbackClosure`], [`CallbackActivation`]
+    /// and [`PinnedTrampoline`]. RETURN position is rejected by
+    /// the checker (a callback can only be a parameter). The C signature is a plain `void*` to
+    /// libffi, so `ffi_type` is `Type::pointer()`.
     Callback {
         params: Vec<CType>,
         /// `None` means VOID (`-> nil`), exactly like [`Cffi::ret`] — there is no `CType::Void`
@@ -261,10 +270,12 @@ impl CType {
         })
     }
 
-    /// Whether this is a C scalar a callback param/return may use — `int`/`float`/`bool`/`ptr` and
-    /// the fixed-width integers. NOT `str`/`owned_str`/opt/struct/nested `Callback` (those have no
-    /// register-width scalar marshalling for the trampoline arg-read / result-write). Shared by the
-    /// checker's callback-part validation and the trampoline scalar read/write.
+    /// Whether this is a C scalar — `int`/`float`/`bool`/`ptr` and the fixed-width integers; the
+    /// callback return type and every non-callback C-boundary scalar path require it. NOT
+    /// `str`/`owned_str`/opt/struct/nested `Callback` (those have no register-width scalar
+    /// marshalling). A callback PARAM additionally accepts `CType::Str` (a borrowed `const char*`
+    /// copied into an owned Chezzi str for the call) — the same scalar-or-`str` predicate the
+    /// checker's `resolve_ctype` callback param loop uses; returns stay scalar-only.
     pub fn is_scalar(&self) -> bool {
         matches!(
             self,
@@ -638,23 +649,26 @@ pub(crate) fn read_field(buf: &[u8], offset: usize, ct: &CType) -> NativeRet {
     }
 }
 
-/// Read one INCOMING C scalar callback argument out of libffi's `*mut c_void` avalue slot and widen
-/// it to an engine-neutral [`NativeRet`] — the reverse of the top-level return-narrowing rules. A
-/// libffi closure passes each arg as a pointer to its natural-width C value (NOT register-widened
-/// like a *return*), so each width reads its exact stored type then sign-/zero-extends back to i64.
-/// Only the [`CType::is_scalar`] variants are reachable (the checker rejects non-scalar parts).
+/// Read one INCOMING C callback argument out of libffi's `*mut c_void` avalue slot and widen it to
+/// an engine-neutral [`NativeRet`] — the reverse of the top-level return-narrowing rules. A libffi
+/// closure passes each arg as a pointer to its natural-width C value (NOT register-widened like a
+/// *return*), so each width reads its exact stored type then sign-/zero-extends back to i64.
+/// A borrowed `str` param reads the `const char*` pointer and copies the NUL-terminated bytes into
+/// an owned Chezzi string; a NULL pointer or non-UTF-8 bytes is a recoverable [`HostError`] (never
+/// dereferenced when NULL). Other non-scalar parts are checker-rejected and default to `Nil`.
 ///
 /// # Safety
 /// `slot` must be a valid, aligned pointer to a C value of width matching `ct` (libffi's avalue slot
-/// for that arg position). Only called from the trampoline with libffi's own avalue array.
-unsafe fn read_c_arg(slot: *const c_void, ct: &CType) -> NativeRet {
+/// for that arg position). Only called from the trampoline with libffi's own avalue array. For
+/// `CType::Str`, a non-NULL pointer must point at a NUL-terminated C string.
+unsafe fn read_c_arg(slot: *const c_void, ct: &CType, i: usize) -> Result<NativeRet, HostError> {
     macro_rules! rd {
         ($ty:ty) => {{
             // SAFETY: `slot` points at a C value of this exact width (caller contract).
             unsafe { *(slot as *const $ty) }
         }};
     }
-    match ct {
+    let v = match ct {
         CType::Int => {
             let n: std::os::raw::c_long = rd!(std::os::raw::c_long);
             NativeRet::Int(n as i64)
@@ -672,14 +686,32 @@ unsafe fn read_c_arg(slot: *const c_void, ct: &CType) -> NativeRet {
         CType::Float32 => NativeRet::Float(rd!(f32) as f64),
         CType::Bool => NativeRet::Bool(rd!(u8) != 0),
         CType::Ptr => NativeRet::Ptr(rd!(usize)),
-        // Non-scalar parts are checker-rejected; default defensively to Nil.
-        CType::Str
-        | CType::Struct { .. }
+        CType::Str => {
+            let p: *const std::os::raw::c_char = rd!(*const std::os::raw::c_char);
+            if p.is_null() {
+                return Err(HostError {
+                    message: format!(
+                        "callback argument {i} is NULL for a declared `str` parameter"
+                    ),
+                });
+            }
+            // SAFETY: `p` is non-null and C's `const char*` argument contract promises a
+            // NUL-terminated C string. `to_str` validates UTF-8; `to_owned` copies the bytes into
+            // an owned Chezzi str before the call returns (the C pointer is never retained).
+            let s = unsafe { CStr::from_ptr(p) }
+                .to_str()
+                .map_err(|e| super::ffi::non_utf8_err(&format!("callback argument {i}"), e))?
+                .to_owned();
+            NativeRet::Str(s)
+        }
+        // Other non-scalar parts are checker-rejected; default defensively to Nil.
+        CType::Struct { .. }
         | CType::OwnedStr
         | CType::OptStr
         | CType::OptOwnedStr
         | CType::Callback { .. } => NativeRet::Nil,
-    }
+    };
+    Ok(v)
 }
 
 /// Write the callback's [`NativeRet`] RESULT into libffi's `*mut c_void` result slot, casting to the
@@ -791,43 +823,55 @@ unsafe fn write_c_result(slot: *mut c_void, ct: &CType, v: &NativeRet) {
     }
 }
 
-/// The userdata a callback trampoline closes over: a raw `*mut dyn Host` (a fat pointer — sound ONLY
-/// because the trampoline fires synchronously inside the same `ffi_call` on the same thread while the
-/// `&mut dyn Host` is live one Rust frame up), the extern arg index of the closure, the callback's
-/// param/return signature (borrowed from the live `Cffi`), and a fault out-slot the trampoline stashes
-/// a host error / caught panic into for [`Cffi::call`] to re-raise. NOT stored, never sent across a
-/// thread: built on the `call` stack, DISARMED (`armed = false`) and leaked when `call` returns — see
-/// [`CallbackClosure`]'s `Drop`.
-struct TrampolineCtx<'h> {
+/// A process-unique identity for one callback closure value, allocated by [`next_callback_id`].
+/// The VM interns its callback args in the run-shared `CallbackRoots` table and hands out one of
+/// these tokens; the trampoline cache keys on it together with the C signature and owner thread.
+pub type CallbackId = u64;
+
+/// Allocate a process-unique [`CallbackId`]. The counter is process-wide (not per-run) so two runs
+/// in one test process never collide in the process-global trampoline cache.
+pub fn next_callback_id() -> CallbackId {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
+/// The userdata a cached callback trampoline closes over. The SIGNATURE half (`params`, `ret`,
+/// `owner`) is fixed when the cache entry is built and never changes; the ACTIVATION half
+/// (`armed`, `host`, `arg_index`, `fault`) is written by `Cffi::call` only while `armed == false`,
+/// then published by the `Release` store to `armed`, and read by [`callback_trampoline`] after its
+/// `Acquire` load. `owner` is the thread the entry belongs to: the cache key includes it, so only
+/// that thread ever activates this entry.
+struct TrampolineCtx {
     /// The ARMED flag, and the ONLY field ever written after C can see the code pointer. `Cffi::call`
-    /// sets it (`Release`) as its last act before `ffi_call`; `CallbackClosure::drop` clears it
-    /// (`Release`) once the call returns, which POISONS the leaked trampoline.
+    /// sets it (`Release`) as its last act before `ffi_call`; the activation guard clears it
+    /// (`Release`) when the call returns, so an idle stored pointer aborts loudly.
     ///
     /// ATOMIC, not a plain `bool`: a C library that STORED the pointer can invoke the trampoline from
     /// ANOTHER thread (`signal`+`alarm` delivers to an arbitrary thread; GLib/libuv/ALSA call back on
-    /// their own), so that load races this store. A plain read/write pair there is a data race — UB
-    /// in the abstract machine no matter what the hardware does. The `Release`/`Acquire` pairing also
-    /// publishes the `host`/`params`/`ret`/`fault` writes below to whatever thread does fire.
-    armed: std::sync::atomic::AtomicBool,
-    /// The thread that built this ctx — i.e. the one that will make the `ffi_call`. Written once at
+    /// their own), so that load races this store.
+    armed: AtomicBool,
+    /// The thread that owns this cache entry and will make its `ffi_call`. Written once at
     /// construction, BEFORE the code pointer exists in C, and never mutated: no race to read it.
     ///
     /// An atomic `armed` still cannot stop a foreign thread from observing a STALE `true` in the
-    /// window around the poison store, so this is the race-free half of the guard: the callback
-    /// contract is same-thread-during-the-call (see [`CType::Callback`]), so an invocation on any
-    /// other thread aborts unconditionally rather than dereferencing `host`.
+    /// window around the disarm store, so this is the race-free half of the guard: the callback
+    /// contract is same-thread-during-the-call, so an invocation on any other thread aborts
+    /// unconditionally rather than dereferencing `host`.
     owner: libc::pthread_t,
-    // Filled in AFTER the whole arg-reading loop finishes (see `Cffi::call`): deriving this raw
-    // pointer from the `&mut dyn Host` param mid-loop would be invalidated by the later `host.arg_*`
-    // reborrows for trailing params (Stacked/Tree Borrows), so we capture it as the final use of
-    // `host`. Written once, immediately before `armed` is set; never written again (poisoning clears
-    // `armed` instead — a plain write here would race the trampoline's read).
-    host: Option<*mut (dyn Host + 'h)>,
+    // Filled in per activation after the whole arg-reading loop finishes (see `Cffi::call`); a
+    // final use of the `&mut dyn Host` so later `host.arg_*` reborrows cannot invalidate it.
+    // Published by the `armed` Release store, read after the Acquire load; cleared only while
+    // disarmed. The `'static` trait-object lifetime is erased here because the pointer is only
+    // dereferenced synchronously while the original borrow is live (same `armed` + owner guard).
+    host: Option<*mut (dyn Host + 'static)>,
     arg_index: usize,
-    params: *const [CType],
+    /// Owned copies of the callback signature (stable heap addresses for the whole cache lifetime:
+    /// the cached trampoline outlives the `Cffi` call and may be reused by another `Cffi` with the
+    /// same signature).
+    params: Box<[CType]>,
     /// `None` means the callback's return is VOID — the trampoline must not write into libffi's
     /// result buffer at all (see [`CType::Callback`]'s `ret` doc).
-    ret: Option<*const CType>,
+    ret: Option<Box<CType>>,
     fault: *mut Option<HostError>,
 }
 
@@ -841,6 +885,18 @@ returned; stored/cross-thread callbacks are not supported\n";
 const CROSS_THREAD_MSG: &[u8] =
     b"chezzi FFI: callback invoked from a thread other than the one that \
 made the extern call; stored/cross-thread callbacks are not supported\n";
+
+/// A PINNED (stored) callback invoked after its `ffi.unpin` poisoned the trampoline. Raw
+/// `write(2)` + `abort()` like [`POISON_MSG`]; the pointer is leaked, never freed, because C may
+/// still hold it.
+const PINNED_POISON_MSG: &[u8] = b"chezzi FFI: pinned callback invoked after ffi.unpin; \
+the stored pointer is poisoned and cannot be called\n";
+
+/// A PINNED callback invoked when the current thread has no active extern-call door (an async
+/// signal while the VM runs, `atexit`, or a C-spawned thread): pinned callbacks run only during an
+/// extern call on the same thread, never by re-entering the VM off a door.
+const PINNED_NO_DOOR_MSG: &[u8] = b"chezzi FFI: pinned callback invoked with no active extern \
+call on this thread; pinned callbacks run only during an extern call on the same thread\n";
 
 /// Marshalled `str`-arg C buffers a `ptr` may still point into after their `Cffi::call` returned
 /// (TICKET-060). Chezzi has no lifetime for a `ptr` (it is never auto-freed), so there is no owner to
@@ -1027,6 +1083,77 @@ fn callback_poison_abort(msg: &[u8]) -> ! {
     std::process::abort()
 }
 
+/// The per-thread active extern-call door a pinned trampoline needs to re-enter the engine. Cffi
+/// installs one around EVERY `ffi_call` (even one with no callback argument: a pinned pointer C
+/// stored earlier, e.g. a `signal` handler fired by `raise`, is invoked from inside that call).
+/// It carries the live host pointer and the call's first-fault out-slot; both are valid only while
+/// the owning [`ActiveExternGuard`] is on the stack.
+struct ActiveExternFrame {
+    /// The live `&mut dyn Host` of the extern call, published for the call's duration.
+    host: *mut (dyn Host + 'static),
+    /// The call's boxed first-fault out-slot (`Cffi::call`'s `callback_fault`), live for the call.
+    fault: *mut Option<HostError>,
+    /// The OS thread that owns this frame (the one driving `ffi_call`).
+    owner: libc::pthread_t,
+}
+
+thread_local! {
+    /// The top active-extern frame on this OS thread, or null. A raw `Cell<*mut _>` (const-init,
+    /// no allocator/lock/destructor) so reading it from a pinned trampoline in a C signal handler
+    /// stays async-signal-safe.
+    static ACTIVE_EXTERN: std::cell::Cell<*mut ActiveExternFrame> =
+        const { std::cell::Cell::new(std::ptr::null_mut()) };
+}
+
+/// RAII guard publishing the active-extern frame for one `ffi_call`. Create it on the stack, call
+/// [`ActiveExternGuard::activate`] (never move the guard afterwards), and let its `Drop` restore
+/// the previous frame on every return / unwind.
+struct ActiveExternGuard {
+    frame: ActiveExternFrame,
+    prev: *mut ActiveExternFrame,
+}
+
+impl ActiveExternGuard {
+    fn new(host: *mut (dyn Host + 'static), fault: *mut Option<HostError>) -> Self {
+        let prev = ACTIVE_EXTERN.with(|c| c.get());
+        ActiveExternGuard {
+            frame: ActiveExternFrame {
+                host,
+                fault,
+                // SAFETY: `pthread_self` is async-signal-safe and reads no shared state.
+                owner: unsafe { libc::pthread_self() },
+            },
+            prev,
+        }
+    }
+
+    /// Publish this guard's frame as the thread's active extern frame. MUST be called only after
+    /// the guard sits at its final stack address; moving it afterwards would leave the TLS pointer
+    /// stale.
+    fn activate(&mut self) {
+        ACTIVE_EXTERN.with(|c| c.set(&mut self.frame as *mut ActiveExternFrame));
+    }
+}
+
+impl Drop for ActiveExternGuard {
+    fn drop(&mut self) {
+        ACTIVE_EXTERN.with(|c| c.set(self.prev));
+    }
+}
+
+/// Turn a caught callback panic payload into the `HostError` both trampolines stash into the
+/// extern call's fault slot.
+fn callback_panic_error(payload: Box<dyn std::any::Any + Send>) -> HostError {
+    let msg = payload
+        .downcast_ref::<&str>()
+        .map(|s| s.to_string())
+        .or_else(|| payload.downcast_ref::<String>().cloned())
+        .unwrap_or_else(|| "callback panicked".to_string());
+    HostError {
+        message: format!("callback panicked: {msg}"),
+    }
+}
+
 /// The libffi closure handler (one shared `extern "C"` fn; the per-callback distinction is the
 /// userdata). C calls this with the CIF, a result buffer, the avalue array, and our `TrampolineCtx*`.
 /// It reads the C scalar args into [`NativeRet`]s, re-enters the engine via [`Host::invoke_callback`]
@@ -1045,16 +1172,16 @@ unsafe extern "C" fn callback_trampoline(
     args: *mut *mut c_void,
     userdata: *mut c_void,
 ) {
-    // SAFETY: `userdata` is the `TrampolineCtx*` we passed to `ffi_prep_closure_loc`, live for the
-    // whole `ffi_call` (it sits on `Cffi::call`'s stack frame, one Rust frame up). The lifetime is
-    // erased at runtime — reading it through any concrete `'h` is sound because the trampoline only
-    // uses `ctx.host` synchronously within this call, while the original `&mut dyn Host` is live.
-    let ctx = unsafe { &*(userdata as *const TrampolineCtx<'_>) };
+    // SAFETY: `userdata` is the `TrampolineCtx*` we passed to `ffi_prep_closure_loc`; the cache owns
+    // that box for the process/cache lifetime (the signature half) and the activation guard keeps it
+    // armed for the duration of the current `ffi_call` (the activation half). `ctx.host` is
+    // dereferenced only synchronously inside this call, while the original `&mut dyn Host` is live.
+    let ctx = unsafe { &*(userdata as *const TrampolineCtx) };
     // POISON GUARD — FIRST, before every other field is touched. Once `Cffi::call` returned, its
-    // `CallbackClosure::drop` cleared `armed` and leaked this ctx; `host` is stale, `params`/`ret`
-    // point into a possibly-freed `Cffi` and `fault` into a freed heap slot, so reading ANY of them
-    // (or entering `catch_unwind`, whose error path writes through `fault`) would be UB. This is the
-    // whole W6-8 fix: a stored callback aborts loudly instead of executing freed memory.
+    // activation guard cleared `armed` and returned this entry to the cache idle pool; `host` is
+    // stale, and `fault` into a freed heap slot, so reading ANY of them (or entering `catch_unwind`,
+    // whose error path writes through `fault`) would be UB. This is the whole W6-8 fix: a stored
+    // callback aborts loudly instead of executing freed memory.
     //
     // TWO checks, because one cannot cover both threads:
     //  * `armed` (Acquire, pairing with both `Release` stores) is exact on the calling thread —
@@ -1064,7 +1191,7 @@ unsafe extern "C" fn callback_trampoline(
     //    (`owner` is write-once, before C ever sees the code pointer). The callback contract is
     //    same-thread-during-the-call, so any other thread is unsupported by construction — that also
     //    covers a C library that hands the pointer to its own worker thread WHILE the call runs.
-    if !ctx.armed.load(std::sync::atomic::Ordering::Acquire) {
+    if !ctx.armed.load(Ordering::Acquire) {
         callback_poison_abort(POISON_MSG);
     }
     // SAFETY: `pthread_self`/`pthread_equal` are async-signal-safe and read no shared state.
@@ -1079,11 +1206,10 @@ unsafe extern "C" fn callback_trampoline(
         Some(p) => p,
         None => callback_poison_abort(POISON_MSG),
     };
-    // SAFETY: `ctx.params` is a slice pointer into the live `Cffi`'s signature (valid for the call).
-    let params: &[CType] = unsafe { &*ctx.params };
-    // SAFETY: `ctx.ret` (when `Some`) points at the live callback return CType. `None` means the
-    // callback's return is VOID.
-    let ret_ct: Option<&CType> = ctx.ret.map(|p| unsafe { &*p });
+    // The signature is owned by the cache entry for its whole lifetime.
+    let params: &[CType] = &ctx.params;
+    // `None` means the callback's return is VOID.
+    let ret_ct: Option<&CType> = ctx.ret.as_deref();
     // Every write into libffi's result buffer for this call MUST go through this closure: a void
     // callback (`ret_ct: None`) writes NOTHING — libffi documents that buffer as garbage for a void
     // closure. One closure, one gate, for all four outcomes below (already-faulted short-circuit,
@@ -1108,29 +1234,34 @@ unsafe extern "C" fn callback_trampoline(
         return;
     }
 
-    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        // Read each incoming C scalar arg into a NativeRet.
-        let mut native_args: Vec<NativeRet> = Vec::with_capacity(params.len());
-        for (i, p) in params.iter().enumerate() {
-            // SAFETY: `args` is libffi's avalue array with `params.len()` slots; slot `i` points at a
-            // C value of width matching `p` (the CIF was built from these same param types).
-            let slot = unsafe { *args.add(i) } as *const c_void;
-            native_args.push(unsafe { read_c_arg(slot, p) });
-        }
-        // SAFETY: `host_ptr` (resolved by the poison guard above) is the raw pointer captured as the
-        // FINAL use of the `&mut dyn Host` param (after every `host.arg_*` read), so no later
-        // reborrow has invalidated it. `armed` + the owner-thread check mean `Cffi::call` has not
-        // returned yet AND we are its thread, so the trampoline is firing synchronously inside that
-        // same `ffi_call` while the borrow is dormant one frame up; no other alias is active.
-        let host: &mut dyn Host = unsafe { &mut *host_ptr };
-        // TICKET-218 — the callback's return crosses into C: a width return must fit, or it takes
-        // the fault path below (zeroed result, first fault re-raised).
-        host.invoke_callback(ctx.arg_index, &native_args)
-            .and_then(|v| match ret_ct {
-                Some(ct) => ct.check_fits(&v).map(|()| v),
-                None => Ok(v),
-            })
-    }));
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(
+        || -> Result<NativeRet, HostError> {
+            // Read each incoming C arg into a NativeRet; a `str` arg copies its C string (NULL /
+            // non-UTF-8 is a fault that takes the existing callback fault path, never a panic).
+            let mut native_args: Vec<NativeRet> = Vec::with_capacity(params.len());
+            for (i, p) in params.iter().enumerate() {
+                // SAFETY: `args` is libffi's avalue array with `params.len()` slots; slot `i`
+                // points at a C value of width matching `p` (the CIF was built from these same
+                // param types).
+                let slot = unsafe { *args.add(i) } as *const c_void;
+                native_args.push(unsafe { read_c_arg(slot, p, i)? });
+            }
+            // SAFETY: `host_ptr` (resolved by the poison guard above) is the raw pointer captured as
+            // the FINAL use of the `&mut dyn Host` param (after every `host.arg_*` read), so no
+            // later reborrow has invalidated it. `armed` + the owner-thread check mean `Cffi::call`
+            // has not returned yet AND we are its thread, so the trampoline is firing synchronously
+            // inside that same `ffi_call` while the borrow is dormant one frame up; no other alias
+            // is active.
+            let host: &mut dyn Host = unsafe { &mut *host_ptr };
+            // TICKET-218 — the callback's return crosses into C: a width return must fit, or it
+            // takes the fault path below (zeroed result, first fault re-raised).
+            host.invoke_callback(ctx.arg_index, &native_args)
+                .and_then(|v| match ret_ct {
+                    Some(ct) => ct.check_fits(&v).map(|()| v),
+                    None => Ok(v),
+                })
+        },
+    ));
 
     match outcome {
         Ok(Ok(v)) => {
@@ -1152,79 +1283,359 @@ unsafe extern "C" fn callback_trampoline(
         Err(panic_payload) => {
             // Zero the result so C unwinds with a defined value (no panic into C frames).
             write(&NativeRet::Int(0));
-            let msg = panic_payload
-                .downcast_ref::<&str>()
-                .map(|s| s.to_string())
-                .or_else(|| panic_payload.downcast_ref::<String>().cloned())
-                .unwrap_or_else(|| "callback panicked".to_string());
+            let err = callback_panic_error(panic_payload);
             // SAFETY: as above — the boxed fault out-slot is live for the duration of the call.
             // TICKET-060: the FIRST fault is the one re-raised -- don't overwrite an existing one.
             unsafe {
                 if (*ctx.fault).is_none() {
-                    *ctx.fault = Some(HostError {
-                        message: format!("callback panicked: {msg}"),
-                    });
+                    *ctx.fault = Some(err);
                 }
             }
         }
     }
 }
 
-/// A live libffi closure backing one callback arg: the allocated closure handle, the CIF (libffi
-/// reads through it whenever the closure is invoked) and the boxed [`TrampolineCtx`] userdata.
-/// Dropping either FREES all three (the trampoline was never armed, so C never saw the code pointer)
-/// or POISONS and LEAKS them (it was) — see the `Drop` impl.
-struct CallbackClosure<'h> {
+/// The userdata a PINNED callback trampoline closes over. Unlike [`TrampolineCtx`] it has NO
+/// per-call host/fault/arg-index: a pinned callback may fire during a LATER extern call on the
+/// same thread, so it reads the live host and fault slot from the thread-local
+/// [`ActiveExternFrame`] at invocation time. `params`/`ret` are owned copies at stable heap
+/// addresses for the process lifetime (the closure/Cif/ctx are never freed — C may still hold the
+/// code pointer after `ffi.unpin`).
+struct PinnedTrampolineCtx {
+    pin_id: u64,
+    params: Box<[CType]>,
+    ret: Option<Box<CType>>,
+    /// Set by `poison_pin` when `ffi.unpin` releases the pin. Checked FIRST on every invocation;
+    /// true aborts with [`PINNED_POISON_MSG`] before touching host/fault/TLS.
+    poisoned: AtomicBool,
+}
+
+/// The libffi closure handler for a pinned callback. Checks the poison flag, then the thread's
+/// active extern door (off-thread / no-door aborts with [`PINNED_NO_DOOR_MSG`]), then reads the C
+/// args and re-enters the engine via [`Host::invoke_pinned_callback`], writing the result and
+/// stashing the first fault into the ACTIVE extern call's fault out-slot so that call re-raises it.
+///
+/// # Safety
+/// Invoked only by libffi for a closure prepped with a CIF matching `ctx.params -> ctx.ret` and a
+/// `PinnedTrampolineCtx*` userdata.
+unsafe extern "C" fn pinned_callback_trampoline(
+    _cif: *mut libffi::raw::ffi_cif,
+    result: *mut c_void,
+    args: *mut *mut c_void,
+    userdata: *mut c_void,
+) {
+    // SAFETY: `userdata` is the boxed PinnedTrampolineCtx kept alive for the process lifetime by
+    // the pinned trampoline registry (never freed, even on unpin).
+    let ctx = unsafe { &*(userdata as *const PinnedTrampolineCtx) };
+    // POISON FIRST: after ffi.unpin the pin's trampoline is deliberately leaked (C may still hold
+    // this code pointer), so only the ctx's own flag tells us it must not be called.
+    if ctx.poisoned.load(Ordering::Acquire) {
+        callback_poison_abort(PINNED_POISON_MSG);
+    }
+    // The active extern door is per-thread: null means this thread has no extern call in progress
+    // (an async signal outside a call, atexit, or a foreign thread) — abort before touching any
+    // host/fault pointer.
+    let frame_ptr = ACTIVE_EXTERN.with(|c| c.get());
+    if frame_ptr.is_null() {
+        callback_poison_abort(PINNED_NO_DOOR_MSG);
+    }
+    // SAFETY: `frame_ptr` was published by an ActiveExternGuard that is live on this stack while
+    // we are inside its `ffi_call` (the guard's Drop clears it on return). Only the owning thread
+    // touches the frame; a foreign thread's TLS is null, and the owner check is defence in depth.
+    let frame = unsafe { &*frame_ptr };
+    if unsafe { libc::pthread_equal(libc::pthread_self(), frame.owner) } == 0 {
+        callback_poison_abort(PINNED_NO_DOOR_MSG);
+    }
+    let params: &[CType] = &ctx.params;
+    let ret_ct: Option<&CType> = ctx.ret.as_deref();
+    let write = |v: &NativeRet| {
+        if let Some(ct) = ret_ct {
+            // SAFETY: `result` is libffi's rvalue buffer (>= register width, aligned); `ct` is the
+            // declared return width.
+            unsafe { write_c_result(result, ct, v) };
+        }
+    };
+    // Once this extern call has a fault stashed, its error is re-raised when `ffi_call` returns; C
+    // keeps calling the stored pointer regardless, so no Chezzi code may run after the FIRST fault.
+    // SAFETY: `frame.fault` points into the live `Cffi::call` frame's boxed out-slot.
+    if unsafe { (*frame.fault).is_some() } {
+        write(&NativeRet::Int(0));
+        return;
+    }
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(
+        || -> Result<NativeRet, HostError> {
+            let mut native_args: Vec<NativeRet> = Vec::with_capacity(params.len());
+            for (i, p) in params.iter().enumerate() {
+                // SAFETY: `args` is libffi's avalue array with `params.len()` slots; slot `i` points at
+                // a C value of width matching `p` (the CIF was built from these same param types).
+                let slot = unsafe { *args.add(i) } as *const c_void;
+                native_args.push(unsafe { read_c_arg(slot, p, i)? });
+            }
+            // SAFETY: `frame.host` is the live `&mut dyn Host` of the enclosing extern call (captured
+            // as its final use before `ffi_call`), and we are synchronously inside that call's
+            // `ffi_call` on its own thread with no active alias.
+            let host: &mut dyn Host = unsafe { &mut *frame.host };
+            host.invoke_pinned_callback(ctx.pin_id, &native_args)
+                .and_then(|v| match ret_ct {
+                    Some(ct) => ct.check_fits(&v).map(|()| v),
+                    None => Ok(v),
+                })
+        },
+    ));
+    match outcome {
+        Ok(Ok(v)) => write(&v),
+        Ok(Err(host_err)) => {
+            write(&NativeRet::Int(0));
+            // TICKET-060: first fault wins; later invocations only see a zeroed result.
+            // SAFETY: `frame.fault` is the live boxed out-slot of the active extern call.
+            unsafe {
+                if (*frame.fault).is_none() {
+                    *frame.fault = Some(host_err);
+                }
+            }
+        }
+        Err(panic_payload) => {
+            write(&NativeRet::Int(0));
+            let err = callback_panic_error(panic_payload);
+            unsafe {
+                if (*frame.fault).is_none() {
+                    *frame.fault = Some(err);
+                }
+            }
+        }
+    }
+}
+
+/// The process-global registry of pinned callback trampolines: one entry per `ffi.pin` id, keyed
+/// by the pin id with its first C signature stored for a mismatch check. Entries are NEVER freed
+/// (even after `ffi.unpin` poisons them): C may still hold the code pointer, and a poisoned
+/// trampoline is what makes a later call abort loudly instead of a use-after-free.
+struct PinnedTrampoline {
+    _handle: *mut libffi::raw::ffi_closure,
+    code: *mut c_void,
+    _cif: Box<Cif>,
+    ctx: Box<PinnedTrampolineCtx>,
+    /// The first C callback signature this pin was used with; reusing the same pin for a different
+    /// signature is rejected recoverably rather than passing C a code pointer with the wrong ABI.
+    signature: CType,
+}
+
+// SAFETY: entries live behind the pinned registry's mutex; their raw closure/code pointers and
+// `ffi_cif` are only invoked by libffi from C on a thread with an active extern door (the
+// trampoline checks its own poison + the thread-local frame), never by a thread moving the box.
+unsafe impl Send for PinnedTrampoline {}
+
+/// One pin's registry slot: a tombstone created by `poison_pin` even when no trampoline exists yet
+/// (so an unpin racing the first extern call cannot be missed), plus the one pinned trampoline.
+struct PinnedSlot {
+    trampoline: Option<Box<PinnedTrampoline>>,
+    poisoned: bool,
+}
+
+type PinnedCache = HashMap<u64, PinnedSlot>;
+
+static PINNED_CALLBACKS: OnceLock<Mutex<PinnedCache>> = OnceLock::new();
+
+fn pinned_callback_registry() -> &'static Mutex<PinnedCache> {
+    PINNED_CALLBACKS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// `ffi.unpin`'s cffi half: poison every pinned trampoline created for `pin_id`, or record a
+/// tombstone when none exists yet (the later extern call then faults instead of building a live
+/// trampoline for an unpinned id). Any later C invocation of a stored pointer aborts with
+/// [`PINNED_POISON_MSG`]. The trampoline is leaked, never freed (C may still hold its code
+/// pointer). Idempotent for an already-poisoned pin id.
+pub fn poison_pin(pin_id: u64) {
+    let mut registry = pinned_callback_registry()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let slot = registry.entry(pin_id).or_insert_with(|| PinnedSlot {
+        trampoline: None,
+        poisoned: false,
+    });
+    slot.poisoned = true;
+    if let Some(entry) = &slot.trampoline {
+        entry.ctx.poisoned.store(true, Ordering::Release);
+    }
+}
+
+/// Resolve (or build) the process-lifetime trampoline for the pinned callback `pin_id` at extern
+/// callback argument `arg_index` of `fn_name`, returning its libffi code pointer. A second extern
+/// call reusing the same pin with a DIFFERENT C callback signature is a recoverable error.
+fn acquire_pinned_trampoline(
+    pin_id: u64,
+    params: &[CType],
+    ret: Option<&CType>,
+    arg_index: usize,
+    fn_name: &str,
+) -> Result<*mut c_void, HostError> {
+    let signature = CType::Callback {
+        params: params.to_vec(),
+        ret: ret.cloned().map(Box::new),
+    };
+    let mut registry = pinned_callback_registry()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    if let Some(slot) = registry.get_mut(&pin_id) {
+        if slot.poisoned {
+            return Err(HostError {
+                message: format!(
+                    "pinned callback argument {arg_index} to '{fn_name}': this callback is no \
+                     longer pinned (ffi.unpin ran before its trampoline was built)"
+                ),
+            });
+        }
+        if let Some(entry) = &slot.trampoline {
+            if entry.signature != signature {
+                return Err(HostError {
+                    message: format!(
+                        "pinned callback argument {arg_index} to '{fn_name}' has a different C \
+                         callback signature than an earlier extern call used for the same pin; a \
+                         pinned callback keeps one signature"
+                    ),
+                });
+            }
+            return Ok(entry.code);
+        }
+    }
+    let mut ctx = Box::new(PinnedTrampolineCtx {
+        pin_id,
+        params: params.to_vec().into_boxed_slice(),
+        ret: ret.cloned().map(Box::new),
+        poisoned: AtomicBool::new(false),
+    });
+    let cb_cif = Box::new(Cif::new(
+        params.iter().map(|p| p.ffi_type()),
+        match ret {
+            Some(r) => r.ffi_type(),
+            None => Type::void(),
+        },
+    ));
+    let mut code: *mut c_void = std::ptr::null_mut();
+    // SAFETY: same raw closure allocation as the sync cache path — `closure_alloc` writes `code`
+    // and returns the handle, or NULL having written nothing.
+    let handle = unsafe {
+        libffi::raw::ffi_closure_alloc(std::mem::size_of::<libffi::raw::ffi_closure>(), &mut code)
+    } as *mut libffi::raw::ffi_closure;
+    if handle.is_null() || code.is_null() {
+        if !handle.is_null() {
+            // SAFETY: allocated just above and never handed to C.
+            unsafe { libffi::low::closure_free(handle) };
+        }
+        return Err(HostError {
+            message: format!(
+                "cannot allocate a pinned callback trampoline for argument {arg_index} to \
+                 '{fn_name}': the FFI closure pool is exhausted"
+            ),
+        });
+    }
+    // SAFETY: `handle`/`code` are a fresh closure pair; `cb_cif` is the callback's CIF kept alive in
+    // the entry; `pinned_callback_trampoline` matches libffi's `RawCallback`; `&mut *ctx` is the
+    // live boxed userdata (kept alive for the process lifetime behind its `Box`).
+    let status = unsafe {
+        libffi::raw::ffi_prep_closure_loc(
+            handle,
+            cb_cif.as_raw_ptr(),
+            Some(pinned_callback_trampoline),
+            &mut *ctx as *mut PinnedTrampolineCtx as *mut c_void,
+            code,
+        )
+    };
+    if status != libffi::raw::ffi_status_FFI_OK {
+        // SAFETY: free the just-allocated closure before bailing (no call used it).
+        unsafe { libffi::low::closure_free(handle) };
+        return Err(HostError {
+            message: format!(
+                "failed to build pinned callback trampoline for argument {arg_index} to '{fn_name}'"
+            ),
+        });
+    }
+    let trampoline = Some(Box::new(PinnedTrampoline {
+        _handle: handle,
+        code,
+        _cif: cb_cif,
+        ctx,
+        signature,
+    }));
+    match registry.get_mut(&pin_id) {
+        Some(slot) => slot.trampoline = trampoline,
+        None => {
+            registry.insert(
+                pin_id,
+                PinnedSlot {
+                    trampoline,
+                    poisoned: false,
+                },
+            );
+        }
+    }
+    Ok(code)
+}
+
+/// The trampoline cache key: one cached closure per `(stable Chezzi callback identity, C
+/// signature, owner OS thread)`. The identity is a process-unique token from [`next_callback_id`],
+/// interned in the VM's run-shared rooted callback table — never a bare `GcRef` slot (which the
+/// collector could reuse after a sweep).
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct CallbackKey {
+    identity: CallbackId,
+    signature: CType,
+    owner_thread: usize,
+}
+
+/// Process-global cache of callback trampolines, keyed by [`CallbackKey`]. Entries live for the
+/// cache/process lifetime (the same lifetime as the VM's callback-root table); an idle entry is
+/// reused, and a nested call that needs an entry already `in_use` allocates a second one rather
+/// than mutating the live activation.
+type CallbackCache = HashMap<CallbackKey, Vec<Box<CallbackClosure>>>;
+
+static CACHED_CALLBACKS: OnceLock<Mutex<CallbackCache>> = OnceLock::new();
+
+fn callback_cache() -> &'static Mutex<CallbackCache> {
+    CACHED_CALLBACKS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// One libffi closure cached for one callback identity/signature/thread: the allocated closure
+/// handle and code pointer, the boxed CIF (libffi reads through it whenever the closure is
+/// invoked), the boxed [`TrampolineCtx`] userdata, and the per-activation `in_use` flag.
+struct CallbackClosure {
     handle: *mut libffi::raw::ffi_closure,
+    code: *mut c_void,
     _cif: ManuallyDrop<Box<Cif>>,
-    // Patched (its `host` field, then `armed`) after the arg loop, then read by libffi during the
-    // call via the userdata pointer. Not `_`-prefixed because `Cffi::call` writes it; `ctx.armed` is
-    // the ARMED flag the `Drop` impl reads.
-    ctx: ManuallyDrop<Box<TrampolineCtx<'h>>>,
+    // The signature half is fixed; the activation half is patched by `CallbackActivation` before
+    // `armed` is set and read by libffi during the call via the userdata pointer.
+    ctx: ManuallyDrop<Box<TrampolineCtx>>,
+    key: CallbackKey,
+    /// True while an extern call has acquired this cached entry; a nested callback re-entry on the
+    /// same thread allocates another entry rather than reusing a live activation.
+    in_use: bool,
+    /// Whether this trampoline has ever been armed (C could have seen its code pointer). A
+    /// never-armed allocation is still freed on drop; an ever-armed one is disarmed and leaked.
+    ever_armed: bool,
 }
 
 // NOTE: `_cif` is `ManuallyDrop<Box<Cif>>`, NOT `Cif`. `ffi_prep_closure_loc` stores a raw pointer to the `Cif`'s
 // inner `ffi_cif`; libffi dereferences it when C later invokes the closure. A by-value `Cif` here
-// would be MOVED (into this struct, then into the `callback_closures` Vec, which can reallocate),
-// relocating the `ffi_cif` and dangling that stored pointer → `classify_argument` reads freed memory
-// → SIGSEGV (manifests only under some memory layouts — it slipped past the goldens). The `Box` pins
+// would be MOVED (into this struct, then into the cache `Vec`, which can reallocate), relocating
+// the `ffi_cif` and dangling that stored pointer → `classify_argument` reads freed memory →
+// SIGSEGV (manifests only under some memory layouts — it slipped past the goldens). The `Box` pins
 // the `ffi_cif` at a stable heap address across every move, exactly like `ctx` above.
 
-impl Drop for CallbackClosure<'_> {
-    /// POISON, don't free (gaps.md **W6-8**). C may have STORED the code pointer (`signal`,
-    /// `atexit`, GLib, `pthread_cleanup_*`) — it used to be `ffi_closure_free`d here, so the next
-    /// invocation from C executed freed memory: a SIGSEGV reachable from checker-clean code. A
-    /// check-time reject is impossible (the identical `fn(int) -> int` param is correct for
-    /// `qsort`, which invokes DURING the call), so instead:
-    ///
-    /// - clear the ARMED flag (`armed = false`, `Release`) — the trampoline's first act is to load
-    ///   it (`Acquire`) and `abort()`, so the stale `host` back-pointer is never dereferenced. The
-    ///   flag is atomic because a stored callback can fire on another thread, which would make a
-    ///   plain write/read pair a data race;
-    /// - leak the `ffi_closure` allocation + `_cif` + `ctx`. ALL THREE must survive: libffi's generated trampoline
-    ///   derefs the prepped `ffi_cif` to marshal args and loads the userdata pointer BEFORE our
-    ///   Rust fn runs, so freeing the cif or the ctx would just relocate the SIGSEGV into
-    ///   `classify_argument` (that is the 3038f67 bug again).
-    ///
-    /// …but ONLY for a trampoline that was actually ARMED. `Cffi::call` sets `ctx.armed` as its last
-    /// act before `ffi_call`; an unset flag here means the call bailed during arg
-    /// marshalling (an interior-NUL `str`, a return-only C type, a failed closure alloc for a later
-    /// callback arg — all `recover:`-able), so `ffi_call` never ran and C provably never saw the code
-    /// pointer. Nothing to protect: free it. Leaking those would leak per *attempt*, and a
-    /// `recover:` retry loop that never calls into C would grow the pool for nothing.
-    ///
-    /// ponytail: an ARMED trampoline leaks one closure + cif + ctx per callback-passing extern call.
-    /// That is ~400 B of RSS, but it comes out of libffi's exec pool as a W^X page PAIR, so it also
-    /// consumes `vm.max_map_count` (~1 new VMA per ~130 calls). A `qsort` in a hot loop therefore
-    /// grows memory AND mapping count; when the pool can no longer grow, the next callback-passing
-    /// call fails with the recoverable "cannot allocate a callback trampoline" error raised at the
-    /// `ffi_closure_alloc` site (never a crash — that NULL is checked precisely because this leak
-    /// makes exhaustion reachable). Accepted trade for killing the UB. Upgrade path: cache and reuse
-    /// one trampoline per (closure identity, signature) instead of allocating per call, and free it
-    /// when the owning closure is collected.
+// SAFETY: a cached entry lives behind `callback_cache()`'s mutex. Its raw handle/code pointers and
+// `ffi_cif` are read only by libffi during an `ffi_call` on the entry's owner thread (the cache key
+// includes that thread, and `in_use` gives one activation per thread), never by a thread that merely
+// moves the boxed entry under the cache lock.
+unsafe impl Send for CallbackClosure {}
+
+impl Drop for CallbackClosure {
+    /// A never-armed allocation (built for a call that never reached C) still FREES its closure,
+    /// CIF and ctx so a recoverable retry loop cannot grow the pool. A trampoline ARMED at least
+    /// once may have its code pointer stored by C: disarm it and LEAK the allocation (the
+    /// `ffi_closure` handle, CIF and ctx) rather than leaving freed memory for a later C
+    /// invocation (gaps.md **W6-8**). Cached entries themselves are kept for the cache lifetime; a
+    /// later explicit release/poison path handles deliberate unpin.
     fn drop(&mut self) {
-        // `Relaxed`: only this thread ever sets the flag, and it is the thread that armed it.
-        if !self.ctx.armed.load(std::sync::atomic::Ordering::Relaxed) {
+        if !self.ever_armed {
             // Never armed → `ffi_call` never ran → free everything, no leak.
             // SAFETY: `handle` came from `ffi_closure_alloc` and is freed exactly once (here); no C
             // code holds the code pointer, since the extern call never happened.
@@ -1237,14 +1648,198 @@ impl Drop for CallbackClosure<'_> {
             }
             return;
         }
-        // Armed: C may have stored the code pointer. Poison (the exact inverse of `Cffi::call`'s
-        // arming store) and leak. `Release` so a trampoline that loads `false` also sees every write
-        // this thread made before it; `host` itself is deliberately LEFT ALONE — writing it here
-        // would race a concurrent trampoline's read of the same field.
-        self.ctx
-            .armed
-            .store(false, std::sync::atomic::Ordering::Release);
+        // Ever armed: C may have stored the code pointer. Poison (disarm) and leak.
+        self.ctx.armed.store(false, Ordering::Release);
     }
+}
+
+/// Acquire the cached trampoline for `(identity, signature, owner thread)`, reusing an idle entry
+/// or building one. Marks it `in_use` and reports whether the entry was freshly allocated (an
+/// unarmed fresh entry is freed rather than cached on release). The returned
+/// [`CallbackActivation`] disarms and returns it to idle on drop. `arg_index` is part of the
+/// per-call activation, not the cache key, because the same closure/signature may sit at a
+/// different position in another extern call.
+fn acquire_callback_trampoline(
+    identity: CallbackId,
+    params: &[CType],
+    ret: Option<&CType>,
+    owner: libc::pthread_t,
+    arg_index: usize,
+    fn_name: &str,
+) -> Result<(*mut CallbackClosure, bool), HostError> {
+    let key = CallbackKey {
+        identity,
+        signature: CType::Callback {
+            params: params.to_vec(),
+            ret: ret.cloned().map(Box::new),
+        },
+        owner_thread: owner as usize,
+    };
+    let mut cache = callback_cache().lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(entries) = cache.get_mut(&key)
+        && let Some(entry) = entries.iter_mut().find(|e| !e.in_use)
+    {
+        entry.in_use = true;
+        entry.ctx.arg_index = arg_index;
+        return Ok((&mut **entry as *mut CallbackClosure, false));
+    }
+    let mut ctx = Box::new(TrampolineCtx {
+        armed: AtomicBool::new(false),
+        owner,
+        host: None,
+        arg_index,
+        params: params.to_vec().into_boxed_slice(),
+        ret: ret.cloned().map(Box::new),
+        fault: std::ptr::null_mut(),
+    });
+    // The closure's own CIF (callback signature). `Box` it so the `ffi_cif` stays at a stable
+    // address across moves into the cache's `Vec` (see the NOTE above).
+    let cb_cif = Box::new(Cif::new(
+        params.iter().map(|p| p.ffi_type()),
+        match ret {
+            Some(r) => r.ffi_type(),
+            None => Type::void(),
+        },
+    ));
+    // NOT `libffi::low::closure_alloc()`: on failure `ffi_closure_alloc` returns NULL WITHOUT
+    // writing the code pointer, and that wrapper `assume_init()`s the still-uninitialised slot
+    // (uninit read = UB) and hands back a NULL handle `ffi_prep_closure_loc` then writes through
+    // (NULL-deref SIGSEGV). Exhausting the exec-closure pool is REACHABLE when a program creates
+    // many distinct closures (one cached trampoline per identity/signature/thread), so the NULL
+    // must become a clean, recoverable Chezzi error instead of a crash.
+    let mut code: *mut c_void = std::ptr::null_mut();
+    // SAFETY: the libffi entry point `low::closure_alloc` wraps; it writes `code` and returns the
+    // writable closure handle, or returns NULL having written nothing.
+    let handle = unsafe {
+        libffi::raw::ffi_closure_alloc(std::mem::size_of::<libffi::raw::ffi_closure>(), &mut code)
+    } as *mut libffi::raw::ffi_closure;
+    if handle.is_null() || code.is_null() {
+        if !handle.is_null() {
+            // SAFETY: allocated just above and never handed to C.
+            unsafe { libffi::low::closure_free(handle) };
+        }
+        return Err(HostError {
+            message: format!(
+                "cannot allocate a callback trampoline for argument {arg_index} to '{fn_name}': \
+                 the FFI closure pool is exhausted (each distinct closure/signature/thread \
+                 caches one trampoline — see gaps.md W6-8)"
+            ),
+        });
+    }
+    // SAFETY: `handle`/`code` are a fresh closure pair from `ffi_closure_alloc`; `cb_cif` is the
+    // callback's CIF (kept alive in `CallbackClosure`); `callback_trampoline` matches libffi's
+    // `RawCallback` shape; `&mut *ctx` is the live boxed userdata (also kept alive, address stable
+    // behind the `Box`).
+    let status = unsafe {
+        libffi::raw::ffi_prep_closure_loc(
+            handle,
+            cb_cif.as_raw_ptr(),
+            Some(callback_trampoline),
+            &mut *ctx as *mut TrampolineCtx as *mut c_void,
+            code,
+        )
+    };
+    if status != libffi::raw::ffi_status_FFI_OK {
+        // SAFETY: free the just-allocated closure before bailing (no call used it).
+        unsafe { libffi::low::closure_free(handle) };
+        // `ctx`/`cb_cif` drop normally as never-armed boxes.
+        return Err(HostError {
+            message: format!(
+                "failed to build callback trampoline for argument {arg_index} to '{fn_name}'"
+            ),
+        });
+    }
+    let entry = Box::new(CallbackClosure {
+        handle,
+        code,
+        _cif: ManuallyDrop::new(cb_cif),
+        ctx: ManuallyDrop::new(ctx),
+        key: key.clone(),
+        in_use: true,
+        ever_armed: false,
+    });
+    let ptr = &*entry as *const CallbackClosure as *mut CallbackClosure;
+    cache.entry(key).or_default().push(entry);
+    Ok((ptr, true))
+}
+
+/// One active activation of a cached callback trampoline. Drop disarms it (so a stored code
+/// pointer invoked after the extern call still aborts with [`POISON_MSG`]) and returns the entry
+/// to the cache's idle pool. Keeping arm/disarm separate from the cache-owned closure lifetime is
+/// what lets repeated calls with one closure/signature/thread reuse one trampoline.
+struct CallbackActivation {
+    entry: *mut CallbackClosure,
+    /// The entry was allocated by this activation (not reused from the idle pool). If it is still
+    /// never-armed at release, it is removed from the cache and dropped (freeing its allocation)
+    /// instead of staying cached: a failed marshal attempt must not grow the pool per distinct
+    /// closure identity.
+    fresh: bool,
+}
+
+impl CallbackActivation {
+    /// Publish this activation's per-call host pointer, arg index, fault out-slot and `armed` flag.
+    /// SAFETY: called by the extern call on the entry's owner thread; the entry is `in_use` and
+    /// disarmed, and `host`/`fault` stay live until the guard drops after `ffi_call` returns.
+    unsafe fn arm(&mut self, host: *mut (dyn Host + 'static), fault: *mut Option<HostError>) {
+        // SAFETY: `self.entry` is the live cache entry acquired for this activation; no other
+        // activation of it exists (`in_use`), and it is disarmed.
+        let entry = unsafe { &mut *self.entry };
+        entry.ctx.host = Some(host);
+        entry.ctx.fault = fault;
+        entry.ever_armed = true;
+        entry.ctx.armed.store(true, Ordering::Release);
+    }
+
+    /// The libffi code pointer to pass C for this callback argument.
+    fn code(&self) -> *mut c_void {
+        // SAFETY: `self.entry` is the live cache entry acquired for this activation.
+        unsafe { (*self.entry).code }
+    }
+}
+
+impl Drop for CallbackActivation {
+    fn drop(&mut self) {
+        // SAFETY: `self.entry` is a live cache entry acquired by this guard; no other activation of
+        // it exists, and the extern call on its owner thread has returned. Disarm FIRST so a stored
+        // code pointer invoked after this sees `false` and aborts with POISON_MSG; then clear the
+        // activation pointers (only read while armed) and return the entry to idle.
+        let entry = unsafe { &mut *self.entry };
+        entry.ctx.armed.store(false, Ordering::Release);
+        entry.ctx.host = None;
+        entry.ctx.fault = std::ptr::null_mut();
+        let ever_armed = entry.ever_armed;
+        let key = entry.key.clone();
+        let ptr = self.entry;
+        let mut cache = callback_cache().lock().unwrap_or_else(|e| e.into_inner());
+        let Some(entries) = cache.get_mut(&key) else {
+            return;
+        };
+        if let Some(pos) = entries
+            .iter()
+            .position(|candidate| std::ptr::eq(&**candidate as *const CallbackClosure, ptr))
+        {
+            if !ever_armed && self.fresh {
+                // Never armed and never cached before → free it (CallbackClosure::drop frees an
+                // unarmed allocation), so a recover: retry loop that never reaches C does not grow
+                // the cache.
+                drop(entries.remove(pos));
+            } else {
+                entries[pos].in_use = false;
+            }
+        }
+    }
+}
+
+/// How many cached trampoline entries exist for `identity` (unit tests only: proves reuse and
+/// per-closure key separation).
+#[cfg(test)]
+fn cached_callback_entries(identity: CallbackId) -> usize {
+    let cache = callback_cache().lock().unwrap_or_else(|e| e.into_inner());
+    cache
+        .iter()
+        .filter(|(k, _)| k.identity == identity)
+        .map(|(_, v)| v.len())
+        .sum()
 }
 
 /// A resolved, callable C function: the live `Library`, the symbol address, and the marshalling
@@ -1570,15 +2165,16 @@ impl Cffi {
         // a plain `Vec<u8>` only guarantees 1. The `Vec<u64>` owns its allocation, so its address is
         // stable as this outer `Vec` grows; the `Arg` points at the first word (the struct's first byte).
         let mut struct_bufs: Vec<Vec<u64>> = Vec::new();
-        // Live libffi closures backing any callback args. Each holds the CIF + boxed userdata libffi
-        // reads through; all kept alive until AFTER `ffi_call` returns, then dropped — which POISONS
-        // and LEAKS an armed one (and frees an unarmed one): `CallbackClosure::drop`, gaps.md W6-8.
-        // The `void*` code pointer pushed as the arg is stored in `cb_codes`.
-        let mut callback_closures: Vec<CallbackClosure<'_>> = Vec::new();
+        // Active callback trampoline activations for this extern call. Each guard owns one cached
+        // `(callback identity, signature, owner thread)` closure for the duration of the call; its
+        // Drop disarms the trampoline (so a stored pointer still aborts with `POISON_MSG`) and
+        // returns the entry to the cache idle pool. The `void*` code pointer pushed as the arg is
+        // stored in `cb_codes`.
+        let mut callback_activations: Vec<CallbackActivation> = Vec::new();
         let mut cb_codes: Vec<*mut c_void> = Vec::new();
         // A fault out-slot the trampoline stashes a callback error / caught panic into; drained after
-        // the call and re-raised as the extern call's own error (boxed so its address is stable while
-        // `callback_closures` grows — each `TrampolineCtx` holds a raw `*mut` to it).
+        // the call and re-raised as the extern call's own error (boxed so its address is stable
+        // while the activation list grows — each active `TrampolineCtx` holds a raw `*mut` to it).
         let mut callback_fault: Box<Option<HostError>> = Box::new(None);
         let fault_ptr: *mut Option<HostError> = &mut *callback_fault;
 
@@ -1729,98 +2325,43 @@ impl Cffi {
                     slots.push(Slot::Struct(struct_bufs.len() - 1));
                 }
                 CType::Callback { params, ret } => {
-                    // Build a libffi closure trampoline for this callback param. Its userdata holds a
-                    // this arg index + the callback signature + the shared fault slot; when C invokes
-                    // the code pointer, `callback_trampoline` re-enters the engine via
-                    // `host.invoke_callback(arg_index, ...)`. The host raw pointer is deliberately NOT
-                    // captured here — it is patched in after the loop (as the final use of `host`), so
-                    // a trailing `host.arg_*` reborrow can't invalidate it (Stacked/Tree Borrows).
-                    let mut ctx = Box::new(TrampolineCtx {
-                        armed: std::sync::atomic::AtomicBool::new(false),
+                    if let Some(pin_id) = host.pinned_callback_id(i) {
+                        // A `ffi.pin`-ed callback gets the process-lifetime pinned trampoline: C may
+                        // store its code pointer and call it during a later extern call on this
+                        // thread (the trampoline reads the active-extern TLS frame, not this call's
+                        // ctx). No per-call activation guard is needed.
+                        let code = acquire_pinned_trampoline(
+                            pin_id,
+                            params,
+                            ret.as_deref(),
+                            i,
+                            &self.name,
+                        )?;
+                        cb_codes.push(code);
+                        slots.push(Slot::Callback(cb_codes.len() - 1));
+                    } else {
+                        // Acquire the cached libffi closure for this callback's stable identity, C
+                        // signature and owner thread (or allocate one when a nested call needs a second
+                        // entry for an already-active key). Its userdata owns a copy of the signature;
+                        // per-call activation (host pointer, arg index, fault slot) is patched in after
+                        // the arg loop. A host with no stable identity gets a fresh process-unique token,
+                        // so its calls never reuse a trampoline across closures.
+                        let identity = host.callback_identity(i).unwrap_or_else(next_callback_id);
                         // SAFETY: `pthread_self` is async-signal-safe and reads no shared state.
-                        owner: unsafe { libc::pthread_self() },
-                        host: None,
-                        arg_index: i,
-                        params: params.as_slice() as *const [CType],
-                        ret: ret.as_deref().map(|r| r as *const CType),
-                        fault: fault_ptr,
-                    });
-                    // The closure's own CIF (callback signature). libffi stores a raw pointer to this
-                    // CIF in the closure and reads through it when C invokes the callback, so the
-                    // `ffi_cif` must stay at a STABLE ADDRESS until after `ffi_call`. `Box` it so the
-                    // later move into `CallbackClosure`/the `callback_closures` Vec can't relocate it
-                    // (a by-value `Cif` here dangled that pointer → SIGSEGV in `classify_argument`).
-                    let cb_cif = Box::new(Cif::new(
-                        params.iter().map(|p| p.ffi_type()),
-                        match ret {
-                            Some(r) => r.ffi_type(),
-                            None => Type::void(),
-                        },
-                    ));
-                    // NOT `libffi::low::closure_alloc()`: on failure `ffi_closure_alloc` returns NULL
-                    // WITHOUT writing the code pointer, and that wrapper `assume_init()`s the
-                    // still-uninitialised slot (uninit read = UB) and hands back a NULL handle
-                    // `ffi_prep_closure_loc` then writes through (NULL-deref SIGSEGV). Exhausting the
-                    // exec-closure pool is REACHABLE here — an armed trampoline is leaked, not freed
-                    // (see `CallbackClosure`'s `Drop`) — so the NULL must become a clean, recoverable
-                    // Chezzi error instead of the crash the leak would otherwise walk into.
-                    let mut code: *mut c_void = std::ptr::null_mut();
-                    // SAFETY: the libffi entry point `low::closure_alloc` wraps; it writes `code` and
-                    // returns the writable closure handle, or returns NULL having written nothing.
-                    let handle = unsafe {
-                        libffi::raw::ffi_closure_alloc(
-                            std::mem::size_of::<libffi::raw::ffi_closure>(),
-                            &mut code,
-                        )
-                    } as *mut libffi::raw::ffi_closure;
-                    if handle.is_null() || code.is_null() {
-                        if !handle.is_null() {
-                            // SAFETY: allocated just above and never handed to C.
-                            unsafe { libffi::low::closure_free(handle) };
-                        }
-                        return Err(HostError {
-                            message: format!(
-                                "cannot allocate a callback trampoline for argument {i} to '{}': \
-                                 the FFI closure pool is exhausted (one trampoline leaks per \
-                                 callback-passing extern call — see gaps.md W6-8)",
-                                self.name
-                            ),
-                        });
+                        let owner = unsafe { libc::pthread_self() };
+                        let (entry, fresh) = acquire_callback_trampoline(
+                            identity,
+                            params,
+                            ret.as_deref(),
+                            owner,
+                            i,
+                            &self.name,
+                        )?;
+                        let activation = CallbackActivation { entry, fresh };
+                        cb_codes.push(activation.code());
+                        callback_activations.push(activation);
+                        slots.push(Slot::Callback(cb_codes.len() - 1));
                     }
-                    // SAFETY: `handle`/`code` are a fresh closure pair from `ffi_closure_alloc`; `cb_cif`
-                    // is the callback's CIF (kept alive in `CallbackClosure`); `callback_trampoline`
-                    // matches libffi's `RawCallback` shape; `&mut *ctx` is the live boxed userdata
-                    // (also kept alive in `CallbackClosure`, address stable behind the `Box`).
-                    let status = unsafe {
-                        libffi::raw::ffi_prep_closure_loc(
-                            handle,
-                            cb_cif.as_raw_ptr(),
-                            Some(callback_trampoline),
-                            &mut *ctx as *mut TrampolineCtx<'_> as *mut c_void,
-                            code,
-                        )
-                    };
-                    if status != libffi::raw::ffi_status_FFI_OK {
-                        // SAFETY: free the just-allocated closure before bailing (no call used it).
-                        unsafe { libffi::low::closure_free(handle) };
-                        return Err(HostError {
-                            message: format!(
-                                "failed to build callback trampoline for argument {i} to '{}'",
-                                self.name
-                            ),
-                        });
-                    }
-                    // `ManuallyDrop` because an ARMED closure is POISONED-AND-LEAKED, not freed, when
-                    // the call returns (see `CallbackClosure::drop`, which still frees an unarmed
-                    // one). The `Box`es stay — they are what pins the `ffi_cif`/userdata addresses
-                    // libffi stored above.
-                    callback_closures.push(CallbackClosure {
-                        handle,
-                        _cif: ManuallyDrop::new(cb_cif),
-                        ctx: ManuallyDrop::new(ctx),
-                    });
-                    cb_codes.push(code);
-                    slots.push(Slot::Callback(cb_codes.len() - 1));
                 }
                 // `OwnedStr`/`OptStr`/`OptOwnedStr` are RETURN-ONLY (the checker rejects them as
                 // params, resolving alias chains first). This arm should be unreachable, but we
@@ -1883,20 +2424,16 @@ impl Cffi {
         // Capture the host pointer for every callback trampoline NOW — as the final use of `host`,
         // after all `host.arg_*` reads are done. Deriving it earlier (mid-loop) would be invalidated
         // by the subsequent reborrows for trailing params under Stacked/Tree Borrows; capturing it
-        // last makes the raw pointer the live tag for the duration of `ffi_call` (where the
-        // trampoline, firing synchronously on this thread, dereferences it).
-        if !callback_closures.is_empty() {
-            let host_ptr: *mut (dyn Host + '_) = host;
-            for cc in &mut callback_closures {
-                cc.ctx.host = Some(host_ptr);
-                // ARM last, with `Release`: this publishes `host` (and every other ctx field) to
-                // whatever thread ends up invoking the trampoline, and is the flag `Drop` clears to
-                // poison the leaked allocation.
-                cc.ctx
-                    .armed
-                    .store(true, std::sync::atomic::Ordering::Release);
-            }
-        }
+        // last makes the raw pointer the live tag for the duration of `ffi_call` (where a
+        // trampoline, firing synchronously on this thread, dereferences it). The trait-object
+        // lifetime is erased for the cache-owned ctx and the active-extern frame; the `armed` +
+        // owner-thread / active-frame guards keep the pointer dereferenced only synchronously while
+        // this call's borrow is live. It is captured unconditionally because a PINNED callback C
+        // stored earlier may fire during this call even with no callback argument here.
+        let host_ptr: *mut (dyn Host + 'static) = {
+            let ptr: *mut (dyn Host + '_) = host;
+            unsafe { std::mem::transmute::<*mut (dyn Host + '_), *mut (dyn Host + 'static)>(ptr) }
+        };
 
         // Fill the pointer args now that `cstrings` won't move again. A `None` slot's `ptr_args` entry
         // was already filled (a retained/looked-up buffer) at the `CType::Str` arm above.
@@ -1948,6 +2485,21 @@ impl Cffi {
         };
         let code = CodePtr::from_ptr(self.sym as *const c_void);
 
+        // Arm each acquired trampoline only after every fallible step before the C call has
+        // succeeded, so a call that bails during marshalling/CIF construction never leaves a
+        // trampoline armed (and its cached entry can be reused or freed normally).
+        for activation in &mut callback_activations {
+            // SAFETY: `host_ptr` is the live `&mut dyn Host` for this call, published by the
+            // Release store to `armed`; `fault_ptr` points at the boxed out-slot in this frame.
+            unsafe { activation.arm(host_ptr, fault_ptr) };
+        }
+        // Publish this call as the thread's active extern door, around the C invocation (both the
+        // struct-return path and the normal path below). A pinned trampoline C stored earlier (a
+        // `signal` handler fired by `raise`, for example) reads this frame to find the live host
+        // and this call's fault out-slot. Drop restores the previous frame on every exit/unwind.
+        let mut active_extern = ActiveExternGuard::new(host_ptr, fault_ptr);
+        active_extern.activate();
+
         // A by-value struct RETURN cannot use `middle::Cif::call::<R>` (it allocates a `MaybeUninit<R>`
         // for a statically-sized `R`); drop to the raw `ffi_call` with an own sized rvalue buffer.
         if let Some(ret @ CType::Struct { .. }) = &self.ret {
@@ -1956,12 +2508,11 @@ impl Cffi {
                 retain_aliasing_str_args(v, &mut cstrings);
             }
             // A callback fired during the call may have stashed a fault; re-raise it over the result.
-            // Read the fault BEFORE dropping the closures, then drop (poisons + leaks an armed one).
+            // Disarm + return the activations to the cache FIRST, then re-raise the stashed fault.
+            drop(callback_activations);
             if let Some(err) = callback_fault.take() {
-                drop(callback_closures);
                 return Err(err);
             }
-            drop(callback_closures);
             return r;
         }
 
@@ -2129,11 +2680,11 @@ impl Cffi {
         // a retained slot is already `None` there (TICKET-060), so this outlives that drop by design.
         retain_aliasing_str_args(&ret, &mut cstrings);
         // `cstrings` / `struct_bufs` (and the other storage) are dropped here, after the call returns
-        // — never before. The callback closures are dropped last (an armed one is poisoned + leaked,
-        // NOT freed — see `CallbackClosure::drop`) — also only after the call.
+        // — never before. The callback activations are dropped last: each disarms its cached
+        // trampoline (so an idle stored pointer aborts) and returns the entry to the cache idle pool.
         drop(cstrings);
         drop(struct_bufs);
-        drop(callback_closures);
+        drop(callback_activations);
         // A callback may have stashed a fault during the call; re-raise it over the C result (stronger
         // than ctypes' swallow-to-stderr-and-return-0). The fault slot was zeroed by the trampoline.
         if let Some(err) = callback_fault.take() {

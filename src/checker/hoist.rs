@@ -1526,11 +1526,12 @@ impl Checker {
         if ok {
             return;
         }
-        // A sync scalar callback (callbacks #4): a function-typed PARAM whose every param is a C
-        // scalar (`int`/`float`/`bool`/`ptr`; widths resolve to those). PARAM-ONLY — a function-typed
-        // RETURN (`allow_void`) is rejected (no C marshalling for a returned function pointer in v1).
-        // A non-scalar part (str/struct/nested callback) falls through to the uniform error below,
-        // which names the offending function type.
+        // A sync callback (callbacks #4): a function-typed PARAM whose every param is a C scalar
+        // (`int`/`float`/`bool`/`ptr`; widths resolve to those) or a borrowed `str` (`const char*`
+        // copied into an owned Chezzi str for the call). PARAM-ONLY — a function-typed RETURN
+        // (`allow_void`) is rejected (no C marshalling for a returned function pointer in v1).
+        // A non-scalar part (struct/nested callback) or a `str` RETURN falls through to the uniform
+        // error below, which names the offending function type.
         //
         // The callback's own RETURN slot additionally accepts `nil` (void) — mirroring the top-level
         // `allow_void` split above, but scoped to the return only: a `nil` callback PARAM has no
@@ -1544,13 +1545,19 @@ impl Checker {
         } = ty
             && !allow_void
         {
-            let part_ok = |t: &Ty| {
+            let param_ok = |t: &Ty| {
+                matches!(
+                    t.scalar(),
+                    Ty::Int | Ty::Float | Ty::Bool | Ty::Ptr | Ty::Str | Ty::Unknown
+                )
+            };
+            let ret_ok = |t: &Ty| {
                 matches!(
                     t.scalar(),
                     Ty::Int | Ty::Float | Ty::Bool | Ty::Ptr | Ty::Unknown
                 )
             };
-            if params.iter().all(part_ok) && (part_ok(ret) || matches!(**ret, Ty::Nil)) {
+            if params.iter().all(param_ok) && (ret_ok(ret) || matches!(**ret, Ty::Nil)) {
                 return;
             }
         }

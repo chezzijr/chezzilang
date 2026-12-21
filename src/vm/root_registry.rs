@@ -127,6 +127,89 @@ impl FiberCtx {
     }
 }
 
+/// The run's stable callback identities: a process-unique callback token -> the rooted closure or
+/// function `Value`'s `GcRef`. The cffi trampoline cache keys on the token (never a bare `GcRef`
+/// slot, which the collector could reuse after a sweep) and the root keeps each closure and its
+/// captures alive for the run/cache lifetime. Shared (not copied) with every worker `Vm` by
+/// [`Vm::spawn_worker`]; walked by [`Vm::gc_roots`].
+#[derive(Default)]
+pub(super) struct CallbackRoots {
+    by_token: FxHashMap<u64, GcRef>,
+    token_of: FxHashMap<GcRef, u64>,
+}
+
+impl CallbackRoots {
+    /// The stable token for callback closure `g`, allocating one on first sight.
+    pub(super) fn intern(&mut self, g: GcRef) -> u64 {
+        if let Some(&token) = self.token_of.get(&g) {
+            return token;
+        }
+        let token = crate::native::cffi::next_callback_id();
+        self.by_token.insert(token, g);
+        self.token_of.insert(g, token);
+        token
+    }
+
+    /// Every rooted callback closure (GC roots).
+    pub(super) fn roots(&self) -> impl Iterator<Item = GcRef> + '_ {
+        self.by_token.values().copied()
+    }
+}
+
+/// The run's explicit `ffi.pin` table: a process-unique pin id -> the rooted callback closure `GcRef`.
+/// Shared (not copied) with every worker `Vm` by [`Vm::spawn_worker`], just like [`CallbackRoots`],
+/// and walked by [`Vm::gc_roots`]. `pin` keeps the closure and its captures alive while C may hold
+/// the trampoline pointer; `unpin` removes the root (the trampoline is poisoned and leaked by the
+/// cffi registry, never freed — C may still hold the code pointer). Keyed by `GcRef` only while the
+/// pin is live: a `GcRef` slot can be reused after a sweep, and the pin's root prevents that slot
+/// from being swept in the meantime.
+#[derive(Default)]
+pub(super) struct PinnedCallbacks {
+    by_pin: FxHashMap<u64, GcRef>,
+    pin_of: FxHashMap<GcRef, u64>,
+}
+
+impl PinnedCallbacks {
+    /// Pin callback closure `g`, allocating a process-unique pin id. A second pin of the same
+    /// callback is a recoverable error (`ffi.pin` is not reference-counted).
+    pub(super) fn pin(&mut self, g: GcRef) -> Result<u64, String> {
+        if self.pin_of.contains_key(&g) {
+            return Err(
+                "ffi.pin: this callback is already pinned; unpin it before pinning it again".into(),
+            );
+        }
+        let pin = crate::native::cffi::next_callback_id();
+        self.by_pin.insert(pin, g);
+        self.pin_of.insert(g, pin);
+        Ok(pin)
+    }
+
+    /// Unpin callback closure `g`, returning the pin id whose trampolines must be poisoned. An
+    /// unpinned/unknown callback is a recoverable error.
+    pub(super) fn unpin(&mut self, g: GcRef) -> Result<u64, String> {
+        let Some(pin) = self.pin_of.remove(&g) else {
+            return Err("ffi.unpin: this callback is not pinned".into());
+        };
+        self.by_pin.remove(&pin);
+        Ok(pin)
+    }
+
+    /// The live pin id for callback closure `g`, if any (`Host::pinned_callback_id`).
+    pub(super) fn pin_of(&self, g: GcRef) -> Option<u64> {
+        self.pin_of.get(&g).copied()
+    }
+
+    /// The rooted closure for pin id `pin`, if the pin is still live.
+    pub(super) fn closure(&self, pin: u64) -> Option<GcRef> {
+        self.by_pin.get(&pin).copied()
+    }
+
+    /// Every rooted pinned callback closure (GC roots).
+    pub(super) fn roots(&self) -> impl Iterator<Item = GcRef> + '_ {
+        self.by_pin.values().copied()
+    }
+}
+
 /// A registered context's address. Only [`RootRegistry::roots`] reads through it.
 struct CtxPtr(NonNull<FiberCtx>);
 
@@ -324,6 +407,45 @@ mod tests {
         assert_eq!(sorted(reg.roots()), [10, 11, 30, 31, 40, 41]);
         drop((a, c, d));
         assert!(reg.roots().is_empty());
+    }
+
+    #[test]
+    fn pinned_callbacks_root_until_unpin_and_reject_double_or_unknown() {
+        let mut pins = PinnedCallbacks::default();
+        let pin = pins.pin(GcRef(31)).expect("first pin");
+        assert_eq!(pins.pin_of(GcRef(31)), Some(pin));
+        assert_eq!(pins.closure(pin), Some(GcRef(31)));
+        assert_eq!(sorted(pins.roots().collect()), [31]);
+        let err = pins.pin(GcRef(31)).expect_err("double pin is recoverable");
+        assert!(err.contains("already pinned"), "{err}");
+        let err = pins
+            .unpin(GcRef(77))
+            .expect_err("unknown unpin is recoverable");
+        assert!(err.contains("not pinned"), "{err}");
+        assert_eq!(pins.unpin(GcRef(31)), Ok(pin));
+        assert!(pins.roots().next().is_none(), "unpin removes the root");
+        assert_eq!(pins.closure(pin), None);
+        assert_eq!(pins.pin_of(GcRef(31)), None);
+        let err = pins
+            .unpin(GcRef(31))
+            .expect_err("second unpin is recoverable");
+        assert!(err.contains("not pinned"), "{err}");
+    }
+
+    #[test]
+    fn callback_roots_intern_one_stable_token_per_closure() {
+        let mut roots = CallbackRoots::default();
+        let a = roots.intern(GcRef(11));
+        let b = roots.intern(GcRef(22));
+        assert_ne!(a, b, "distinct closures get distinct identities");
+        assert_eq!(
+            roots.intern(GcRef(11)),
+            a,
+            "the same closure keeps its token"
+        );
+        assert_eq!(roots.intern(GcRef(22)), b);
+        let listed = sorted(roots.roots().collect());
+        assert_eq!(listed, [11, 22]);
     }
 
     /// A context taken out of its box leaves the registry first, so a thread that is not attached to

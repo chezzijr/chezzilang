@@ -1301,6 +1301,21 @@ impl Vm {
                 .values()
                 .copied(),
         );
+        // The run's rooted FFI callback identities keep their closure values (and captures) alive
+        // for the cache lifetime.
+        work.extend(
+            self.callback_roots
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .roots(),
+        );
+        // The run's `ffi.pin` roots keep pinned callbacks (and captures) alive while C may call them.
+        work.extend(
+            self.callback_pins
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .roots(),
+        );
         work
     }
 

@@ -172,11 +172,12 @@ impl Checker {
                 | NamedArm::Protocol(_)
                 | NamedArm::Unknown => None,
             },
-            // A sync scalar callback param (callbacks #4): `fn(scalars...) -> scalar` (or `-> nil`)
-            // lowers to `CType::Callback`. Every param must lower to a C SCALAR (`is_scalar`) — a
-            // non-scalar part (str/struct/nested callback) yields `None`, so the marshal gate rejects
-            // it cleanly. (Param-only; a function-typed RETURN is rejected by `assert_marshallable`,
-            // never lowered.)
+            // A sync callback param (callbacks #4): `fn(scalar-or-str params...) -> scalar` (or
+            // `-> nil`) lowers to `CType::Callback`. Every param must lower to a C SCALAR
+            // (`is_scalar`) or a borrowed `str` (`CType::Str`, a `const char*` copied into an owned
+            // Chezzi str for the call) — a non-scalar part (struct/nested callback) or a `str`
+            // RETURN yields `None`, so the marshal gate rejects it cleanly. (Param-only; a
+            // function-typed RETURN is rejected by `assert_marshallable`, never lowered.)
             //
             // The return is `Option<Box<CType>>`, exactly like `Cffi::ret`: `None` means VOID. A
             // non-scalar return (e.g. `str`) is already rejected by `assert_marshallable` before this
@@ -196,7 +197,7 @@ impl Checker {
                 let mut cparams = Vec::with_capacity(params.len());
                 for p in params {
                     let cp = self.resolve_ctype_d(p, depth + 1)?;
-                    if !cp.is_scalar() {
+                    if !cp.is_scalar() && !matches!(cp, CType::Str) {
                         return None;
                     }
                     cparams.push(cp);

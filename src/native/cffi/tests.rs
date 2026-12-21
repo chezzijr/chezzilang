@@ -70,7 +70,7 @@ fn boxed_callback_cif_address_is_stable_across_moves() {
     // regression test breaks the build — the whole point. The pin now also covers the LEAKED
     // cif: `Drop` no longer frees the closure, so libffi may deref that `ffi_cif` long after
     // `Cffi::call` returned, and it must still sit at the address `ffi_prep_closure_loc` stored.
-    fn _cif_is_heap_pinned(c: &CallbackClosure<'_>) -> *const Cif {
+    fn _cif_is_heap_pinned(c: &CallbackClosure) -> *const Cif {
         &**c._cif
     }
     let _ = _cif_is_heap_pinned; // reference it so the compile-time guard isn't dead code
@@ -107,6 +107,10 @@ enum CbBehavior {
     Panics,
     /// `f(int) -> nil`: collect the int arg into `MockHost.collected`, return `Nil` (void).
     VoidCollect,
+    /// `f(int) -> int`: return the int arg plus this captured constant (distinct-capture tests).
+    AddConst(i64),
+    /// `f(str) -> int`: record the copied str arg in `MockHost.collected_strs` and return its length.
+    StrLenCollect,
 }
 
 /// A standalone `Host` over fixed args, for unit-testing the FFI marshalling in isolation.
@@ -121,8 +125,15 @@ struct MockHost {
     structs: Vec<Vec<NativeRet>>,
     /// Callback args: each is a [`CbBehavior`] the host's `invoke_callback` applies to the C args.
     callbacks: Vec<CbBehavior>,
+    /// Stable identity for each callback arg (the trampoline cache key). Defaults to a fresh
+    /// process-unique token per `.callback(...)`; `.callback_id(...)` lets a test reuse one.
+    callback_ids: Vec<u64>,
     /// Where `CbBehavior::VoidCollect` pushes each int arg it is invoked with.
     collected: Vec<i64>,
+    /// Where `CbBehavior::StrLenCollect` records each copied str arg it receives.
+    collected_strs: Vec<String>,
+    /// Pinned callback args: `(pin_id, behavior)` reached through `invoke_pinned_callback`.
+    pinned_callbacks: Vec<(u64, CbBehavior)>,
     // Each arg names which vec + index it lives in.
     kinds: Vec<(char, usize)>,
 }
@@ -154,11 +165,73 @@ impl MockHost {
         self.kinds.push(('S', self.structs.len() - 1));
         self
     }
-    /// Push a callback arg with the given reaction behavior.
-    fn callback(mut self, b: CbBehavior) -> Self {
+    /// Push a callback arg with the given reaction behavior and a fresh closure identity.
+    fn callback(self, b: CbBehavior) -> Self {
+        let id = next_callback_id();
+        self.callback_id(id, b)
+    }
+    /// Push a callback arg with an explicit stable closure identity (for trampoline-cache tests).
+    fn callback_id(mut self, id: u64, b: CbBehavior) -> Self {
         self.callbacks.push(b);
+        self.callback_ids.push(id);
         self.kinds.push(('C', self.callbacks.len() - 1));
         self
+    }
+    /// Push a callback arg reported as pinned under `pin_id` (drives the pinned trampoline path).
+    fn pinned_callback(mut self, pin_id: u64, b: CbBehavior) -> Self {
+        self.pinned_callbacks.push((pin_id, b));
+        self.kinds.push(('P', self.pinned_callbacks.len() - 1));
+        self
+    }
+
+    /// Apply one callback behavior to the C-scalar args (shared by sync and pinned callbacks).
+    fn apply_behavior(
+        &mut self,
+        b: CbBehavior,
+        args: &[NativeRet],
+    ) -> Result<NativeRet, HostError> {
+        match b {
+            CbBehavior::DoubleIntPlusOne => match args.first() {
+                Some(NativeRet::Int(n)) => Ok(NativeRet::Int(n * 2 + 1)),
+                other => Err(HostError {
+                    message: format!("callback expected int, got {other:?}"),
+                }),
+            },
+            CbBehavior::NegateFloat => match args.first() {
+                Some(NativeRet::Float(f)) => Ok(NativeRet::Float(-*f)),
+                other => Err(HostError {
+                    message: format!("callback expected float, got {other:?}"),
+                }),
+            },
+            CbBehavior::ReturnsError => Err(HostError {
+                message: "callback deliberately failed".into(),
+            }),
+            CbBehavior::Panics => panic!("callback deliberately panicked"),
+            CbBehavior::VoidCollect => match args.first() {
+                Some(NativeRet::Int(n)) => {
+                    self.collected.push(*n);
+                    Ok(NativeRet::Nil)
+                }
+                other => Err(HostError {
+                    message: format!("callback expected int, got {other:?}"),
+                }),
+            },
+            CbBehavior::AddConst(k) => match args.first() {
+                Some(NativeRet::Int(n)) => Ok(NativeRet::Int(n + k)),
+                other => Err(HostError {
+                    message: format!("callback expected int, got {other:?}"),
+                }),
+            },
+            CbBehavior::StrLenCollect => match args.first() {
+                Some(NativeRet::Str(s)) => {
+                    self.collected_strs.push(s.clone());
+                    Ok(NativeRet::Int(s.len() as i64))
+                }
+                other => Err(HostError {
+                    message: format!("callback expected str, got {other:?}"),
+                }),
+            },
+        }
     }
 }
 
@@ -205,6 +278,35 @@ impl Host for MockHost {
             }
         })
     }
+    fn callback_identity(&self, i: usize) -> Option<u64> {
+        let (k, idx) = *self.kinds.get(i)?;
+        if k != 'C' {
+            return None;
+        }
+        self.callback_ids.get(idx).copied()
+    }
+    fn pinned_callback_id(&self, i: usize) -> Option<u64> {
+        let (k, idx) = *self.kinds.get(i)?;
+        if k != 'P' {
+            return None;
+        }
+        self.pinned_callbacks.get(idx).map(|(pin, _)| *pin)
+    }
+    fn invoke_pinned_callback(
+        &mut self,
+        pin_id: u64,
+        args: &[NativeRet],
+    ) -> Result<NativeRet, HostError> {
+        let b = self
+            .pinned_callbacks
+            .iter()
+            .find(|(pin, _)| *pin == pin_id)
+            .map(|(_, b)| *b)
+            .ok_or_else(|| HostError {
+                message: format!("no pinned callback for pin {pin_id}"),
+            })?;
+        self.apply_behavior(b, args)
+    }
     fn invoke_callback(
         &mut self,
         arg_index: usize,
@@ -212,33 +314,7 @@ impl Host for MockHost {
     ) -> Result<NativeRet, HostError> {
         let (_, idx) = self.kinds[arg_index];
         let b = self.callbacks[idx];
-        match b {
-            CbBehavior::DoubleIntPlusOne => match args.first() {
-                Some(NativeRet::Int(n)) => Ok(NativeRet::Int(n * 2 + 1)),
-                other => Err(HostError {
-                    message: format!("callback expected int, got {other:?}"),
-                }),
-            },
-            CbBehavior::NegateFloat => match args.first() {
-                Some(NativeRet::Float(f)) => Ok(NativeRet::Float(-*f)),
-                other => Err(HostError {
-                    message: format!("callback expected float, got {other:?}"),
-                }),
-            },
-            CbBehavior::ReturnsError => Err(HostError {
-                message: "callback deliberately failed".into(),
-            }),
-            CbBehavior::Panics => panic!("callback deliberately panicked"),
-            CbBehavior::VoidCollect => match args.first() {
-                Some(NativeRet::Int(n)) => {
-                    self.collected.push(*n);
-                    Ok(NativeRet::Nil)
-                }
-                other => Err(HostError {
-                    message: format!("callback expected int, got {other:?}"),
-                }),
-            },
-        }
+        self.apply_behavior(b, args)
     }
     fn arg_str_map(&mut self, _i: usize) -> Result<Vec<(String, String)>, HostError> {
         Err(HostError {
@@ -906,6 +982,166 @@ fn callback_float_roundtrip() {
 }
 
 #[test]
+fn callback_str_arg_receives_the_copied_c_string() {
+    // `apply_s(s, f) == f(s) + 1` with `f` taking a borrowed `str` (`const char*`), copied into an
+    // owned Chezzi str for the call: f("hello") -> 5, C returns 6.
+    let so = build_callback_so();
+    let f = Cffi::new(
+        so.to_str().unwrap(),
+        "apply_s",
+        vec![
+            CType::Str,
+            CType::Callback {
+                params: vec![CType::Str],
+                ret: Some(Box::new(CType::Int32)),
+            },
+        ],
+        Some(CType::Int32),
+    )
+    .expect("dlopen apply_s");
+    let mut host = MockHost::default()
+        .string("hello")
+        .callback(CbBehavior::StrLenCollect);
+    assert_eq!(f.call(&mut host), Ok(NativeRet::Int(6)));
+    assert_eq!(host.collected_strs, vec!["hello".to_string()]);
+}
+
+#[test]
+fn callback_str_null_arg_faults_and_c_observes_zero_result() {
+    // A NULL `const char*` for a declared `str` param is a callback fault: the callback body does
+    // not run, C observes the trampoline's zeroed result, and the fault is re-raised.
+    let so = build_callback_so();
+    let f = Cffi::new(
+        so.to_str().unwrap(),
+        "apply_null_s",
+        vec![CType::Callback {
+            params: vec![CType::Str],
+            ret: Some(Box::new(CType::Int32)),
+        }],
+        Some(CType::Int32),
+    )
+    .expect("dlopen apply_null_s");
+    let mut host = MockHost::default().callback(CbBehavior::StrLenCollect);
+    let err = f
+        .call(&mut host)
+        .expect_err("a NULL str callback arg must fault");
+    assert!(
+        err.message
+            .contains("callback argument 0 is NULL for a declared `str` parameter"),
+        "{}",
+        err.message
+    );
+    assert!(
+        host.collected_strs.is_empty(),
+        "the callback body must not run for a NULL str arg"
+    );
+    let last = Cffi::new(
+        so.to_str().unwrap(),
+        "last_str_cb_ret",
+        vec![],
+        Some(CType::Int32),
+    )
+    .expect("dlopen last_str_cb_ret");
+    assert_eq!(
+        last.call(&mut MockHost::default()),
+        Ok(NativeRet::Int(0)),
+        "C must observe the zeroed callback result"
+    );
+}
+
+#[test]
+fn callback_str_non_utf8_arg_faults_and_c_observes_zero_result() {
+    // A non-UTF-8 `const char*` for a declared `str` param faults like any non-UTF-8 C string:
+    // the callback body does not run, C sees the zeroed result, and the fault is re-raised.
+    let so = build_callback_so();
+    let f = Cffi::new(
+        so.to_str().unwrap(),
+        "apply_bad_utf8_s",
+        vec![CType::Callback {
+            params: vec![CType::Str],
+            ret: Some(Box::new(CType::Int32)),
+        }],
+        Some(CType::Int32),
+    )
+    .expect("dlopen apply_bad_utf8_s");
+    let mut host = MockHost::default().callback(CbBehavior::StrLenCollect);
+    let err = f
+        .call(&mut host)
+        .expect_err("a non-UTF-8 str callback arg must fault");
+    assert!(
+        err.message.contains(
+            "callback argument 0: C string is not valid UTF-8 (first bad byte at offset 0)"
+        ),
+        "{}",
+        err.message
+    );
+    assert!(
+        host.collected_strs.is_empty(),
+        "the callback body must not run for a non-UTF-8 str arg"
+    );
+    let last = Cffi::new(
+        so.to_str().unwrap(),
+        "last_str_cb_ret",
+        vec![],
+        Some(CType::Int32),
+    )
+    .expect("dlopen last_str_cb_ret");
+    assert_eq!(
+        last.call(&mut MockHost::default()),
+        Ok(NativeRet::Int(0)),
+        "C must observe the zeroed callback result"
+    );
+}
+
+#[test]
+fn pinned_callback_str_arg_roundtrips_and_null_faults() {
+    // The pinned trampoline shares `read_c_arg`: a borrowed str arg arrives copied, and a NULL is a
+    // fault that never runs the callback body.
+    let so = build_callback_so();
+    let apply_s = Cffi::new(
+        so.to_str().unwrap(),
+        "apply_s",
+        vec![
+            CType::Str,
+            CType::Callback {
+                params: vec![CType::Str],
+                ret: Some(Box::new(CType::Int32)),
+            },
+        ],
+        Some(CType::Int32),
+    )
+    .expect("dlopen apply_s");
+    let pin = next_callback_id();
+    let mut host = MockHost::default()
+        .string("hi")
+        .pinned_callback(pin, CbBehavior::StrLenCollect);
+    assert_eq!(apply_s.call(&mut host), Ok(NativeRet::Int(3)));
+    assert_eq!(host.collected_strs, vec!["hi".to_string()]);
+
+    let apply_null_s = Cffi::new(
+        so.to_str().unwrap(),
+        "apply_null_s",
+        vec![CType::Callback {
+            params: vec![CType::Str],
+            ret: Some(Box::new(CType::Int32)),
+        }],
+        Some(CType::Int32),
+    )
+    .expect("dlopen apply_null_s");
+    let mut hostn = MockHost::default().pinned_callback(pin, CbBehavior::StrLenCollect);
+    let err = apply_null_s
+        .call(&mut hostn)
+        .expect_err("a NULL str callback arg must fault through the pinned trampoline");
+    assert!(
+        err.message
+            .contains("callback argument 0 is NULL for a declared `str` parameter"),
+        "{}",
+        err.message
+    );
+    assert!(hostn.collected_strs.is_empty());
+}
+
+#[test]
 fn callback_fault_is_reraised() {
     // A callback that returns Err must surface as `Cffi::call` returning that error (re-raised),
     // and the C side must have seen a defined (zeroed) return — no UB/abort.
@@ -1024,6 +1260,189 @@ fn callback_void_return_writes_no_result() {
     let mut host = MockHost::default().int(3).callback(CbBehavior::VoidCollect);
     assert_eq!(f.call(&mut host), Ok(NativeRet::Nil));
     assert_eq!(host.collected, vec![0, 1, 2]);
+}
+
+/// One callback identity + signature + owner thread reuses ONE cached trampoline across repeated
+/// calls (the old per-call allocation leaked a libffi closure + CIF + userdata on every call).
+#[test]
+fn callback_trampoline_is_reused_for_one_identity_and_signature() {
+    let so = build_callback_so();
+    let f = Cffi::new(
+        so.to_str().unwrap(),
+        "apply",
+        vec![
+            CType::Int32,
+            CType::Callback {
+                params: vec![CType::Int32],
+                ret: Some(Box::new(CType::Int32)),
+            },
+        ],
+        Some(CType::Int32),
+    )
+    .expect("dlopen apply");
+    let id = next_callback_id();
+    let mut host = MockHost::default()
+        .int(10)
+        .callback_id(id, CbBehavior::DoubleIntPlusOne);
+    for _ in 0..100 {
+        assert_eq!(f.call(&mut host), Ok(NativeRet::Int(22)));
+    }
+    assert_eq!(
+        cached_callback_entries(id),
+        1,
+        "repeated calls with one callback identity/signature/thread must reuse one trampoline"
+    );
+}
+
+/// Two closures with the same body shape but different captures get different identities, so they
+/// cache separate trampolines; interleaving calls keeps each wired to its own capture.
+#[test]
+fn callback_trampolines_keep_distinct_captures_apart_when_interleaved() {
+    let so = build_callback_so();
+    let f = Cffi::new(
+        so.to_str().unwrap(),
+        "apply",
+        vec![
+            CType::Int32,
+            CType::Callback {
+                params: vec![CType::Int32],
+                ret: Some(Box::new(CType::Int32)),
+            },
+        ],
+        Some(CType::Int32),
+    )
+    .expect("dlopen apply");
+    let id_a = next_callback_id();
+    let id_b = next_callback_id();
+    let mut host_a = MockHost::default()
+        .int(10)
+        .callback_id(id_a, CbBehavior::AddConst(100));
+    let mut host_b = MockHost::default()
+        .int(10)
+        .callback_id(id_b, CbBehavior::AddConst(200));
+    for _ in 0..3 {
+        assert_eq!(f.call(&mut host_a), Ok(NativeRet::Int(111)));
+        assert_eq!(f.call(&mut host_b), Ok(NativeRet::Int(211)));
+    }
+    assert_eq!(cached_callback_entries(id_a), 1);
+    assert_eq!(cached_callback_entries(id_b), 1);
+    assert_eq!(f.call(&mut host_a), Ok(NativeRet::Int(111)));
+    assert_eq!(f.call(&mut host_b), Ok(NativeRet::Int(211)));
+}
+
+/// How many pinned trampoline entries exist for `pin_id` (unit tests: reuse and poisons).
+#[cfg(test)]
+fn pinned_callback_entries(pin_id: u64) -> usize {
+    let reg = pinned_callback_registry()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    usize::from(
+        reg.get(&pin_id)
+            .is_some_and(|slot| slot.trampoline.is_some()),
+    )
+}
+
+/// An unpin racing the first extern call (poison tombstone with no trampoline yet) must make that
+/// call fault recoverably instead of installing a live, never-poisoned trampoline for the unpinned
+/// id (the finding was a captured pin id whose later acquire inserted `poisoned = false`).
+#[test]
+fn poison_pin_before_first_acquire_rejects_the_call_without_building_a_trampoline() {
+    let so = build_callback_so();
+    let apply = Cffi::new(
+        so.to_str().unwrap(),
+        "apply",
+        vec![
+            CType::Int32,
+            CType::Callback {
+                params: vec![CType::Int32],
+                ret: Some(Box::new(CType::Int32)),
+            },
+        ],
+        Some(CType::Int32),
+    )
+    .expect("dlopen apply");
+    let pin = next_callback_id();
+    poison_pin(pin);
+    let mut host = MockHost::default()
+        .int(10)
+        .pinned_callback(pin, CbBehavior::DoubleIntPlusOne);
+    let err = apply
+        .call(&mut host)
+        .expect_err("an unpinned id must not acquire a live trampoline");
+    assert!(
+        err.message.contains("this callback is no longer pinned"),
+        "{}",
+        err.message
+    );
+    assert_eq!(
+        pinned_callback_entries(pin),
+        0,
+        "no trampoline may be built after poison_pin recorded the tombstone"
+    );
+}
+
+/// A pinned callback argument gets a process-lifetime pinned trampoline (not the sync cache), reused
+/// across repeated extern calls; reusing the SAME pin with a DIFFERENT C callback signature is a
+/// recoverable error instead of passing C a mismatched-ABI code pointer.
+#[test]
+fn pinned_callback_roundtrips_reuses_one_trampoline_and_rejects_signature_change() {
+    let so = build_callback_so();
+    let apply = Cffi::new(
+        so.to_str().unwrap(),
+        "apply",
+        vec![
+            CType::Int32,
+            CType::Callback {
+                params: vec![CType::Int32],
+                ret: Some(Box::new(CType::Int32)),
+            },
+        ],
+        Some(CType::Int32),
+    )
+    .expect("dlopen apply");
+    let pin = next_callback_id();
+    let mut host = MockHost::default()
+        .int(10)
+        .pinned_callback(pin, CbBehavior::DoubleIntPlusOne);
+    for _ in 0..3 {
+        assert_eq!(apply.call(&mut host), Ok(NativeRet::Int(22)));
+    }
+    assert_eq!(
+        pinned_callback_entries(pin),
+        1,
+        "one pin gets one pinned trampoline"
+    );
+    assert_eq!(
+        cached_callback_entries(pin),
+        0,
+        "a pinned callback must not also create a sync cache entry"
+    );
+    let applyd = Cffi::new(
+        so.to_str().unwrap(),
+        "applyd",
+        vec![
+            CType::Float,
+            CType::Callback {
+                params: vec![CType::Float],
+                ret: Some(Box::new(CType::Float)),
+            },
+        ],
+        Some(CType::Float),
+    )
+    .expect("dlopen applyd");
+    let mut hostd = MockHost::default()
+        .float(2.5)
+        .pinned_callback(pin, CbBehavior::NegateFloat);
+    let err = applyd
+        .call(&mut hostd)
+        .expect_err("reusing a pin with a different signature must be recoverable");
+    assert!(
+        err.message.contains("different C callback signature"),
+        "{}",
+        err.message
+    );
+    // The original signature still works after the rejected call.
+    assert_eq!(apply.call(&mut host), Ok(NativeRet::Int(22)));
 }
 
 /// The poison abort's only value is its message, and it goes out through a raw `write(2)` (Rust's

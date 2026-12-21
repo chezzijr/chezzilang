@@ -23,7 +23,7 @@ mod poller;
 mod quiesce;
 mod root_registry;
 mod rvec;
-use root_registry::{CtxBox, RootRegistry};
+use root_registry::{CallbackRoots, CtxBox, PinnedCallbacks, RootRegistry};
 use rvec::{AllocFailed, RCell, RVec};
 pub mod sched_seed;
 mod sysmon;
@@ -1038,6 +1038,14 @@ pub struct Vm {
     /// holds the run's module objects, so a fn a task reads from a global and one it received by
     /// copy are one value. GC roots (`Vm::gc_roots`); never swapped.
     fn_values: Arc<std::sync::Mutex<fxhash::FxHashMap<FnKey, GcRef>>>,
+    /// Run-shared stable callback identities for FFI callback args (`vm/root_registry.rs`
+    /// `CallbackRoots`): process-unique token -> rooted closure/function `GcRef`. Shared with every
+    /// worker `Vm` like `fn_values`, and walked by `gc_roots`.
+    callback_roots: Arc<std::sync::Mutex<CallbackRoots>>,
+    /// Run-shared `ffi.pin` table (`vm/root_registry.rs` `PinnedCallbacks`): process-unique pin id ->
+    /// rooted callback closure `GcRef`. Shared with every worker `Vm` like `callback_roots`, and
+    /// walked by `gc_roots`. `ffi.unpin` removes the root and poisons the cffi trampolines.
+    callback_pins: Arc<std::sync::Mutex<PinnedCallbacks>>,
     /// M19 Phase 4 — per-call-site struct-field inline caches, indexed by the `ic` id baked into
     /// `GetField`/`SetField` ops (dense `0..program.field_ic_sites`). Holds field indices, not
     /// `GcRef`s, so it carries no heap state: never snapshotted, never swapped in [`Vm::swap_ctx`].

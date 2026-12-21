@@ -162,7 +162,8 @@ non-marshallable param is a compile error. The user surface (marshalling types, 
 | `ptr` | opaque `void*` handle, never auto-freed, cannot be forged from an int |
 | `owned_str` / `str?` | return-only: copy **and** libc-`free` a `malloc`'d `char*` / `NULL` → `None` (`owned_str?` composes both) |
 | Structs by value | scalar fields or nested C-marshallable structs, any depth; libffi computes the layout |
-| Sync scalar callbacks | a `fn(scalars) -> scalar` extern param becomes a libffi trampoline that C calls back synchronously; a fault is caught and re-raised |
+| Sync callbacks | a `fn(c-scalars-or-str) -> c-scalar` extern param becomes a libffi trampoline that C calls back synchronously; each callback `str` param is a borrowed `const char*` copied into an owned Chezzi `str` for the call (NULL or non-UTF-8 is a callback fault, zeroed result and re-raised); callback returns stay scalar/`ptr`/void (no `str` returns); a fault is caught and re-raised; trampolines are cached per closure identity/signature/thread and reused, with the closure and its captures rooted for the run |
+| Same-thread stored callbacks | `ffi.pin(cb)` returns the same fn type and roots the closure; C may store the pointer and call it during a later extern call on the same OS thread; `ffi.unpin(cb)` removes the root and poisons the trampoline (invoking it afterwards aborts); pinned callbacks with no active extern call or from another thread abort. Cross-thread VM re-entry stays deferred |
 | C varargs | a trailing `...`; each vararg gets C's default promotions |
 | Memory access | `std.ffi` `load_*`/`store_*` and `alloc`/`alloc_zeroed`/`free`, so `qsort`/`bsearch` of a Chezzi list works |
 
@@ -187,6 +188,16 @@ non-marshallable param is a compile error. The user surface (marshalling types, 
 - **Struct fields:** a `str`/`owned_str` field (at any depth), a recursive struct and a generic struct
   are rejected at the checker. A `bool` field is a 1-byte C `_Bool`; for an int-width C boolean field
   use `int8`/`uint8`/`int32` and test `!= 0`.
+- **Callback trampoline lifetime:** an unpinned callback trampoline is cached per `(closure identity,
+  signature, thread)` and disarmed when its extern call returns. A stored pointer invoked when idle
+  aborts with the `stored/cross-thread callbacks are not supported` message; a stored pointer invoked
+  while the same closure is active in another extern call on the same thread runs against that active
+  call (memory-safe caveat). Cached entries keep each closure and its captures rooted for the run.
+  A same-thread stored callback must be pinned with `ffi.pin(cb)` (same fn type); `ffi.unpin(cb)`
+  removes its root and poisons the trampoline (never frees it), so a later invocation aborts with
+  `pinned callback invoked after ffi.unpin`. A pinned callback invoked with no active extern call on
+  its thread, or from another thread, aborts with `pinned callback invoked with no active extern call
+  on this thread`. Pinned trampolines run only during an extern call on the same thread.
 - **Unsafe memory:** a bad pointer segfaults; double-free / use-after-free / out-of-bounds
   `store_*`/`load_*` are UB. Only the NULL base pointer is checked (a recoverable error).
 - **Blocking:** a slow C call runs inline and pins its worker (an `extern` fn is not a `Kind::Blocking`
@@ -199,10 +210,11 @@ rebuilt per call through `ffi_get_struct_offsets`, so the platform ABI is libffi
 uses a buffer of `max(struct_size, sizeof(ffi_arg))`. See `src/native/cffi.rs` and
 `examples/ffi*.chz`.
 
-**Still deferred:** `str` struct fields, stored/cross-thread callbacks, a GC-tracked auto-freed
-owned-buffer type + bulk-copy helpers + `realloc`, a custom user-named deallocator, and a Rust
-`Box<dyn Any>` "userdata" handle for compiled-in Rust libraries. Design notes and the callback
-feasibility ladder: [`ffi-and-packaging.md`](../../design/ffi-and-packaging.md).
+**Still deferred:** `str` struct fields, cross-thread callbacks / VM re-entry (same-thread stored
+callbacks ship via `ffi.pin`/`ffi.unpin`), a GC-tracked auto-freed owned-buffer type + bulk-copy
+helpers + `realloc`, a custom user-named deallocator, and a Rust `Box<dyn Any>` "userdata" handle
+for compiled-in Rust libraries. Design notes and the callback feasibility ladder:
+[`ffi-and-packaging.md`](../../design/ffi-and-packaging.md).
 
 ## Type conversions & casting
 

@@ -1,6 +1,7 @@
 # Chezzi — FFI deepening & package distribution
 
-**Status: proposal, not started** (stored/cross-thread callbacks, the opaque-handle "userdata" value,
+**Status: proposal, not started** (cross-thread callbacks / VM re-entry — same-thread stored
+callbacks ship via `ffi.pin`/`ffi.unpin`, §1b — the opaque-handle "userdata" value,
 and the package registry). The shipped FFI surface is in
 [`spec.md`](../reference/spec/01-overview-and-features.md) "Native FFI" and the `extern "lib":` chapter of the syntax
 reference.
@@ -27,7 +28,7 @@ reference.
 | Mechanism | Rust `fn` compiled into the `chezzi` binary, registered in `native_members` | `dlopen` + `dlsym` + `libffi` at module init |
 | Lives in | `src/native/` (`Host`/`NativeRet`/`NativeFn`) | `src/native/cffi.rs` |
 | Used by | `std.math`/`io`/`os`/`fs`/`time`/`regex`/`request`/`net` | user `extern "lib":` blocks |
-| Crosses | `NativeRet`/`NativeArg` (primitives, list, struct, map, `T!E`, `T?`) | C scalars, fixed-width ints, `float32`, `bool` ↔ `_Bool`, `str` → `char*`, opaque `ptr`, flat-scalar structs by value, C varargs, sync scalar callbacks |
+| Crosses | `NativeRet`/`NativeArg` (primitives, list, struct, map, `T!E`, `T?`) | C scalars, fixed-width ints, `float32`, `bool` ↔ `_Bool`, `str` → `char*`, opaque `ptr`, flat-scalar structs by value, C varargs, sync callbacks (C-scalar or borrowed-`str` params, C-scalar/`ptr`/void returns) |
 | State | none: `NativeFn` is a bare `fn` pointer | none |
 | Recompile to add? | yes: statically linked | no: dlopen at runtime |
 
@@ -35,7 +36,8 @@ Both seams follow the CPython built-in-C-module model. Neither can hold a live f
 calls. The checker is the one extern-type resolver: it records the resolved, width-bearing C type of
 each param and return, and both backends read that table.
 
-**Shipped slices** (design notes in the history record): sync scalar callbacks; pointer-deref
+**Shipped slices** (design notes in the history record): sync callbacks (including borrowed-`str`
+params); same-thread stored callbacks (`ffi.pin`/`ffi.unpin`); pointer-deref
 `ffi.load_*`/`store_*`; the C-buffer layer `ffi.alloc`/`alloc_zeroed`/`free`; C variadics
 (TICKET-217); `bool` = C `_Bool`.
 
@@ -47,32 +49,57 @@ A callback that C keeps and calls after the extern call returns, or calls from i
 Event-driven libraries need it (GLib/GTK signals, libuv, libcurl progress, SDL audio, GLFW input,
 `signal`, `atexit`).
 
-**Today the deferral is loud, not UB.** When the extern call returns, the trampoline is disarmed and
-leaked. A later call from C prints this to stderr and calls `abort()` (SIGABRT, shell status 134):
+**Same-thread stored callbacks now ship via `ffi.pin` / `ffi.unpin`; cross-thread re-entry stays
+deferred.** `ffi.pin[F](cb: F) -> F` returns the same function value and entries the closure in the
+run-shared `PinnedCallbacks` table (`vm/root_registry.rs`), which `Vm::gc_roots` walks. `ffi.unpin`
+removes the root and calls `cffi::poison_pin`, marking the pin's process-lifetime trampolines
+poisoned (the pointer is leaked, never freed, because C may still hold it). A pinned trampoline
+checks its poison flag, then the thread's active extern-call frame (installed as an RAII guard around
+every `ffi_call`): with an active door it reads the C args, calls
+`Host::invoke_pinned_callback`, and stashes the first fault into that extern call's fault slot so the
+call re-raises it. There is no per-call host pointer in a pinned trampoline; it never re-enters the
+VM off a door.
+
+An UNPINNED trampoline is still cached per `(closure identity, C signature, owner thread)` and
+reused, so repeated extern calls with one closure allocate one trampoline instead of leaking one per
+call. The cache is keyed by a stable process-unique identity interned in the VM's run-shared
+`CallbackRoots` table (never a bare `GcRef` slot), and it keeps each cached closure and its captures
+rooted for the run/cache lifetime (bounded by distinct closure values). When its extern call returns,
+the cached trampoline is disarmed. A later call from C prints this to stderr and calls `abort()`
+(SIGABRT, shell status 134):
 
 ```
 chezzi FFI: callback invoked after the extern call that received it returned; stored/cross-thread callbacks are not supported
 ```
 
-A call from another thread during the extern call aborts with
+An unpinned callback called from another thread during the extern call aborts with
 `chezzi FFI: callback invoked from a thread other than the one that made the extern call; stored/cross-thread callbacks are not supported`.
-Each callback-passing call leaks one trampoline + CIF + userdata (~400 B and a share of a W^X page
-pair). When libffi's pool cannot grow, the call fails with the recoverable error
+Caveat: if C stores an unpinned pointer and invokes it while the same closure is active in another
+extern call on the same thread, it runs against that active extern call (memory-safe); idle and
+off-thread calls still abort. When libffi's pool cannot grow (many distinct callback
+closures/signatures/threads), the call fails with the recoverable error
 `cannot allocate a callback trampoline for argument N to 'f': the FFI closure pool is exhausted`.
-Upgrade path for the leak: cache one trampoline per (closure identity, signature).
 
-**Two new pieces are needed:**
+A pinned callback aborts loudly with distinct raw-`write(2)` messages in the two unsupported cases:
+after `ffi.unpin` (`chezzi FFI: pinned callback invoked after ffi.unpin; ...`) and with no active
+extern call on the current thread / on a foreign thread (`chezzi FFI: pinned callback invoked with no
+active extern call on this thread; ...`). Re-pinning an already-pinned callback, unpinning one that
+is not pinned, and reusing one pin with a different C callback signature are recoverable errors.
 
-- **A callback registry** that GC-roots the closure and its captures until an explicit
-  `unregister`; C gives no "done" signal. `ctypes` leaves this to the user and crashes when the user
-  forgets; a registry makes Chezzi safe by construction.
-- **Thread-safe VM re-entry.** This is the gating decision. `ctypes` relies on the GIL. The M:N
-  engine has no GIL. Options: a mini-GIL (one global lock for all C → Chezzi re-entry), or
-  thread-marshalling that moves the call onto the owning fiber's thread (Node N-API
-  `threadsafe_function`, JNI `AttachCurrentThread`).
+**One piece is still needed:**
+
+- **Thread-safe VM re-entry.** This is the gating decision for cross-thread callbacks (audio
+  callbacks, event loops on library threads). `ctypes` relies on the GIL. The M:N engine has no GIL.
+  Options: a mini-GIL (one global lock for all C → Chezzi re-entry), or thread-marshalling that moves
+  the call onto the owning fiber's thread (Node N-API `threadsafe_function`, JNI
+  `AttachCurrentThread`). A pinned callback invoked from a foreign thread today aborts with the
+  no-active-extern-door message rather than re-entering the VM.
 
 The callback fault rule carries forward: a faulting callback writes a zeroed return value, and the
-fault is re-raised as the extern call's own error (`ctypes` prints to stderr and returns 0).
+fault is re-raised as the extern call's own error (`ctypes` prints to stderr and returns 0). A
+callback `str` parameter is a borrowed `const char*` copied into an owned Chezzi `str` for the call;
+a NULL pointer or non-UTF-8 bytes takes that same fault path before the callback body runs. Callback
+returns stay scalar/`ptr`/void, so `str`/`owned_str` returns are rejected.
 
 ### C buffers
 
@@ -177,7 +204,7 @@ cannot `chezzi add burn` against an installed binary.
 |---|---|---|
 | **A. Recompile-the-world** (Zig-like) | vendored Rust crate + glue; `chezzi build` links a project-specific binary | ABI-safe and simple; every native dep is a Rust rebuild; needs the Rust toolchain |
 | **B. Dynamic plugins** (CPython C-ext) | prebuilt `cdylib`; `chezzi` dlopens it at module init | no user rebuild; needs a frozen `repr(C)` seam ABI |
-| **C. C-ABI wrapper** (`extern "lib":`) | manifest → a system `.so` + Chezzi wrapper source | mostly built (see §1); stored/cross-thread callbacks abort (§1b) |
+| **C. C-ABI wrapper** (`extern "lib":`) | manifest → a system `.so` + Chezzi wrapper source | mostly built (see §1); unpinned stored callbacks abort and cross-thread callbacks abort (§1b; same-thread stored callbacks use `ffi.pin`/`ffi.unpin`) |
 
 ### 6.3 Rust has no stable ABI
 

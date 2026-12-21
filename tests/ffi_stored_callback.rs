@@ -329,11 +329,12 @@ print("errs={{errs}} hwm={{hw}}")
     }
 }
 
-/// The accepted per-call leak makes libffi's exec-closure pool exhaustible. That must surface as a
-/// clean, recoverable Chezzi error — `libffi::low::closure_alloc()` would instead `assume_init()` an
+/// A program that creates many DISTINCT callback closures (each with its own identity, so each
+/// caches a trampoline) makes libffi's exec-closure pool exhaustible. That must surface as a clean,
+/// recoverable Chezzi error — `libffi::low::closure_alloc()` would instead `assume_init()` an
 /// uninitialised code pointer and hand `ffi_prep_closure_loc` a NULL handle to write through
-/// (SIGSEGV), i.e. the leak would have traded a crash on an UNSUPPORTED stored callback for a crash
-/// on the SUPPORTED during-the-call `qsort` one.
+/// (SIGSEGV). Repeated calls with the SAME closure reuse one trampoline and no longer grow the
+/// pool; this loop passes a fresh closure value each iteration to force distinct identities.
 #[test]
 fn exhausted_closure_pool_faults_cleanly_instead_of_crashing() {
     // The program caps its OWN address space (via libc `setrlimit`) once the interpreter is up —
@@ -372,7 +373,9 @@ buf := ffi.alloc(16)
 ffi.store_int64_at(buf, 0, 9)
 ffi.store_int64_at(buf, 8, 4)
 for i in 0..2000000:
-    r := recover: qsort(buf, 2, 8, cmp)
+    c := fn(a: ffi.ptr, b: ffi.ptr) -> int:
+        return cmp(a, b) + (i - i)
+    r := recover: qsort(buf, 2, 8, c)
     match r:
         ?v: pass
         !e:
@@ -400,4 +403,196 @@ print("survived")
             String::from_utf8_lossy(&out.stderr)
         );
     }
+}
+
+/// A repeated callback-passing extern call with the SAME Chezzi callback (identity + signature +
+/// thread) must reuse one cached trampoline instead of leaking a fresh libffi closure + CIF +
+/// userdata on every call. Before the cache, a 50,000-call `qsort` loop grew peak RSS by ~20 MB and
+/// added hundreds of `/proc/self/maps` VMAs (one W^X page pair per ~130 leaked closures). Measured
+/// across two processes (0 vs 50,000 iterations) after the runtime's warm-up print, so the growth
+/// check measures the callback path itself.
+#[test]
+fn repeated_callback_calls_reuse_one_trampoline() {
+    let src = |iters: usize| {
+        format!(
+            r#"{PROC_FIELD}
+import std.ffi
+import ptr from std.ffi
+
+extern "libc.so.6":
+    fn qsort(base: ffi.ptr, n: int, size: int, cmp: fn(ffi.ptr, ffi.ptr) -> int) -> None
+
+fn cmp(a: ffi.ptr, b: ffi.ptr) -> int:
+    x := ffi.load_int64_at(a, 0)
+    y := ffi.load_int64_at(b, 0)
+    if x < y:
+        return -1
+    if x > y:
+        return 1
+    return 0
+
+fn maps_lines() -> int:
+    match io.read_file("/proc/self/maps"):
+        ?s:
+            n := 0
+            for line in s.split("\n"):
+                if line.len() > 0:
+                    n += 1
+            return n
+        !_:
+            return -1
+
+print("warm")
+buf := ffi.alloc(16)
+ffi.store_int64_at(buf, 0, 9)
+ffi.store_int64_at(buf, 8, 4)
+for i in 0..{iters}:
+    qsort(buf, 2, 8, cmp)
+ffi.free(buf)
+hw := field("VmHWM:")
+mc := maps_lines()
+print("hwm={{hw}}")
+print("maps={{mc}}")
+"#
+        )
+    };
+    const ITERS: usize = 50_000;
+    let measure = |iters: usize| -> (i64, i64) {
+        let t = TmpDir::new();
+        let entry = t.write("main.chz", &src(iters));
+        let out = chezzi(&entry);
+        let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            out.status.success(),
+            "the qsort loop must run successfully; stdout: {stdout} stderr: {stderr}"
+        );
+        let parse = |key: &str| -> i64 {
+            stdout
+                .lines()
+                .find_map(|l| l.strip_prefix(key))
+                .and_then(|v| v.parse::<i64>().ok())
+                .unwrap_or_else(|| {
+                    panic!("missing/invalid {key} in stdout: {stdout} stderr: {stderr}")
+                })
+        };
+        (parse("hwm="), parse("maps="))
+    };
+    let (base_hwm, base_maps) = measure(0);
+    let (loop_hwm, loop_maps) = measure(ITERS);
+    assert!(
+        base_hwm > 0 && base_maps > 0,
+        "the /proc/self probes must have worked (hwm={base_hwm}, maps={base_maps})"
+    );
+    assert!(
+        loop_hwm - base_hwm < 8_000,
+        "repeated calls with the same callback must reuse one trampoline, not leak per call: \
+         peak RSS grew {base_hwm} kB -> {loop_hwm} kB over {ITERS} calls"
+    );
+    assert!(
+        loop_maps - base_maps < 50,
+        "repeated calls with the same callback must reuse one trampoline, not leak per call: \
+         /proc/self/maps grew {base_maps} -> {loop_maps} lines over {ITERS} calls"
+    );
+}
+
+/// `ffi.unpin(h)` poisons the pinned trampoline's code pointer (C may still hold it). C then stores
+/// the pointer via `signal` and invokes it later during `raise`: the stale pointer must abort
+/// loudly with the pinned-poison message, never run the Chezzi body and never use-after-free.
+#[test]
+fn pinned_callback_after_unpin_aborts_loudly() {
+    const SRC: &str = r#"import std.ffi
+
+extern "libc.so.6":
+    fn signal(sig: int, h: fn(int) -> int) -> ffi.ptr
+    fn raise(sig: int) -> int
+
+fn handler(sig: int) -> int:
+    print("PINNED BODY RAN", sig)
+    return 0
+
+h := ffi.pin(handler)
+_ := signal(10, h)
+ffi.unpin(h)
+_ := raise(10)
+print("NO ABORT")
+"#;
+    let t = TmpDir::new();
+    let entry = t.write("main.chz", SRC);
+    let out = chezzi(&entry);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(
+        out.status.signal(),
+        Some(libc::SIGABRT),
+        "a pinned callback invoked after ffi.unpin must abort, got status {:?} signal {:?}; \
+         stdout: {stdout} stderr: {stderr}",
+        out.status.code(),
+        out.status.signal(),
+    );
+    assert!(
+        stderr.contains("pinned callback invoked after ffi.unpin"),
+        "the abort must name the unpinned pin; stderr: {stderr}"
+    );
+    assert!(
+        !stdout.contains("PINNED BODY RAN") && !stdout.contains("NO ABORT"),
+        "the poisoned pinned trampoline must never run the Chezzi body; stdout: {stdout}"
+    );
+    assert!(
+        !out.status.core_dumped(),
+        "the deliberately-aborting child must not dump core"
+    );
+}
+
+/// A pinned callback invoked on an OS thread other than the one with an active extern call has no
+/// extern door there: it aborts loudly with the no-door message (distinct from the unpin message),
+/// never re-enters the VM off-thread.
+#[test]
+fn pinned_callback_from_foreign_thread_aborts_loudly() {
+    const SRC: &str = r#"import std.ffi
+
+extern "libc.so.6":
+    fn pthread_create(t: ffi.ptr, attr: ffi.ptr, f: fn(ffi.ptr) -> ffi.ptr, arg: ffi.ptr) -> int
+    fn usleep(us: int) -> int
+
+fn worker(a: ffi.ptr) -> ffi.ptr:
+    print("VM RE-ENTERED OFF-THREAD")
+    return ffi.null()
+
+h := ffi.pin(worker)
+tid := ffi.alloc(8)
+rc := pthread_create(tid, ffi.null(), h, ffi.null())
+print("created {rc}")
+_ := usleep(2000000)
+print("NO ABORT")
+"#;
+    let t = TmpDir::new();
+    let entry = t.write("main.chz", SRC);
+    let out = chezzi(&entry);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(
+        out.status.signal(),
+        Some(libc::SIGABRT),
+        "a pinned callback invoked from a foreign thread must abort, got status {:?} signal \
+         {:?}; stdout: {stdout} stderr: {stderr}",
+        out.status.code(),
+        out.status.signal(),
+    );
+    assert!(
+        stderr.contains("pinned callback invoked with no active extern call on this thread"),
+        "the foreign-thread abort must name the missing same-thread extern door; stderr: {stderr}"
+    );
+    assert!(
+        !stderr.contains("pinned callback invoked after ffi.unpin"),
+        "a foreign-thread pinned abort is not the after-unpin poison; stderr: {stderr}"
+    );
+    assert!(
+        !stdout.contains("VM RE-ENTERED OFF-THREAD") && !stdout.contains("NO ABORT"),
+        "the foreign thread must never run the Chezzi callback body; stdout: {stdout}"
+    );
+    assert!(
+        !out.status.core_dumped(),
+        "the deliberately-aborting child must not dump core"
+    );
 }

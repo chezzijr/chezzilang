@@ -47,8 +47,12 @@ pub(crate) static CB_SO_COUNTER: std::sync::atomic::AtomicUsize =
 /// exports `int apply(int x, int (*f)(int)) { return f(x) + 1; }`,
 /// `double applyd(double x, double (*f)(double)) { return f(x); }`,
 /// `int apply2(int (*f)(int), int x) { return f(x) + 1; }` (callback-FIRST, for the not-last
-/// arg path), and `void each(int n, void (*f)(long)) { ... }` (a void-returning callback, the
-/// commonest C callback shape) — enough to round-trip an int and a float callback synchronously.
+/// arg path), `void each(int n, void (*f)(long)) { ... }` (a void-returning callback, the
+/// commonest C callback shape), and the borrowed-`str` callback fixtures `apply_s` (passes a
+/// `const char*` to `f`, returns `f(s) + 1`), `apply_null_s` (calls `f(NULL)`), `apply_bad_utf8_s`
+/// (calls `f` with a non-UTF-8 C string), and `last_str_cb_ret` (the raw int `f` returned, so a
+/// faulting callback's zeroed result is observable from C) — enough to round-trip int, float and
+/// `str` callbacks synchronously.
 /// Built with the system `cc` (the same toolchain the FFI
 /// tests already require: a unix LP64 host with libc/libm); a `cc` failure `panic!`s the test
 /// loudly rather than silently skipping (matching how `dlopen` failures are asserted, not skipped).
@@ -75,6 +79,17 @@ int apply2(int (*f)(int), int x) { return f(x) + 1; }
 struct R { int32_t a; int64_t b; double c; };
 void* mkrec(void) { static struct R r = { -3, 70000, 2.5 }; return &r; }
 void each(int n, void (*f)(long)) { for (long i = 0; i < n; i++) f(i); }
+/* Borrowed `str` callback fixtures: C hands f a `const char*`; last_s_cb records the raw int f
+   returned (0 when a faulting callback returns the trampoline's zeroed result). */
+static int last_s_cb = -1;
+int apply_s(const char *s, int (*f)(const char *)) { last_s_cb = f(s); return last_s_cb + 1; }
+int apply_null_s(int (*f)(const char *)) { last_s_cb = f(0); return last_s_cb; }
+int apply_bad_utf8_s(int (*f)(const char *)) {
+    static const char bad[] = { (char)0xff, (char)0xfe, 0 };
+    last_s_cb = f(bad);
+    return last_s_cb;
+}
+int last_str_cb_ret(void) { return last_s_cb; }
 "#,
     )
     .expect("write apply.c");

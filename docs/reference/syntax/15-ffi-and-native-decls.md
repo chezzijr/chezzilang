@@ -144,25 +144,86 @@ print(ffi.load_str(buf))                                    # x-42-3.14
 
 ### Callbacks
 
-**Sync scalar callbacks.** A `fn(...)` extern param passes a Chezzi closure to C as a function pointer
+**Sync callbacks.** A `fn(...)` extern param passes a Chezzi closure to C as a function pointer
 that C calls during the extern call. Params must be C scalars (`int`/`float`/`bool`/`ptr`/`int8`..
-`uint64`; no `str`, struct or nested callback); the return may also be `None` (as `ctypes.CFUNCTYPE(None, ...)`):
+`uint64`) or a borrowed `str` (`const char*`); no struct or nested callback. The return must be a C
+scalar or `None` (as `ctypes.CFUNCTYPE(None, ...)`) — a callback `str`/`owned_str` return is
+rejected (use a `ptr` return for a C buffer):
 
 ```chezzi
 extern "libapply.so":
-    # f is a sync scalar callback: C calls it back during apply(), on this thread.
+    # f is a sync callback: C calls it back during apply(), on this thread.
     fn apply(x: int, f: fn(int) -> int) -> int
+    fn apply_s(s: str, f: fn(str) -> int) -> int
 
 print(apply(10, fn(n: int) -> int: n * n))   # C runs f(10) -> 100, then returns 100 + 1 = 101
+print(apply_s("hello", fn(s: str) -> int: s.len()))   # C runs f("hello") -> 5, returns 6
 ```
 
+- A callback `str` parameter is a borrowed `const char*`, copied into an owned Chezzi `str` for the
+  call (the C buffer is never retained). A `NULL` pointer or non-UTF-8 bytes is a callback fault
+  before the callback body runs: C sees a zeroed result and the extern call re-raises the error
+  (a NULL reports `callback argument N is NULL for a declared str parameter`; non-UTF-8 reports the
+  C-string UTF-8 fault naming the bad byte offset).
 - A fault (or panic) in the callback is re-raised as the extern call's error (recoverable; CPython's
   `ctypes` prints it and returns `0`). The callback runs on the calling thread.
 - If C calls it again after a fault (`qsort` keeps comparing), the FIRST fault is re-raised; later calls
   run no Chezzi code and return zero. C's loop still runs to its end.
 
-**A callback that C stores aborts the process.** The trampoline is valid only during the extern call.
-If C keeps it (`signal`, `atexit`, GLib/GTK, `pthread_cleanup_*`) and calls it later:
+**Stored callbacks: `ffi.pin` / `ffi.unpin`.** An unpinned trampoline is valid only during the extern
+call that received it. To let C keep a callback pointer and call it during a **later extern call on
+the same thread** (`signal`/`raise`, GLib/GTK, `pthread_cleanup_*`), pin the callback first:
+
+```chezzi
+import std.ffi
+
+extern "libc":
+    fn signal(sig: int, h: fn(int) -> int) -> ffi.ptr
+    fn raise(sig: int) -> int
+
+handler := fn(sig: int) -> int:
+    print("signal", sig)
+    return 0
+
+h := ffi.pin(handler)   # same fn type as handler
+signal(10, h)           # C stores the pinned trampoline pointer
+_ := raise(10)          # C calls handler DURING this extern call
+ffi.unpin(h)            # release the root; poison the stored pointer
+```
+
+- `ffi.pin[F](cb: F) -> F` returns the SAME function value/type, so it is accepted wherever the
+  callback parameter is expected. It roots the closure and its captures (the pin table is a GC root)
+  until `ffi.unpin`. Pinning an already-pinned callback is a recoverable error:
+  `ffi.pin: this callback is already pinned; unpin it before pinning it again`. A non-callable
+  argument is rejected by the checker (`ffi.pin: expected a function value, found int`).
+- `ffi.unpin[F](cb: F) -> None` removes the root and poisons every trampoline created for that pin
+  (the pointer is leaked, never freed, because C may still hold it). Unpinning a callback that is not
+  pinned is a recoverable error: `ffi.unpin: this callback is not pinned`.
+- A pinned callback runs only when the CURRENT thread has an active extern call (`signal` above fired
+  it during `raise`). Its fault (or panic) writes a zeroed C result, and the FIRST fault is stashed
+  into the active extern call and re-raised as that call's error.
+- One pin has one C callback signature. Reusing the same pin at a parameter with a different callback
+  signature is a recoverable error (`pinned callback argument N to 'f' has a different C callback
+  signature ...`), not an ABI mismatch.
+- Invoking a pinned callback **after `ffi.unpin`** aborts loudly (raw `write(2)` + SIGABRT):
+
+  ```
+  chezzi FFI: pinned callback invoked after ffi.unpin; the stored pointer is poisoned and cannot be called
+  ```
+
+- Invoking a pinned callback **with no active extern call on the current thread** — an async signal
+  while the VM runs, `atexit`, or a C-spawned thread — aborts loudly with a different message:
+
+  ```
+  chezzi FFI: pinned callback invoked with no active extern call on this thread; pinned callbacks run only during an extern call on the same thread
+  ```
+
+  Buffered stdout is lost on either abort, as on any crash. Cross-thread VM re-entry is still not
+  supported: only the same-thread extern door can run a pinned callback.
+
+**An UNPINNED callback that C stores aborts the process.** The trampoline is valid only during the
+extern call that received it. If C keeps an unpinned pointer (`signal`, `atexit`, GLib/GTK,
+`pthread_cleanup_*`) and calls it later:
 
 ```
 chezzi FFI: callback invoked after the extern call that received it returned; stored/cross-thread callbacks are not supported
@@ -176,9 +237,22 @@ chezzi FFI: callback invoked from a thread other than the one that made the exte
 
 - The message goes to fd 2 and the process dies with SIGABRT (status 134). Buffered stdout is lost, as
   on any crash. The checker cannot catch this: the same `fn(int) -> int` param is correct for `qsort`.
-- Each extern call that passes a callback leaks its trampoline (about 400 B plus a page pair from
-  libffi's pool). When the pool is full the call raises the recoverable error `cannot allocate a callback
-  trampoline for argument N to 'f': the FFI closure pool is exhausted`.
+- An UNPINNED trampoline is cached per `(callback identity, C signature, owner thread)` and reused by
+  repeated extern calls passing the same closure value, so a hot `qsort` loop allocates one
+  trampoline, not one per call. Distinct closure values (for example two closures sharing a body but
+  capturing different values) have distinct identities and separate trampolines. The cache roots each
+  callback closure and its captures for the run, so it holds one trampoline per distinct `(closure,
+  signature, thread)`.
+- Pinned callbacks do NOT use that sync cache: each pin gets its own process-lifetime pinned
+  trampoline keyed by pin id (one C signature), so a pinned closure's captures are rooted by the pin
+  table and released on `ffi.unpin`.
+- When an unpinned extern call returns its cached trampoline is disarmed, not freed. Caveat: if C
+  invokes a stored unpinned pointer while the same closure is active in another extern call on the
+  same thread, the call runs against that active extern call (memory-safe); idle and off-thread
+  invocations still abort as above.
+- When libffi's closure pool cannot grow (a program creating many distinct callback closures,
+  signatures or threads), the call raises the recoverable error `cannot allocate a callback trampoline
+  for argument N to 'f': the FFI closure pool is exhausted`.
 
 ### C output
 
@@ -397,9 +471,10 @@ See [`examples/ffi_int.chz`](../../../examples/ffi_int.chz).
   original bytes on the next lookup.
 - **Extern calls are not serialized** across workers. A non-reentrant C function (`strtok`,
   `gmtime`/`localtime`, `setlocale`, static-buffer APIs) races when several tasks call it.
-- **Not supported:** stored or cross-thread callbacks (they abort, above), a GC-tracked auto-freed buffer type, bulk-copy helpers, `realloc`, a
-  custom deallocator, `str`/`owned_str` struct fields, and Rust `Box<dyn Any>` userdata. Design notes:
-  [`ffi-and-packaging.md`](../../design/ffi-and-packaging.md) §1b.
+- **Not supported:** cross-thread callbacks / VM re-entry (they abort, above; same-thread stored
+  callbacks work via `ffi.pin`/`ffi.unpin`), a GC-tracked auto-freed buffer type, bulk-copy helpers,
+  `realloc`, a custom deallocator, `str`/`owned_str` struct fields, and Rust `Box<dyn Any>` userdata.
+  Design notes: [`ffi-and-packaging.md`](../../design/ffi-and-packaging.md) §1b.
 
 ## 12c. `native fn` / `native ctor` — universe-builtin signatures in Chezzi (prelude/std-only)
 

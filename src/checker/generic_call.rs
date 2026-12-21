@@ -615,6 +615,21 @@ impl Checker {
             &mut subst_map,
             span,
         );
+        // `std.ffi.pin` / `unpin` are typed `native fn pin[F](cb: F) -> F` / `unpin[F](cb: F) -> None`.
+        // The generic pass would happily instantiate `F` to any value type; a pin only makes sense for
+        // a callable (and the checker preserves that same fn type for the pin), so reject a non-fn F
+        // here with one clear message. Gated on `sig.native.is_some()` so a user generic `fn pin[F]`
+        // is untouched; `Unknown` is left to the downstream diagnostic.
+        if sig.native.is_some()
+            && matches!(name, "pin" | "unpin")
+            && let Some(ty) = subst_map.get("F")
+            && !matches!(ty, Ty::Func { .. } | Ty::Unknown)
+        {
+            self.error(
+                span,
+                format!("ffi.{name}: expected a function value, found {ty}"),
+            );
+        }
         // M24 — half two of the static-witness contract, recorded LAST: `recover_return_only_params`
         // above can still bind a param that `enforce_bounds` never saw, so anything earlier would
         // read a param as un-determined that the call actually pins.

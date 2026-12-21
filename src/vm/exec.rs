@@ -196,6 +196,8 @@ impl Vm {
             module_objs,
             str_intern: fxhash::FxHashMap::default(),
             fn_values: Arc::default(),
+            callback_roots: Arc::default(),
+            callback_pins: Arc::default(),
             field_ic,
             method_ic,
             #[cfg(feature = "jit")]

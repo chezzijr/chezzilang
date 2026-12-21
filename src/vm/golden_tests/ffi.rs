@@ -205,6 +205,23 @@ fn callback_void_return_runs() {
 }
 
 #[test]
+fn callback_str_param_receives_copied_text() {
+    // End-to-end: C passes a `const char*` to a Chezzi callback declared `fn(str) -> int`, copying
+    // the bytes into an owned str for the call. `apply_s` returns f(s) + 1 -> 5 + 1 = 6. NULL and
+    // non-UTF-8 C strings fault before the callback runs; C observes the zeroed result (0).
+    let so = build_callback_so();
+    let src = format!(
+        "extern \"{}\":\n    fn apply_s(s: str, f: fn(str) -> int) -> int\n    fn apply_null_s(f: fn(str) -> int) -> int\n    fn apply_bad_utf8_s(f: fn(str) -> int) -> int\n    fn last_str_cb_ret() -> int\n\nfn show_cb(s: str) -> int:\n    print(s)\n    return s.len()\n\nprint(apply_s(\"hello\", show_cb))\nr1 := recover: apply_null_s(show_cb)\nprint(r1)\nprint(last_str_cb_ret())\nr2 := recover: apply_bad_utf8_s(show_cb)\nprint(r2)\nprint(last_str_cb_ret())\n",
+        so.to_str().unwrap()
+    );
+    let out = crate::vm::run_capture(&src).expect("run");
+    assert_eq!(
+        out,
+        "hello\n6\n!callback argument 0 is NULL for a declared `str` parameter\n0\n!callback argument 0: C string is not valid UTF-8 (first bad byte at offset 0); read the raw bytes with ffi.load_uint8_at\n0\n"
+    );
+}
+
+#[test]
 fn callback_float_runs() {
     let so = build_callback_so();
     let src = format!(
@@ -213,6 +230,33 @@ fn callback_float_runs() {
     );
     let out = crate::vm::run_capture(&src).expect("run");
     assert_eq!(out, "3.5\n");
+}
+
+#[test]
+fn callback_repeated_calls_with_one_closure_keep_working() {
+    // The same closure passed to the same extern fn repeatedly reuses its cached trampoline; each
+    // call must disarm and re-arm cleanly and still run the Chezzi body.
+    let so = build_callback_so();
+    let src = format!(
+        "extern \"{}\":\n    fn apply(x: int, f: fn(int) -> int) -> int\n\nk := 5\nc := fn(n: int) -> int: n + k\nprint(apply(10, c))\nprint(apply(20, c))\n",
+        so.to_str().unwrap()
+    );
+    let out = crate::vm::run_capture(&src).expect("run");
+    assert_eq!(out, "16\n26\n");
+}
+
+#[test]
+fn callback_closures_with_distinct_captures_stay_wired_to_their_own_capture() {
+    // Two closures share one body shape but capture different mutable locals; the cache keys on
+    // closure identity, and interleaving the calls (plus writes to each capture) keeps each
+    // closure wired to its own captured cell.
+    let so = build_callback_so();
+    let src = format!(
+        "extern \"{}\":\n    fn apply(x: int, f: fn(int) -> int) -> int\n\nfn make(start: int) -> fn(int) -> int:\n    n := start\n    return fn(x: int) -> int:\n        n += 1\n        return x + n\n\na := make(10)\nb := make(100)\nprint(apply(0, a))\nprint(apply(0, b))\nprint(apply(0, a))\nprint(apply(0, b))\n",
+        so.to_str().unwrap()
+    );
+    let out = crate::vm::run_capture(&src).expect("run");
+    assert_eq!(out, "12\n102\n13\n103\n");
 }
 
 /// Write a `.chz` program to a unique temp file (so `import std.ffi` resolves via the graph
@@ -334,4 +378,107 @@ fn ffi_alloc_zeroed_runs() {
     let _ = std::fs::remove_file(&entry);
     assert!(res.is_ok(), "faulted: {res:?}");
     assert_eq!(out, "0\n0\n0\n0\n");
+}
+
+/// A pinned callback survives as a stored C pointer and fires during a LATER extern call on the
+/// same thread: `signal(10, h)` stores the pinned trampoline and returns; `raise(10)` re-enters C,
+/// which invokes it while the `raise` extern call has the active extern door open. The handler
+/// mutates its captured counter and prints the signal number.
+#[test]
+#[cfg(target_os = "linux")]
+fn pinned_callback_runs_during_a_later_extern_call() {
+    let src = r#"import std.ffi
+
+extern "libc":
+    fn signal(sig: int, h: fn(int) -> int) -> ffi.ptr
+    fn raise(sig: int) -> int
+
+fn main():
+    count := 0
+    label := "pinned-handler"
+    handler := fn(sig: int) -> int:
+        count += 1
+        print("{label} {sig} {count}")
+        return 0
+    h := ffi.pin(handler)
+    signal(10, h)
+    r := raise(10)
+    print("raise={r} count={count}")
+    ffi.unpin(h)
+main()
+"#;
+    let entry = write_deref_chz(src);
+    let (out, _e, res, _) = crate::vm::run_file(&entry);
+    let _ = std::fs::remove_file(&entry);
+    assert!(res.is_ok(), "faulted: {res:?}");
+    assert_eq!(
+        out, "pinned-handler 10 1\nraise=0 count=1\n",
+        "a pinned handler stored by signal() must run during the later raise() extern call"
+    );
+}
+
+/// The pin table roots the closure and its captures across an extern call: under GC stress (collect
+/// at every safepoint) a handler that reads a captured `str` after allocating lists still sees it.
+#[test]
+#[cfg(target_os = "linux")]
+fn pinned_callback_captured_str_survives_gc_stress() {
+    let src = r#"import std.ffi
+
+extern "libc":
+    fn signal(sig: int, h: fn(int) -> int) -> ffi.ptr
+    fn raise(sig: int) -> int
+
+fn main():
+    label := "pinned-gc"
+    counter := 0
+    handler := fn(sig: int) -> int:
+        counter += 1
+        acc := 0
+        for i in 0..64:
+            xs := [i, i + 1, i + 2]
+            acc += xs.len()
+        print("{label} {sig} {counter} {acc}")
+        return 0
+    h := ffi.pin(handler)
+    signal(10, h)
+    r := raise(10)
+    print("{r} {counter}")
+    ffi.unpin(h)
+main()
+"#;
+    let entry = write_deref_chz(src);
+    let (out, _e, res, _) = crate::vm::run_file_stress(&entry);
+    let _ = std::fs::remove_file(&entry);
+    assert!(res.is_ok(), "faulted under GC stress: {res:?}");
+    assert_eq!(
+        out, "pinned-gc 10 1 192\n0 1\n",
+        "the pinned closure and its captured str must stay rooted while C holds the pointer"
+    );
+}
+
+/// Double-pin and unpin-of-unpinned are recoverable errors, not silent success or a crash.
+#[test]
+#[cfg(target_os = "linux")]
+fn ffi_pin_double_and_unknown_unpin_are_recoverable() {
+    let src = r#"import std.ffi
+
+fn main():
+    h := ffi.pin(fn(x: int) -> int: x)
+    r1 := recover: ffi.pin(h)
+    print(r1)
+    ffi.unpin(h)
+    r2 := recover: ffi.unpin(h)
+    print(r2)
+main()
+"#;
+    let entry = write_deref_chz(src);
+    let (out, _e, res, _) = crate::vm::run_file(&entry);
+    let _ = std::fs::remove_file(&entry);
+    assert!(res.is_ok(), "faulted: {res:?}");
+    assert_eq!(
+        out,
+        "!ffi.pin: this callback is already pinned; unpin it before pinning it again\n\
+!ffi.unpin: this callback is not pinned\n",
+        "double pin / unknown unpin must be recoverable errors"
+    );
 }

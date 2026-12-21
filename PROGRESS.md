@@ -508,8 +508,14 @@ bench than predicted. Ranked levers are in [`docs/design/roadmap.md`](docs/desig
 - **Stdlib gaps:** the binary-carrier standard and the open surface list (sync primitives, data
   structures, compression, servers, serialization) are in
   [`docs/design/stdlib-gaps.md`](docs/design/stdlib-gaps.md), with suggested batches.
-- **FFI:** the remaining surface is `str` struct fields, stored or cross-thread callbacks,
-  pointer-deref builtins and a Rust userdata handle.
+- **FFI:** callback trampolines are cached per closure identity/signature/thread (repeated calls
+  reuse one; closures and captures stay rooted for the run); same-thread stored callbacks use
+  `ffi.pin`/`ffi.unpin` (the pin table roots the closure; `unpin` poisons its process-lifetime
+  trampoline; invoking after unpin or without an active same-thread extern door aborts loudly);
+  callback params accept borrowed `str` (`const char*` copied into an owned Chezzi str for the call;
+  NULL/non-UTF-8 is a callback fault), while callback returns stay scalar/`ptr`/void. The
+  remaining surface is `str` struct fields, cross-thread callbacks / VM re-entry, pointer-deref
+  builtins and a Rust userdata handle.
 - Design and ergonomics backlog: [`docs/contributing/backlog.md`](docs/contributing/backlog.md).
 
 ## Key links

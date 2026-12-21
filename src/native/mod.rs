@@ -436,6 +436,40 @@ pub trait Host {
             message: "this host does not support callbacks".into(),
         })
     }
+    /// A STABLE, process-unique identity for the callback value passed as extern arg `i` (the VM
+    /// interns each `Func`/`Closure` argument in its run-shared rooted callback table and returns
+    /// that token). The cffi trampoline cache keys on `(identity, signature, owner thread)` so
+    /// repeated calls with one closure reuse one trampoline while distinct closure values (e.g. same
+    /// body, different captures) never share one. The default returns `None`: the cffi layer then
+    /// treats every call as a fresh identity (no cross-call reuse), so a host that never passes
+    /// callbacks need not implement this.
+    fn callback_identity(&self, i: usize) -> Option<u64> {
+        let _ = i;
+        None
+    }
+    /// The run-shared pin id for the callback value passed as extern arg `i` when that value was
+    /// pinned with `ffi.pin` (`None` for an ordinary unpinned callback). A pinned callback gets a
+    /// process-lifetime trampoline that C may store and invoke during a later extern call on the
+    /// same thread. Default `None`: hosts that never pass callbacks need not implement it.
+    fn pinned_callback_id(&self, i: usize) -> Option<u64> {
+        let _ = i;
+        None
+    }
+    /// Synchronously RE-ENTER the engine to invoke the closure rooted by the run-shared pin
+    /// `pin_id`, with the C scalars the C library handed a pinned callback trampoline. Same seam
+    /// as [`Host::invoke_callback`], except the pin table roots the closure (no per-call arg pins
+    /// are needed) and the trampoline has no per-call host pointer. The default errors, so a host
+    /// that never pins callbacks (the std-module / off-heap fixtures) needn't implement it.
+    fn invoke_pinned_callback(
+        &mut self,
+        pin_id: u64,
+        args: &[NativeRet],
+    ) -> Result<NativeRet, HostError> {
+        let _ = (pin_id, args);
+        Err(HostError {
+            message: "this host does not support pinned callbacks".into(),
+        })
+    }
     /// `args[i]` as an owned string; errors if it is not a str.
     fn arg_str(&mut self, i: usize) -> Result<String, HostError>;
     /// `args[i]` as an insertion-ordered `map[str, str]`, returned as owned `(key, value)` pairs in
@@ -580,6 +614,10 @@ pub enum Kind {
     /// `NativeRet` cannot carry, so the engine runs it (`Vm::new_timer`) and the registered
     /// `time::intercepted` placeholder never executes.
     InterceptTimer,
+    /// `std.ffi.pin`/`unpin`, named by its [`FfiOp`]. The engine runs them (`Vm::ffi_pin_native`)
+    /// because they add/remove a rooted closure in the run-shared pin table; the registered
+    /// `ffi::intercepted` placeholder never executes.
+    InterceptFfi(FfiOp),
 }
 
 impl Kind {
@@ -599,7 +637,8 @@ impl Kind {
             | Kind::InterceptIo(_)
             | Kind::InterceptNet(_)
             | Kind::InterceptProcess(_)
-            | Kind::InterceptTimer => false,
+            | Kind::InterceptTimer
+            | Kind::InterceptFfi(_) => false,
         }
     }
 
@@ -618,7 +657,8 @@ impl Kind {
             | Kind::InterceptIo(_)
             | Kind::InterceptNet(_)
             | Kind::InterceptProcess(_)
-            | Kind::InterceptTimer => false,
+            | Kind::InterceptTimer
+            | Kind::InterceptFfi(_) => false,
         }
     }
 }
@@ -662,6 +702,16 @@ pub enum NetOp {
 pub enum ProcessOp {
     /// `_spawn(command, args, env, cwd)`: a running `Child` with piped stdin/stdout/stderr.
     Spawn,
+}
+
+/// The `std.ffi` call a [`Kind::InterceptFfi`] member is: the engine's `Vm::ffi_pin_native` owns
+/// the run-shared pin table and roots.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FfiOp {
+    /// `pin(cb)`: root the callback closure and return it unchanged.
+    Pin,
+    /// `unpin(cb)`: unroot the callback and poison its pinned trampolines.
+    Unpin,
 }
 
 impl HostError {
@@ -1110,6 +1160,7 @@ mod tests {
         // TICKET-151: a stdin read waits on the host but must NOT reach the offload gate.
         assert!(!Kind::HostWait.blocks());
         assert!(!Kind::InterceptTimer.blocks());
+        assert!(!Kind::InterceptFfi(FfiOp::Pin).blocks());
     }
 
     /// TICKET-151: the two kinds the engine runs on the worker thread while they wait on the host
@@ -1123,6 +1174,7 @@ mod tests {
         assert!(!Kind::InterceptIo(IoOp::Create).holds_host_thread());
         assert!(!Kind::InterceptNet(NetOp::Connect).holds_host_thread());
         assert!(!Kind::InterceptTimer.holds_host_thread());
+        assert!(!Kind::InterceptFfi(FfiOp::Unpin).holds_host_thread());
     }
 
     /// D5 — every member of `std.fs` (filesystem syscalls), `std.request` (HTTP via `ureq`) and
@@ -1218,6 +1270,15 @@ mod tests {
                     assert_eq!(kind, Kind::Blocking, "std.os.{name} must be blocking");
                     continue;
                 }
+                // `ffi.pin`/`unpin` mutate the run-shared pin table and root a closure, so the VM
+                // runs them itself (`Kind::InterceptFfi`) instead of a plain inline native.
+                if module == "std.ffi" && matches!(kind, Kind::InterceptFfi(_)) {
+                    assert!(
+                        matches!(name, "pin" | "unpin"),
+                        "std.ffi.{name} is the only InterceptFfi member"
+                    );
+                    continue;
+                }
                 assert_eq!(kind, Kind::Inline, "{module}.{name} must run inline");
             }
         }
@@ -1306,6 +1367,7 @@ mod tests {
                     Kind::InterceptIo(_) => assert_eq!(*module, "std.io", "{module}.{name}"),
                     Kind::InterceptNet(_) => assert_eq!(*module, "std.net", "{module}.{name}"),
                     Kind::InterceptTimer => assert_eq!(*module, "std.time", "{module}.{name}"),
+                    Kind::InterceptFfi(_) => assert_eq!(*module, "std.ffi", "{module}.{name}"),
                     _ => {}
                 }
             }

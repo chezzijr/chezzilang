@@ -184,12 +184,10 @@ fn extern_callback_param_accepts_float_scalar_fn() {
 }
 
 #[test]
-fn extern_callback_nonscalar_param_part_rejected() {
-    // A callback param whose own parameter is non-scalar (`str`) is not C-marshallable.
-    rejects(
-        "extern \"libapply.so\":\n    fn apply(f: fn(str) -> int) -> int\n",
-        "not C-marshallable",
-    );
+fn extern_callback_accepts_str_param() {
+    // A borrowed `str` callback param is a `const char*` copied into an owned Chezzi `str` for the
+    // call, so `fn(str) -> int` is C-marshallable.
+    ok("extern \"libapply.so\":\n    fn apply_s(s: str, f: fn(str) -> int) -> int\n");
 }
 
 #[test]
@@ -1476,4 +1474,36 @@ fn a_return_only_extern_param_is_the_c_type_the_resolver_gives() {
         }
     }
     assert!(red.is_empty(), "return-only cells:\n{}", red.join("\n"));
+}
+
+#[test]
+fn ffi_pin_preserves_fn_type_and_is_accepted_as_callback() {
+    // `ffi.pin(cmp)` returns the SAME function type, so the pinned value is accepted wherever the
+    // extern callback parameter is expected; `ffi.unpin(cmp)` accepts it back.
+    entry_ok(
+        "import std.ffi\n\
+extern \"libapply.so\":\n    fn apply(x: int, f: fn(int) -> int) -> int\n\n\
+fn inc(x: int) -> int:\n    return x + 1\n\n\
+h := ffi.pin(inc)\n\
+print(apply(1, h))\n\
+ffi.unpin(h)\n",
+    );
+    entry_ok(
+        "import std.ffi\n\
+extern \"libapply.so\":\n    fn apply(x: int, f: fn(int) -> int) -> int\n\n\
+fn main():\n    h := ffi.pin(fn(x: int) -> int: x * 2)\n    print(apply(3, h))\n    ffi.unpin(h)\nmain()\n",
+    );
+}
+
+#[test]
+fn ffi_pin_non_function_is_rejected() {
+    // The generic `F` must be a function/closure value; pinning a non-callable is a clear error.
+    entry_rejects(
+        "import std.ffi\nprint(ffi.pin(3))\n",
+        "ffi.pin: expected a function",
+    );
+    entry_rejects(
+        "import std.ffi\nffi.unpin(3)\n",
+        "ffi.unpin: expected a function",
+    );
 }

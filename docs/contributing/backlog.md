@@ -73,9 +73,12 @@ The ranked list is in [`roadmap.md` §4](../design/roadmap.md); current numbers 
 
 - **FFI surface** (`std.ffi`, `src/native/cffi.rs`; spec.md §FFI). Shipped: scalars, fixed-width
   ints, `ptr`, `owned_str`, `str?`, flat and nested structs by value, `float32`, varargs, sync scalar
-  callbacks, `load_*`/`store_*`, `alloc`/`free`. Still deferred: `str` struct fields, stored or
-  cross-thread callbacks, a Rust `Box<dyn Any>` userdata handle, a custom user-named deallocator.
-  Design: [`ffi-and-packaging.md` §1b](../design/ffi-and-packaging.md).
+  callbacks (trampolines cached per closure identity/signature/thread, closure captures rooted for
+  the run), same-thread stored callbacks via `ffi.pin`/`ffi.unpin` (pin table roots the closure,
+  `unpin` poisons the process-lifetime trampoline, off-door/foreign-thread invocations abort),
+  `load_*`/`store_*`, `alloc`/`free`. Still deferred: `str` struct fields, cross-thread callbacks /
+  VM re-entry, a Rust `Box<dyn Any>` userdata handle, a custom user-named deallocator. Design:
+  [`ffi-and-packaging.md` §1b](../design/ffi-and-packaging.md).
 - **Graceful shutdown of accept loops**, plus a per-connection handler -> acceptor signal channel.
 - **Reduction-constant tuning** (D3): choose `CONTEXT_REDS` and per-op vs per-back-edge accounting.
 
