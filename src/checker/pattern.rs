@@ -218,6 +218,9 @@ impl Checker {
         span: Span,
         hover: Option<Span>,
     ) -> bool {
+        if self.is_placeholder(name) {
+            self.record_names(NamePlace::Pattern);
+        }
         if matches!(self.bare_pattern_name(name), BareName::Const) {
             self.error(
                 span,
@@ -1480,7 +1483,7 @@ impl Checker {
         scrut: Option<(&str, &Ty)>,
         span: Span,
     ) -> bool {
-        if self.is_member_probe(name)
+        if self.is_placeholder(name)
             && let Some(qualifier) = enum_name
         {
             self.record_pattern_members(module_name.as_deref(), qualifier);

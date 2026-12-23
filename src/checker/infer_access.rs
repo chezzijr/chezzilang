@@ -30,7 +30,7 @@ impl Checker {
     }
 
     pub(super) fn infer_field(&mut self, e: &Expr, obj: &Expr, name: &str, name_span: Span) -> Ty {
-        if self.is_member_probe(name) {
+        if self.is_placeholder(name) {
             self.record_members_of(obj);
             return Ty::Unknown;
         }

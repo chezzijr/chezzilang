@@ -897,25 +897,10 @@ struct Later:
 /// Completion labels at the `|` of `stmt`, written into [`MEMBER_GRID`] beside a `util` module in
 /// `dir`.
 fn member_grid(dir: &Path, stmt: &str) -> Vec<String> {
-    // `^` puts the statement into the function with a type parameter, not into `main`.
-    let (in_param, in_main) = match stmt.strip_prefix('^') {
-        Some(s) => (s, "    pass"),
-        None => ("", stmt),
-    };
-    let src = MEMBER_GRID.replace("@T", in_param).replace('@', in_main);
-    // The last `|`: an earlier one is an or-pattern's.
-    let at = src.rfind('|').expect("a cursor");
-    let line = src[..at].matches('\n').count() as u32;
-    let ch = (at - src[..at].rfind('\n').map_or(0, |n| n + 1)) as u32;
-    completions(
-        &dir.join("main.chz"),
-        &format!("{}{}", &src[..at], &src[at + 1..]),
-        line,
-        ch,
-    )
-    .into_iter()
-    .map(|c| c.label)
-    .collect()
+    name_grid(dir, "", stmt)
+        .into_iter()
+        .map(|c| c.label)
+        .collect()
 }
 
 /// A fresh directory that holds the `util` module of [`MEMBER_GRID`].
@@ -2766,4 +2751,280 @@ fn rename_refuses_an_invalid_name_and_a_builtin() {
         )
         .is_err()
     );
+}
+
+// ---------------------------------------------------------------------------
+// Completion: names by position.
+// ---------------------------------------------------------------------------
+
+/// The completions at the `|` of `stmt` in the [`MEMBER_GRID`] buffer, below the lines of `head`.
+fn name_grid(dir: &Path, head: &str, stmt: &str) -> Vec<Completion> {
+    // `^` puts the statement into the function with a type parameter, not into `main`.
+    let (in_param, in_main) = match stmt.strip_prefix('^') {
+        Some(s) => (s, "    pass"),
+        None => ("", stmt),
+    };
+    let src = format!("{head}{MEMBER_GRID}")
+        .replace("@T", "\0")
+        .replace('@', in_main)
+        .replace('\0', in_param);
+    // The last `|`: an earlier one is an or-pattern's.
+    let at = src.rfind('|').expect("a cursor");
+    let line = src[..at].matches('\n').count() as u32;
+    let ch = (at - src[..at].rfind('\n').map_or(0, |n| n + 1)) as u32;
+    completions(
+        &dir.join("main.chz"),
+        &format!("{}{}", &src[..at], &src[at + 1..]),
+        line,
+        ch,
+    )
+}
+
+/// Every kind of name in every place that takes one. Each cell types the first letters of a name.
+#[test]
+fn completion_name_grid() {
+    // A name, and whether a type may start with it.
+    let names = [
+        ("Later", true),
+        ("Shape", true),
+        ("Draw", true),
+        ("Imported", true),
+        ("Atomic", true),
+        ("Alias", true),
+        ("List", true),
+        ("util", true),
+        ("xs", false),
+        ("print", false),
+        ("sqrt", false),
+        ("later_fn", false),
+    ];
+    let head = "import Config as Imported from util\nimport Atomic from std.concurrency\n\
+                import sqrt from std.math\n\
+                type Alias = Later\nfn later_fn():\n    pass\n";
+    let values = [
+        "    @",
+        "    a := @",
+        "    print(@",
+        "    print(@)",
+        "    nope(@)",
+        "    print(1, @",
+        "    print(\n        @\n    )",
+        "    print(\n        1,\n        @",
+        "    return @",
+        "    if @",
+        "    if @:\n        pass",
+        "    for q in xs: print(@",
+        "    a := xs.map(fn(q: int) -> int: @)",
+        "    a := xs.map(fn(q: int) -> int: @",
+        "    a := [@",
+        "    a := {\"k\": @",
+        "    a := 1 + @",
+        "    a += @",
+        "    spawn @",
+        "    match s:\n        Shape.Circle(r): print(@",
+        "    print(\"{@}\")",
+        "    print(\"{@",
+        "    print(\"got {@",
+        "    print(\"got {@\")",
+        "    print('got {@",
+        "    print(\"\"\"got {@",
+        "    print(\"\"\"\n  got {@",
+    ];
+    let types = [
+        "    a: @",
+        "    a: @ = 1",
+        "    a: List[@",
+        "    a: List[@]",
+        "    a := List[@]()",
+        "    a: @?",
+        "    fn g(a: @",
+        "    fn g(a: @)",
+        "    fn g(a: @) -> int:\n        return 1",
+        "    fn g() -> @",
+        "    fn g(a: int, b: @",
+        "    a := fn(q: @",
+        "^fn g(a: @",
+        "^fn g() -> @",
+        "^type Z = @",
+        "^struct Q:\n    f: @",
+        "^struct Q:\n    f: @\n    g: int",
+        "^struct Q:\n    fn g(self, a: @",
+        "^enum Q:\n    A(@",
+        "^enum Q:\n    A(@)",
+    ];
+    let dir = member_grid_dir("name_grid");
+    let mut failed = Vec::new();
+    for (name, is_type) in names {
+        for (ctx, wants_type) in values
+            .iter()
+            .map(|c| (c, false))
+            .chain(types.iter().map(|c| (c, true)))
+        {
+            let typed = &name[..2];
+            let items = name_grid(&dir, head, &ctx.replace('@', &format!("{typed}|")));
+            let labels = comp_labels(&items);
+            if labels.contains(&name) != (is_type || !wants_type) {
+                failed.push(format!("{ctx:?} with {name}: {labels:?}"));
+            }
+            if labels.iter().any(|l| l.contains("::") || l.contains('$')) {
+                failed.push(format!("{ctx:?}: an internal name in {labels:?}"));
+            }
+        }
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(
+        failed.is_empty(),
+        "{} cells failed:\n{}",
+        failed.len(),
+        failed.join("\n")
+    );
+}
+
+/// Names that one place binds, imports, call labels, and the places that offer nothing.
+#[test]
+fn completion_names_by_position() {
+    // statement, offered, hidden
+    let cases = [
+        ("    a := xs.map(fn(quux: int) -> int: qu|)", "quux", ""),
+        ("    a := xs.map(fn(quux: int) -> int: qu|", "quux", ""),
+        ("    for quux in xs: print(qu|", "quux", ""),
+        ("    a := [qu| for quux in xs]", "quux", ""),
+        (
+            "    match s:\n        Shape.Circle(quux): print(qu|)\n        Shape.Square(n): pass",
+            "quux",
+            "",
+        ),
+        ("    match opt:\n        ?quux: qu|", "quux", ""),
+        ("    ret|", "return", ""),
+        ("    @pri|", "print", ""),
+        ("    a := @pri|(1)", "print", ""),
+        ("^@pri|\nstruct Q:\n    z: int", "print", ""),
+        ("    x| = 1", "xs", ""),
+        ("    match s:\n        Sh|", "Shape", "xs"),
+        ("    match s:\n        Sh|: pass", "Shape", ""),
+        ("    match s:\n        |", "Shape", "xs"),
+        ("^fn g[T: Dr|](c: T):\n    pass", "Draw", "Dot"),
+        ("^fn g[T: Dr|", "Draw", "Dot"),
+        ("^struct Q(Dr|):\n    z: int", "Draw", "Dot"),
+        ("^struct Q(Dr|", "Draw", "Dot"),
+        ("^struct Q(|):\n    z: int", "Error", "Iterator"),
+        ("    a: |", "int", "return"),
+        ("^fn g[Tee](a: Te|", "Tee", ""),
+        // Call labels.
+        (
+            "^fn g(alpha: int, beta: int):\n    g(al|",
+            "alpha=",
+            "beta=",
+        ),
+        ("^fn g(alpha: int, beta: int):\n    g(|)", "beta=", ""),
+        (
+            "^fn g(alpha: int, beta: int):\n    g(1, |)",
+            "beta=",
+            "alpha=",
+        ),
+        (
+            "^fn g(alpha: int, beta: int):\n    g(beta=1, |)",
+            "alpha=",
+            "beta=",
+        ),
+        (
+            "^fn g(alpha: int, beta: int):\n    g(beta=1, al|",
+            "alpha=",
+            "alpha",
+        ),
+        (
+            "^fn g(alpha: int, beta: int):\n    g(al|=1, beta=1)",
+            "alpha=",
+            "xs",
+        ),
+        ("    a := Later(la|", "late=", ""),
+        ("    a := util.Config(po|", "port=", ""),
+    ];
+    let dir = member_grid_dir("name_position");
+    let mut failed = Vec::new();
+    for (stmt, offered, hidden) in cases {
+        let items = name_grid(&dir, "", stmt);
+        let labels = comp_labels(&items);
+        if !labels.contains(&offered) || labels.contains(&hidden) {
+            failed.push(format!("{stmt:?}: {labels:?}"));
+        }
+    }
+    let items = name_grid(&dir, "", "^struct Q:\n    fn g(self) -> Se|");
+    assert!(comp_labels(&items).contains(&"Self"), "{items:?}");
+    // A closure parameter and a match binder show their types.
+    for stmt in [
+        "    a := xs.map(fn(quux): qu|)",
+        "    match s:\n        Shape.Circle(quux): print(qu|)\n        Shape.Square(n): pass",
+    ] {
+        let items = name_grid(&dir, "", stmt);
+        let hit = items.iter().find(|c| c.label == "quux");
+        assert_eq!(
+            hit.and_then(|c| c.detail.as_deref()),
+            Some("int"),
+            "{stmt:?}"
+        );
+    }
+    // A comment, a string, a new name and a name after `as` offer nothing.
+    for stmt in [
+        "    # see pr|",
+        "    a := \"pr|\"",
+        "    a := \"pr|",
+        "    a := \"\"\"pr|",
+        "    a := \"{p:pr|}\"",
+        "    pr| := 1",
+        "    fn pr|",
+        "    fn g(pr|",
+        "    for pr| in xs:\n        pass",
+        "^import util as pr|",
+        "^struct pr|",
+    ] {
+        let items = name_grid(&dir, "", stmt);
+        if !items.is_empty() {
+            failed.push(format!("{stmt:?} offers {:?}", comp_labels(&items)));
+        }
+    }
+    // No std-internal name and no protocol that needs an import.
+    let items = name_grid(&dir, "", "    |");
+    for hidden in ["_ToJson", "Iterator", "Shared", "Schema"] {
+        assert!(!comp_labels(&items).contains(&hidden), "{hidden}");
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
+
+/// The names of an import list come from the module (or the enum) after `from`.
+#[test]
+fn completion_import_names() {
+    let cases = [
+        ("import | from util", "helper", "print"),
+        ("import | from util", "Config", "Shape"),
+        ("import hel| from util", "helper", "Config"),
+        ("import hel|", "", "help"),
+        ("import helper, Con| from util", "Config", "helper"),
+        ("import helper, | from util", "Shown", ""),
+        ("import Con|, helper from util", "Config", ""),
+        ("import sq| from std.math", "sqrt", "print"),
+        ("import At| from std.concurrency", "Atomic", ""),
+        ("import Dec| from std.codec", "Decoder", "Schema"),
+        ("import Cir| from Shape", "Circle", "Square"),
+        ("import helper as hel| from util", "", "helper"),
+        ("import helper fr|", "from", "print"),
+        ("import helper |", "from", "print"),
+        ("import helper as h |", "from", "print"),
+        ("import helper |", "as", "print"),
+    ];
+    let dir = member_grid_dir("import_names");
+    let mut failed = Vec::new();
+    for (stmt, offered, hidden) in cases {
+        let items = name_grid(&dir, "", &format!("^{stmt}"));
+        let labels = comp_labels(&items);
+        if (!offered.is_empty() && !labels.contains(&offered)) || labels.contains(&hidden) {
+            failed.push(format!("{stmt:?}: {labels:?}"));
+        }
+    }
+    let items = name_grid(&dir, "", "^import sq| from std.math");
+    let sqrt = items.iter().find(|c| c.label == "sqrt").map(|c| &c.detail);
+    assert_eq!(sqrt, Some(&Some("fn(x: float) -> float".to_string())));
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
 }

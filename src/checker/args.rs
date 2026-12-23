@@ -823,6 +823,9 @@ impl Checker {
     /// `embedded in 'P'`). A std protocol the module did not bind reads like any other unimported
     /// name, and the import hint names its module.
     pub(super) fn unknown_protocol_msg(&self, name: &str, site: &str) -> String {
+        if self.is_placeholder(name) {
+            self.record_names(NamePlace::Protocol);
+        }
         let hint = self.import_hint(name);
         let what = if is_std_protocol(name) {
             "name"

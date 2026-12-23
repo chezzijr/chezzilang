@@ -536,7 +536,7 @@ fn module_file_span(graph: &ModuleGraph, idx: usize) -> Option<Span> {
 pub fn members_at(graph: &ModuleGraph) -> Option<Vec<Member>> {
     crate::on_frontend_stack_scoped(move || {
         let mut c = Checker::new();
-        c.members_probe = true;
+        c.placeholder_probe = true;
         c.run_graph_pass(graph, false);
         c.members_result.into_inner()
     })
@@ -559,20 +559,30 @@ pub enum NameKind {
     Variant,
     Module,
     Keyword,
+    /// A parameter of the call around the cursor, spelled `name=`.
+    Label,
 }
 
-/// Editor-tooling introspection (LSP bare-name completion): every name visible at the 1-based
-/// `(line, col)` of a synthetic binder, gathered from the checker's own scope and module tables
-/// (locals, params, fns, types, imported modules/values, variants, builtins, keywords). Sorted and
-/// deduped. Runs the same deps-first pass as [`hover_type`], on the dedicated front-end stack.
+/// Editor-tooling introspection (LSP bare-name completion): the names that may replace the
+/// placeholder [`PROBE_BINDER`] in the entry buffer, from the checker's own scope and module tables:
+/// every visible name in an expression, only types in a type, only protocols in a bound, and the
+/// parameter names in an argument. Sorted and deduped. `None` when the checker never reaches the
+/// placeholder (a comment, a string, or a name being declared). Runs the same deps-first pass as
+/// [`hover_type`], on the dedicated front-end stack.
 #[allow(dead_code)]
-pub fn names_at(graph: &ModuleGraph, line: u32, col: u32) -> Vec<NameHit> {
+pub fn names_at(graph: &ModuleGraph) -> Option<Vec<NameHit>> {
     crate::on_frontend_stack_scoped(move || {
         let mut c = Checker::new();
-        c.names_probe = Some((line, col));
-        c.names_entry = Some(graph.entry.clone());
+        c.placeholder_probe = true;
         c.run_graph_pass(graph, false);
-        c.names_result.take().unwrap_or_default()
+        let labels = c.labels_result.into_inner();
+        let names = c.names_result.into_inner();
+        if labels.is_none() && names.is_none() {
+            return None;
+        }
+        let mut out = labels.unwrap_or_default();
+        out.extend(names.unwrap_or_default());
+        Some(out)
     })
 }
 

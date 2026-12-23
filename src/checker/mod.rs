@@ -1576,19 +1576,17 @@ struct Checker {
     /// scope tables store types only, so this is the one place a local's source location lives; it
     /// drains with its scope (`pop_scope`).
     local_decls: HashMap<(usize, usize, String), Span>,
-    /// EDITOR COMPLETION (LSP): record the members of the receiver before the placeholder member name
-    /// (`false` for an ordinary check — zero overhead). See [`members_at`].
-    members_probe: bool,
+    /// EDITOR COMPLETION (LSP): record what may stand at the placeholder name (`false` for an ordinary
+    /// check — zero overhead). See [`members_at`] and [`names_at`].
+    placeholder_probe: bool,
     /// The members the probe recorded, sorted; `None` until the checker reaches the placeholder. A
     /// cell, because a type name is also resolved by the read-only resolvers.
     members_result: std::cell::RefCell<Option<Vec<Member>>>,
-    /// EDITOR COMPLETION (LSP): a single-position probe at the synthetic binder of a bare-name
-    /// completion request (`None` for an ordinary check — zero overhead). See [`names_at`].
-    names_probe: Option<(u32, u32)>,
-    /// The entry module the names probe applies to (same gate as `hover_entry`).
-    names_entry: Option<ModuleId>,
-    /// First names-probe hit: the visible names at the binder, sorted.
-    names_result: Option<Vec<NameHit>>,
+    /// The names that may replace a placeholder with no dot before it, sorted; a cell like
+    /// `members_result`.
+    names_result: std::cell::RefCell<Option<Vec<NameHit>>>,
+    /// The parameters the call around the placeholder can still take by name (`port=`).
+    labels_result: std::cell::RefCell<Option<Vec<NameHit>>>,
     /// EDITOR INLAY HINTS (LSP): collect each call argument's declared parameter name (`false` for an
     /// ordinary check — zero overhead). See [`inlay_hints`].
     inlay_probe: bool,
@@ -1678,6 +1676,7 @@ mod infer_access;
 mod infer_ops;
 pub mod json_decode;
 mod members;
+use members::NamePlace;
 mod method_call;
 mod pattern;
 mod resolve;

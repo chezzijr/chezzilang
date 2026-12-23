@@ -435,6 +435,9 @@ impl Checker {
                 .variants
                 .contains_key(&(head.key.clone(), variant.clone()))
             {
+                if self.is_placeholder(&variant) {
+                    self.record_pattern_members(None, &en);
+                }
                 let names = self.variant_names(&head.key);
                 self.error_help(
                     span,
@@ -750,6 +753,9 @@ impl Checker {
                         .is_some_and(|home| crate::resolver::home_holds(home, member));
                     let sig = sig.seen_by(bind, member);
                     let no_member = |this: &mut Self| {
+                        if this.is_placeholder(member) {
+                            this.record_exports(&sig);
+                        }
                         if let Some(owner) = this.private_module_member_of(&imp.target, member) {
                             return this.private_error(*name_span, member, owner);
                         }

@@ -357,7 +357,7 @@ impl Checker {
         span: Span,
         expected: Option<&Ty>,
     ) -> Ty {
-        if self.is_member_probe(name) {
+        if self.is_placeholder(name) {
             self.record_members_of(obj);
             return Ty::Unknown;
         }
@@ -865,7 +865,7 @@ impl Checker {
                     self.infer(a);
                 }
                 // An editor probe may stand in a keyword argument of a callee not declared yet.
-                if self.members_probe {
+                if self.placeholder_probe {
                     for (_, a) in named {
                         self.infer(a);
                     }
@@ -971,6 +971,7 @@ impl Checker {
             }
             return Some(Cow::Borrowed(args));
         };
+        self.record_call_labels(slots, args);
         if !named.is_empty() {
             self.consume_named();
         }
@@ -1078,7 +1079,11 @@ impl Checker {
             return self.bind_call(sig.slots.as_deref(), head, args, n_targs, span);
         }
         let named = self.call_ctx.as_ref().is_some_and(|c| !c.named.is_empty());
-        if !named && sig.variadic.is_none() && args.len() >= sig.params.len() {
+        if !named
+            && !self.placeholder_probe
+            && sig.variadic.is_none()
+            && args.len() >= sig.params.len()
+        {
             return Some(std::borrow::Cow::Borrowed(args));
         }
         let slots = sig.native_slots();

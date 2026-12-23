@@ -106,6 +106,9 @@ impl Checker {
         let val_ty = self.pinning_value_ty(&val_ty);
         match &target.kind {
             ExprKind::Ident(name) => {
+                if self.is_placeholder(name) {
+                    self.record_names(NamePlace::Value);
+                }
                 let Some(var_ty) = self.lookup(name) else {
                     self.error(
                         span,
@@ -317,7 +320,7 @@ impl Checker {
                 name_span,
                 ..
             } => {
-                if self.is_member_probe(name) {
+                if self.is_placeholder(name) {
                     self.record_members_of(obj);
                     return;
                 }

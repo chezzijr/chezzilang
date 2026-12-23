@@ -29,11 +29,19 @@ defaults too), a type's variants and methods (`Shape.`, `List[int].`, `util.Conf
 type or a pattern may: inside a call or a string hole, in a closure or a `match` arm on one line, or on
 its own line in a chain. The code above the cursor has to parse.
 
-Completion also covers **import paths** (`import ` and `import x from ` list project modules,
-dependency aliases and every `std.*` module; `import std.` lists the std ones) and **bare names**
-(locals, params, module fns, types, imported modules/values, variants, builtins and keywords),
-filtered by the typed prefix. An import item replaces the whole dotted path, not just its last
-segment.
+Completion also covers **imports** and **bare names**, filtered by the typed prefix. `import ` and
+`import x from ` list project modules, dependency aliases and every `std.*` module (`import std.` lists
+the std ones), and such an item replaces the whole dotted path. `import sq| from std.math` lists what the
+module exports. Bare names fit the place:
+
+| Cursor | Offered |
+|---|---|
+| an expression | locals, functions, types, modules, variants, builtins, keywords |
+| a type (`a: `, `List[`, `-> `) | types, type parameters, modules |
+| a bound or a protocol list (`[T: `, `struct S(`) | protocols, modules |
+| a call argument | the names above, and the parameters still free (`port=`) |
+| a `match` pattern | types, modules, imported variants |
+| a comment, string text, a name being declared | nothing |
 
 **Go to definition** (`textDocument/definition`, Neovim's `gd`) jumps to the declaration of the
 symbol under the cursor: a local, parameter, loop/pattern binding, top-level `let`/`const`, free

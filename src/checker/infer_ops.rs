@@ -9,6 +9,10 @@ use crate::ast::consteval;
 
 impl Checker {
     pub(super) fn infer_ident(&mut self, e: &Expr, name: &str, span: Span) -> Ty {
+        if self.is_placeholder(name) {
+            self.record_names(NamePlace::Value);
+            return Ty::Unknown;
+        }
         // BARE-VALUE position, and the same shadowing rule (`Checker::shadowing_type_param`): a type
         // parameter shadows a same-named FUNCTION or module GLOBAL for the whole body, so `g := foo`
         // and `LIM + 1` must not quietly read the outer one while `foo()` / `LIM.m()` resolve to the

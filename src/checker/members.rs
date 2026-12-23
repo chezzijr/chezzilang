@@ -3,6 +3,7 @@
 //! a struct/enum, the seeded native method table for a builtin receiver, and a module's published
 //! `ModuleSig`. No per-type knowledge lives here beyond picking which table answers.
 
+use super::resolve_type::{GenericArm, NamedArm};
 use super::setup::{HeadBinding, TypeHead, TypeHeadKind};
 use super::*;
 
@@ -299,9 +300,9 @@ impl Checker {
         out
     }
 
-    /// Is `name` the placeholder of an armed member-completion probe ([`members_at`])?
-    pub(super) fn is_member_probe(&self, name: &str) -> bool {
-        self.members_probe && name == PROBE_BINDER
+    /// Is `name` the placeholder of an armed completion probe ([`members_at`], [`names_at`])?
+    pub(super) fn is_placeholder(&self, name: &str) -> bool {
+        self.placeholder_probe && name == PROBE_BINDER
     }
 
     /// The placeholder was reached and `members` may stand there. The first non-empty list wins: a
@@ -345,6 +346,14 @@ impl Checker {
         self.record_members(members);
     }
 
+    /// The same for a name in the list of an import: what the module exports.
+    pub(super) fn record_exports(&self, sig: &ModuleSig) {
+        let mut members = Vec::new();
+        module_members(sig, &mut members);
+        members.sort_by(|a, b| a.name.cmp(&b.name));
+        self.record_members(members);
+    }
+
     /// The same for a match pattern, `Enum.<placeholder>` or `module.Enum.<placeholder>`.
     pub(super) fn record_pattern_members(&self, module: Option<&str>, qualifier: &str) {
         let head = match module {
@@ -362,23 +371,55 @@ impl Checker {
         }
     }
 
-    /// Every name visible at the current point, for bare-name completion: locals and globals from
-    /// the scope stack, then the module's fns/types/aliases/protocols, imported modules/values/
-    /// variants, builtin fns/types and keywords. Sorted and deduped. The `display` is a local's
-    /// inferred type; names from the module tables carry none.
-    ///
-    /// A builtin type is listed only where the checker would resolve a bare use: the global ones
-    /// ([`BuiltinType::global`]) plus the module-owned ones this module imported
-    /// (`builtin_binds`). Listing every `ALL` entry offered `Socket`/`Shared`/`ptr` with no import,
-    /// and accepting one produced an `unknown type; import it from std.net` error.
-    pub(super) fn visible_names(&self) -> Vec<NameHit> {
+    /// Record the names that may replace the placeholder at `place`. An expression can be inferred
+    /// more than once, and a name out of scope in one pass is missing from its list: the longest list
+    /// wins, and the last of two equal ones, whose types are the best known.
+    pub(super) fn record_names(&self, place: NamePlace) {
+        let names = self.names_for(place);
+        let mut result = self.names_result.borrow_mut();
+        if result.as_ref().is_none_or(|old| old.len() <= names.len()) {
+            *result = Some(names);
+        }
+    }
+
+    /// Record the parameters in `slots` that the call `args` can still pass by name, when the
+    /// placeholder is one of its arguments.
+    pub(super) fn record_call_labels(&self, slots: &[crate::desugar::SlotSpec], args: &[Expr]) {
+        if !self.placeholder_probe {
+            return;
+        }
+        let named = self.call_ctx.as_ref().map_or(&[][..], |c| &c.named);
+        let at = args
+            .iter()
+            .position(|a| a.kind.as_ident().is_some_and(|n| n == PROBE_BINDER));
+        if at.is_none() && !named.iter().any(|(n, _)| n == PROBE_BINDER) {
+            return;
+        }
+        let labels = slots
+            .iter()
+            .skip(at.unwrap_or(args.len()))
+            .filter(|s| !s.is_variadic)
+            .filter_map(|s| s.name.as_deref())
+            .filter(|n| !named.iter().any(|(used, _)| used == n))
+            .map(|n| NameHit {
+                name: format!("{n}="),
+                kind: NameKind::Label,
+                display: String::new(),
+            })
+            .collect();
+        *self.labels_result.borrow_mut() = Some(labels);
+    }
+
+    /// Every name that may stand at `place`, sorted and deduped. A local's `display` is its type;
+    /// the module tables' names carry none.
+    fn names_for(&self, place: NamePlace) -> Vec<NameHit> {
         let mut out: Vec<NameHit> = Vec::new();
         let mut seen = std::collections::HashSet::new();
         let mut push = |name: &str, kind: NameKind, display: String| {
             // A local that a macro's code would shadow has a hidden spelling.
             let name = crate::base::provider_name::written_name(name);
             if name.is_empty()
-                || name.starts_with('$')
+                || name.contains(['$', '.'])
                 || name == PROBE_BINDER
                 || crate::ast::CarrierTemp::of(name).is_some()
             {
@@ -392,61 +433,84 @@ impl Checker {
                 });
             }
         };
-        for scope in &self.scopes {
-            for (name, ty) in scope {
-                let kind = if matches!(ty, Ty::Module(_)) {
-                    NameKind::Module
-                } else {
-                    NameKind::Local
-                };
-                push(name, kind, ty.hover_display());
+        if place == NamePlace::Value {
+            for scope in &self.scopes {
+                for (name, ty) in scope {
+                    if !matches!(ty, Ty::Module(_)) {
+                        push(name, NameKind::Local, ty.hover_display());
+                    }
+                }
+            }
+            for name in self.functions.keys() {
+                push(name, NameKind::Fn, String::new());
+            }
+            for b in crate::base::builtin::Builtin::ALL {
+                // A module-owned builtin TYPE's constructor (`Shared`, `Atomic`, …) is not in scope
+                // without its import; the global ones (`print`, `chr`, `List`, …) are.
+                let owned = BuiltinType::from_name(b.name()).is_some_and(|t| t.owner().is_some());
+                if !owned {
+                    push(b.name(), NameKind::Fn, String::new());
+                }
             }
         }
-        for name in self.functions.keys() {
-            push(name, NameKind::Fn, String::new());
+        if matches!(place, NamePlace::Value | NamePlace::Pattern) {
+            for name in self.imported_variants.keys() {
+                push(name, NameKind::Variant, String::new());
+            }
         }
-        for name in self.structs.keys() {
-            push(name, NameKind::Type, String::new());
-        }
-        for name in self.enums.keys() {
-            push(name, NameKind::Type, String::new());
-        }
-        for name in self.protocols.keys() {
-            push(name, NameKind::Type, String::new());
-        }
-        for name in self.aliases.keys() {
-            push(name, NameKind::Type, String::new());
+        for name in self.type_names() {
+            // The type resolver says which of them a bare use reaches here.
+            let arm = self.named_arm(&name);
+            let shown = if place == NamePlace::Protocol {
+                matches!(arm, NamedArm::Protocol(_)) || self.protocol_alias_key(&name).is_some()
+            } else {
+                // `List` and `Map` resolve with their type arguments only.
+                !matches!(arm, NamedArm::Unknown)
+                    || (1..=2).any(|n| !matches!(self.generic_arm(&name, n), GenericArm::Unknown))
+            };
+            if shown {
+                push(&name, NameKind::Type, String::new());
+            }
         }
         for name in self.imported_modules.keys() {
             push(name, NameKind::Module, String::new());
         }
-        for name in self.imported_variants.keys() {
-            push(name, NameKind::Variant, String::new());
-        }
-        for b in crate::base::builtin::Builtin::ALL {
-            // A module-owned builtin TYPE's constructor (`Shared`, `Atomic`, …) is not in scope
-            // without its import; the global ones (`print`, `chr`, `List`, …) are.
-            let owned = BuiltinType::from_name(b.name()).is_some_and(|t| t.owner().is_some());
-            if !owned {
-                push(b.name(), NameKind::Fn, String::new());
+        match place {
+            NamePlace::Value => {
+                for (kw, _) in crate::lexer::KEYWORDS {
+                    push(kw, NameKind::Keyword, String::new());
+                }
             }
-        }
-        for b in BuiltinType::ALL {
-            if b.owner().is_none() {
-                push(b.name(), NameKind::Type, String::new());
+            NamePlace::Type => {
+                push(crate::lexer::NONE, NameKind::Keyword, String::new());
+                push("fn", NameKind::Keyword, String::new());
+                if self.current_self_ty.is_some() {
+                    push(crate::lexer::SELF_KW, NameKind::Keyword, String::new());
+                }
             }
-        }
-        // A module-owned builtin type this module imported, under the name it was bound to
-        // (`import Shared as S from std.concurrency` offers `S`, not `Shared`).
-        for bind in self.builtin_binds.keys() {
-            push(bind, NameKind::Type, String::new());
-        }
-        for (kw, _) in crate::lexer::KEYWORDS {
-            push(kw, NameKind::Keyword, String::new());
+            NamePlace::Pattern => {
+                for kw in [crate::lexer::NONE, "true", "false"] {
+                    push(kw, NameKind::Keyword, String::new());
+                }
+            }
+            NamePlace::Protocol => {}
         }
         out.sort_by(|a, b| a.name.cmp(&b.name));
         out
     }
+}
+
+/// Where the placeholder of a bare-name probe stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum NamePlace {
+    /// An expression: every visible name.
+    Value,
+    /// An annotation or a type argument: types, and modules that hold types.
+    Type,
+    /// A bound or a protocol list: protocols, and modules.
+    Protocol,
+    /// The head of a `match` pattern: types, modules and imported variants.
+    Pattern,
 }
 
 /// A module's published surface: every exported slot (fn / value / const) and type.

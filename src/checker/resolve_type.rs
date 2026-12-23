@@ -99,6 +99,10 @@ impl Checker {
     /// TICKET-281 — the one answer to "which arm does the bare type name `n` take here". Both type
     /// resolvers read it: `resolve_type_at` adds diagnostics and hover, `resolve_ty_ro_d` adds none.
     pub(super) fn named_arm(&self, n: &str) -> NamedArm {
+        if self.is_placeholder(n) {
+            self.record_names(NamePlace::Type);
+            return NamedArm::Unknown;
+        }
         if let Some(t) = self.self_denotes(n) {
             return NamedArm::SelfTy(t.clone());
         }
@@ -162,6 +166,10 @@ impl Checker {
     /// TICKET-281 — the one answer to "which arm does the generic head `n` written with `nargs`
     /// type arguments take here", read by both type resolvers.
     pub(super) fn generic_arm(&self, n: &str, nargs: usize) -> GenericArm {
+        if self.is_placeholder(n) {
+            self.record_names(NamePlace::Type);
+            return GenericArm::Unknown;
+        }
         // A generic type this module declares shadows a builtin of the same name.
         if !self.declares_type_here(n)
             && let Some(b) = self.builtin_type_named(n)
@@ -195,7 +203,7 @@ impl Checker {
     /// `resolve_type_at`, `resolve_qualified_ro` and `resolve_ctype_d`. A RESERVED native type
     /// (`Shared`, `Socket`, ...) has a harvested METHOD-table entry but is not nominal: `Builtin`.
     pub(super) fn qualified_arm(&self, mid: &ModuleId, name: &str) -> QualifiedArm {
-        if self.is_member_probe(name) {
+        if self.is_placeholder(name) {
             self.record_module_types(mid, false);
         }
         let Some(sig) = self.module_sigs.get(mid) else {

@@ -2,19 +2,17 @@
 //!
 //! `completions` is the one entry point the LSP server calls. It picks the context in this order:
 //!
-//! 1. **Import path** — a line that starts with `import` (or `import … from`). The candidate
-//!    module paths are the ONE module index: every embedded `std/**/*.chz`, the native std module
-//!    names, and the project/dependency `.chz` files under the package roots. The item carries a
-//!    `textEdit` range so a dotted path replaces what was typed, not just its last segment.
+//! 1. **Import** — a line that starts with `import`. A module path lists the ONE module index: every
+//!    embedded `std/**/*.chz`, the native std module names, and the project/dependency `.chz` files
+//!    under the package roots; the item carries a `textEdit` range so a dotted path replaces what was
+//!    typed, not just its last segment. A name before `from` lists what that module exports.
 //! 2. **Member** — a `.` or `?.` before the typed prefix ([`super::completion`]).
-//! 3. **Bare name** — the checker's own visible-name probe. The cursor line is rewritten at the
-//!    same indent into `chezzi_completion := 0`, so the enclosing block's scope is preserved, and
-//!    the probe records every name visible at that binder: locals, params, module fns, types,
-//!    imported modules/values, variants, builtins and keywords. One scope source, no second walk.
+//! 3. **Bare name** — what [`crate::checker::names_at`] records at the placeholder: every visible name
+//!    in an expression, types in a type, protocols in a bound, and the labels of a call's parameters.
 
 use std::path::Path;
 
-use crate::checker::{Member, MemberKind, NameHit, NameKind, PROBE_BINDER};
+use crate::checker::{Member, MemberKind, NameHit, NameKind};
 
 /// What a completion item denotes. The LSP server maps this to a `CompletionItemKind`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -64,9 +62,17 @@ impl Completion {
         }
     }
 
+    fn keyword(word: &str) -> Self {
+        Self::from_name(NameHit {
+            name: word.to_string(),
+            kind: NameKind::Keyword,
+            display: String::new(),
+        })
+    }
+
     fn from_name(n: NameHit) -> Self {
         let kind = match n.kind {
-            NameKind::Local => CompletionKind::Value,
+            NameKind::Local | NameKind::Label => CompletionKind::Value,
             NameKind::Fn => CompletionKind::Function,
             NameKind::Type => CompletionKind::Type,
             NameKind::Variant => CompletionKind::Variant,
@@ -102,11 +108,11 @@ pub fn completions(path: &Path, source: &str, line: u32, character: u32) -> Vec<
             .map(Completion::from_member)
             .collect();
     }
-    name_completions(path, source, line, character)
+    name_completions(path, source, line, line_str, char_col)
 }
 
-/// Module-path completion when the cursor is in the module position of an `import` statement.
-/// `None` when the cursor is elsewhere (the caller then tries member/bare-name completion).
+/// Completion in an `import` statement: a module path, a name the module exports, or `from`/`as`
+/// after a name. `None` on any other line (the caller then tries member/bare-name completion).
 ///
 /// The line must START with the lexer's own `Import` token: a char scan would also treat a line
 /// inside a raw string as an import (and the item would rewrite the string's text), and would read
@@ -133,15 +139,48 @@ fn import_completions(
     }
     let chars: Vec<char> = line_str.chars().collect();
     let char_col = char_col.min(chars.len());
-    // `import std.` completes from just after the keyword; `import x from std.` from just after
-    // `from`. A cursor before that point is in the imported-name list, not the module path.
-    let mod_start = match line_toks.find(|t| t.kind == Token::From) {
-        Some(f) => f.span.col as usize - 1 + "from".len(),
-        None => kw_tok.span.col as usize - 1 + "import".len(),
-    };
-    if char_col < mod_start {
+    let toks: Vec<_> = line_toks.collect();
+    let col = |t: &lexer::Tok| t.span.col as usize - 1;
+    let import_end = col(kw_tok) + "import".len();
+    if char_col < import_end {
         return None;
     }
+    let from = toks.iter().find(|t| t.kind == Token::From);
+    let mod_start = match from {
+        Some(f) if char_col >= col(f) + "from".len() => col(f) + "from".len(),
+        Some(_) | None => {
+            // The token before the name under the cursor says what may stand there.
+            let (prefix, start) = name_prefix(&chars, char_col);
+            let last = toks.iter().take_while(|t| col(t) < start).last();
+            match last.map(|t| &t.kind) {
+                // A name of the list, whose module is known.
+                None | Some(Token::Comma) if from.is_some() => {
+                    let hits = super::completion::probe(
+                        entry,
+                        source,
+                        line0 as u32,
+                        start,
+                        crate::checker::members_at,
+                    );
+                    return Some(
+                        hits.into_iter()
+                            .filter(|m| m.name.starts_with(&prefix))
+                            .map(Completion::from_member)
+                            .collect(),
+                    );
+                }
+                None | Some(Token::Dot) => import_end,
+                Some(Token::Ident(_)) => {
+                    let dotted = toks.iter().any(|t| t.kind == Token::Dot);
+                    let words: &[&str] = if dotted { &["as"] } else { &["as", "from"] };
+                    let words = words.iter().filter(|w| w.starts_with(&prefix));
+                    return Some(words.map(|w| Completion::keyword(w)).collect());
+                }
+                // A new name after `as`, or a list whose module is not written yet.
+                Some(_) => return Some(Vec::new()),
+            }
+        }
+    };
     // The typed dotted path AROUND the cursor. Replacing exactly this run keeps `std.` from
     // becoming `std.std.math` and stops `std.math|` from becoming `std.mathstd.math`: the range
     // ends at the run's end, not at the cursor.
@@ -171,50 +210,21 @@ fn import_completions(
     Some(items)
 }
 
-/// Bare-name completion: rewrite the cursor line into a valid binder at the same indent, ask the
-/// checker for the names visible there, and filter by the typed prefix.
-fn name_completions(entry: &Path, source: &str, line: u32, character: u32) -> Vec<Completion> {
-    let Some(line_str) = super::line_at(source, line) else {
-        return Vec::new();
-    };
-    let char_col = super::utf16_to_char_col(line_str, character);
+/// Bare-name completion: the names the checker finds at the cursor, filtered by the typed prefix.
+fn name_completions(
+    entry: &Path,
+    source: &str,
+    line: u32,
+    line_str: &str,
+    char_col: usize,
+) -> Vec<Completion> {
     let chars: Vec<char> = line_str.chars().collect();
-    let (prefix, _) = name_prefix(&chars, char_col);
-    let indent: String = chars.iter().take_while(|c| c.is_whitespace()).collect();
-    let repaired_line = format!("{indent}{PROBE_BINDER} := 0");
-    let mut lines: Vec<&str> = source.lines().collect();
-    // A cursor on the fresh last line (after a trailing newline) has no entry in `lines()`; add it
-    // so the probe binder lands where the user is editing.
-    if line as usize >= lines.len() {
-        lines.push("");
-    }
-    let repaired: String = lines
+    let (prefix, start) = name_prefix(&chars, char_col);
+    super::completion::probe(entry, source, line, start, crate::checker::names_at)
         .into_iter()
-        .enumerate()
-        .map(|(i, l)| {
-            if i == line as usize {
-                repaired_line.as_str()
-            } else {
-                l
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
-    let probe_col = indent.chars().count() as u32 + 1;
-    let entry = entry.to_path_buf();
-    let hits =
-        crate::on_frontend_stack(move || names_inner(&entry, &repaired, line + 1, probe_col));
-    hits.into_iter()
         .filter(|h| h.name.starts_with(&prefix))
         .map(Completion::from_name)
         .collect()
-}
-
-fn names_inner(path: &Path, source: &str, l1: u32, c1: u32) -> Vec<NameHit> {
-    let Some(graph) = super::probe_graph(path, source, (l1 - 1) as usize) else {
-        return Vec::new();
-    };
-    crate::checker::names_at(&graph, l1, c1)
 }
 
 /// The identifier characters immediately before the cursor and the index where they start.
