@@ -139,7 +139,7 @@ nothing about macros. A `@generated_by` marking may live in the type's own modul
 imported module, `std` included; the macro name in a marking resolves in the **marking's module**
 (a sibling function, or that module's own `from`-import), not in the entry. That macro must be
 public: a `_` name is module-private and cannot be bound in the listing module, so a marking in
-another module may not name one. A marking that no entry type lists generates nothing and is not
+another module may not name one. A marking that no type of the program lists generates nothing and is not
 reported as unused; its own attribute is still validated, so a malformed marking (no macro name,
 two names) is a compile error wherever it is written. A type triggers the protocols it
 lists — and the checker requires listing a
@@ -270,17 +270,19 @@ protocol Shaped:
 ```
 
 Resolution: the macro's **definition** may live anywhere in the module graph (a sibling file, a
-nested dependency path such as `vendor.derive`, or a `std` module such as `std.codec`). A call
-site must be in the entry module in this build; a `@generated_by` marking may live in any module,
-and the macro it names resolves in the marking's module. A macro in its own module reaches that
+nested dependency path such as `vendor.derive`, or a `std` module such as `std.codec`). A call, an
+attribute, a type that lists a marked protocol and a `@generated_by` marking work in every module of
+the program, not only in the file it starts from: a `struct User(Schema)` in `models.chz` decodes
+wherever it is imported. A name resolves in the module that writes it. A macro in its own module reaches that
 module's helper functions transitively; it may not call a function belonging to a third module, and
 it may not use a user
 method or a field default (the sandbox refuses user code).
 
 ### Seeing an expansion
 
-`chezzi expand <file>` runs the macros and prints one line per expansion — one per spliced member,
-for a member-list result — in source order:
+`chezzi expand <file>` runs the macros and prints one line per expansion in `<file>` — one per spliced
+member, for a member-list result — in source order. An imported module's expansions are not printed:
+run `chezzi expand` on that module.
 
 ```chezzi
 import Schema, Decoder, Encoder from std.codec
@@ -298,7 +300,7 @@ That is the body the macro returned, rendered by `to_source()`, so it reads like
 be spliced in. Two things it does not show: the post-expansion type check (`chezzi check` owns
 that), and splice hygiene — a binder a macro named with `gensym` reads `v$1` here and is spliced as
 `v$1$0`. Running `chezzi expand` twice on one file prints the same bytes, which is the determinism
-the compile step relies on. A marking in another module reports at the **entry type's** line — the
+the compile step relies on. A marking in another module reports at the **type's** line — the
 report is about this file — never at a span in the dependency file; a same-module marking reports
 at its signature, as above.
 
@@ -376,9 +378,6 @@ generated method and its Markdown.
 - No macro-generated macros, no nested quotations, and no statement macros: an expression call
   site takes one expression (a `Block` or `Member` result is refused there), and a `@generated_by`
   result is a body, one member, or a list of members — never a whole new item.
-- Macro call sites stay in the entry module (a call inside another module is refused by name);
-  `@generated_by` markings may live in any module, but a marking only runs when an entry type lists
-  its protocol.
 - A generated `read` cannot construct a value of a type-parameter type: generics are erased, so a
   `Holder[T]` value carries no witness for `T` whatever the bound. Write such a member yourself —
   a user-written member overrides derivation for that member only.

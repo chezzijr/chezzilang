@@ -1,0 +1,55 @@
+# Helper MODULE for `imported_schema_test.chz`: derived types, macro calls and a private macro in a
+# module that is not the entry.
+#
+# Not a `*_test.chz` file, so `chezzi test` never runs it as an entry on its own.
+
+import std.meta
+import Schema, Decoder, Encoder, rename from std.codec
+import Shaped, Shape, ShapeField, ShapeVariant from std.codec
+import double from xmod_lib
+
+ANON := "anon"
+START, STEP := (@double(5), 2)
+
+fn next_level() -> int:
+    return START + STEP
+
+struct User(Schema, Shaped):
+    @rename("userId")
+    id: int
+    name: str = ANON
+    level: int = next_level()
+
+enum Color(Schema, Shaped):
+    Red
+    Custom(str)
+
+# Its own `read` and `write` win over the derive.
+struct Celsius(Schema):
+    degrees: int
+
+    fn read(decoder: Decoder) -> Celsius!:
+        return ?Celsius(decoder.int()?)
+
+    fn write(self, encoder: Encoder):
+        encoder.out.int(self.degrees)
+
+# Two spellings of one type name: the test file declares its own `Point`.
+struct Point(Schema):
+    x: int
+
+fn four() -> int:
+    return @double(2)
+
+@macro
+fn _triple(e: std.meta.Expr) -> std.meta.Expr:
+    return @quote: 3 * $(e)
+
+fn nine() -> int:
+    return @_triple(3)
+
+struct Counter:
+    n: int = @double(4)
+
+    fn twice(self) -> int:
+        return @double(self.n)

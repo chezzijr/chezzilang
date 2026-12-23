@@ -585,18 +585,19 @@ fn many_independent_call_sites_are_not_a_runaway() {
 }
 
 #[test]
-fn a_macro_call_in_another_module_is_refused() {
-    let dir = crate::test_support::TmpDir::new();
-    dir.write(
-        "lib.chz",
-        "import std.meta\n@macro\nfn m() -> std.meta.Expr:\n    return @quote: 1\nfn use_it():\n    print(@m())\n",
-    );
-    let entry = dir.write("main.chz", "import lib\n");
-    let e = match super::build_graph(&entry, None, None, None) {
-        Ok(_) => panic!("expected a cross-module refusal"),
-        Err(e) => e.message,
-    };
-    assert!(e.contains("entry-only"), "{e}");
+fn a_macro_call_in_another_module_expands() {
+    let mut graph = expand_files(&[
+        (
+            "lib.chz",
+            "import std.meta\n@macro\nfn m() -> std.meta.Expr:\n    return @quote: 1\nfn use_it() -> int:\n    return @m()\n",
+        ),
+        ("main.chz", "import lib\nprint(lib.use_it())\n"),
+    ])
+    .expect("a macro call in an imported module expands");
+    for module in &mut graph.modules {
+        assert_eq!(count_calls(&mut module.ast.stmts), 0, "a call is left");
+    }
+    crate::checker::check_graph(&graph).expect("the program checks");
 }
 
 // ----- @generated_by refusals ---------------------------------------------------------------
@@ -1403,7 +1404,7 @@ fn compile_time_folding_refuses_division_by_zero() {
     assert!(e.contains("division by zero"), "{e}");
 }
 
-// ----- cross-module macros, entry site only (M12) --------------------------------------------
+// ----- cross-module macros (M12) -------------------------------------------------------------
 
 /// Resolve + expand a two-file project: `lib.chz` and the entry `main.chz`.
 fn expand_two(lib: &str, main: &str) -> Result<(), crate::resolver::ResolveError> {
@@ -2612,4 +2613,199 @@ fn an_unknown_type_in_a_returned_member_points_at_its_parameter() {
         .filter(|s| s.file == codec.file)
         .collect();
     assert_eq!(got, want, "{errors:?}");
+}
+
+/// Resolve + expand `files` (the last one is the entry), without the final desugar and check.
+fn expand_files(files: &[(&str, &str)]) -> Result<ModuleGraph, crate::resolver::ResolveError> {
+    let dir = crate::test_support::TmpDir::new();
+    let mut entry = None;
+    for (name, src) in files {
+        entry = Some(dir.write(name, src));
+    }
+    super::build_graph(&entry.expect("a file"), None, None, None)
+}
+
+const TWICE_LIB: &str = "import std.meta\n\
+    @macro\n\
+    fn twice(e: std.meta.Expr) -> std.meta.Expr:\n    return @quote: $(e) + $(e)\n";
+
+#[test]
+fn a_type_that_waits_for_its_derive_does_not_break_another_macro() {
+    // `User` has no `read` until its own derive runs: the program that runs `twice` must not ask.
+    let r = expand_files(&[
+        ("mac.chz", TWICE_LIB),
+        (
+            "models.chz",
+            "import Schema, Decoder, Encoder from std.codec\nstruct User(Schema):\n    id: int\n",
+        ),
+        (
+            "main.chz",
+            "import twice from mac\nimport User from models\nprint(@twice(2))\n",
+        ),
+    ]);
+    r.expect("the entry's call expands");
+}
+
+#[test]
+fn a_module_between_the_entry_and_the_macro_keeps_every_name_it_exports() {
+    // The runner strips `mid`: each kind of top-level name that `main` or `far` imports out of it must
+    // still resolve, whatever its initializer needs from a stripped declaration.
+    let mid = "struct User:\n    id: int = start()\n    name: str = \"anon\"\n    \
+               fn next(self) -> int:\n        return self.id + 1\n\
+               enum Color:\n    Red\n    Green\n\
+               protocol Named:\n    fn name(self) -> str\n    \
+               fn twice_named(self) -> str:\n        return User(1).name + self.name()\n\
+               type Id = int\n\
+               fn start() -> int:\n    return 7\n\
+               A, B := (1, 2)\n\
+               C := User(4)\n\
+               D := User(5).next()\n\
+               E: const int = 3\n\
+               extern \"libc\":\n    fn abs(n: int) -> int\n";
+    let names = "User, Color, Named, Id, start, A, B, C, D, E, abs";
+    let far = format!("import {names} from mid\nfn sum() -> int:\n    return A + D + abs(-1)\n");
+    let main = format!(
+        "import twice from mac\nimport sum from far\nimport {names} from mid\n\
+         print(@twice(2), sum(), B, C.name, E, start(), User().next())\n"
+    );
+    let graph = expand_files(&[
+        ("mac.chz", TWICE_LIB),
+        ("mid.chz", mid),
+        ("far.chz", &far),
+        ("main.chz", &main),
+    ])
+    .expect("the entry's call expands");
+    crate::checker::check_graph(&graph).expect("the program checks");
+}
+
+/// The error of a program that must not expand.
+fn expand_files_err(files: &[(&str, &str)]) -> crate::resolver::ResolveError {
+    match expand_files(files) {
+        Ok(_) => panic!("expected an expansion error"),
+        Err(e) => e,
+    }
+}
+
+#[test]
+fn one_spelling_runs_the_macro_each_module_binds() {
+    let lib = |n: i64| {
+        format!(
+            "import std.meta\n@macro\nfn m() -> std.meta.Expr:\n    return @quote: {n}\n\
+             fn get() -> int:\n    return @m()\n"
+        )
+    };
+    let graph = expand_files(&[
+        ("a.chz", &lib(1)),
+        ("b.chz", &lib(2)),
+        ("main.chz", "import a\nimport b\nprint(a.get(), b.get())\n"),
+    ])
+    .expect("both macros expand");
+    let mut seen = Vec::new();
+    for module in &graph.modules {
+        for stmt in &module.ast.stmts {
+            if let StmtKind::Fn(d) = &stmt.kind
+                && d.name == "get"
+                && let StmtKind::Return(Some(e)) = &d.body[0].kind
+                && let ExprKind::Int(n) = e.kind
+            {
+                seen.push(n);
+            }
+        }
+    }
+    assert_eq!(seen, [1, 2]);
+}
+
+#[test]
+fn a_module_private_macro_expands_in_its_own_module() {
+    // `_key` runs from an attribute, `_m` from a call: neither is importable, both have a local use.
+    let lib = "import std.meta\n\
+               @macro\nfn _m(e: std.meta.Expr) -> std.meta.Expr:\n    return @quote: $(e) + 1\n\
+               @macro\nfn _key() -> std.meta.Attr:\n    return std.meta.Attr(\"key\", [])\n\
+               struct S:\n    @_key\n    x: int = @_m(1)\n";
+    let graph = expand_files(&[
+        ("lib.chz", lib),
+        ("main.chz", "import S from lib\nprint(S())\n"),
+    ])
+    .expect("a private macro expands");
+    crate::checker::check_graph(&graph).expect("the program checks");
+}
+
+#[test]
+fn an_imported_macros_helper_may_not_call_another_macro() {
+    // An attribute runs before any call expands, so `helper` still holds its call.
+    let lib = "import std.meta\n\
+               @macro\nfn one() -> std.meta.Expr:\n    return @quote: 1\n\
+               fn helper() -> str:\n    return @one().str()\n\
+               @macro\nfn key() -> std.meta.Attr:\n    return std.meta.Attr(\"key\", [helper()])\n";
+    let user = "struct S:\n    @key\n    x: int\n";
+    let alone = expand_files_err(&[("main.chz", &format!("{lib}{user}"))]);
+    let split = expand_files_err(&[
+        ("lib.chz", lib),
+        ("main.chz", &format!("import key from lib\n{user}")),
+    ]);
+    assert!(
+        alone.message.contains("may not call another macro"),
+        "{}",
+        alone.message
+    );
+    assert_eq!(alone.message, split.message);
+}
+
+#[test]
+fn an_error_in_a_call_argument_names_the_calling_file() {
+    // Three files: the macro's, the caller's, the entry. The bad argument is the caller's.
+    let e = expand_files_err(&[
+        ("mac.chz", TWICE_LIB),
+        (
+            "user.chz",
+            "import twice from mac\nfn f() -> int:\n    return @twice(fn(): 5)\n",
+        ),
+        ("main.chz", "import f from user\nprint(f())\n"),
+    ]);
+    let path = e.path.expect("a path");
+    assert!(path.ends_with("user.chz"), "{path:?}: {}", e.message);
+}
+
+#[test]
+fn a_module_that_declares_its_own_panic_still_expands() {
+    // No builtin name is reserved, so the runner's stubs may not spell one.
+    let own = "fn panic(code: int) -> int:\n    return code + 1\n\
+               K := panic(1)\n\
+               protocol P:\n    fn f(self) -> int:\n        return panic(2)\n\
+               fn go() -> int:\n    return panic(3)\n";
+    let main = "import twice from mac\nimport go, K from mid\nprint(@twice(2), go(), K)\n";
+    let home = format!("{TWICE_LIB}{own}");
+    for files in [
+        vec![("mac.chz", TWICE_LIB), ("mid.chz", own), ("main.chz", main)],
+        vec![
+            ("mid.chz", home.as_str()),
+            ("main.chz", &main.replace("from mac", "from mid")),
+        ],
+        vec![
+            ("mac.chz", TWICE_LIB),
+            ("far.chz", own),
+            (
+                "mid.chz",
+                "import panic, K from far\nfn go() -> int:\n    return panic(K)\n",
+            ),
+            ("main.chz", &main.replace("go, K", "go").replace(", K", "")),
+        ],
+    ] {
+        let graph = expand_files(&files).expect("the entry's call expands");
+        crate::checker::check_graph(&graph).expect("the program checks");
+    }
+}
+
+#[test]
+fn a_macro_that_reads_an_imported_binding_is_refused_at_the_read() {
+    let e = expand_files_err(&[
+        ("cfg.chz", "SUFFIX := \"abc\"\n"),
+        (
+            "main.chz",
+            "import std.meta\nimport SUFFIX from cfg\n@macro\nfn m() -> std.meta.Expr:\n    \
+             n := SUFFIX.len()\n    return @quote: 1\nprint(@m())\n",
+        ),
+    ]);
+    assert_eq!(e.span.line, 5, "{}", e.message);
+    assert!(e.message.contains("a macro may not read"), "{}", e.message);
 }

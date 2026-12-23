@@ -31,13 +31,34 @@ pub(super) struct MetaNames<'a> {
 /// Which declaration a generated-member job derives for.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Target {
-    Struct(usize),
-    Enum(usize),
+    Struct { module: usize, stmt: usize },
+    Enum { module: usize, stmt: usize },
+}
+
+impl Target {
+    fn module(self) -> usize {
+        match self {
+            Target::Struct { module, .. } | Target::Enum { module, .. } => module,
+        }
+    }
+}
+
+/// Every top-level statement of every user module, as (module, index, statement), dependencies first.
+fn user_stmts(graph: &ModuleGraph) -> impl Iterator<Item = (usize, usize, &Stmt)> {
+    graph
+        .modules
+        .iter()
+        .enumerate()
+        .filter(|(_, m)| !m.is_std())
+        .flat_map(|(module, m)| {
+            let stmts = m.ast.stmts.iter().enumerate();
+            stmts.map(move |(stmt, s)| (module, stmt, s))
+        })
 }
 
 /// The span a generated-member report line carries (D42): a same-module marking reports at its
 /// signature span (today's line, byte for byte); a marking in another module reports at the
-/// ENTRY type's name span, because the report is about the entry file and a dep span's line/col
+/// type's name span, because the report is about the entry file and a dep span's line/col
 /// would sort and read as if it belonged there.
 fn report_span(at: &GenMember, type_span: Span, entry: usize) -> Span {
     if at.home == entry {
@@ -49,7 +70,7 @@ fn report_span(at: &GenMember, type_span: Span, entry: usize) -> Span {
 
 /// Expand every `@generated_by(m)` protocol member.
 ///
-/// For each struct in the entry module that lists the protocol and has no method of the
+/// For each struct or enum of a user module that lists the protocol and has no method of the
 /// member's name, `m` runs with the member signature and the struct item as `std.meta` values.
 /// The expression it returns becomes the body of a real method on the struct, so the checker
 /// sees an ordinary implementation and the protocol conformance is unchanged. A user-written
@@ -80,14 +101,14 @@ pub(super) fn expand_generated_members(
     // marked member of a name wins, so two protocols cannot both splice the same method.
     let mut jobs: Vec<(Target, usize, Vec<Type>)> = Vec::new();
     let mut planned: HashSet<(Target, String)> = HashSet::new();
-    for (idx, stmt) in graph.modules[entry].ast.stmts.iter().enumerate() {
+    for (module, idx, stmt) in user_stmts(graph) {
         let (target, protocols, methods) = match &stmt.kind {
             StmtKind::Struct {
                 protocols, methods, ..
-            } => (Target::Struct(idx), protocols, methods),
+            } => (Target::Struct { module, stmt: idx }, protocols, methods),
             StmtKind::Enum {
                 protocols, methods, ..
-            } => (Target::Enum(idx), protocols, methods),
+            } => (Target::Enum { module, stmt: idx }, protocols, methods),
             StmtKind::Let { .. }
             | StmtKind::Assign { .. }
             | StmtKind::Fn(_)
@@ -119,11 +140,12 @@ pub(super) fn expand_generated_members(
         // what "first listed wins" means, so `planned` picks the first LISTED protocol that offers
         // a member rather than the first one declared in the module.
         for lp in protocols.iter() {
-            // Resolve the listing spelling in the ENTRY's scope to its identity (declaring
+            // Resolve the listing spelling in the TYPE's module to its identity (declaring
             // module, declared name) and compare it with each marking's own identity (T2, D39):
             // an alias or dotted spelling triggers the imported marking, and a same-named local
             // protocol never does. An unresolvable spelling is not a trigger.
-            let Some(listed) = resolve_listed_protocol(graph, &table, entry, &lp.bound.name) else {
+            let Some(listed) = resolve_listed_protocol(graph, &table, module, &lp.bound.name)
+            else {
                 continue;
             };
             for (j, g) in marked.iter().enumerate() {
@@ -133,11 +155,7 @@ pub(super) fn expand_generated_members(
                 if methods.iter().any(|m| m.name == g.sig.name) {
                     continue;
                 }
-                let key = match target {
-                    Target::Struct(i) => (Target::Struct(i), g.sig.name.clone()),
-                    Target::Enum(i) => (Target::Enum(i), g.sig.name.clone()),
-                };
-                if planned.insert(key) {
+                if planned.insert((target, g.sig.name.clone())) {
                     jobs.push((target, j, lp.bound.args.clone()));
                 }
             }
@@ -150,10 +168,10 @@ pub(super) fn expand_generated_members(
     // earlier planned job spliced. One dedupe across the whole expansion, so a returned helper
     // never overwrites the user's method (D8) or an earlier job's member.
     let mut defined: HashSet<(Target, String)> = HashSet::new();
-    for (idx, stmt) in graph.modules[entry].ast.stmts.iter().enumerate() {
+    for (module, idx, stmt) in user_stmts(graph) {
         let (target, methods) = match &stmt.kind {
-            StmtKind::Struct { methods, .. } => (Target::Struct(idx), methods),
-            StmtKind::Enum { methods, .. } => (Target::Enum(idx), methods),
+            StmtKind::Struct { methods, .. } => (Target::Struct { module, stmt: idx }, methods),
+            StmtKind::Enum { methods, .. } => (Target::Enum { module, stmt: idx }, methods),
             StmtKind::Let { .. }
             | StmtKind::Assign { .. }
             | StmtKind::Fn(_)
@@ -206,23 +224,23 @@ pub(super) fn expand_generated_members(
             where_bounds: Vec<TypeParam>,
             /// Protocol parameter name → listing argument, for a whole-member result too.
             map: HashMap<String, Type>,
-            /// The entry type's name span: a dep marking's report line carries it (D42).
+            /// The type's name span: a dep marking's report line carries it (D42).
             type_span: Span,
         }
         let mut plans: Vec<Plan> = Vec::new();
         for (target, j, args) in jobs {
             let g = &marked[j];
             let (item, owner_tps, type_span) = match target {
-                Target::Struct(idx) => {
+                Target::Struct { module, stmt } => {
                     let (name, type_params, fields, span, attrs, doc) =
-                        struct_decl(&graph.modules[entry], idx);
+                        struct_decl(&graph.modules[module], stmt);
                     let view =
                         struct_view(&name, &type_params, &fields, span, &attrs, &doc, &names)?;
                     (names.item("Struct", view, span)?, type_params, span)
                 }
-                Target::Enum(idx) => {
+                Target::Enum { module, stmt } => {
                     let (name, type_params, variants, span, attrs, doc) =
-                        enum_decl(&graph.modules[entry], idx);
+                        enum_decl(&graph.modules[module], stmt);
                     let view =
                         enum_view(&name, &type_params, &variants, span, &attrs, &doc, &names)?;
                     (names.item("Enum", view, span)?, type_params, span)
@@ -279,7 +297,7 @@ pub(super) fn expand_generated_members(
                 .iter()
                 .map(|&i| Job {
                     span: marked[plans[i].marked].sig.name_span,
-                    module: entry,
+                    module: plans[i].target.module(),
                     args: vec![plans[i].sig.clone(), plans[i].item.clone()],
                 })
                 .collect();
@@ -301,7 +319,7 @@ pub(super) fn expand_generated_members(
                 let at = &marked[plans[i].marked];
                 // A member list reports one line per SPLICED member, after the dedupe below; a
                 // body-only result keeps its single line here (today's shape byte for byte).
-                if !matches!(value.0, Decoded::Members(_)) {
+                if plans[i].target.module() == entry && !matches!(value.0, Decoded::Members(_)) {
                     let source = value.1.join("\n");
                     if !source.is_empty() {
                         let span = report_span(at, plans[i].type_span, entry);
@@ -370,6 +388,7 @@ pub(super) fn expand_generated_members(
                             continue;
                         }
                         if with_source
+                            && target.module() == entry
                             && let Some(source) = sources.get(k)
                             && !source.is_empty()
                         {
@@ -390,16 +409,16 @@ pub(super) fn expand_generated_members(
     }
     for (target, decl) in generated {
         match target {
-            Target::Struct(idx) => {
+            Target::Struct { module, stmt } => {
                 if let StmtKind::Struct { methods, .. } =
-                    &mut graph.modules[entry].ast.stmts[idx].kind
+                    &mut graph.modules[module].ast.stmts[stmt].kind
                 {
                     methods.push(decl);
                 }
             }
-            Target::Enum(idx) => {
+            Target::Enum { module, stmt } => {
                 if let StmtKind::Enum { methods, .. } =
-                    &mut graph.modules[entry].ast.stmts[idx].kind
+                    &mut graph.modules[module].ast.stmts[stmt].kind
                 {
                     methods.push(decl);
                 }
@@ -411,8 +430,8 @@ pub(super) fn expand_generated_members(
 
 fn driver_tag(target: Target) -> String {
     match target {
-        Target::Struct(i) => format!("s{i}"),
-        Target::Enum(i) => format!("e{i}"),
+        Target::Struct { module, stmt } => format!("{module}s{stmt}"),
+        Target::Enum { module, stmt } => format!("{module}e{stmt}"),
     }
 }
 

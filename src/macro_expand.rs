@@ -20,11 +20,12 @@
 //! how one reports failure. A VM fuel budget (`MACRO_FUEL`, M7) bounds a runaway macro's steps; it
 //! is a hard halt, so `recover:` cannot swallow it.
 //!
-//! Scope: the ENTRY module is the only call site (plan D7, M12). A macro may be declared in another
-//! module of the graph and imported by name (`import m from derive`, M12/D26): the runner then keeps
-//! the DEFINING module's reachable fns and sandbox-checks its imports. A `MacroCall` inside a
-//! non-entry user module is still refused by name, and a macro may not call another macro
-//! (macro-generated macros are a non-goal).
+//! Scope: derives, declaration attributes and `@macro` calls work in every USER module; std modules
+//! hold none. A macro may be declared in another module of the graph and imported by name (`import m
+//! from derive`, M12/D26): the runner then keeps the DEFINING module's reachable fns and
+//! sandbox-checks its imports. The driver always lives in the entry, so one program serves every use
+//! of a macro in the graph. A macro may not call another macro (macro-generated macros are a
+//! non-goal).
 
 use crate::ast::{
     Attr, Bound, Expr, ExprKind, FnDecl, Import, MacroCallInfo, MethodSig, NodeId, Param, Pattern,
@@ -77,19 +78,19 @@ const META_ALIAS: &str = "$meta";
 /// (T1): the user then imports only the protocol, not `std.meta`'s views.
 const ITEM_ALIAS: &str = "$macro_item";
 
-/// `pub fn expand` — rewrite every `MacroCall` in `graph`'s entry module, in source order, until none
-/// remain, after expanding every `@generated_by` protocol member. Runs before desugar, so the
-/// spliced AST is desugared/checked like written code.
+/// `pub fn expand` — rewrite every `MacroCall` in `graph`'s user modules until none remain, after
+/// expanding every `@generated_by` protocol member. Runs before desugar, so the spliced AST is
+/// desugared/checked like written code.
 pub fn expand(graph: &mut ModuleGraph) -> Result<(), ResolveError> {
     expand_impl(graph, &mut |_| {}, false)
 }
 
-/// [`expand`] with a report sink: every expansion is rendered to source and handed to `report` as
-/// one line, `<line>:<col> @<spelling> -> <source>`, in source order. `chezzi expand` prints these
-/// (plan item 8). The source is the macro's own `to_source()` of the value it RETURNED, rendered
-/// inside the macro's VM. It therefore shows the expansion before splice hygiene: a `$`-marked
-/// binder reads `v$1` here and is spliced as `v$1$0` (see `freshen.rs`), because the rename happens
-/// in Rust after the wire decode and has no Chezzi-side renderer.
+/// [`expand`] with a report sink: every expansion in the ENTRY module is rendered to source and
+/// handed to `report` as one line, `<line>:<col> @<spelling> -> <source>`, in source order. `chezzi
+/// expand` prints these (plan item 8). The source is the macro's own `to_source()` of the value it
+/// RETURNED, rendered inside the macro's VM. It therefore shows the expansion before splice hygiene:
+/// a `$`-marked binder reads `v$1` here and is spliced as `v$1$0` (see `freshen.rs`), because the
+/// rename happens in Rust after the wire decode and has no Chezzi-side renderer.
 pub fn expand_report(
     graph: &mut ModuleGraph,
     report: &mut dyn FnMut(&str),
@@ -103,10 +104,15 @@ fn expand_impl(
     with_source: bool,
 ) -> Result<(), ResolveError> {
     let entry = graph.modules.len().saturating_sub(1);
-    // Before anything reads the module: give its quotes an unshadowable spelling of std.meta.
-    bind_meta_alias(graph, entry);
-    refuse_cross_module_calls(graph, entry)?;
-    refuse_nested_macros(&mut graph.modules[entry].ast.stmts)?;
+    // Std modules hold no macro use.
+    let user: Vec<usize> = (0..graph.modules.len())
+        .filter(|&i| !graph.modules[i].is_std())
+        .collect();
+    for &module in &user {
+        // Before anything reads the module: give its quotes an unshadowable spelling of std.meta.
+        bind_meta_alias(graph, module);
+        refuse_nested_macros(&mut graph.modules[module].ast.stmts)?;
+    }
     // One fresh-name counter for the whole expansion run: deterministic per compilation, unique
     // across every macro spelling and batch in it (splice hygiene, productionization item 5).
     let mut fresh = 0u32;
@@ -119,41 +125,57 @@ fn expand_impl(
     generated::expand_generated_members(graph, entry, &mut fresh, &mut entries, with_source)?;
     // Each expansion removes one call site and splices a node with no macro call in it (the wire
     // form has no macro tag), so the loop is bounded by the call sites present at the start. One
-    // runner program serves EVERY call site of one macro spelling, so N sites cost one compile, not
-    // N (productionization item 4).
-    let mut budget = count_calls(&mut graph.modules[entry].ast.stmts) + 64;
+    // runner program serves EVERY call site of one macro spelling, in every module, so N sites cost
+    // one compile, not N (productionization item 4).
+    let mut budget = 64;
+    for &module in &user {
+        budget += count_calls(&mut graph.modules[module].ast.stmts);
+    }
     loop {
-        let Some(name) = first_call(&mut graph.modules[entry].ast.stmts).map(|c| c.name) else {
+        let Some((scope, first)) = user.iter().find_map(|&module| {
+            first_call(&mut graph.modules[module].ast.stmts).map(|c| (module, c))
+        }) else {
             entries.sort_by_key(|(span, _)| (span.line, span.col));
             for (_, line) in &entries {
                 report(line);
             }
             return Ok(());
         };
-        let calls = calls_named(&mut graph.modules[entry].ast.stmts, &name);
+        let name = first.name;
+        let m = resolve_macro(graph, scope, &name, first.name_span)?;
+        let mut calls: Vec<(usize, MacroCallInfo)> = Vec::new();
+        for &module in &user {
+            let here = calls_named(&mut graph.modules[module].ast.stmts, &name);
+            // The same spelling may name another macro there; that one gets its own program.
+            let same = here.first().is_some_and(|c| {
+                resolve_macro(graph, module, &name, c.name_span).is_ok_and(|other| other == m)
+            });
+            if same {
+                calls.extend(here.into_iter().map(|c| (module, c)));
+            }
+        }
         if budget < calls.len() {
             return Err(err(
-                calls[0].span,
+                first.span,
                 "macro expansion did not terminate: the expansion budget was exhausted".to_string(),
             ));
         }
         budget -= calls.len();
-        let m = resolve_macro(graph, entry, &name, calls[0].name_span)?;
         let jobs: Vec<Job> = calls
             .iter()
-            .map(|c| Job {
+            .map(|(module, c)| Job {
                 span: c.span,
-                module: entry,
+                module: *module,
                 args: quote_args(&c.args),
             })
             .collect();
-        let driver = format!("$macro_batch_{}", calls[0].id.0);
+        let driver = format!("$macro_batch_{}", first.id.0);
         let values = run_batch(
             graph,
             entry,
             &m,
             &name,
-            calls[0].name_span,
+            first.name_span,
             &jobs,
             &driver,
             &mut fresh,
@@ -161,9 +183,9 @@ fn expand_impl(
             // A call's arguments are quoted source; only a generated member builds `Item` views.
             false,
         )?;
-        for (call, (value, sources)) in calls.iter().zip(values) {
+        for ((module, call), (value, sources)) in calls.iter().zip(values) {
             let source = sources.join("\n");
-            if !source.is_empty() {
+            if *module == entry && !source.is_empty() {
                 entries.push((
                     call.span,
                     format!(
@@ -202,7 +224,7 @@ fn expand_impl(
                     ));
                 }
             };
-            replace_by_id(&mut graph.modules[entry].ast.stmts, call.id, value);
+            replace_by_id(&mut graph.modules[*module].ast.stmts, call.id, value);
         }
     }
 }
@@ -241,29 +263,6 @@ pub fn compile_entry(
             span: e.span,
         })?;
     crate::compiler::compile_graph(&graph)
-}
-
-/// A `MacroCall` in a module other than the entry cannot be expanded (plan D7: the entry is the only
-/// call site). Refuse it by name at its own span instead of letting the compiler hit an unknown node.
-///
-/// A `@generated_by` MARKING is not a call site: it may live in any module (T1, D39), so a
-/// dependency or `std` module can own the protocol. The marking only runs when an ENTRY type lists
-/// that protocol; an unused marking is inert.
-fn refuse_cross_module_calls(graph: &mut ModuleGraph, entry: usize) -> Result<(), ResolveError> {
-    for (idx, module) in graph.modules.iter_mut().enumerate() {
-        if idx == entry || module.is_std() {
-            continue;
-        }
-        if let Some(call) = first_call(&mut module.ast.stmts) {
-            return Err(err(
-                call.span,
-                "`@macro` expansion is entry-only in this build: a macro call must live in the \
-                 entry module (a macro DECLARED in another module is imported by name)"
-                    .to_string(),
-            ));
-        }
-    }
-    Ok(())
 }
 
 /// A macro's own body may not call a macro: the runner would need to expand the inner call first,
@@ -423,16 +422,16 @@ fn span_value(span: Span, names: &generated::MetaNames) -> Result<Expr, ResolveE
 
 /// Where a macro name resolves to: the module that DECLARES it, and the declared fn name (an aliased
 /// import binds a different name than the declaration, `import double as twice from lib`).
+#[derive(PartialEq)]
 struct MacroRef {
     home: usize,
     decl_name: String,
 }
 
-/// Resolve `name` (the spelling at the call site) to its declaring module.
+/// Resolve `name` (the spelling at the call site) in module `scope` to its declaring module.
 ///
 /// A same-module top-level fn wins, because a module's own declaration shadows an import. Otherwise
-/// the name must be bound by a `from`-import whose target module declares it; cross-module expansion
-/// is allowed only at the ENTRY site, which `refuse_cross_module_calls` has already enforced.
+/// the name must be bound by a `from`-import whose target module declares it.
 fn resolve_macro(
     graph: &ModuleGraph,
     scope: usize,
@@ -556,8 +555,8 @@ fn run_batch(
         }
     }
     let table = protocols(&runner);
-    let stmts = std::mem::take(&mut runner.modules[home].ast.stmts);
-    let kept = reachable(&stmts, &m.decl_name);
+    let mut stmts = std::mem::take(&mut runner.modules[home].ast.stmts);
+    let mut kept = reachable(&stmts, &m.decl_name);
     sandbox_check(&stmts, &kept)?;
     let spots: Vec<(Span, Vec<Expr>)> = jobs.iter().map(|j| (j.span, j.args.clone())).collect();
     // The driver always lives in the ENTRY, so it must be able to NAME the macro. Same-module: the
@@ -573,6 +572,17 @@ fn run_batch(
     // (so the method-less sandbox still refuses a helper calling a user method) and their bodies are
     // stubbed. The RUN graph, built after the check, clears every method.
     let mut kept_home = None;
+    // Every other user module gives only its declarations: a type in it may still wait for its own
+    // derive, and no macro reaches its bodies.
+    for idx in 0..runner.modules.len() {
+        if idx == entry || idx == home || runner.modules[idx].is_std() {
+            continue;
+        }
+        let imported = imported_from(&runner, idx);
+        let stmts = std::mem::take(&mut runner.modules[idx].ast.stmts);
+        let reduced = check_reduce_home(stmts, &Kept::default(), &table, &imported, &runner, idx);
+        runner.modules[idx].ast.stmts = reduced;
+    }
     if home == entry {
         let mut reduced = check_reduce(stmts, &kept, &table, &runner, entry);
         refuse_nested_calls(&mut reduced)?;
@@ -583,11 +593,27 @@ fn run_batch(
             inject_item_alias(&mut runner, entry);
         }
     } else {
-        // A non-entry home keeps every DECLARATION for the check (the entry's `from`-import still
+        // A non-entry home keeps every DECLARATION for the check (another module's `from`-import still
         // names its members, so dropping them would report "has no member") but is reduced like the
         // entry: types lose non-required methods and field defaults, unreached fn bodies are stubbed.
-        let imported = imported_from(&runner, entry, home);
-        let reduced = check_reduce_home(stmts, &kept, &table, &imported, &runner, home);
+        let imported = imported_from(&runner, home);
+        // A module-private (`_`) macro is not importable, and its own module may call it: the driver
+        // imports a copy under a public name.
+        let mut exported = m.decl_name.clone();
+        if crate::checker::is_module_private(&exported) {
+            exported = callee.clone();
+            let mut copy = find_macro_decl(&stmts, &m.decl_name)
+                .expect("driver_shape read this macro")
+                .clone();
+            copy.name = exported.clone();
+            stmts.push(Stmt {
+                span: copy.name_span,
+                kind: StmtKind::Fn(copy),
+            });
+            kept.fns.insert(exported.clone());
+        }
+        let mut reduced = check_reduce_home(stmts, &kept, &table, &imported, &runner, home);
+        refuse_nested_calls(&mut reduced)?;
         runner.modules[home].ast.stmts = reduced;
         let entry_stmts = std::mem::take(&mut runner.modules[entry].ast.stmts);
         let mut entry_out = check_reduce(entry_stmts, &Kept::default(), &table, &runner, entry);
@@ -597,7 +623,7 @@ fn run_batch(
         if needs_item {
             inject_item_alias(&mut runner, entry);
         }
-        inject_macro_alias(&mut runner, entry, home, &m.decl_name, &callee);
+        inject_macro_alias(&mut runner, entry, home, &exported, &callee);
         kept_home = Some(kept);
     }
     bind_meta_alias(&mut runner, entry);
@@ -611,7 +637,7 @@ fn run_batch(
             e.span
         };
         let mut d = err(span, e.message);
-        if d.span.file != runner.modules[entry].file {
+        if home != entry && d.span.file == runner.modules[home].file {
             d.path = Some(runner.modules[home].id.0.clone());
             d.module = Some(runner.modules[home].label());
         }
@@ -861,9 +887,10 @@ fn expand_attribute_macros(
     let mut groups: Vec<(MacroRef, String, Vec<usize>)> = Vec::new();
     for (i, site) in sites.iter().enumerate() {
         let m = resolve_macro(graph, site.module, &site.name, site.name_span)?;
-        match groups.iter_mut().find(|(g, spelling, _)| {
-            g.home == m.home && g.decl_name == m.decl_name && *spelling == site.name
-        }) {
+        match groups
+            .iter_mut()
+            .find(|(g, spelling, _)| *g == m && *spelling == site.name)
+        {
             Some((_, _, indices)) => indices.push(i),
             None => groups.push((m, site.name.clone(), vec![i])),
         }
@@ -894,7 +921,7 @@ fn expand_attribute_macros(
         )?;
         for (&i, (value, sources)) in indices.iter().zip(values) {
             let source = sources.join("\n");
-            if !source.is_empty() {
+            if sites[i].module == entry && !source.is_empty() {
                 let span = sites[i].span;
                 entries.push((
                     span,
@@ -1287,11 +1314,11 @@ fn check_reduce(
             if let StmtKind::Import(_) = &stmt.kind {
                 return Some(stmt);
             }
-            if matches!(&stmt.kind, StmtKind::Struct { .. } | StmtKind::Enum { .. }) {
+            if matches!(
+                &stmt.kind,
+                StmtKind::Struct { .. } | StmtKind::Enum { .. } | StmtKind::Protocol { .. }
+            ) {
                 check_type(&mut stmt, table, graph, listing_module);
-                return Some(stmt);
-            }
-            if let StmtKind::Protocol { .. } = &stmt.kind {
                 return Some(stmt);
             }
             if let StmtKind::TypeAlias { .. } = &stmt.kind {
@@ -1316,11 +1343,12 @@ fn check_reduce(
         .collect()
 }
 
-/// Build the CHECK graph's HOME module when the macro lives in another module.
+/// Build a non-entry user module of the CHECK graph: the macro's own module, or (with an empty
+/// `kept`) one the macro does not reach.
 ///
-/// Unlike [`check_reduce`] it keeps every top-level fn and let DECLARATION, because the entry's
-/// `from`-imports still name them; a fn the macro does not reach is stubbed so its body is not
-/// checked. Types go through [`check_type`], so a helper calling a user method (or using a field
+/// Unlike [`check_reduce`] it keeps the DECLARATION of every top-level fn, and of each binding and
+/// `extern` fn in `imported`, because other modules' `from`-imports still name them; a fn or binding
+/// the macro does not reach is stubbed so its body is not checked. Types go through [`check_type`], so a helper calling a user method (or using a field
 /// default) fails HERE, at the helper's line, exactly as in the same-module case.
 fn check_reduce_home(
     stmts: Vec<Stmt>,
@@ -1330,21 +1358,28 @@ fn check_reduce_home(
     graph: &ModuleGraph,
     listing_module: usize,
 ) -> Vec<Stmt> {
-    stmts
+    let mut stubs = Vec::new();
+    let mut out: Vec<Stmt> = stmts
         .into_iter()
         .filter_map(|mut stmt| {
             if let StmtKind::Import(_) = &stmt.kind {
                 return Some(stmt);
             }
-            if matches!(&stmt.kind, StmtKind::Struct { .. } | StmtKind::Enum { .. }) {
+            if matches!(
+                &stmt.kind,
+                StmtKind::Struct { .. } | StmtKind::Enum { .. } | StmtKind::Protocol { .. }
+            ) {
                 check_type(&mut stmt, table, graph, listing_module);
-                return Some(stmt);
-            }
-            if let StmtKind::Protocol { .. } = &stmt.kind {
                 return Some(stmt);
             }
             if let StmtKind::TypeAlias { .. } = &stmt.kind {
                 return Some(stmt);
+            }
+            if let StmtKind::Extern { fns, .. } = &stmt.kind {
+                return fns
+                    .iter()
+                    .any(|f| imported.contains(&f.name))
+                    .then_some(stmt);
             }
             if let StmtKind::Fn(decl) = &mut stmt.kind {
                 for p in decl.params.iter_mut() {
@@ -1359,28 +1394,37 @@ fn check_reduce_home(
                 return Some(stmt);
             }
             if let StmtKind::Let { target, .. } = &stmt.kind {
-                // An unreached binding is never executed by the runner. It stays only because the
-                // ENTRY may import it by name; checking any other initializer against the REDUCED
-                // module fails a valid dependency (a field default, a method call), so it is
-                // dropped — the same rule the same-module path already applies.
                 if let Pattern::Ident(n, _, _) = target
-                    && (kept.lets.contains(n) || imported.contains(n))
+                    && kept.lets.contains(n)
                 {
                     return Some(stmt);
+                }
+                // An unreached binding is never executed by the runner. Only its NAME stays, for the
+                // module that imports it: its initializer may need what the reduction took away (a
+                // field default, a method).
+                for (name, span) in target.binders() {
+                    if imported.contains(name) {
+                        stubs.push(stub_binding(name, span));
+                    }
                 }
                 return None;
             }
             None
         })
-        .collect()
+        .collect();
+    if !stubs.is_empty() {
+        out.push(unread_type());
+    }
+    out.extend(stubs);
+    out
 }
 
-/// The DECLARED names the entry `from`-imports out of `home`. An unreached top-level binding of that
-/// module must stay in the check graph, or the entry's own import reports "has no member".
-fn imported_from(graph: &ModuleGraph, entry: usize, home: usize) -> HashSet<String> {
+/// The DECLARED names any module `from`-imports out of `home`. An unreached top-level binding of that
+/// module must stay in the check graph, or the import reports "has no member".
+fn imported_from(graph: &ModuleGraph, home: usize) -> HashSet<String> {
     let target = &graph.modules[home].id;
     let mut out = HashSet::new();
-    for ri in &graph.modules[entry].imports {
+    for ri in graph.modules.iter().flat_map(|m| &m.imports) {
         if &ri.target != target {
             continue;
         }
@@ -1391,8 +1435,9 @@ fn imported_from(graph: &ModuleGraph, entry: usize, home: usize) -> HashSet<Stri
     out
 }
 
-/// A struct/enum declaration for the CHECK graph: field defaults cleared, only the methods a protocol
-/// requires kept (each with a stub body), protocol listings filtered.
+/// A type declaration for the CHECK graph: field defaults cleared, only the methods a protocol
+/// requires kept (each with a stub body), protocol listings filtered. A protocol keeps its members,
+/// each default body stubbed: that body may need a method the reduction took away.
 fn check_type(stmt: &mut Stmt, table: &Protocols, graph: &ModuleGraph, listing_module: usize) {
     if let StmtKind::Struct {
         protocols,
@@ -1423,6 +1468,17 @@ fn check_type(stmt: &mut Stmt, table: &Protocols, graph: &ModuleGraph, listing_m
             stub_body(m, "a macro runner does not run this method".to_string());
         }
         keep_listings(protocols, methods, table, graph, listing_module);
+        return;
+    }
+    if let StmtKind::Protocol { methods, .. } = &mut stmt.kind {
+        for m in methods.iter_mut().filter(|m| m.body.is_some()) {
+            m.is_generator = false;
+            m.inline_expr_body = false;
+            m.body = Some(refusing_body(
+                "a macro runner does not run this method",
+                m.name_span,
+            ));
+        }
     }
 }
 
@@ -1432,7 +1488,7 @@ fn check_type(stmt: &mut Stmt, table: &Protocols, graph: &ModuleGraph, listing_m
 /// `check_reduce` left and loses every method and protocol body. Otherwise the home module keeps only
 /// the fns/lets the macro reaches (a type declaration stays so a signature resolves). Every OTHER
 /// user module — the entry included — keeps its imports and type declarations only, with each
-/// top-level fn replaced by a panicking stub and every top-level `let` dropped, so no user top-level
+/// top-level fn replaced by a refusing stub and every top-level `let` dropped, so no user top-level
 /// code runs and a cross-module call is a refusal by name. `drivers` names the synthesized fns that
 /// must survive the entry's reduction (one per batched job).
 fn run_reduce(
@@ -1527,7 +1583,7 @@ fn strip_bodies(stmt: &mut Stmt) {
 }
 
 /// One non-entry user module for the run graph: imports and type declarations stay (a type may be
-/// used in a helper's signature), methods go, and every top-level fn becomes a panicking stub so a
+/// used in a helper's signature), methods go, and every top-level fn becomes a refusing stub so a
 /// call across modules is refused by name instead of faulting in the compiler. The one exception is
 /// the synthesized driver fns (`keep`), which the entry runs.
 fn reduce_non_entry(stmts: Vec<Stmt>, dotted: &str, keep: &[String]) -> Vec<Stmt> {
@@ -1567,26 +1623,81 @@ fn reduce_non_entry(stmts: Vec<Stmt>, dotted: &str, keep: &[String]) -> Vec<Stmt
         .collect()
 }
 
-/// Replace a fn body with a panic that names why the runner refuses to run it. A stub cannot execute
-/// user code; a method stub only supplies a signature for the check graph.
-fn stub_body(decl: &mut FnDecl, message: String) {
-    let span = decl.name_span;
-    let call = Expr::new(
-        ExprKind::Call {
-            callee: Box::new(Expr::new(ExprKind::Ident("panic".to_string()), span)),
-            args: vec![Expr::new(ExprKind::Str(message), span)],
-            named: Vec::new(),
-            type_args: Vec::new(),
-            bracket: None,
+/// `while true: assert false, message`: the body of a fn the runner refuses to run. It never returns,
+/// so it fits every return type, and it spells keywords only: a user module may declare its own
+/// `panic`.
+fn refusing_body(message: &str, span: Span) -> Vec<Stmt> {
+    let refuse = Stmt {
+        kind: StmtKind::Assert {
+            cond: Expr::new(ExprKind::Bool(false), span),
+            msg: Some(str_lit(message, span)),
         },
         span,
-    );
+    };
+    vec![Stmt {
+        kind: StmtKind::While {
+            cond: Expr::new(ExprKind::Bool(true), span),
+            body: vec![refuse],
+        },
+        span,
+    }]
+}
+
+/// The type of a [`stub_binding`]. The name is not an identifier, so nothing can shadow it, and it is
+/// what a type error at a read shows.
+const UNREAD_TYPE: &str = "binding of another module (a macro may not read it)";
+
+/// `struct UNREAD_TYPE`, declared once in a module that holds a [`stub_binding`].
+fn unread_type() -> Stmt {
+    let span = Span::default();
+    Stmt {
+        kind: StmtKind::Struct {
+            name: UNREAD_TYPE.to_string(),
+            name_span: span,
+            type_params: Vec::new(),
+            protocols: Vec::new(),
+            fields: Vec::new(),
+            methods: Vec::new(),
+            doc: None,
+            attrs: Vec::new(),
+        },
+        span,
+    }
+}
+
+/// `name := UNREAD_TYPE()`: a binding whose value the runner does not have, kept so an import of
+/// `name` resolves.
+fn stub_binding(name: &str, span: Span) -> Stmt {
+    Stmt {
+        kind: StmtKind::Let {
+            target: Pattern::Ident(name.to_string(), span, NodeId::fresh()),
+            ty: None,
+            value: ctor(UNREAD_TYPE, Vec::new(), span),
+            is_const: false,
+            doc: None,
+        },
+        span,
+    }
+}
+
+/// Replace a fn body with one that names why the runner refuses to run it. A stub cannot execute
+/// user code; a method stub only supplies a signature for the check graph.
+fn stub_body(decl: &mut FnDecl, message: String) {
     decl.is_generator = false;
     decl.is_test = false;
-    decl.body = vec![Stmt {
-        kind: StmtKind::Expr(call),
-        span,
-    }];
+    decl.body = refusing_body(&message, decl.name_span);
+}
+
+/// The last top-level fn `name`.
+fn find_macro_decl<'a>(stmts: &'a [Stmt], name: &str) -> Option<&'a FnDecl> {
+    stmts.iter().rev().find_map(|s| {
+        if let StmtKind::Fn(decl) = &s.kind
+            && decl.name == name
+        {
+            return Some(decl);
+        }
+        None
+    })
 }
 
 fn find_macro<'a>(
@@ -1596,15 +1707,7 @@ fn find_macro<'a>(
     span: Span,
     label: &str,
 ) -> Result<&'a FnDecl, ResolveError> {
-    let mut found = None;
-    for stmt in stmts {
-        if let StmtKind::Fn(decl) = &stmt.kind
-            && decl.name == decl_name
-        {
-            found = Some(decl);
-        }
-    }
-    let Some(decl) = found else {
+    let Some(decl) = find_macro_decl(stmts, decl_name) else {
         return Err(err(
             span,
             format!("unknown macro `@{call_name}`: no top-level fn `{decl_name}` in {label}"),

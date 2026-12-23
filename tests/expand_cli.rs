@@ -13,16 +13,21 @@ fn expand(src: &str) -> (String, String, bool) {
 /// Expand `main.chz` in a scratch dir holding every `(name, source)` file (an entry plus the
 /// dependency modules it imports).
 fn expand_files(files: &[(&str, &str)]) -> (String, String, bool) {
+    expand_one(files, "main.chz")
+}
+
+/// Expand `name` in a scratch dir holding every `(name, source)` file.
+fn expand_one(files: &[(&str, &str)], name: &str) -> (String, String, bool) {
     // One directory per call: `cargo test` runs this file's tests on parallel threads, and a shared
     // scratch path let one test overwrite another's entry mid-run.
     static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let dir = std::env::temp_dir().join(format!("chezzi_expand_{}_{n}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("create scratch dir");
-    for (name, src) in files {
-        std::fs::write(dir.join(name), src).expect("write scratch file");
+    for (file, src) in files {
+        std::fs::write(dir.join(file), src).expect("write scratch file");
     }
-    let path = dir.join("main.chz");
+    let path = dir.join(name);
     let out = std::process::Command::new(env!("CARGO_BIN_EXE_chezzi"))
         .arg("expand")
         .arg(&path)
@@ -190,6 +195,57 @@ fn mixed_local_and_imported_markings_report_in_source_order() {
          30:8 @generated_by(derive_schema) dump -> \"from lib\"",
         "report: {out}"
     );
+}
+
+#[test]
+fn a_report_holds_the_named_files_expansions_only() {
+    let mac = "import std.meta\n\
+               import Item from std.meta\n\
+               protocol Tagged:\n    @generated_by(derive)\n    fn tag(self) -> str\n\
+               @macro\n\
+               fn derive(sig: std.meta.Member, item: Item) -> std.meta.Expr:\n    \
+                   return @quote: \"t\"\n\
+               @macro\n\
+               fn twice(e: std.meta.Expr) -> std.meta.Expr:\n    return @quote: $(e) + $(e)\n\
+               @macro\n\
+               fn key(e: std.meta.Expr) -> std.meta.Attr:\n    \
+                   return std.meta.Attr(\"key\", [e.to_source()])\n";
+    let models = "import Tagged, twice, key from mac\n\
+                  struct User(Tagged):\n    @key(\"u\")\n    id: int\n\
+                  fn four() -> int:\n    return @twice(2)\n";
+    let main = "import Tagged, twice, key from mac\n\
+                import User, four from models\n\
+                struct Team(Tagged):\n    @key(\"t\")\n    lead: User\n\
+                print(@twice(3), four())\n";
+    let files = [("mac.chz", mac), ("models.chz", models), ("main.chz", main)];
+    for (file, want) in [
+        (
+            "main.chz",
+            ["3:8 @generated_by(derive) tag", "4:5 @key", "6:7 @twice"],
+        ),
+        (
+            "models.chz",
+            ["2:8 @generated_by(derive) tag", "3:5 @key", "6:12 @twice"],
+        ),
+    ] {
+        let (out, err, ok) = expand_one(&files, file);
+        assert!(ok, "{file}: {err}");
+        let lines: Vec<&str> = out.lines().collect();
+        assert_eq!(lines.len(), want.len(), "{file}: {out}");
+        for (line, start) in lines.iter().zip(want) {
+            assert!(line.starts_with(start), "{file}: {out}");
+        }
+    }
+}
+
+#[test]
+fn a_refusal_in_an_imported_type_names_its_own_file_and_line() {
+    let models = "import Schema, Decoder, Encoder from std.codec\n\
+                  struct User(Schema):\n    id: int\n    t: (int, int)\n";
+    let main = "import User from models\nprint(1)\n";
+    let (_, err, ok) = expand_files(&[("models.chz", models), ("main.chz", main)]);
+    assert!(!ok);
+    assert!(err.contains("models.chz:4:5"), "{err}");
 }
 
 #[test]

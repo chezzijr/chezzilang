@@ -59,12 +59,15 @@ struct Place {
     label: &'static str,
     /// `{BUILD}` is the [`Name::build`] body.
     src: &'static str,
+    /// The entry file, when `src` is an imported module (`lib.chz`) and not the entry itself.
+    main: Option<&'static str>,
 }
 
 const PLACES: &[Place] = &[
     Place {
         label: "expression",
         src: "@macro\nfn mk() -> std.meta.Expr:\n{BUILD}\nprint(@mk())\n",
+        main: None,
     },
     Place {
         label: "generated_member",
@@ -79,6 +82,26 @@ struct Row(Built):
 fn derive(sig: std.meta.Member, item: Item) -> std.meta.Expr:
 {BUILD}
 print(Row(1).built())\n",
+        main: None,
+    },
+    Place {
+        label: "imported_call",
+        src: "@macro\nfn mk() -> std.meta.Expr:\n{BUILD}\nfn shown() -> str:\n    return @mk()\n",
+        main: Some("import shown from lib\nprint(shown())\n"),
+    },
+    Place {
+        label: "imported_generated_member",
+        src: "protocol Built:
+    @generated_by(derive)
+    fn built(self) -> str
+
+struct Row(Built):
+    n: int
+
+@macro
+fn derive(sig: std.meta.Member, item: Item) -> std.meta.Expr:
+{BUILD}\n",
+        main: Some("import Row from lib\nprint(Row(1).built())\n"),
     },
     // `lit` runs `h` at compile time, so the program that runs `lit` needs the name too.
     Place {
@@ -93,6 +116,7 @@ fn lit() -> std.meta.Expr:
     return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Str(s))
 
 print(@lit())\n",
+        main: None,
     },
 ];
 
@@ -113,7 +137,13 @@ fn a_name_only_a_macro_builds_is_compiled() {
             assert!(!src.contains(n.name), "{} is spelled in:\n{src}", n.name);
             cells.push(Cell {
                 name: format!("{}/{}", n.label, p.label),
-                files: vec![("main.chz".to_string(), src)],
+                files: match p.main {
+                    None => vec![("main.chz".to_string(), src)],
+                    Some(main) => vec![
+                        ("lib.chz".to_string(), src),
+                        ("main.chz".to_string(), main.to_string()),
+                    ],
+                },
                 expect: Expect::Prints(n.prints.to_string()),
             });
         }
