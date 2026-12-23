@@ -313,6 +313,11 @@ fn expand_err(src: &str) -> String {
 /// Resolve + expand `src` and return the error (for tests that assert its span).
 fn expand_res(src: &str) -> crate::resolver::ResolveError {
     let dir = crate::test_support::TmpDir::new();
+    // The module that the `tests/chz/macro` proofs import.
+    dir.write(
+        "value_lib.chz",
+        include_str!("../../tests/chz/macro/value_lib.chz"),
+    );
     let entry = dir.write("main.chz", src);
     match super::build_graph(&entry, None, None, None) {
         Ok(_) => panic!("expected an expansion error"),
@@ -1689,7 +1694,7 @@ fn two_renames_on_one_field_is_a_compile_error() {
 
 /// A module that lists the std `Schema` protocol and binds the names its generated bodies spell.
 const CODEC_ENTRY: &str = "import Schema, rename, rename_all from std.codec\n\
-     import Shape, ShapeField, Value from std.codec\n";
+     import Decoder, Encoder from std.codec\n";
 
 /// Expand `body` after [`CODEC_ENTRY`] and return the error.
 fn codec_err(body: &str) -> crate::resolver::ResolveError {
@@ -1767,7 +1772,7 @@ fn a_rename_without_its_import_is_an_unknown_macro() {
     let entry = dir.write(
         "main.chz",
         "import Schema from std.codec\n\
-         import Shape, ShapeField, Value from std.codec\n\
+         import Decoder, Encoder from std.codec\n\
          struct U(Schema):\n    @rename(\"id\")\n    name: str\n",
     );
     let e = super::build_graph(&entry, None, None, None)
@@ -1794,6 +1799,35 @@ fn a_schema_attribute_in_a_position_the_derive_never_reads_names_its_position() 
         "{}",
         on_type.message
     );
+}
+
+#[test]
+fn a_schema_field_the_derive_cannot_handle_is_refused_at_the_field() {
+    // One grid for a struct field and an enum payload: both go through `std.codec`'s `codec_fn`.
+    for (ty, want) in [
+        ("(int, str)", "unsupported type '(int, str)'"),
+        ("List[(int, str)]", "unsupported type '(int, str)'"),
+        ("Set[int]", "unsupported type 'Set[int]'"),
+        ("int!", "unsupported type 'int!'"),
+        ("fn(int) -> int", "unsupported type 'fn(int) -> int'"),
+        ("Map[int, str]", "a map key must be `str`"),
+        ("Map[(int, str), str]", "a map key must be `str`"),
+        ("T", "type parameter ('T')"),
+        ("List[T?]", "type parameter ('T')"),
+    ] {
+        for body in [
+            format!("struct U[T](Schema):\n    ok: int\n    bad: {ty}\n"),
+            format!("enum U[T](Schema):\n    Ok(int)\n    Bad(int, {ty})\n"),
+        ] {
+            let e = codec_err(&body);
+            assert!(e.message.contains(want), "{body}: {}", e.message);
+            assert_eq!((e.span.line, e.span.col), (5, 5), "{body}");
+        }
+    }
+    let e = codec_err("struct U(Schema):\n    ok: int\n    bad: int = [x for x in 0..3][0]\n");
+    assert!(e.message.contains("the default of 'bad'"), "{}", e.message);
+    assert!(e.message.contains("write `read` by hand"), "{}", e.message);
+    assert_eq!((e.span.line, e.span.col), (5, 5));
 }
 
 // ----- the wire grid is exhaustive over std/meta's declarations ------------------------------
@@ -2475,4 +2509,107 @@ fn a_returned_member_keeps_its_doc() {
         }
     }
     assert_eq!(doc.as_deref(), Some("the returned doc"));
+}
+
+#[test]
+fn a_field_default_is_captured_and_an_uncapturable_one_is_other() {
+    let read = |default: &str| {
+        let src = format!(
+            "import std.meta\n\
+             import Item from std.meta\n\
+             protocol P:\n    \
+                 @generated_by(m)\n    \
+                 fn text() -> str\n\
+             struct S(P):\n    f: fn(int) -> int = {default}\n\
+             @macro\n\
+             fn m(sig: std.meta.Member, item: Item) -> std.meta.Expr:\n    \
+                 match item:\n        \
+                     Item.Struct(s):\n            \
+                         match s.fields[0].default:\n                \
+                             ?e: return std.meta.compile_error(std.meta.tag(e.kind), e.span)\n                \
+                             None: return @quote: \"none\"\n        \
+                     Item.Enum(e): return std.meta.compile_error(\"no\", e.span)\n"
+        );
+        let dir = crate::test_support::TmpDir::new();
+        let entry = dir.write("main.chz", &src);
+        super::build_graph(&entry, None, None, None)
+            .map(|_| ())
+            .expect_err("the macro reports the default's kind")
+    };
+    let named = read("helper");
+    assert_eq!(
+        (named.message.as_str(), named.span.line, named.span.col),
+        ("ident", 7, 25),
+        "the default keeps its own span"
+    );
+    let closure = read("fn(x: int) -> int: x");
+    assert_eq!(
+        (
+            closure.message.as_str(),
+            closure.span.line,
+            closure.span.col
+        ),
+        ("other", 7, 25)
+    );
+}
+
+/// A type error in a derived member points at the entry's field, never at the derive's own source:
+/// a generated node keeps the file of the span the macro gave it.
+#[test]
+fn a_type_error_in_a_derived_member_points_at_the_field() {
+    for field in ["x: Plain", "x: List[Plain]", "x: Map[str, Plain?]", "x: Id"] {
+        let src = format!(
+            "import Schema, Decoder, Encoder from std.codec\n\
+             struct Plain:\n    a: int\n\
+             type Id = int\n\
+             struct S(Schema):\n    ok: int\n    {field}\n"
+        );
+        let dir = crate::test_support::TmpDir::new();
+        let entry = dir.write("main.chz", &src);
+        let graph = super::build_graph(&entry, None, None, None).expect("expand");
+        let file = graph
+            .modules
+            .iter()
+            .find(|m| m.id == graph.entry)
+            .expect("entry")
+            .file;
+        let errors = crate::checker::check_graph(&graph).expect_err("no `read` to call");
+        for e in &errors {
+            assert_eq!((e.span.file, e.span.line), (file, 7), "{field}: {errors:?}");
+        }
+    }
+}
+
+/// A returned member's types are placed at the parameter, not at a position in the text they were
+/// parsed from (`std/codec.chz:1:18`, a comment).
+#[test]
+fn an_unknown_type_in_a_returned_member_points_at_its_parameter() {
+    let dir = crate::test_support::TmpDir::new();
+    let entry = dir.write(
+        "main.chz",
+        "import Schema from std.codec\nstruct S(Schema):\n    ok: int\n",
+    );
+    let graph = super::build_graph(&entry, None, None, None).expect("expand");
+    let codec = (graph.modules.iter())
+        .find(|m| m.label() == "std.codec")
+        .expect("std.codec");
+    let param = |method: &str| {
+        (codec.ast.stmts.iter())
+            .find_map(|s| match &s.kind {
+                StmtKind::Protocol { name, methods, .. } if name == "Schema" => {
+                    methods.iter().find(|m| m.name == method)
+                }
+                _ => None,
+            })
+            .and_then(|m| m.params.last())
+            .expect("a parameter")
+            .name_span
+    };
+    let want = [param("read"), param("write")];
+    let errors = crate::checker::check_graph(&graph).expect_err("Decoder is not imported");
+    let got: Vec<_> = (errors.iter())
+        .map(|e| e.span)
+        .filter(|s| s.file == codec.file)
+        .collect();
+    assert_eq!(got, want, "{errors:?}");
 }

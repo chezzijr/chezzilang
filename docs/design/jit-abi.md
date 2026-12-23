@@ -162,8 +162,8 @@ length and nursery length at installation, so the catch restores all of them.
 | `Drain(Call)` | `[callee/recv, arg0..argN] → [result]` | the trampoline loads the record's callee and args, then runs it like `Call`/`CallMethod` |
 | `Drain(Next)` | `no change` | truncates to the trampoline base and drops the finished record |
 | `Try` | `[carrier] → [ok]` | `Ok`/`Some` pushes its payload; `Err`/`None` propagates (a return-like unwind) |
-| `JsonDecode(desc)` | `[Result[Json]] → [Result[T]]` | may run a field default thunk |
-| `JsonToValue` | `[v] → [Json]` | `json.encode`'s runtime seam |
+| `JsonDecode(desc)` | `[Result[Json]] → [Result[T]]` | may run field default thunks and `Schema` types' `read`, each in a frame |
+| `Json(op)` | `[v] → [result]`; `Encode`: `[v, fill] → [str]` | the runtime half of `json.parse`, `stringify`, `escape` and `encode` (`JsonOp`); `Encode` of a value with a `Schema` type inside ends as a call of `fill` |
 | `ErrorOrigin` | `[recv] → [Location?]` | `Error.origin`'s runtime seam |
 
 An *interpreted* call does not recurse the host Rust stack on the normal path: it installs a frame and
@@ -320,7 +320,7 @@ from the plan.
 the operand stack to `frame.base`, sets the new `cur_base`, pushes the value, reclaims any escaped
 nursery and pops the frame's `recover:` handlers. `RetAction` then applies: `Push`, `Discard`,
 `ToBool`, `EqBool`, `CmpOp`, `StringifyWalk`, `Hof`, `Drain`, `Sort`, `MinMax`, `Box`, `Gen`,
-`EqWalk`, `CmpWalk`, `JsonDefault`. A JIT must produce the same `RetAction` outcome; it never bypasses
+`EqWalk`, `CmpWalk`, `JsonDefault`, `JsonRead`. A JIT must produce the same `RetAction` outcome; it never bypasses
 this path.
 
 ### 4.6 Eligibility

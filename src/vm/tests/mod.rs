@@ -84,6 +84,7 @@ pub(crate) fn empty_program() -> Program {
         any_eq_hook: false,
         hooks_struct: Vec::new(),
         hooks_enum: Vec::new(),
+        schema_types: Default::default(),
         modules: vec![],
         field_ic_sites: 0,
         method_ic_sites: 0,

@@ -4,7 +4,8 @@
 //!
 //! The descriptor is fully self-contained — a struct target embeds its field descriptors — so the
 //! VM needs no type metadata at decode time. Recursive struct targets are therefore rejected
-//! (they would make the descriptor infinite); decode them via the dynamic `Json` enum instead.
+//! (they would make the descriptor infinite); decode them via the dynamic `Json` enum instead, or
+//! list `std.codec`'s `Schema`: such a type is a leaf of the descriptor, decoded by its own `read`.
 
 use crate::base::json_desc::{FieldDesc, TypeDescriptor};
 use crate::checker::Ty;
@@ -17,15 +18,18 @@ pub type StructShape<'a, F> = dyn Fn(&str) -> Option<Vec<(String, Ty, Option<F>)
 /// The checker is the only caller: it reports the `Err` as the diagnostic and records the `Ok` for
 /// the compiler (TICKET-180), so what is accepted and what is lowered is one decision. `shape`
 /// gives a struct identity key's declared field types and defaults (`None` for a key with no user layout).
-/// Accepted: scalars, `list`/`tuple`/`map[str,_]`/`Option` of decodables, and non-generic,
+/// `schema` tells whether an identity key's type lists `std.codec`'s `Schema`.
+/// Accepted: a `Schema` struct or enum, scalars, `list`/`tuple`/`map[str,_]`/`Option` of decodables, and non-generic,
 /// non-recursive structs of decodable fields; `visiting` holds the struct-expansion stack.
 /// An `Unknown` anywhere gives an EMPTY `Err`: the checker already reported why, and adds nothing.
 pub fn from_ty<F: Clone>(
     ty: &Ty,
     shape: &StructShape<'_, F>,
+    schema: &dyn Fn(&str) -> bool,
     visiting: &mut Vec<String>,
 ) -> Result<TypeDescriptor<F>, String> {
-    let sub = |t: &Ty, visiting: &mut Vec<String>| from_ty(t, shape, visiting).map(Box::new);
+    let sub =
+        |t: &Ty, visiting: &mut Vec<String>| from_ty(t, shape, schema, visiting).map(Box::new);
     let ty = ty.scalar();
     match ty {
         Ty::Unknown => Err(String::new()),
@@ -37,7 +41,7 @@ pub fn from_ty<F: Clone>(
         Ty::Option(t) => Ok(TypeDescriptor::Option(sub(t, visiting)?)),
         Ty::Tuple(ts) => ts
             .iter()
-            .map(|t| from_ty(t, shape, visiting))
+            .map(|t| from_ty(t, shape, schema, visiting))
             .collect::<Result<Vec<_>, _>>()
             .map(TypeDescriptor::Tuple),
         Ty::Map(k, v) => {
@@ -46,6 +50,10 @@ pub fn from_ty<F: Clone>(
             }
             Ok(TypeDescriptor::Map(sub(v, visiting)?))
         }
+        Ty::Struct(name, _) | Ty::Enum(name, _) if schema(name) => Ok(TypeDescriptor::Schema {
+            key: name.clone(),
+            read: (),
+        }),
         Ty::Struct(name, args) => {
             if !args.is_empty() {
                 return Err(format!("decode: cannot decode into generic struct {ty}"));
@@ -67,7 +75,7 @@ pub fn from_ty<F: Clone>(
             for (fname, fty, default) in &fields {
                 descs.push(FieldDesc {
                     name: fname.clone(),
-                    desc: from_ty(fty, shape, visiting)?,
+                    desc: from_ty(fty, shape, schema, visiting)?,
                     default: default.clone(),
                 });
             }

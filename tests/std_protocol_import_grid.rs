@@ -12,7 +12,8 @@ mod grid_cell;
 use grid_cell::{Cell, Expect};
 
 /// `(name, type parameter count, module)` of every `protocol` declaration in `std/*.chz` outside
-/// the prelude. The module is the file stem under `std.`.
+/// the prelude. The module is the file stem under `std.`. A `_` protocol is private to its module
+/// and has no import: `std_internal_names_are_hidden_from_user_modules` has its cells.
 fn std_protocols() -> Vec<(String, usize, String)> {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("std");
     let mut found = Vec::new();
@@ -41,6 +42,9 @@ fn std_protocols() -> Vec<(String, usize, String)> {
                 }
                 None => (head.split('(').next().unwrap_or(head).trim(), 0),
             };
+            if name.starts_with('_') {
+                continue;
+            }
             found.push((name.to_string(), params, format!("std.{stem}")));
         }
     }

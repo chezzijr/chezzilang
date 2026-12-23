@@ -48,9 +48,9 @@ pub(super) fn step_proto() -> &'static Proto {
 }
 
 /// Why `coerce_json` stopped: a decode mismatch (the `Err` of the decode's `Result`), or a fault
-/// raised before a field default's frame (its module not yet initialized, a cancel, the call
-/// depth), which propagates as a runtime fault (TICKET-198). A fault inside the default unwinds
-/// through its frame.
+/// raised before a field default's or a `Schema` type's `read` frame (its module not yet
+/// initialized, a cancel, the call depth), which propagates as a runtime fault (TICKET-198). A fault
+/// inside the callee unwinds through its frame.
 pub(super) enum DecodeFail {
     Msg(String),
     Fault(RuntimeError),
@@ -1052,7 +1052,8 @@ impl Vm {
             | RetAction::Gen(_)
             | RetAction::EqWalk(_)
             | RetAction::CmpWalk(_)
-            | RetAction::JsonDefault) => self.apply_ret(ret, frame.call_span),
+            | RetAction::JsonDefault
+            | RetAction::JsonRead) => self.apply_ret(ret, frame.call_span),
         }
     }
 

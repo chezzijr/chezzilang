@@ -595,6 +595,7 @@ fn struct_view(
                 attr_list(&f.attrs, f.name_span, names)?,
                 span_value(f.name_span, names)?,
                 doc_str(f.doc.as_deref(), f.name_span),
+                default_value(f.default.as_ref(), f.name_span, names)?,
             ],
             f.name_span,
         ));
@@ -659,6 +660,39 @@ fn enum_view(
             attr_list(attrs, span, names)?,
             doc_str(doc.as_deref(), span),
         ],
+        span,
+    ))
+}
+
+/// A field default's view: `None`, or the default as a `std.meta.Expr`. One that a quotation cannot
+/// hold becomes `ExprKind.Other(text)`, so a macro that never reads it still runs on the type.
+fn default_value(
+    default: Option<&Expr>,
+    span: Span,
+    names: &MetaNames,
+) -> Result<Expr, ResolveError> {
+    let Some(e) = default else {
+        return Ok(Expr::new(ExprKind::NoneLit, span));
+    };
+    let (expr, kind) = (names.get("Expr")?, names.get("ExprKind")?);
+    let value = match crate::desugar::capture_expr(
+        e.clone(),
+        expr.clone(),
+        names.get("Span")?,
+        kind.clone(),
+    ) {
+        Ok(value) => value,
+        Err(_) => {
+            let text = str_lit(&crate::docgen::expr_source(e), e.span);
+            let other = ctor(&format!("{kind}.Other"), vec![text], e.span);
+            ctor(&expr, vec![span_value(e.span, names)?, other], e.span)
+        }
+    };
+    Ok(Expr::new(
+        ExprKind::Unary {
+            op: crate::ast::UnaryOp::Wrap,
+            expr: Box::new(value),
+        },
         span,
     ))
 }

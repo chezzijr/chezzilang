@@ -56,6 +56,9 @@ pub(super) enum RetAction {
     /// A `json.decode` field default returned; the decode's levels and the slot of its top level
     /// sit below the frame, and the decode runs on at that field ([`Vm::json_default_resume`]).
     JsonDefault,
+    /// A `Schema` type's `read` returned to a `json.decode`, whose slots are as for `JsonDefault`:
+    /// `Ok(v)` is the node's value, an `Err` ends the decode ([`Vm::json_read_resume`]).
+    JsonRead,
 }
 
 /// What a generator resume's `Option` result feeds.
@@ -162,6 +165,7 @@ impl Vm {
             RetAction::EqWalk(then) => self.eq_resume(then, span),
             RetAction::CmpWalk(then) => self.cmp_resume(then, span),
             RetAction::JsonDefault => self.json_default_resume(span),
+            RetAction::JsonRead => self.json_read_resume(span),
         }
     }
 
@@ -182,7 +186,8 @@ impl Vm {
             | RetAction::Drain(_)
             | RetAction::Sort(_)
             | RetAction::MinMax { .. }
-            | RetAction::JsonDefault => {}
+            | RetAction::JsonDefault
+            | RetAction::JsonRead => {}
         }
     }
 

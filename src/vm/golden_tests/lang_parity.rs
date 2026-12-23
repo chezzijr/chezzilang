@@ -225,7 +225,7 @@ fn json_stringify_finite_roundtrip_unchanged_parity() {
     );
     // 1e300 is FINITE and far outside the i64 window: it must stringify normally (via `str(f)`),
     // NOT fault. `str(1e300)` renders in scientific notation (CPython repr parity, exponent >= 16):
-    // `1e+300`. Every `Json.Num` here is float-shaped, so `num_str` renders `str(f)` verbatim — a
+    // `1e+300`. Every `Json.Num` here is float-shaped, so `format_float` renders `str(f)` verbatim — a
     // `Num` always keeps its trailing `.0` (TICKET-013, W8-35's `Json.Int` split).
     let line = "[3.0,1.5,1e+300,-2.5,\"hi\",{\"k\":42.0}]".to_string();
     assert_eq!(out, format!("{line}\nroundtrip {line}\n"));

@@ -5,6 +5,7 @@
 use super::*;
 use crate::ast::{Chunk, ClosureBody, Expr, ExprKind, Span, Stmt, StmtKind};
 use crate::base::builtin_method::NativeStatic;
+use crate::base::json_desc::{DecodeThunk, ThunkOf};
 use crate::base::op::{CapEntry, Op, ProtoId};
 use crate::checker::Resolution;
 use std::collections::HashSet;
@@ -505,7 +506,7 @@ impl Compiler {
                 | Resolution::VariantFn {
                     enum_key, variant, ..
                 } => return self.compile_variant_call(fc, &enum_key, &variant, args, span),
-                // A bodyless `native fn` that names an engine operation (`std.json`'s `_to_json`)
+                // A bodyless `native fn` that names an engine operation (`std.json`'s `_parse`)
                 // lowers to its opcode.
                 Resolution::Fn { module, name }
                     if self.native_ops.contains_key(&(module, name.clone())) =>
@@ -869,7 +870,7 @@ impl Compiler {
         &mut self,
         fill: &crate::checker::ArgFill,
         span: Span,
-    ) -> Result<crate::base::json_desc::DefaultThunk, CompileError> {
+    ) -> Result<DecodeThunk, CompileError> {
         let mut fc = FnComp::new("json.decode".to_string(), 0, false);
         self.compile_default_fill(&mut fc, fill, span)?;
         fc.emit(Op::Return, span);
@@ -881,7 +882,53 @@ impl Compiler {
             | crate::checker::ArgFill::Provider(_)
             | crate::checker::ArgFill::Literal(_) => self.current_module_idx,
         };
-        Ok(crate::base::json_desc::DefaultThunk { proto, module })
+        Ok(DecodeThunk { proto, module })
+    }
+
+    /// The reader of the `Schema` type `key` for `json.decode`, `(j, prefix) -> T!`: `T.read` on
+    /// std.codec's own decoder over `j`, whose path starts with the pieces in `prefix`. Homed in std.codec, which
+    /// is compiled by now: a type that lists `Schema` is declared above it in the graph. One per type.
+    fn compile_schema_read_thunk(&mut self, key: &str) -> Result<DecodeThunk, CompileError> {
+        let internal = || CompileError {
+            message: "internal: std.codec has no JSON decoder slot".into(),
+            span: Span::RUNTIME,
+        };
+        let codec = crate::resolver::CODEC_MODULE.join(".");
+        let module = (self.program.modules.iter())
+            .position(|m| m.std && m.label == codec)
+            .ok_or_else(internal)?;
+        let decoder = (self.program.modules[module].global_slots.iter())
+            .position(|n| n == crate::resolver::CODEC_JSON_DECODER)
+            .ok_or_else(internal)?;
+        let proto = self.synth_fn_proto(SynthFn::SchemaRead(key.to_string()), |c| {
+            let mut fc = FnComp::new("json.decode".to_string(), 2, false);
+            let j = fc.add_local("$j".to_string());
+            let prefix = fc.add_local("$prefix".to_string());
+            fc.emit(Op::GetGlobalSlot(decoder as u32), Span::RUNTIME);
+            fc.emit_get_local_raw(j, Span::RUNTIME);
+            fc.emit(Op::Call(1), Span::RUNTIME);
+            fc.emit(Op::Dup, Span::RUNTIME);
+            fc.emit_get_local_raw(prefix, Span::RUNTIME);
+            let ic = c.next_field_ic("_prefix");
+            fc.emit(
+                Op::SetField {
+                    name: "_prefix".to_string(),
+                    ic,
+                },
+                Span::RUNTIME,
+            );
+            fc.emit(
+                Op::CallStatic {
+                    type_key: key.to_string(),
+                    method: "read".to_string(),
+                    argc: 1,
+                },
+                Span::RUNTIME,
+            );
+            fc.emit(Op::Return, Span::RUNTIME);
+            Ok(c.finish(fc))
+        })?;
+        Ok(DecodeThunk { proto, module })
     }
 
     /// The descriptor's coercion of the parsed `Result[Json]` on the stack: the one coercion step
@@ -892,7 +939,10 @@ impl Compiler {
         desc: &crate::base::json_desc::TypeDescriptor<crate::checker::ArgFill>,
         span: Span,
     ) -> Result<(), CompileError> {
-        let desc = desc.try_map_defaults(&mut |f| self.compile_default_thunk(f, span))?;
+        let desc = desc.try_map(&mut |t| match t {
+            ThunkOf::Default(fill) => self.compile_default_thunk(fill, span),
+            ThunkOf::Read(key) => self.compile_schema_read_thunk(key),
+        })?;
         fc.emit(Op::JsonDecode(desc), span);
         Ok(())
     }

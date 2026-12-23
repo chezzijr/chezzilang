@@ -248,6 +248,11 @@ pub const JSON_MODULE: &[&str] = &["std", "json"];
 /// TICKET-265 — the fn of [`JSON_MODULE`] that the compiler calls for `json.decode[T]`. The program
 /// never spells it, so the reach set roots it.
 pub const JSON_DECODE_PARSE: &str = "parse";
+/// The std module that declares `Schema`, whose types `json.decode[T]` reads with their own `read`.
+pub const CODEC_MODULE: &[&str] = &["std", "codec"];
+/// The fn of [`CODEC_MODULE`] that the compiler calls to give a `Schema` type's `read` its decoder;
+/// rooted as [`JSON_DECODE_PARSE`] is.
+pub const CODEC_JSON_DECODER: &str = "json_decoder";
 
 /// The runtime key of the prelude struct `name` (one of [`PRELUDE_STRUCTS`]): the struct of that name
 /// graph module 0 declares. Module 0 is the prelude (the resolver visits it first), and a std type
@@ -321,7 +326,8 @@ type Words = crate::lexer::IdentWords;
 ///
 /// 1. A word belongs to the top-level statement of its module that starts last at or before its line.
 /// 2. The roots are every word of a module that is not gated, and the words of a gated module's
-///    statements that are not top-level fns. [`JSON_DECODE_PARSE`] is a root of [`JSON_MODULE`].
+///    statements that are not top-level fns. [`JSON_DECODE_PARSE`] is a root of [`JSON_MODULE`],
+///    and [`CODEC_JSON_DECODER`] of [`CODEC_MODULE`].
 /// 3. A word reached in module `m` reaches the gated fn of that name in `m` and in each module `m`
 ///    imports. The words of a reached fn are then reached in its own module.
 ///
@@ -403,6 +409,9 @@ fn unreached_std_fns(
         }
         if gated(m) && m.dotted == JSON_MODULE {
             queue.push((i, JSON_DECODE_PARSE));
+        }
+        if gated(m) && m.dotted == CODEC_MODULE {
+            queue.push((i, CODEC_JSON_DECODER));
         }
     }
     let mut seen: Vec<HashSet<&str>> = vec![HashSet::new(); modules.len()];

@@ -1613,7 +1613,7 @@ impl Lower<'_, '_> {
             | Op::Drain(_)
             | Op::Try
             | Op::JsonDecode(_)
-            | Op::JsonToValue
+            | Op::Json(_)
             | Op::ErrorOrigin
             | Op::NewTuple(_)
             | Op::NewSet(_)

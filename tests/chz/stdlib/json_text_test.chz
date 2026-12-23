@@ -1,0 +1,225 @@
+# tests/chz/stdlib/json_text_test.chz — the exact text of std.json: what `parse` accepts and how
+# `stringify` prints it back, every parse error with its position, the depth cap, and what `escape`
+# and `encode` write. A position counts characters, not bytes.
+
+import std.json
+import std.math
+
+fn show(doc: str) -> str:
+    match json.parse(doc):
+        ?j: return json.stringify(j)
+        !e: return "!" + e.error()
+
+# (document, its `stringify(parse(...))`, or `!` and the parse error)
+TABLE := [
+    ("null", "null"),
+    ("true", "true"),
+    ("false", "false"),
+    (" \t\r\n null \n", "null"),
+    ("0", "0"),
+    ("-0", "0"),
+    ("-0.0", "-0.0"),
+    ("1", "1"),
+    ("-17", "-17"),
+    ("1.0", "1.0"),
+    ("1.5e3", "1500.0"),
+    ("1E+2", "100.0"),
+    ("2e-3", "0.002"),
+    ("1e16", "1e+16"),
+    ("1e15", "1000000000000000.0"),
+    ("1e-5", "1e-05"),
+    ("0.0001", "0.0001"),
+    ("9223372036854775807", "9223372036854775807"),
+    ("9223372036854775808", "9.223372036854776e+18"),
+    ("-9223372036854775808", "-9223372036854775808"),
+    ("-9223372036854775809", "-9.223372036854776e+18"),
+    ("4611686018427387904", "4611686018427387904"),
+    ("12345678901234567890123", "1.2345678901234568e+22"),
+    ("1e-400", "0.0"),
+    ("1.7976931348623157e308", "1.7976931348623157e+308"),
+    ("0.1", "0.1"),
+    ("5e-324", "5e-324"),
+    ("[]", "[]"),
+    ("[ ]", "[]"),
+    ("{{}}", "{{}}"),
+    ("{{ }}", "{{}}"),
+    ("[1,2.5,\"x\",null,[true,{{}}]]", "[1,2.5,\"x\",null,[true,{{}}]]"),
+    (" {{ \"a\" : 1 , \"b\" : [ ] }} ", "{{\"a\":1,\"b\":[]}}"),
+    ("{{\"a\":1,\"b\":2,\"a\":3}}", "{{\"a\":3,\"b\":2}}"),
+    ("{{\"\":0}}", "{{\"\":0}}"),
+    ("{{\"a\":{{\"a\":1,\"a\":2}}}}", "{{\"a\":{{\"a\":2}}}}"),
+    ("\"\"", "\"\""),
+    ("\"héllo 日本 😀\"", "\"héllo 日本 😀\""),
+    ("\"a\\\"\\\\\\/\\n\\t\\r\\b\\fz\"", "\"a\\\"\\\\/\\n\\t\\r\\b\\fz\""),
+    ("\"\\u0041\\u00e9\\u65E5\"", "\"Aé日\""),
+    ("\"\\ud83d\\ude00\"", "\"😀\""),
+    ("\"\\uD83D\\uDE00!\"", "\"😀!\""),
+    ("\"\\u0000\\u001f\u{7f}\"", "\"\\u0000\\u001f\u{7f}\""),
+    ("", "!unexpected end of input at line 1 column 1 (char 0)"),
+    ("   ", "!unexpected end of input at line 1 column 4 (char 3)"),
+    ("\n\n ", "!unexpected end of input at line 3 column 2 (char 3)"),
+    ("x", "!unexpected character 'x' at line 1 column 1 (char 0)"),
+    ("é", "!unexpected character 'é' at line 1 column 1 (char 0)"),
+    ("\"é\" é", "!trailing characters after JSON value at line 1 column 5 (char 4)"),
+    ("nul", "!invalid literal, expected 'null' at line 1 column 1 (char 0)"),
+    ("nulx", "!invalid literal, expected 'null' at line 1 column 1 (char 0)"),
+    ("trux", "!invalid literal, expected 'true' at line 1 column 1 (char 0)"),
+    ("falsé", "!invalid literal, expected 'false' at line 1 column 1 (char 0)"),
+    ("truefalse", "!trailing characters after JSON value at line 1 column 5 (char 4)"),
+    ("-", "!invalid number: expected a digit at line 1 column 1 (char 0)"),
+    ("-x", "!invalid number: expected a digit at line 1 column 1 (char 0)"),
+    ("+1", "!unexpected character '+' at line 1 column 1 (char 0)"),
+    ("01", "!invalid number: leading zero at line 1 column 1 (char 0)"),
+    ("-01", "!invalid number: leading zero at line 1 column 1 (char 0)"),
+    ("007", "!invalid number: leading zero at line 1 column 1 (char 0)"),
+    ("1.", "!invalid number: digits required after '.' at line 1 column 2 (char 1)"),
+    ("1.x", "!invalid number: digits required after '.' at line 1 column 2 (char 1)"),
+    (".5", "!unexpected character '.' at line 1 column 1 (char 0)"),
+    ("1e", "!invalid number: digits required in exponent at line 1 column 2 (char 1)"),
+    ("1e+", "!invalid number: digits required in exponent at line 1 column 2 (char 1)"),
+    ("1E-x", "!invalid number: digits required in exponent at line 1 column 2 (char 1)"),
+    ("1e400", "!invalid number: value out of range at line 1 column 1 (char 0)"),
+    ("-1e400", "!invalid number: value out of range at line 1 column 1 (char 0)"),
+    ("[1e999]", "!invalid number: value out of range at line 1 column 2 (char 1)"),
+    ("1 2", "!trailing characters after JSON value at line 1 column 3 (char 2)"),
+    ("[1] ]", "!trailing characters after JSON value at line 1 column 5 (char 4)"),
+    ("{{\"a\": 1}} x", "!trailing characters after JSON value at line 1 column 10 (char 9)"),
+    ("[", "!unexpected end of input at line 1 column 2 (char 1)"),
+    ("[1", "!expected ',' or ']' in array at line 1 column 3 (char 2)"),
+    ("[1,", "!unexpected end of input at line 1 column 4 (char 3)"),
+    ("[1,]", "!unexpected character ']' at line 1 column 4 (char 3)"),
+    ("[,]", "!unexpected character ',' at line 1 column 2 (char 1)"),
+    ("[1 2]", "!expected ',' or ']' in array at line 1 column 4 (char 3)"),
+    ("[1;2]", "!expected ',' or ']' in array at line 1 column 3 (char 2)"),
+    ("[1, 2", "!expected ',' or ']' in array at line 1 column 6 (char 5)"),
+    ("{{", "!expected string key in object at line 1 column 2 (char 1)"),
+    ("{{\"a\"", "!expected ':' after object key at line 1 column 5 (char 4)"),
+    ("{{\"a\" 1}}", "!expected ':' after object key at line 1 column 6 (char 5)"),
+    ("{{\"a\":", "!unexpected end of input at line 1 column 6 (char 5)"),
+    ("{{\"a\":}}", "!unexpected character '}}' at line 1 column 6 (char 5)"),
+    ("{{\"a\":1", "!expected ',' or '}}' in object at line 1 column 7 (char 6)"),
+    ("{{\"a\":1,", "!expected string key in object at line 1 column 8 (char 7)"),
+    ("{{\"a\":1,}}", "!expected string key in object at line 1 column 8 (char 7)"),
+    ("{{\"a\":1 \"b\"}}", "!expected ',' or '}}' in object at line 1 column 8 (char 7)"),
+    ("{{a:1}}", "!expected string key in object at line 1 column 2 (char 1)"),
+    ("{{1:2}}", "!expected string key in object at line 1 column 2 (char 1)"),
+    ("{{\"a\": 01}}", "!invalid number: leading zero at line 1 column 7 (char 6)"),
+    ("\"abc", "!unterminated string at line 1 column 1 (char 0)"),
+    ("\"abc\\", "!invalid escape '\\' at line 1 column 6 (char 5)"),
+    ("\"\\x\"", "!invalid escape '\\x' at line 1 column 3 (char 2)"),
+    ("\"\\é\"", "!invalid escape '\\é' at line 1 column 3 (char 2)"),
+    ("\"a\nb\"", "!invalid control character in string at line 1 column 3 (char 2)"),
+    ("\"a\tb\"", "!invalid control character in string at line 1 column 3 (char 2)"),
+    ("\"\u{0}\"", "!invalid control character in string at line 1 column 2 (char 1)"),
+    ("\"é\u{1}\"", "!invalid control character in string at line 1 column 3 (char 2)"),
+    ("\"\\u", "!invalid hex digit '' at line 1 column 4 (char 3)"),
+    ("\"\\u1", "!invalid hex digit '' at line 1 column 5 (char 4)"),
+    ("\"\\u12\"", "!invalid hex digit '\"' at line 1 column 6 (char 5)"),
+    ("\"\\u12g4\"", "!invalid hex digit 'g' at line 1 column 6 (char 5)"),
+    ("\"\\u00é0\"", "!invalid hex digit 'é' at line 1 column 6 (char 5)"),
+    ("\"\\ud800\"", "!expected low surrogate at line 1 column 9 (char 8)"),
+    ("\"\\ud800", "!expected low surrogate at line 1 column 8 (char 8)"),
+    ("\"\\ud800x\"", "!expected low surrogate at line 1 column 9 (char 8)"),
+    ("\"\\ud800\\", "!expected low surrogate at line 1 column 9 (char 9)"),
+    ("\"\\ud800\\n\"", "!expected low surrogate at line 1 column 10 (char 9)"),
+    ("\"\\ud800\\u0041\"", "!invalid low surrogate at line 1 column 14 (char 13)"),
+    ("\"\\ud800\\ud800\"", "!invalid low surrogate at line 1 column 14 (char 13)"),
+    ("\"\\udc00\"", "!unexpected low surrogate at line 1 column 8 (char 7)"),
+    ("\"\\ud800\\u12\"", "!invalid hex digit '\"' at line 1 column 12 (char 11)"),
+    ("[\n  1,\n  \"é日😀\", x\n]", "!unexpected character 'x' at line 3 column 10 (char 16)"),
+    ("{{\n \"é\": 1,\n \"b\" 2\n}}", "!expected ':' after object key at line 3 column 6 (char 16)"),
+    ("[1,\r\n 2,\r\n ?]", "!unexpected character '?' at line 3 column 2 (char 11)"),
+    ("\n\n\"é\\q\"", "!invalid escape '\\q' at line 3 column 4 (char 5)"),
+    ("[\n\"é\", 1.x]", "!invalid number: digits required after '.' at line 2 column 7 (char 8)"),
+]
+
+test fn parse_and_stringify_golden_table():
+    for doc, want in TABLE:
+        got := show(doc)
+        assert got == want, "{json.escape(doc)}: got {got}, want {want}"
+
+test fn numbers_keep_their_kind():
+    assert json.parse("9223372036854775807") == ?json.Json.Int(9223372036854775807)
+    assert json.parse("-9223372036854775808") == ?json.Json.Int(math.MIN_INT)
+    assert json.parse("9223372036854775808") == ?json.Json.Num(9223372036854775808.0)
+    assert json.parse("1.0") == ?json.Json.Num(1.0)
+
+test fn depth_cap_is_two_thousand():
+    for open, close in [("[", "]"), ("{{\"k\":", "}}")]:
+        ok := open.repeat(1999) + open[0] + close.repeat(2000)
+        assert show(ok) == ok
+        deep := open.repeat(2000) + open[0] + close.repeat(2001)
+        assert show(deep) == "!exceeded max depth"
+    # The cap is met before the input's own error.
+    assert show("[".repeat(100000)) == "!exceeded max depth"
+
+test fn escape_golden():
+    assert json.escape("") == "\"\""
+    assert json.escape("é日😀/") == "\"é日😀/\""
+    assert json.escape("a\"\\\n\t\r\u{8}\u{c}\u{0}\u{1f}\u{7f}z") == "\"a\\\"\\\\\\n\\t\\r\\b\\f\\u0000\\u001f\u{7f}z\""
+
+struct Row:
+    id: int
+    tag: str?
+    pair: (int, float)
+    by: Map[str, List[bool]]
+
+enum Color:
+    Red
+
+fn fault(f: fn() -> str) -> str:
+    r := recover: f()
+    match r:
+        ?s: return "no fault: " + s
+        !e: return e.error()
+
+test fn encode_golden():
+    row := Row(4611686018427387904, ?"a\"b", (1, 2.0), {"é\n": [true, false], "": []})
+    assert json.encode(row) == "{{\"id\":4611686018427387904,\"tag\":\"a\\\"b\",\"pair\":[1,2.0],\"by\":{{\"é\\n\":[true,false],\"\":[]}}}}"
+    assert json.encode([None, ?1]) == "[null,1]"
+    assert json.encode({"j": json.Json.Arr([json.Json.Null, json.Json.Obj({"k": json.Json.Num(1.0)})])}) == "{{\"j\":[null,{{\"k\":1.0}}]}}"
+
+test fn encode_faults():
+    assert fault(fn() -> str: json.encode({1: 2})) == "json.encode: object keys must be str, found int"
+    assert fault(fn() -> str: json.encode([Color.Red])).starts_with("json.encode: cannot encode enum ")
+    assert fault(fn() -> str: json.encode(b"x")) == "json.encode: cannot encode bytes"
+    assert fault(fn() -> str: json.encode([math.NAN])) == "cannot serialize non-finite float to JSON"
+
+# A part that cannot be encoded wins over an earlier text fault.
+test fn encode_reports_the_unencodable_part_first():
+    both: (float, bytes) = (math.INF, b"x")
+    assert fault(fn() -> str: json.encode(both)) == "json.encode: cannot encode bytes"
+    j := json.Json.Arr([json.Json.Num(math.INF), json.Json.Null])
+    mixed: (json.Json, bytes) = (j, b"x")
+    assert fault(fn() -> str: json.encode(mixed)) == "json.encode: cannot encode bytes"
+    assert fault(fn() -> str: json.encode((j, 1))) == "cannot serialize non-finite float to JSON"
+
+# A `Json` part counts from the outermost container of the whole value.
+test fn encode_depth_counts_through_a_json_part():
+    j := json.Json.Arr([])
+    for _ in 1..1999:
+        j = json.Json.Arr([j])
+    assert json.encode([j]).len() == 4000
+    assert fault(fn() -> str: json.encode([[j]])) == "json.stringify: exceeded max depth"
+
+test fn a_cycle_faults_at_the_depth_cap():
+    xs: List[json.Json] = []
+    j := json.Json.Arr(xs)
+    xs.push(j)
+    xs.push(j)
+    assert fault(fn() -> str: json.stringify(j)) == "json.stringify: exceeded max depth"
+
+fn parse_many(seed: int) -> bool:
+    for i in 0..200:
+        doc := "{{\"s\":\"task {seed} item {i} with a long text\",\"n\":[{i}.5,{seed}]}}"
+        if show(doc) != doc:
+            return false
+    return true
+
+# Each parse builds its tree while other tasks allocate and collect.
+test fn parse_under_many_tasks():
+    done: List[bool] = [false].repeat(16)
+    parallel:
+        for t in 0..16:
+            spawn: done[t] = parse_many(t)
+    assert done == [true].repeat(16)

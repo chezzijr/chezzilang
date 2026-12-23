@@ -35,6 +35,15 @@ The core language is implemented through M24 and still evolves:
 - a list or string repeat/pad larger than the memory available to the run (host free memory or a
   smaller cgroup limit) is a recoverable fault (`src/vm/alloc_budget.rs`);
 - generated stdlib docs and macro-visible docs (2026-12-20): `chezzi docs std` and `chezzi docs std.<module>` render from `std/**/*.chz`; the hand-written `docs/reference/stdlib/` chapters are gone, `std.meta` exposes `doc` on `Struct`/`Enum`/`Field`/`Variant`/`Member` plus `Item.doc()`, and `std.doc` renders those views as Markdown for a derive.
+- `std.json` text in Rust (2026-12-22): `parse`, `stringify`, `escape` and `encode` lower to
+  `Op::Json` (`src/vm/json_text.rs`), 26x to 45x faster on a small object; the module's parser
+  internals (`Parser`, `num_str`, `stringify_depth`, `is_digit`, `hex_val`, `MAX_NEST_DEPTH`) are gone;
+- `std.codec`'s `Schema` as `read`/`write` over any format (2026-12-22, breaking): nested types,
+  lists, maps, optionals, field defaults and error paths; a format implements `Source` and `Sink`.
+  `build`, `dump`, `Value`, `value_of`, `json_of_value`, `decode` and `encode` are gone, `shape()`
+  moved to the protocol `Shaped`, and a `Schema` type now has `to_json(self) -> str`, so its own
+  `to_json` must have that signature. `json.decode[T]` and `json.encode` use a `Schema` type's own
+  members at any depth, so `@rename` counts there too. `std.meta.Field.default` gives a macro the field's default;
 - the P1 system surface (2026-12-12, plan `2026-12-12-stdlib-p1`): `std.fs` mutations, symlinks,
   temp files/dirs, `truncate`/`utime`, `Reader.seek`/`tell`, and the full `FileInfo`; `std.process`
   one-shot `stdin`/`env`/`cwd`/`timeout_ms` and a live `Child` handle with streaming pipes; `std.os`

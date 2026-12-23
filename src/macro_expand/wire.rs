@@ -137,7 +137,8 @@ pub(super) fn decode(text: &str, span: Span, macro_name: &str) -> Result<Decoded
 /// Parse one type's source text with the ONE parser (plan T33): synthesize a one-parameter fn and
 /// read that parameter's annotation, exactly as `compiler/derive.rs` parses a synthesized method.
 /// No second type parser exists, and a hand-built member whose text is not one type is refused
-/// here rather than reaching the checker with a made-up AST.
+/// here rather than reaching the checker with a made-up AST. The type is placed at `span`: its own
+/// tokens have positions in the synthesized text only.
 pub(super) fn parse_type_text(text: &str, span: Span) -> Result<Type, String> {
     if text.contains('\n') || text.contains('\r') {
         return Err(format!("a member's type `{text}` must be one line"));
@@ -171,7 +172,35 @@ pub(super) fn parse_type_text(text: &str, span: Span) -> Result<Type, String> {
     };
     param
         .ty
+        .map(|ty| type_at(ty, span))
         .ok_or_else(|| format!("a member's type `{text}` is not one type"))
+}
+
+/// `ty` with every name in it at `span`.
+fn type_at(ty: Type, span: Span) -> Type {
+    let all = |ts: Vec<Type>| ts.into_iter().map(|t| type_at(t, span)).collect();
+    match ty {
+        Type::Named { name, .. } => Type::Named { name, span },
+        Type::Qualified { module, name, args } => Type::Qualified {
+            module,
+            name,
+            args: all(args),
+        },
+        Type::Generic(head, args, _) => Type::Generic(head, all(args), span),
+        Type::Func {
+            params,
+            ret,
+            labels,
+            variadic,
+        } => Type::Func {
+            params: all(params),
+            ret: Box::new(type_at(*ret, span)),
+            labels,
+            variadic,
+        },
+        Type::Tuple(ts) => Type::Tuple(all(ts)),
+        Type::Nil(_) => Type::Nil(span),
+    }
 }
 
 /// Parse one expression's source text with the ONE parser (T2): an attribute macro returns each
@@ -350,21 +379,23 @@ impl<'a> Wire<'a> {
             .map_err(|_| "malformed macro result: non-UTF-8 token".to_string())
     }
 
+    /// `line:col:file`, or `line:col`. File 0 (a synthesized node) is the call site's file.
     fn span(&mut self) -> Result<Span, String> {
         let token = self.word()?;
-        let (line, col) = token
-            .split_once(':')
-            .ok_or_else(|| format!("malformed span `{token}`"))?;
+        let bad = || format!("malformed span `{token}`");
+        let mut parts = token
+            .split(':')
+            .map(|p| p.parse::<u32>().map_err(|_| bad()));
+        let line = parts.next().ok_or_else(bad)??;
+        let col = parts.next().ok_or_else(bad)??;
+        let file = parts.next().unwrap_or(Ok(0))?;
+        if parts.next().is_some() {
+            return Err(bad());
+        }
         Ok(Span {
-            line: line
-                .parse()
-                .map_err(|_| format!("malformed span line `{line}`"))?,
-            col: col
-                .parse()
-                .map_err(|_| format!("malformed span column `{col}`"))?,
-            // A decoded node belongs to the CALL SITE's file: `std.meta.Span` has no file, and the
-            // spans a macro was handed are the caller's.
-            file: self.file,
+            line,
+            col,
+            file: if file == 0 { self.file } else { file },
         })
     }
 

@@ -1,0 +1,365 @@
+# `std.codec`'s `Schema`: the derived `read` and `write` over nested types, defaults, error paths,
+# recursion, enums, and a format of one's own.
+
+import std.json
+import Schema, Decoder, Encoder, Source, Sink, json_decoder, rename from std.codec
+
+struct User(Schema):
+    id: int
+    name: str
+
+_CALLS: List[str] = []
+
+fn untitled() -> str:
+    _CALLS.push("untitled")
+    return "untitled"
+
+struct Team(Schema):
+    users: List[User]
+    grid: List[List[int]]
+    lead: User?
+    by: Map[str, User]
+    title: str = untitled()
+
+struct Node(Schema):
+    v: int
+    kids: List[Node]
+    next: Node? = None
+
+enum Event(Schema):
+    Started
+    Stopped(int)
+    Moved(List[int], User?)
+    @rename("halt")
+    Halted(Map[str, Node])
+
+struct Scalars(Schema):
+    i: int = -7
+    f: float = 0.5
+    s: str = "s"
+    b: bool = true
+
+# The value, or the error text after a `!`.
+fn read_text[T: Schema](s: str) -> T!:
+    return T.read(json_decoder(json.parse(s)?))
+
+fn err_of[T](r: T!) -> str:
+    match r:
+        ?_: return "ok"
+        !e: return e.error()
+
+fn ok[T](r: T!) -> T:
+    v := r else:
+        panic("unexpected error")
+    return v
+
+fn team() -> Team:
+    ann := User(1, "ann \"a\" \\ é\n")
+    return Team([ann, User(2, "bob")], [[1, 2], [], [3]], ?ann, {"x": ann}, "t")
+
+test fn a_nested_type_round_trips():
+    t := team()
+    assert t.to_json() == json.encode(t)
+    assert ok(read_text[Team](t.to_json())) == t
+    bare := Team([], [], None, {}, "t")
+    assert bare.to_json() == r"""{"users":[],"grid":[],"lead":null,"by":{},"title":"t"}"""
+    assert ok(read_text[Team](bare.to_json())) == bare
+
+test fn an_error_names_the_path_of_the_value():
+    tail := r""", "grid": [], "lead": null, "by": {}}"""
+    good := r"""{"id": 1, "name": "a"}"""
+    for users, want in {
+        r"""[%, {"id": "x"}]""": "expected int, found string at $.users[1].id",
+        r"""[%, {"id": 1}]""": "missing key 'name' at $.users[1]",
+        r"""[%, 5]""": "expected object, found number at $.users[1]",
+        r"""{}""": "expected array, found object at $.users",
+    }:
+        doc := r"""{"users": """ + users.replace("%", good) + tail
+        assert err_of(read_text[Team](doc)) == want
+    head := r"""{"users": [], "grid": """
+    assert err_of(read_text[Team](head + r"""[[1], [2, null]], "by": {}}""")) == "expected int, found null at $.grid[1][1]"
+    assert err_of(read_text[Team](head + r"""[], "lead": {"id": true}, "by": {}}""")) == "expected int, found bool at $.lead.id"
+    assert err_of(read_text[Team](head + r"""[], "by": {"k": {"id": 1, "name": []}}}""")) == "expected str, found array at $.by.k.name"
+    assert err_of(read_text[Team](head + r"""[], "by": []}""")) == "expected object, found array at $.by"
+    assert err_of(read_text[User]("{{}}")) == "missing key 'id' at $"
+    assert err_of(read_text[User]("[]")) == "expected object, found array at $"
+    assert err_of(User.read(json_decoder(json.Json.Null))) == "expected object, found null at $"
+
+test fn a_default_runs_only_when_its_key_is_missing():
+    before := _CALLS.len()
+    rest := r""""users": [], "grid": [], "by": {}}"""
+    assert ok(read_text[Team](r"""{"title": "x", """ + rest)).title == "x"
+    assert _CALLS.len() == before
+    assert ok(read_text[Team]("{{" + rest)).title == "untitled"
+    assert _CALLS.len() == before + 1
+    assert err_of(read_text[Team](r"""{"title": null, """ + rest)) == "expected str, found null at $.title"
+
+test fn a_missing_optional_is_none_and_an_unknown_key_is_ignored():
+    t := ok(read_text[Team](r"""{"users": [], "grid": [], "by": {}, "extra": [1]}"""))
+    assert t.lead == None
+
+test fn a_struct_of_defaults_reads_from_an_object_only():
+    assert ok(read_text[Scalars]("{{}}")) == Scalars()
+    for doc, kind in {"[]": "array", "1": "number", "null": "null", "true": "bool", "\"s\"": "string"}:
+        assert err_of(read_text[Scalars](doc)) == "expected object, found " + kind + " at $"
+
+test fn the_scalar_rules():
+    assert ok(read_text[Scalars](r"""{"i": 1.0, "f": 1}""")) == Scalars(1, 1.0)
+    assert ok(read_text[Scalars](r"""{"i": 9223372036854775807}""")).i == 9223372036854775807
+    for doc, want in {
+        r"""{"i": 1.5}""": "expected an integer, found 1.5 at $.i",
+        r"""{"i": 1e19}""": "is out of range for int at $.i",
+        r"""{"i": "1"}""": "expected int, found string at $.i",
+        r"""{"i": null}""": "expected int, found null at $.i",
+        r"""{"f": "1"}""": "expected float, found string at $.f",
+        r"""{"f": null}""": "expected float, found null at $.f",
+        r"""{"s": 1}""": "expected str, found number at $.s",
+        r"""{"b": 1}""": "expected bool, found number at $.b",
+    }:
+        assert err_of(read_text[Scalars](doc)).ends_with(want)
+
+test fn a_non_finite_float_faults_as_json_encode_does():
+    x := Scalars(1, 1e308 * 10.0)
+    message := match recover: x.to_json():
+        ?_: "no fault"
+        !e: e.error()
+    assert message.contains("cannot serialize non-finite float to JSON")
+
+test fn a_recursive_type():
+    leaf := Node(3, [])
+    n := Node(1, [Node(2, [leaf]), leaf], ?leaf)
+    assert ok(read_text[Node](n.to_json())) == n
+    doc := r"""{"v": 1, "kids": [{"v": 2, "kids": []}, {"v": 3, "kids": [{"v": "x", "kids": []}]}]}"""
+    assert err_of(read_text[Node](doc)) == "expected int, found string at $.kids[1].kids[0].v"
+
+# A chain of `n` nodes: `n` nested objects (the last `next` is null).
+fn chain(n: int) -> Node:
+    node := Node(n, [])
+    for i in 1..n:
+        node = Node(n - i, [], ?node)
+    return node
+
+test fn nesting_is_capped_where_json_encode_caps_it():
+    # The innermost node's empty `kids` array is one more level.
+    text := chain(1999).to_json()
+    assert ok(read_text[Node](text)).to_json() == text
+    message := match recover: chain(2001).to_json():
+        ?_: "no fault"
+        !e: e.error()
+    assert message.contains("exceeded max depth")
+
+test fn an_enum_uses_the_tagged_form():
+    leaf := Node(3, [])
+    for v, doc in [
+        (Event.Started, "\"Started\""),
+        (Event.Stopped(4), r"""{"Stopped":4}"""),
+        (Event.Moved([1], ?User(1, "a")), r"""{"Moved":[[1],{"id":1,"name":"a"}]}"""),
+        (Event.Moved([], None), r"""{"Moved":[[],null]}"""),
+        (Event.Halted({"k": leaf}), r"""{"halt":{"k":{"v":3,"kids":[],"next":null}}}"""),
+    ]:
+        assert v.to_json() == doc
+        assert ok(read_text[Event](doc)) == v
+
+test fn an_enum_error_names_the_path():
+    for doc, want in {
+        "\"Nope\"": "unknown variant 'Nope' at $",
+        r"""{"Halted": {}}""": "unknown variant 'Halted' at $",
+        "{{}}": "unknown variant '' at $",
+        "7": "expected object, found number at $",
+        "\"Stopped\"": "expected object, found string at $",
+        r"""{"Stopped": "x"}""": "expected int, found string at $.Stopped",
+        r"""{"Moved": [[1]]}""": "expected an array of 2 elements, found 1 at $.Moved",
+        r"""{"Moved": 1}""": "expected array, found number at $.Moved",
+        r"""{"Moved": [[1, "x"], null]}""": "expected int, found string at $.Moved[0][1]",
+        r"""{"Moved": [[1], {"id": 1}]}""": "missing key 'name' at $.Moved[1]",
+    }:
+        assert err_of(read_text[Event](doc)) == want
+
+# ----- a hand-written member ---------------------------------------------------------------------
+
+# A pair is a tuple, which the derive refuses, so both members are written by hand.
+struct Pair(Schema):
+    at: (int, int)
+
+    fn read(decoder: Decoder) -> Pair!:
+        return ?Pair((decoder.elem(0, 2)?.int()?, decoder.elem(1, 2)?.int()?))
+
+    fn write(self, encoder: Encoder):
+        encoder.out.begin_list()
+        encoder.out.int(self.at.0)
+        encoder.out.int(self.at.1)
+        encoder.out.end_list()
+
+struct Line(Schema):
+    ends: List[Pair]
+
+test fn a_hand_written_type_nests_in_a_derived_one():
+    line := Line([Pair((1, 2)), Pair((3, 4))])
+    assert line.to_json() == r"""{"ends":[[1,2],[3,4]]}"""
+    assert ok(read_text[Line](line.to_json())) == line
+    assert err_of(read_text[Line](r"""{"ends": [[1, 2], [3]]}""")) == "expected an array of 2 elements, found 1 at $.ends[1]"
+    assert err_of(read_text[Line](r"""{"ends": [[1, "x"]]}""")) == "expected int, found string at $.ends[0][1]"
+
+# ----- a format of one's own: `key=value` lines, nested keys joined by dots -----------------------
+
+struct Lines(Source):
+    entries_: Map[str, str]
+    at: str
+
+    fn _under(self) -> List[str]:
+        names: List[str] = []
+        for k, _ in self.entries_:
+            if k.starts_with(self.at + "."):
+                name := k.strip_prefix(self.at + ".").split(".")[0]
+                if not names.contains(name):
+                    names.push(name)
+        return names
+
+    fn kind(self) -> str:
+        if self.entries_.contains(self.at):
+            return "string"
+        return "object"
+
+    fn int(self) -> int!:
+        return self.str()?.to_int()
+
+    fn float(self) -> float!:
+        return self.str()?.to_float()
+
+    fn str(self) -> str!:
+        s := self.entries_.get(self.at) else:
+            return !"expected a line"
+        return ?s
+
+    fn bool(self) -> bool!:
+        return ?(self.str()? == "yes")
+
+    fn get(self, name: str) -> Source?:
+        if self._under().contains(name):
+            return ?Lines(self.entries_, self.at + "." + name)
+        return None
+
+    fn items(self) -> List[Source]!:
+        out: List[Source] = []
+        for name in self._under():
+            out.push(Lines(self.entries_, self.at + "." + name))
+        return ?out
+
+    fn entries(self) -> List[(str, Source)]!:
+        out: List[(str, Source)] = []
+        for name in self._under():
+            out.push((name, Lines(self.entries_, self.at + "." + name)))
+        return ?out
+
+# Writes the same format; an array element's key is its index.
+struct LineSink(Sink):
+    lines: Map[str, str] = {}
+    path: List[str] = [""]
+    counts: List[int] = [-1]
+
+    fn _line(self, text: str):
+        self._next()
+        self.lines[".".join(self.path)] = text
+
+    fn _next(self):
+        last := self.counts.len() - 1
+        if self.counts[last] >= 0:
+            self.path[self.path.len() - 1] = "{self.counts[last]}"
+            self.counts[last] += 1
+
+    fn _begin(self, count: int):
+        self._next()
+        self.path.push("")
+        self.counts.push(count)
+
+    fn _end(self):
+        _ := self.path.pop()
+        _ := self.counts.pop()
+
+    fn null(self):
+        self._line("null")
+    fn int(self, n: int):
+        self._line("{n}")
+    fn float(self, x: float):
+        self._line("{x}")
+    fn str(self, s: str):
+        self._line(s)
+    fn bool(self, b: bool):
+        self._line(if b: "yes" else: "no")
+    fn begin_object(self):
+        self._begin(-1)
+    fn key(self, name: str):
+        self.path[self.path.len() - 1] = name
+    fn end_object(self):
+        self._end()
+    fn begin_list(self):
+        self._begin(0)
+    fn end_list(self):
+        self._end()
+
+test fn a_custom_format_reads_and_writes_the_same_type():
+    n := Node(1, [Node(2, []), Node(3, [Node(4, [])])])
+    sink := LineSink()
+    n.write(Encoder(sink))
+    assert sink.lines[".v"] == "1"
+    assert sink.lines[".kids.1.kids.0.v"] == "4"
+    u := User(7, "ann")
+    text := LineSink()
+    u.write(Encoder(text))
+    assert text.lines == {".id": "7", ".name": "ann"}
+    assert ok(User.read(Decoder(Lines(text.lines, "")))) == u
+    assert err_of(User.read(Decoder(Lines({".id": "7"}, "")))) == "missing key 'name' at $"
+
+# ----- a default that names a module global ------------------------------------------------------
+
+d := 5
+e := 6
+
+struct Globals(Schema):
+    x: int = d
+    y: int = e + d
+
+test fn a_default_may_name_any_global():
+    assert ok(read_text[Globals]("{{}}")) == Globals(5, 11)
+
+# The names the derive's own code uses: `read` has a parameter `decoder`, `write` has `encoder`.
+struct Cfg:
+    name: str
+
+decoder := Cfg("utf-8")
+encoder := Cfg("gzip")
+
+struct Named(Schema):
+    codec: str = decoder.name
+    packed: str? = ?encoder.name
+
+test fn a_default_may_name_a_global_called_like_a_generated_parameter():
+    assert ok(json.decode[Named]("{{}}")) == Named()
+    assert ok(read_text[Named]("{{}}")) == Named("utf-8", ?"gzip")
+    assert ok(json.decode[List[Named]]("[{{}}]")) == [Named()]
+    assert Named().to_json() == r"""{"codec":"utf-8","packed":"gzip"}"""
+
+# ----- a wire name is the literal's value ----------------------------------------------------------
+
+struct Odd(Schema):
+    @rename("a\"b")
+    quote: int
+    @rename("a\tb\nc\\d")
+    control: int
+    @rename("{{a}}")
+    brace: int
+
+enum OddTag(Schema):
+    @rename("x\"y{{")
+    Unit
+    @rename("p\tq")
+    One(int)
+
+test fn a_renamed_key_is_unescaped():
+    text := r"""{"a\"b":1,"a\tb\nc\\d":2,"{a}":3}"""
+    assert Odd(1, 2, 3).to_json() == text
+    assert json.encode(Odd(1, 2, 3)) == text
+    assert ok(json.decode[Odd](text)) == Odd(1, 2, 3)
+    for v in [OddTag.Unit, OddTag.One(4)]:
+        assert ok(json.decode[OddTag](json.encode(v))) == v
+    assert json.encode(OddTag.Unit) == "\"x\\\"y{{\""

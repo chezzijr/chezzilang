@@ -50,7 +50,7 @@ derive reads the result through `Struct.attrs`, `Field.attrs` or `Variant.attrs`
 in the module that writes it, so a module imports the macro it uses:
 
 ```chezzi
-import Schema, rename, rename_all from std.codec
+import Schema, Decoder, Encoder, rename, rename_all from std.codec
 
 @rename_all("camelCase")
 struct Profile(Schema):
@@ -159,24 +159,80 @@ a local `type` alias (`type S = Schema`, then `struct U(S)`) is not matched: the
 as the protocol, but the expander resolves declarations and imports only, so no member is generated
 and the checker then reports the missing member.
 
-`std.codec` owns such a marking for its `Schema` protocol, so a type needs no local derive copy:
+`std.codec` owns such markings for its `Schema` and `Shaped` protocols, so a type needs no local
+derive copy:
 
 ```chezzi
-import Schema, Shape, ShapeField, Value from std.codec
+import std.json
+import Schema, Decoder, Encoder from std.codec
 
 struct User(Schema):
     id: int
     name: str
 
-User.shape().to_source()       # "User(id: int, name: str)" — generated
-User(1, "ann").dump()          # generated Value.Obj({"id": Value.Int(1), "name": Value.Str("ann")})
+struct Team(Schema):
+    users: List[User]
+    lead: User?
+    title: str = "untitled"
+
+fn load(text: str) -> Team!:
+    return json.decode[Team](text)    # runs the generated `Team.read`
+
+json.encode(Team([User(1, "ann")], None))
+# {"users":[{"id":1,"name":"ann"}],"lead":null,"title":"untitled"}
 ```
 
-`Shape`/`ShapeField`/`Value` are imported in the listing module because the protocol's signatures
-— and the generated bodies spliced into it — spell those names there. `std.codec` also provides the
-generic `decode[T: Schema](s: str) -> T!` / `encode[T: Schema](v: T) -> str!` pair over JSON
-text. `std.json` itself has no `Schema` adapter yet: that waits for one shared `Value`/`Json` tree
-(`std.codec` imports `std.json`, so json → codec → json would be a cycle).
+`Decoder`/`Encoder` are imported in the listing module because the protocol's signatures — and the
+generated bodies spliced into it — spell those names there. `to_json` is an ordinary default method
+of `Schema`: the text that `json.encode` writes for the value.
+
+`json.decode[T]` and `json.encode` use a type's own members wherever the type stands: `T` itself, a
+field of a plain struct, an element of a list or tuple, a map value, a `T?`. This is decided by the
+protocol listed, so a protocol of your own named `Schema` changes nothing. `Team.read` on a
+`json_decoder(tree)` does the same for a tree that `json.parse` gave.
+
+A field or payload type may be `int`, `float`, `str`, `bool`, `List[T]`, `Map[str, T]`, `T?` or the
+name of a type with its own `read` and `write`, nested to any depth. A name that starts with a
+capital letter is taken as such a type (`User.read`), so it must be a struct or enum name, not a
+`type` alias. Any other type (a tuple, a `Set`, a generic type, a map whose key is not `str`, a type
+parameter) is a compile error at the field; write `read` and `write` by hand for it.
+
+Reading a struct ignores an unknown key. A missing key takes the field's default, evaluated only
+then; without a default a `T?` field is `None`, and any other field is an error. An error names the
+place: `expected int, found string at $.users[1].id`, `missing key 'name' at $`. A default runs as it
+does in `Team()`: its names are the module's, and a fault in it points at the field's line. The
+derive keeps each default in a hidden static method, which `chezzi expand` prints as
+`_default$title`. A default that a quotation cannot hold is a compile error at the field.
+
+The two members work with any format. A format is a `Source` (one value of a parsed document: `kind`,
+`int`, `float`, `str`, `bool`, `get`, `items`, `entries`) and a `Sink` (one call per written
+token): `Team.read(Decoder(MySource(doc)))` and `team.write(Encoder(MySink()))` need no change to
+`Team`. A hand-written member works on the same `Decoder` and `Encoder`:
+
+```chezzi
+struct Pair(Schema):
+    at: (int, int)
+
+    fn read(decoder: Decoder) -> Pair!:
+        return ?Pair((decoder.elem(0, 2)?.int()?, decoder.elem(1, 2)?.int()?))
+
+    fn write(self, encoder: Encoder):
+        encoder.out.begin_list()
+        encoder.out.int(self.at.0)
+        encoder.out.int(self.at.1)
+        encoder.out.end_list()
+```
+
+`Shaped` generates `shape()`, a description of the declaration as data:
+
+```chezzi
+import Shaped, Shape, ShapeField from std.codec
+
+struct Point(Shaped):
+    x: int
+
+Point.shape().to_source()      # "Point(x: int)"
+```
 
 `std.codec`'s derive handles a struct or an enum. In a struct, the document is an object of its
 fields. In an enum, a variant travels as its bare wire name (a unit variant), `{"V": p}` (one
@@ -197,19 +253,19 @@ style, or either attribute in a position its derive never reads, is an error nam
 position. The document key changes while code keeps the source name — presentation only, decided by
 the macro reading `Struct.attrs` / `Enum.attrs` / `Field.attrs` / `Variant.attrs`.
 
-An enum's listing module imports `ShapeVariant` besides `Shape`/`ShapeField`/`Value`, because the
-spliced `shape` names it.
+An enum that lists `Shaped` needs `ShapeVariant` imported besides `Shape`, because the spliced
+`shape` names it.
 
 ### Macros from other modules
 
 A macro is reached by name through an ordinary import, as in Rust's `use` or Elixir's `import`:
 
 ```chezzi
-import derive_schema from std.codec   # a dependency (here, std) module
+import derive_shape from std.codec    # a dependency (here, std) module
 import twice as double from helpers        # alias: @double(1)
 
-protocol Schema:
-    @generated_by(derive_schema)
+protocol Shaped:
+    @generated_by(derive_shape)
     fn shape() -> Shape
 ```
 
@@ -227,16 +283,15 @@ method or a field default (the sandbox refuses user code).
 for a member-list result — in source order:
 
 ```chezzi
-protocol Schema:
-    @generated_by(derive_schema)
-    fn build(v: Value) -> Self!
+import Schema, Decoder, Encoder from std.codec
 
 struct User(Schema):
     id: int
 ```
 
 ```text
-13:8 @generated_by(derive_schema) build -> ?User(v.field("id")?.as_int()?)
+3:8 @generated_by(derive_schema) read -> {d.expect("object")?; return ?User(Decoder.int(d.field("id")?)?)}
+3:8 @generated_by(derive_schema) write -> {e.out.begin_object(); e.out.key("id"); Encoder.int(self.id, e); e.out.end_object()}
 ```
 
 That is the body the macro returned, rendered by `to_source()`, so it reads like the code that will
@@ -263,6 +318,11 @@ points at the marking. Every view also has `to_source()`; `Expr` has the `kind` 
 `Attr(name, args)` data (a type's own `attrs` are the ones written above its declaration), with each
 argument as its rendered source text; whether an attribute means anything is the macro's decision.
 `Struct.type_params` and `Enum.type_params` list the declaration's type-parameter names.
+`Field.default` is the field's default as an `Expr`, or `None` for a field without one. It follows
+the capture rules of `@quote:`, so a macro can splice it into the code it returns. A default that a
+quotation cannot hold (a closure, a comprehension, an interpolated string) arrives as
+`ExprKind.Other(text)`: `text` is a short rendering for a message (`…` stands for a part that has
+none), and splicing it is a compile error. A macro that does not read `default` works on such a type.
 
 **Doc comments are data too.** The contiguous `#` lines immediately above a declaration are
 available to macros: `Struct.doc`, `Enum.doc`, `Field.doc`, `Variant.doc` and `Member.doc` hold
@@ -319,7 +379,7 @@ generated method and its Markdown.
 - Macro call sites stay in the entry module (a call inside another module is refused by name);
   `@generated_by` markings may live in any module, but a marking only runs when an entry type lists
   its protocol.
-- A generated `build` cannot construct a value of a type-parameter type: generics are erased, so a
+- A generated `read` cannot construct a value of a type-parameter type: generics are erased, so a
   `Holder[T]` value carries no witness for `T` whatever the bound. Write such a member yourself —
   a user-written member overrides derivation for that member only.
 - A `@macro` fn is compile-time only: calling it as a normal fn, or reading it as a value, is a

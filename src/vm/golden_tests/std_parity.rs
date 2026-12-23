@@ -254,6 +254,51 @@ match json.decode[(In, In)](r'[{"w":"p"},{"w":"q"}]'):
     );
 }
 
+/// A `Schema` type's `read` runs as a frame of the decode walk, and can park, while the walk holds
+/// decoded siblings; `json.encode` holds the text pieces while a `to_json` runs. Under GC stress all
+/// of them must stay rooted. The members are written out: this harness expands no macro.
+#[test]
+fn json_schema_read_and_write_survive_gc_stress() {
+    let src = r#"import std.json
+import Schema, Decoder, Encoder from std.codec
+struct In(Schema):
+    w: str
+    fn read(decoder: Decoder) -> In!:
+        return ?In(decoder.field("w")?.str()?)
+    fn write(self, encoder: Encoder):
+        encoder.out.begin_object()
+        encoder.out.key("w")
+        encoder.out.str(self.w)
+        encoder.out.end_object()
+struct Slow(Schema):
+    w: str
+    fn read(decoder: Decoder) -> Slow!:
+        w := decoder.str()?
+        ch: Channel[str] = Channel[str]()
+        spawn:
+            ch.send(w + "!")
+        got := ch.recv() else:
+            return !"closed"
+        return ?Slow(got)
+    fn write(self, encoder: Encoder):
+        encoder.out.str(self.w)
+struct Out:
+    xs: List[In]
+    m: Map[str, Slow?]
+    t: (Slow, In)
+    s: str
+match json.decode[Out](r'{"xs":[{"w":"a"},{"w":"b"}],"m":{"k":"q","n":null},"t":["p",{"w":"c"}],"s":"z"}'):
+    ?o:
+        print(o)
+        print(json.encode(o))
+    !e: print(e)
+"#;
+    assert_eq!(
+        vm_run_file_stress(src, crate::native::HostConfig::default()),
+        "Out(xs=[In(w='a'), In(w='b')], m={'k': Slow(w='q!'), 'n': None}, t=(Slow(w='p!'), In(w='c')), s='z')\n{\"xs\":[{\"w\":\"a\"},{\"w\":\"b\"}],\"m\":{\"k\":\"q!\",\"n\":null},\"t\":[\"p!\",{\"w\":\"c\"}],\"s\":\"z\"}\n"
+    );
+}
+
 /// Go's exit rule under `gc_stress` (collect before every instruction): a pool the program never
 /// shuts down is a set of daemon workers, killed at `main`'s end, so a job still asleep at that
 /// point never runs and mutates nothing. The run must end cleanly (no UAF, no abort) with no output.

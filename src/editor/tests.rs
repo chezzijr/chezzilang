@@ -766,6 +766,17 @@ fn completion_static_methods_are_listed_as_static() {
 }
 
 #[test]
+fn completion_hides_the_methods_that_hold_schema_defaults() {
+    let src = "import Schema, Decoder, Encoder from std.codec\n\
+               struct User(Schema):\n    id: int = 1\n\
+               u := User(1)\nu.\n";
+    let items = completion(Path::new("/nonexistent/chezzi_editor/buf.chz"), src, 4, 2);
+    let names: Vec<&str> = items.iter().map(|m| m.name.as_str()).collect();
+    assert!(names.contains(&"read"), "{names:?}");
+    assert!(!names.iter().any(|n| n.contains('$')), "{names:?}");
+}
+
+#[test]
 fn completion_none_outside_member_context() {
     assert!(comp("print(\n", 0, 6).is_empty());
     assert!(comp("x := 1\n", 0, 6).is_empty());

@@ -282,7 +282,7 @@ impl FnComp {
             | other @ Op::Drain(_)
             | other @ Op::Try
             | other @ Op::JsonDecode(_)
-            | other @ Op::JsonToValue
+            | other @ Op::Json(_)
             | other @ Op::ErrorOrigin
             | other @ Op::NewList(_)
             | other @ Op::NewTuple(_)
@@ -428,7 +428,7 @@ impl FnComp {
             | other @ Op::Drain(_)
             | other @ Op::Try
             | other @ Op::JsonDecode(_)
-            | other @ Op::JsonToValue
+            | other @ Op::Json(_)
             | other @ Op::ErrorOrigin
             | other @ Op::NewList(_)
             | other @ Op::NewTuple(_)

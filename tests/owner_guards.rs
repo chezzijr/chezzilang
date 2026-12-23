@@ -278,6 +278,26 @@ const NOT_PROTOCOL_METHODS: &[(&str, &str, &str)] = &[
         "\"str\" => \"\"",
         "the builtin type name `str` in `builtin_type_doc` (the scan blanks the long doc text)",
     ),
+    (
+        "checker/builtin_methods.rs",
+        "\"int\" => \"\"",
+        "the builtin type name `int` in `builtin_type_doc`",
+    ),
+    (
+        "checker/builtin_methods.rs",
+        "\"float\" => \"\"",
+        "the builtin type name `float` in `builtin_type_doc`",
+    ),
+    (
+        "checker/hoist.rs",
+        "name == \"int\" || name == \"float\"",
+        "the scalar type names a native type's underlying type may be",
+    ),
+    (
+        "checker/method_call.rs",
+        "if method == \"read\" {",
+        "`Shared.read`; the native `Shared` decl owns its name",
+    ),
 ];
 
 #[test]

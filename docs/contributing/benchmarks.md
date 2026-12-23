@@ -198,6 +198,28 @@ requirement's `FnSig`. Now a slot is `{name, protocol key, slot}` behind an `Arc
 modules filter one per-process table (`std_slot_table`, a `OnceLock`). The remainder is that table's
 one-time derivation (~15k) and the prelude `int`/`float` slots.
 
+### `std.json` in Rust (2026-12-22)
+
+Base `fd9ad82f` against the native parser and writer, release, load average 0.3. Per call: best of 5
+rounds of 3000 calls on a 74-byte object with 4 fields. The document: one run, 10,486,230 bytes.
+
+| what | base | native | ratio |
+|---|---|---|---|
+| `json.parse` | 129.1 us | 2.9 us | 45x |
+| `json.stringify` | 53.6 us | 2.1 us | 26x |
+| `json.encode` (a struct) | 57.9 us | 2.1 us | 28x |
+| `json.decode[T]` | 131.3 us | 4.2 us | 31x |
+| `json.parse`, the 10 MB document | 17.37 s | 0.32 s | 54x |
+| `json.stringify`, the 10 MB document | 8.68 s | 0.10 s | 90x |
+
+A type that lists `Schema`, same fields, best of 7 rounds of 20,000 calls: `json.decode[T]` 27.8 us,
+`json.encode` 22.9 us. Its members run as Chezzi code over the parsed tree (`T.read` alone 25.1 us,
+`to_json` alone 16.6 us); a plain struct stays at 4.2 us and 2.2 us. 20,000 `Schema` values under one
+1,000,000-character key decode in 0.27 s: a node's path is joined only for an error.
+
+A native parse runs to its end with no safepoint, so the 10 MB document holds its worker, and any
+collection another task waits for, for 0.3 s.
+
 ### One global deadlock check (2026-11-18)
 
 Plan `2026-11-17-checkdead`: a run-wide awake count (one atomic add per start, park, wake and end)
@@ -206,30 +228,6 @@ Executor's jobs run on the root sched's workers. `benches/sched/ab_pair.py`, rel
 interleaved, wall ms median (spread = max - min) and max RSS; T `default` is the default worker
 count. Base `7f2e03b3` built in its own target dir. Gate (`ab_pair.py`): `ok` when the branch median is at most
 the base median plus the base spread; budget +3% per bench.
-
-After Task 1 (the count added, the old judges still deciding), loadavg 3.6:
-
-| bench | T | base ms (spread) / RSS MiB | branch ms (spread) / RSS MiB | ratio | gate |
-|---|---|---|---|---|---|
-| `benches/sched/body_and_spawn.chz` | 4 | 3145 (77) / 15 | 3026 (55) / 15 | 0.96x | ok |
-| `benches/sched/burn8_nursery.chz` | 4 | 1857 (30) / 15 | 1782 (21) / 15 | 0.96x | ok |
-| `benches/sched/churn2.chz` | 4 | 2320 (142) / 23 | 2291 (205) / 23 | 0.99x | ok |
-| `benches/sched/churn8.chz` | 4 | 3124 (181) / 23 | 3284 (121) / 24 | 1.05x | ok |
-| `benches/sched/deep_nurseries.chz` | 4 | 2688 (1271) / 15 | 2758 (808) / 15 | 1.03x | ok |
-| `benches/sched/executor_and_parallel.chz` | 4 | 1922 (143) / 15 | 1852 (63) / 15 | 0.96x | ok |
-| `benches/sched/extern_abs.chz` | 4 | 87 (30) / 15 | 92 (27) / 15 | 1.07x | ok |
-| `benches/sched/fan_open.chz` | 4 | 487 (21) / 15 | 511 (30) / 15 | 1.05x | SLOW |
-| `benches/sched/guard_contend.chz` | 4 | 133 (19) / 15 | 127 (4) / 15 | 0.95x | ok |
-| `benches/sched/rendezvous_pingpong.chz` | 4 | 3424 (1620) / 15 | 4794 (2805) / 15 | 1.40x | ok |
-| `benches/sched/send_one_channel.chz` | 4 | 1261 (449) / 15 | 1214 (66) / 15 | 0.96x | ok |
-| `benches/sched/spawn_fresh_graph.chz` | 4 | 205 (44) / 15 | 214 (37) / 15 | 1.04x | ok |
-| `benches/sched/spawn_native_call.chz` | 4 | 805 (106) / 26 | 819 (85) / 25 | 1.02x | ok |
-| `benches/sched/storm.chz` | 4 | 44 (11) / 15 | 48 (6) / 15 | 1.10x | ok |
-| `benches/sched/trips.chz` | 4 | 57 (7) / 15 | 58 (11) / 15 | 1.02x | ok |
-| `benches/sched/two_executors.chz` | 4 | 1954 (97) / 15 | 1875 (53) / 15 | 0.96x | ok |
-
-`fan_open.chz` re-sampled n=10: 491 (26) vs 504 (15) ms, 1.03x, ok. `rendezvous_pingpong.chz` n=10:
-1.07x, ok (noisy).
 
 After the switch (Task 3e, the judges deleted). **Measured under load, loadavg ~12**, so the
 spreads are wide; re-run on a quiet box before using a row as a baseline:

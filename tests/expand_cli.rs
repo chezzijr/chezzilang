@@ -198,3 +198,31 @@ fn a_file_without_macros_reports_nothing() {
     assert!(ok, "stderr: {err}");
     assert_eq!(out, "", "no expansion, no report");
 }
+
+/// A field default that a derive copies keeps its own position: a fault in it names the user's file
+/// and line, not the derive's module.
+#[test]
+fn a_fault_in_a_copied_default_names_the_users_file() {
+    let dir = std::env::temp_dir().join(format!("chezzi_default_fault_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("create scratch dir");
+    let path = dir.join("main.chz");
+    std::fs::write(
+        &path,
+        "import std.json\n\
+         import Schema, Decoder, Encoder from std.codec\n\
+         zero := 0\n\
+         struct V(Schema):\n    a: int = 1 / zero\n\
+         print(json.decode[V](\"{{}}\"))\n",
+    )
+    .expect("write scratch file");
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_chezzi"))
+        .arg("run")
+        .arg(&path)
+        .output()
+        .expect("run chezzi");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        err.contains("main.chz:5:14): division by zero"),
+        "the fault names the default: {err}"
+    );
+}

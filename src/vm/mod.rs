@@ -1557,6 +1557,7 @@ mod defer_drain;
 use defer_drain::{DRAIN_PROTO, Drain, DrainCont};
 mod core_method;
 mod json_decode;
+mod json_text;
 mod list_hof;
 use list_hof::{CmpMethod, HofKind, SortKind};
 use shared_methods::BoxCall;

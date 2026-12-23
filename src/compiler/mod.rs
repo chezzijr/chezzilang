@@ -229,6 +229,12 @@ pub fn compile_graph(graph: &ModuleGraph) -> Result<Program, CompileError> {
     c.program.print_defaults = call::prelude_print_defaults(prelude.unwrap_or_default())?;
     c.program.rebuild_struct_names(&c.field_widths);
     c.build_hooks();
+    c.program.schema_types = c
+        .listed_protocols
+        .iter()
+        .filter(|(_, listed)| crate::base::json_desc::lists_schema(listed))
+        .map(|(key, _)| key.clone())
+        .collect();
     c.build_provider_table()?;
     // The checker's bound lookup serves a protocol's defaults, so the runtime table must too. This
     // is the same map the compiler used to point a listing type's row at the shared proto; the
@@ -285,6 +291,8 @@ enum SynthFn {
     ParamMethod { method: String, arity: usize },
     /// `json.decode[T]` read as a value (TICKET-214), keyed by the target's shape.
     Decode(crate::base::json_desc::TypeDescriptor<()>),
+    /// The reader `json.decode` runs for the `Schema` type with this identity key.
+    SchemaRead(String),
     /// A builtin type's static method read as a value (`List.from_iter`).
     NativeStatic(crate::base::builtin_method::NativeStatic),
 }
@@ -389,7 +397,7 @@ struct Compiler {
     /// locally-declared types use its own `type_keys` entry.
     current_module_idx: usize,
     /// The opcode of each bodyless `native fn` a compiled module declares, keyed `(module idx, fn
-    /// name)` ([`crate::base::op::native_decl_op`]; `std/json.chz`'s `_to_json`). Filled in
+    /// name)` ([`crate::base::op::native_decl_op`]; `std/json.chz`'s `_parse`). Filled in
     /// `hoist_types`, which runs over every module before any `compile_module`. A user module cannot
     /// declare a `native fn`, so no user fn is ever a key.
     native_ops: HashMap<(usize, String), Op>,
@@ -586,6 +594,7 @@ impl Compiler {
             any_eq_hook: false,
             hooks_struct: Vec::new(),
             hooks_enum: Vec::new(),
+            schema_types: std::collections::HashSet::new(),
             modules: Vec::new(),
             field_ic_sites: 0,
             method_ic_sites: 0,

@@ -532,6 +532,11 @@ pub fn run_built_entries_with_fuel(
         if let Some(steps) = fuel {
             vm.set_fuel(steps);
         }
+        // Each entry runs once on a fresh VM, so machine code never earns its compile time back.
+        #[cfg(feature = "jit")]
+        {
+            vm.jit_enabled = false;
+        }
         let result = vm.run().and_then(|()| vm.invoke_entrypoint(name));
         let result = vm.finish_run(result);
         // A pending exit is the `exit()` unwind sentinel, not a fault (mirrors `run_built_with_fuel`).

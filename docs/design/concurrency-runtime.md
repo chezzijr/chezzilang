@@ -116,8 +116,8 @@ fibers exhaust a 32 768-task ceiling (TICKET-016).
 `x[k]`, `-x`, `in`, `==`, `<`), an f-string part, `print`'s `str`, a list HOF callback (`map`,
 `filter`, `fold`, `take_while`, `count`, `position`, `min_by`, the `sort_by_key` key pass), a sort
 comparator (`sort_by`, a struct key's `compare`, `sort()` and `min`/`max` over structs), a nested
-container walk, a `T.from_iter(it)` or `ch.iter()` drain, a `json.decode` `default` thunk, a
-`Shared`/`RwShared` closure, a generator body or a `defer` drain parks the fiber (Park), as in Go.
+container walk, a `T.from_iter(it)` or `ch.iter()` drain, a `json.decode` `default` thunk or
+`Schema` type's `read`, a `Shared`/`RwShared` closure, a generator body or a `defer` drain parks the fiber (Park), as in Go.
 The handler on the dispatch loop pushes the callee's frame with a `RetAction` (`CallFrame.ret`,
 `src/vm/ret_action.rs`, `Copy`, 2 bytes) and returns; `do_return` runs the rest of the op through
 `Vm::apply_ret`, and a frame that leaves without a return gives its state back through
@@ -138,7 +138,8 @@ pushes no frame. At the first hooked value it pushes the hook's frame (`RetActio
 `StringifyWalk`, `CmpWalk`), and the hook's return resumes the walk. A parked nested `str` keeps
 its text in one growable heap buffer, appended in place. A `json.decode` keeps its container stack
 the same way and runs a `default` thunk at its field (`RetAction::JsonDefault`), as Rust serde runs
-a `default`, so the output order is unchanged. The structural depth limit (`MAX_STRUCTURAL_DEPTH`,
+a `default`, and a `Schema` type's `read` at its node (`RetAction::JsonRead`), so the output order is
+unchanged. The structural depth limit (`MAX_STRUCTURAL_DEPTH`,
 `src/base/words.rs`) counts from `walk_base`, which is per-fiber state (`FiberCtx`, swapped by
 `swap_ctx`) shared across hook nesting (W8-43); a nested `<` checks it with `==`'s text.
 

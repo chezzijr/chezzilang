@@ -1,28 +1,28 @@
-# T5 (importable markers): the std-owned `Schema` protocol. This module imports the protocol and
-# its derive from `std.codec` and declares NO local protocol and NO local derive copy — the
-# generated `shape`/`build`/`dump` come from the marking on the std protocol.
+# T5 (importable markers): the std-owned `Schema` and `Shaped` protocols. This module imports the
+# protocols and their derives from `std.codec` and declares NO local protocol and NO local derive
+# copy — the generated `shape`/`read`/`write` come from the markings on the std protocols.
 #
-# `Value`/`Shape`/`ShapeField` are imported from `std.codec` because the protocol's
+# `Decoder`/`Encoder`/`Shape`/`ShapeField` are imported from `std.codec` because the protocols'
 # signatures (and the generated bodies spliced into this module) spell those names here.
 
 import std.json
-import Schema, rename, rename_all, decode, encode from std.codec
-import Shape, ShapeField, ShapeVariant, Value, value_of from std.codec
+import Schema, Decoder, Encoder, json_decoder, rename, rename_all from std.codec
+import Shaped, Shape, ShapeField, ShapeVariant from std.codec
 
-struct User(Schema):
+struct User(Schema, Shaped):
     id: int
     name: str
 
-fn parse_value(s: str) -> Value!:
-    return value_of(json.parse(s)?)
+fn decode[T: Schema](s: str) -> T!:
+    return T.read(json_decoder(json.parse(s)?))
 
 test fn the_std_schema_generates_shape():
     assert User.shape().to_source() == "User(id: int, name: str)"
 
-test fn the_std_schema_generates_build():
-    match parse_value(r"""{"id": 1, "name": "ann"}"""):
-        ?v:
-            match User.build(v):
+test fn the_std_schema_generates_read():
+    match json.parse(r"""{"id": 1, "name": "ann"}"""):
+        ?j:
+            match User.read(json_decoder(j)):
                 ?u:
                     assert u.id == 1
                     assert u.name == "ann"
@@ -31,40 +31,39 @@ test fn the_std_schema_generates_build():
         !e:
             assert false
 
-test fn the_std_schema_generates_dump():
-    dumped := User(1, "ann").dump()
-    match parse_value(r"""{"id": 1, "name": "ann"}"""):
+test fn the_std_schema_generates_write():
+    match json.parse(r"""{"id": 1, "name": "ann"}"""):
         ?want:
-            assert dumped == want
-        !e:
-            assert false
-
-test fn a_std_schema_type_round_trips_through_json():
-    u := User(7, "bob")
-    match encode[User](u):
-        ?text:
-            match decode[User](text):
-                ?back:
-                    assert back == u
+            match json.parse(User(1, "ann").to_json()):
+                ?written:
+                    assert written == want
                 !e:
                     assert false
         !e:
             assert false
 
+test fn a_std_schema_type_round_trips_through_json():
+    u := User(7, "bob")
+    match decode[User](u.to_json()):
+        ?back:
+            assert back == u
+        !e:
+            assert false
+
 # Overriding one generated member still wins over the std marking; the other two still generate.
-struct Custom(Schema):
+struct Custom(Schema, Shaped):
     id: int
     name: str
 
-    fn dump(self) -> Value:
-        return Value.Str("custom")
+    fn write(self, encoder: Encoder):
+        encoder.out.str("custom")
 
 test fn a_user_written_member_wins_over_the_std_marking():
-    assert Custom(1, "ann").dump() == Value.Str("custom")
+    assert Custom(1, "ann").to_json() == "\"custom\""
     assert Custom.shape().to_source() == "Custom(id: int, name: str)"
-    match parse_value(r"""{"id": 2, "name": "bo"}"""):
-        ?v:
-            match Custom.build(v):
+    match json.parse(r"""{"id": 2, "name": "bo"}"""):
+        ?j:
+            match Custom.read(json_decoder(j)):
                 ?c:
                     assert c == Custom(2, "bo")
                 !e:
@@ -74,7 +73,7 @@ test fn a_user_written_member_wins_over_the_std_marking():
 
 # ----- enums: unit, one payload, many payloads, a renamed variant -----------------------------
 
-enum Event(Schema):
+enum Event(Schema, Shaped):
     Started
     Stopped(int)
     Moved(int, int)
@@ -84,48 +83,20 @@ enum Event(Schema):
 test fn the_std_schema_generates_an_enum_shape():
     assert Event.shape().to_source() == "enum Event(Started, Stopped(int), Moved(int, int), halt(str))"
 
-test fn an_enum_round_trips_through_encode_and_decode():
+test fn an_enum_round_trips_through_write_and_read():
     for v in [Event.Started, Event.Stopped(3), Event.Moved(1, 2), Event.Halted("x")]:
-        match encode[Event](v):
-            ?text:
-                match decode[Event](text):
-                    ?back:
-                        assert back == v
-                    !e:
-                        assert false
+        match decode[Event](v.to_json()):
+            ?back:
+                assert back == v
             !e:
                 assert false
 
-test fn an_enum_dump_uses_the_tagged_convention():
-    match Event.Started.dump():
-        Value.Str(tag):
-            assert tag == "Started"
-        _:
-            assert false
-    match Event.Stopped(3).dump():
-        Value.Obj(m):
-            match m.get("Stopped"):
-                ?v:
-                    match v.as_int():
-                        ?n:
-                            assert n == 3
-                        !e:
-                            assert false
-                None:
-                    assert false
-        _:
-            assert false
+test fn an_enum_write_uses_the_tagged_convention():
+    assert Event.Started.to_json() == "\"Started\""
+    assert Event.Stopped(3).to_json() == r"""{"Stopped":3}"""
 
 test fn a_variant_rename_changes_only_the_wire_tag():
-    match Event.Halted("x").dump():
-        Value.Obj(m):
-            match m.get("halt"):
-                ?_:
-                    pass
-                None:
-                    assert false
-        _:
-            assert false
+    assert Event.Halted("x").to_json() == r"""{"halt":"x"}"""
     match decode[Event](r"""{"halt": "x"}"""):
         ?e:
             match e:
@@ -136,7 +107,7 @@ test fn a_variant_rename_changes_only_the_wire_tag():
         !err:
             assert false
 
-test fn an_unknown_enum_tag_is_a_decode_error():
+test fn an_unknown_enum_tag_is_a_read_error():
     match decode[Event]('"Nope"'):
         ?e:
             assert false
@@ -144,24 +115,16 @@ test fn an_unknown_enum_tag_is_a_decode_error():
             assert err.error().contains("unknown variant")
 
 @rename_all("camelCase")
-enum Phase(Schema):
+enum Phase(Schema, Shaped):
     AllAtOnce
     EmptySlot(int)
 
 test fn rename_all_applies_to_variant_names():
     assert Phase.shape().to_source() == "enum Phase(allAtOnce, emptySlot(int))"
-    match Phase.AllAtOnce.dump():
-        Value.Str(tag):
-            assert tag == "allAtOnce"
-        _:
-            assert false
+    assert Phase.AllAtOnce.to_json() == "\"allAtOnce\""
     for v in [Phase.AllAtOnce, Phase.EmptySlot(4)]:
-        match encode[Phase](v):
-            ?text:
-                match decode[Phase](text):
-                    ?back:
-                        assert back == v
-                    !e:
-                        assert false
+        match decode[Phase](v.to_json()):
+            ?back:
+                assert back == v
             !e:
                 assert false

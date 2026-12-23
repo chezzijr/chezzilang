@@ -27,9 +27,9 @@ match json.parse(src):
     !e:
         print("parse failed: " + e.error())
 
-# Malformed syntax comes back as an error, never a crash. `parse` is recursive-descent, so nesting depth
-# in the input becomes call-stack depth in the program; past MAX_NEST_DEPTH (2000) it returns a
-# clean !"exceeded max depth" instead of aborting — see `chezzi docs std.json`.
+# Malformed syntax comes back as an error, never a crash. Array and object
+# nesting is capped at 2000: `parse` returns a clean !"exceeded max depth" past it, and never
+# overflows a stack. See `chezzi docs std.json`.
 match json.parse("[1, 2,]"):
     ?j: print(json.stringify(j))
     !e: print("error: " + e.error())

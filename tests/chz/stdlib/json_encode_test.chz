@@ -57,7 +57,7 @@ test fn encode_accepts_a_two_thousand_object_chain_and_rejects_one_more():
 
 # An empty container still occupies its own bracket level, even though it has no child to charge.
 # This is the W12-20a shape: an implementation that peels `?v` but keeps a per-value guard at the
-# top of `json_of` would encode `deep` (no child ever reaches level 2001 to trip a per-value check).
+# top of the text walk would encode `deep` (no child ever reaches level 2001 to trip a per-value check).
 struct E:
     kid: E?
     tail: Map[str, int]

@@ -5,10 +5,12 @@ use super::*;
 use crate::ast::StmtKind;
 
 /// `(name, owning module, type-parameter count)` of every std protocol, read from the `protocol`
-/// declarations in `std/*.chz` (the one source), never from a list kept here.
+/// declarations in `std/*.chz` (the one source), never from a list kept here. A `_` protocol is
+/// private to its module: `std_internal_names_are_hidden_from_user_modules` has its cells.
 fn std_protocols() -> Vec<(String, String, usize)> {
     graph_pass::std_protocol_decls()
         .iter()
+        .filter(|p| !is_module_private(&p.name))
         .map(|p| {
             let StmtKind::Protocol { type_params, .. } = &p.stmt.kind else {
                 panic!("std protocol '{}' is not a protocol statement", p.name);
@@ -322,4 +324,43 @@ fn a_user_protocol_named_like_a_std_one_keeps_its_embed_rules() {
          protocol Base(Schema):\n    fn foo(self) -> int\n",
         "cyclic protocol embedding involving 'Schema'",
     );
+}
+
+/// Every method of every std protocol: it is a hook exactly when the protocol is the one `HOOKS`
+/// names for it. `std.codec`'s `Source.str` has a hook's name and is an ordinary method.
+#[test]
+fn a_std_requirement_is_a_hook_only_in_the_hooks_own_protocol() {
+    use crate::base::hooks::{HOOKS, Hook};
+    let c = prelude_container_checker();
+    let mut hooks = 0;
+    let mut namesakes = Vec::new();
+    for p in graph_pass::std_protocol_decls() {
+        let StmtKind::Protocol { methods, .. } = &p.stmt.kind else {
+            panic!("std protocol '{}' is not a protocol statement", p.name);
+        };
+        for m in methods {
+            let owner = HOOKS
+                .iter()
+                .find(|row| row.hook.method() == m.name)
+                .map(|row| row.protocol);
+            let want = (owner == Some(p.name.as_str())).then(|| Hook::of_method(&m.name).unwrap());
+            assert_eq!(
+                c.hook_requirement(&p.name, &m.name),
+                want,
+                "{}.{}",
+                p.name,
+                m.name
+            );
+            hooks += usize::from(want.is_some());
+            if owner.is_some() && want.is_none() {
+                namesakes.push(format!("{}.{}", p.name, m.name));
+            }
+        }
+    }
+    assert_eq!(
+        hooks,
+        HOOKS.len(),
+        "each hook's protocol declares its method"
+    );
+    assert_eq!(namesakes, ["Source.str", "Sink.str"]);
 }

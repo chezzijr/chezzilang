@@ -1,196 +1,444 @@
-# std.codec — the `Schema` protocol and its derive for typed values over JSON-shaped data.
+# std.codec — the `Schema` protocol: one derived pair, `read` and `write`, that serves every format.
 #
-# List `Schema` on a struct or enum and import the generated members' types:
+# List `Schema` on a struct or enum and import the types its generated members name:
 #
-#     import Schema, Shape, ShapeField, Value from std.codec
+#     import Schema, Decoder, Encoder from std.codec
 #     struct User(Schema): ...
 #
-# The derive generates `shape()` (a `Shape` description), `build(v)` (decode a `Value`) and
-# `dump(self)` (encode to a `Value`). An enum's shape also names `ShapeVariant`, so import it
-# alongside the others. `decode[T]` and `encode(v)` are the string-level helpers.
+# The derive generates `read(decoder)` and `write(self, encoder)`; `to_json(self)` comes with the protocol. For
+# JSON, `User.read(json_decoder(tree))` decodes a `json.parse` tree and `u.to_json()` encodes.
+#
+# Field and payload types: `int`, `float`, `str`, `bool`, `List[T]`, `Map[str, T]`, `T?` and any type
+# with its own `read` and `write` (a `Schema` type), nested to any depth. For anything else write
+# `read` and `write` by hand: a hand-written member always wins over the derive.
+#
+# Reading a struct: an unknown key is ignored. A missing key takes the field's default, evaluated
+# only then; without a default a `T?` field is None, and any other field is an error. An error names
+# the path of the value: `expected int, found string at $.users[1].id`.
 #
 # Wire names: `@rename("key")` on a field or variant sets one name, and `@rename_all("style")` on
 # the type header applies `snake_case`, `camelCase`, `PascalCase` or `kebab-case` to every member.
 # An enum's document is `"V"` (unit), `{"V": p}` (one payload) or `{"V": [p0, p1, …]}` (two or more).
+#
+# Another format needs only a `Source` (to read) and a `Sink` (to write):
+# `User.read(Decoder(MySource(doc)))` and `u.write(Encoder(MySink()))` work with no change to `User`.
+#
+# `Shaped` is a separate protocol: `shape()` describes a type as data (import `Shape`, `ShapeField`,
+# and for an enum `ShapeVariant`).
 
 import std.meta
 import std.json
-import capitalize from std.string
+import capitalize, is_alnum from std.string
 import Attr from std.meta
 import Item from std.meta
-# ----- schema value layer (Value / Shape views over std.json) ----------------------------------
 
-# A decoded JSON value.
-enum Value:
-    # JSON null.
-    Null
-    # JSON boolean.
-    Bool(bool)
-    # JSON integer.
-    Int(int)
-    # JSON floating-point number.
-    Float(float)
-    # JSON string.
-    Str(str)
-    # JSON array.
-    Arr(List[Value])
-    # JSON object.
-    Obj(Map[str, Value])
+# ----- what a format implements ----------------------------------------------------------------
 
-    # The value's shape as a word, for a diagnostic ("expected an int, found str").
+# One value of a parsed document. An error says what was expected and what was found, without a
+# position: the `Decoder` adds the path.
+protocol Source:
+    # The value's kind, for messages: `null`, `bool`, `number`, `string`, `array` or `object`.
+    fn kind(self) -> str
+    # The value as an int.
+    fn int(self) -> int!
+    # The value as a float.
+    fn float(self) -> float!
+    # The value as a str.
+    fn str(self) -> str!
+    # The value as a bool.
+    fn bool(self) -> bool!
+    # The member `name` of an object; None when it is absent or this is not an object.
+    fn get(self, name: str) -> Source?
+    # The elements of an array.
+    fn items(self) -> List[Source]!
+    # The members of an object with their names, in document order.
+    fn entries(self) -> List[(str, Source)]!
+
+# A document being written, one call per token. Inside an object each value follows its `key`.
+protocol Sink:
+    # Write a null.
+    fn null(self)
+    # Write an int.
+    fn int(self, n: int)
+    # Write a float.
+    fn float(self, x: float)
+    # Write a str.
+    fn str(self, s: str)
+    # Write a bool.
+    fn bool(self, b: bool)
+    # Start an object.
+    fn begin_object(self)
+    # Name the object's next value.
+    fn key(self, name: str)
+    # End the innermost object.
+    fn end_object(self)
+    # Start an array.
+    fn begin_list(self)
+    # End the innermost array.
+    fn end_list(self)
+
+# ----- what `read` and `write` use --------------------------------------------------------------
+
+# A place in a document being read: a value and the way to it. `Decoder(source)` is a whole document.
+#
+# A reader is a `fn(Decoder) -> T!`: `Decoder.int`, a `Schema` type's `User.read`, or one built from
+# another, as `Decoder.list_of(User.read)`.
+struct Decoder:
+    # The value at this place.
+    src: Source
+    # The enclosing object or array; None at the root.
+    parent: Decoder? = None
+    # The key of this value in an object; at the root, the name of the document in a path.
+    name: str = "$"
+    # The index of this value in an array, or -1.
+    index: int = -1
+    # Internal: at the root of a part that `json.decode` hands to a `read`, the path to that part,
+    # in pieces. Joined only for an error, so a long key is not copied for each value under it.
+    _prefix: List[str]? = None
+
+    # The path of this value: `$.users[1].id`.
+    fn path(self) -> str:
+        parts: List[str] = []
+        at := self
+        while true:
+            up := at.parent else:
+                break
+            if at.index < 0:
+                parts.push("." + at.name)
+            else:
+                parts.push("[{at.index}]")
+            at = up
+        parts.reverse()
+        return "".join((at._prefix ?? [at.name]) + parts)
+
+    # `msg` with the path of this value, as an error text.
+    fn fail(self, msg: str) -> str:
+        return msg + " at " + self.path()
+
+    # The int here.
+    fn int(self) -> int!:
+        v := self.src.int() else e:
+            return !self.fail(e.error())
+        return ?v
+
+    # The float here.
+    fn float(self) -> float!:
+        v := self.src.float() else e:
+            return !self.fail(e.error())
+        return ?v
+
+    # The str here.
+    fn str(self) -> str!:
+        v := self.src.str() else e:
+            return !self.fail(e.error())
+        return ?v
+
+    # The bool here.
+    fn bool(self) -> bool!:
+        v := self.src.bool() else e:
+            return !self.fail(e.error())
+        return ?v
+
+    # This place, or an error when its value is not of the kind `kind`.
+    fn expect(self, kind: str) -> Decoder!:
+        found := self.src.kind()
+        if found != kind:
+            return !self.fail("expected " + kind + ", found " + found)
+        return ?self
+
+    # `"yes"` when the object here has the member `name`, else `"no"`: a str, because a generated
+    # `match` arm can test a str and not a bool.
+    fn has(self, name: str) -> str:
+        match self.src.get(name):
+            ?_: return "yes"
+            None: return "no"
+
+    # The member `name` of the object here.
+    fn field(self, name: str) -> Decoder!:
+        s := self.src.get(name) else:
+            self.expect("object")?
+            return !self.fail("missing key '" + name + "'")
+        return ?Decoder(s, ?self, name)
+
+    # Element `i` of the array here, which must have `n` elements.
+    fn elem(self, i: int, n: int) -> Decoder!:
+        xs := self.src.items() else e:
+            return !self.fail(e.error())
+        if xs.len() != n:
+            return !self.fail("expected an array of {n} elements, found {xs.len()}")
+        return ?Decoder(xs[i], ?self, "", i)
+
+    # The variant name of the enum document here: the string itself, or the object's first key.
+    fn tag(self) -> str!:
+        if self.src.kind() == "string":
+            return self.str()
+        self.expect("object")?
+        members := self.src.entries() else e:
+            return !self.fail(e.error())
+        if members.len() == 0:
+            return ?""
+        return ?members[0].0
+
+    # The error text for a variant name that the enum does not have.
+    fn unknown_variant(self) -> str:
+        name := self.tag() else:
+            return self.fail("unknown variant")
+        return self.fail("unknown variant '" + name + "'")
+
+    # A reader for `List[T]` from a reader for `T`.
+    fn list_of[T](read: fn(Decoder) -> T!) -> fn(Decoder) -> List[T]!:
+        return fn(d: Decoder) -> List[T]!:
+            xs := d.src.items() else e:
+                return !d.fail(e.error())
+            out: List[T] = []
+            i := 0
+            for x in xs:
+                out.push(read(Decoder(x, ?d, "", i))?)
+                i += 1
+            return ?out
+
+    # A reader for `Map[str, T]` from a reader for `T`.
+    fn map_of[T](read: fn(Decoder) -> T!) -> fn(Decoder) -> Map[str, T]!:
+        return fn(d: Decoder) -> Map[str, T]!:
+            members := d.src.entries() else e:
+                return !d.fail(e.error())
+            out: Map[str, T] = {}
+            for k, x in members:
+                out[k] = read(Decoder(x, ?d, k))?
+            return ?out
+
+    # A reader for `T?` from a reader for `T`: null is None.
+    fn opt_of[T](read: fn(Decoder) -> T!) -> fn(Decoder) -> T?!:
+        return fn(d: Decoder) -> T?!:
+            if d.src.kind() == "null":
+                return ?None
+            v: T? = ?read(d)?
+            return ?v
+
+# A document being written.
+#
+# A writer is a `fn(T, Encoder)`: `Encoder.int`, a `Schema` type's `User.write`, or one built from
+# another, as `Encoder.list_of(User.write)`.
+struct Encoder:
+    # Where the document goes.
+    out: Sink
+
+    # Write an int.
+    fn int(n: int, e: Encoder):
+        e.out.int(n)
+
+    # Write a float.
+    fn float(x: float, e: Encoder):
+        e.out.float(x)
+
+    # Write a str.
+    fn str(s: str, e: Encoder):
+        e.out.str(s)
+
+    # Write a bool.
+    fn bool(b: bool, e: Encoder):
+        e.out.bool(b)
+
+    # Start an enum variant with `n` payload values, `n` at least 1.
+    fn begin_variant(self, name: str, n: int) -> Encoder:
+        self.out.begin_object()
+        self.out.key(name)
+        if n > 1:
+            self.out.begin_list()
+        return self
+
+    # Write one payload value of the variant, with its writer.
+    fn put[T](self, v: T, write: fn(T, Encoder) -> None) -> Encoder:
+        write(v, self)
+        return self
+
+    # End the variant that `begin_variant` started.
+    fn end_variant(self, n: int):
+        if n > 1:
+            self.out.end_list()
+        self.out.end_object()
+
+    # A writer for `List[T]` from a writer for `T`.
+    fn list_of[T](write: fn(T, Encoder) -> None) -> fn(List[T], Encoder) -> None:
+        return fn(xs: List[T], e: Encoder) -> None:
+            e.out.begin_list()
+            for x in xs:
+                write(x, e)
+            e.out.end_list()
+
+    # A writer for `Map[str, T]` from a writer for `T`.
+    fn map_of[T](write: fn(T, Encoder) -> None) -> fn(Map[str, T], Encoder) -> None:
+        return fn(m: Map[str, T], e: Encoder) -> None:
+            e.out.begin_object()
+            for k, x in m:
+                e.out.key(k)
+                write(x, e)
+            e.out.end_object()
+
+    # A writer for `T?` from a writer for `T`: None is null.
+    fn opt_of[T](write: fn(T, Encoder) -> None) -> fn(T?, Encoder) -> None:
+        return fn(v: T?, e: Encoder) -> None:
+            match v:
+                ?x: write(x, e)
+                None: e.out.null()
+
+# ----- JSON ------------------------------------------------------------------------------------
+
+# A `json.Json` tree as a `Source`.
+struct JsonSource(Source):
+    # The value.
+    j: json.Json
+
+    # The JSON kind, as `json.decode`'s errors name it.
     fn kind(self) -> str:
-        match self:
-            Value.Null:
-                return "null"
-            Value.Bool(_):
-                return "bool"
-            Value.Int(_):
-                return "int"
-            Value.Float(_):
-                return "float"
-            Value.Str(_):
-                return "str"
-            Value.Arr(_):
-                return "list"
-            Value.Obj(_):
-                return "object"
+        match self.j:
+            json.Json.Null: return "null"
+            json.Json.Bool(_): return "bool"
+            json.Json.Int(_): return "number"
+            json.Json.Num(_): return "number"
+            json.Json.Str(_): return "string"
+            json.Json.Arr(_): return "array"
+            json.Json.Obj(_): return "object"
 
-    # The member `name` of this object; an error when this is not an object or the key is absent.
-    fn field(self, name: str) -> Value!:
-        match self:
-            Value.Obj(m):
-                match m.get(name):
-                    ?v:
-                        return ?v
-                    None:
-                        return !("missing field '" + name + "'")
-            Value.Null:
-                return !("expected an object for field '" + name + "', found null")
-            Value.Bool(_):
-                return !("expected an object for field '" + name + "', found bool")
-            Value.Int(_):
-                return !("expected an object for field '" + name + "', found int")
-            Value.Float(_):
-                return !("expected an object for field '" + name + "', found float")
-            Value.Str(_):
-                return !("expected an object for field '" + name + "', found str")
-            Value.Arr(_):
-                return !("expected an object for field '" + name + "', found list")
-
-    # The value as an int, or an error naming the actual value kind.
-    fn as_int(self) -> int!:
-        match self:
-            Value.Int(n):
+    # The number as an int; an integral number such as `1.0` counts.
+    fn int(self) -> int!:
+        match self.j:
+            json.Json.Int(n): return ?n
+            json.Json.Num(x):
+                # An infinity gives NaN here, so it is refused too.
+                if x % 1.0 != 0.0:
+                    return !"expected an integer, found {x}"
+                n := json.as_int(self.j) else:
+                    return !"integer {x} is out of range for int"
                 return ?n
-            Value.Null:
-                return !"expected an int, found null"
-            Value.Bool(_):
-                return !"expected an int, found bool"
-            Value.Float(_):
-                return !"expected an int, found float"
-            Value.Str(_):
-                return !"expected an int, found str"
-            Value.Arr(_):
-                return !"expected an int, found list"
-            Value.Obj(_):
-                return !"expected an int, found object"
+            _: return !("expected int, found " + self.kind())
 
-    # An int widens to float (the language's one-way numeric rule), so `1` decodes into a float.
-    fn as_float(self) -> float!:
-        match self:
-            Value.Float(f):
-                return ?f
-            Value.Int(n):
-                return ?n.to_float()
-            Value.Null:
-                return !"expected a float, found null"
-            Value.Bool(_):
-                return !"expected a float, found bool"
-            Value.Str(_):
-                return !"expected a float, found str"
-            Value.Arr(_):
-                return !"expected a float, found list"
-            Value.Obj(_):
-                return !"expected a float, found object"
+    # The number as a float; an int widens.
+    fn float(self) -> float!:
+        x := json.as_float(self.j) else:
+            return !("expected float, found " + self.kind())
+        return ?x
 
-    # The value as a str, or an error naming the actual value kind.
-    fn as_str(self) -> str!:
-        match self:
-            Value.Str(s):
-                return ?s
-            Value.Null:
-                return !"expected a str, found null"
-            Value.Bool(_):
-                return !"expected a str, found bool"
-            Value.Int(_):
-                return !"expected a str, found int"
-            Value.Float(_):
-                return !"expected a str, found float"
-            Value.Arr(_):
-                return !"expected a str, found list"
-            Value.Obj(_):
-                return !"expected a str, found object"
+    # The string.
+    fn str(self) -> str!:
+        match self.j:
+            json.Json.Str(s): return ?s
+            _: return !("expected str, found " + self.kind())
 
-    # The value as a bool, or an error naming the actual value kind.
-    fn as_bool(self) -> bool!:
-        match self:
-            Value.Bool(b):
-                return ?b
-            Value.Null:
-                return !"expected a bool, found null"
-            Value.Int(_):
-                return !"expected a bool, found int"
-            Value.Float(_):
-                return !"expected a bool, found float"
-            Value.Str(_):
-                return !"expected a bool, found str"
-            Value.Arr(_):
-                return !"expected a bool, found list"
-            Value.Obj(_):
-                return !"expected a bool, found object"
+    # The bool.
+    fn bool(self) -> bool!:
+        match self.j:
+            json.Json.Bool(b): return ?b
+            _: return !("expected bool, found " + self.kind())
 
-    # The `i`-th element of a multi-payload list, requiring exactly `n` elements. A multi-payload
-    # variant travels as a JSON list, so a wrong arity (either direction) or a non-list payload is a
-    # decode error here, never a fault at indexing.
-    fn payload_elem(self, i: int, n: int) -> Value!:
-        match self:
-            Value.Arr(xs):
-                if xs.len() != n:
-                    return !("expected {n} payload elements, found {xs.len()}")
-                return ?xs[i]
-            Value.Null:
-                return !"expected a payload list, found null"
-            Value.Bool(_):
-                return !"expected a payload list, found bool"
-            Value.Int(_):
-                return !"expected a payload list, found int"
-            Value.Float(_):
-                return !"expected a payload list, found float"
-            Value.Str(_):
-                return !"expected a payload list, found str"
-            Value.Obj(_):
-                return !"expected a payload list, found object"
+    # The member `name`, or None.
+    fn get(self, name: str) -> Source?:
+        match self.j:
+            json.Json.Obj(m):
+                v := m.get(name) else:
+                    return None
+                return ?JsonSource(v)
+            _: return None
 
-    # The variant tag a document names: a unit variant is the bare string, a payload variant an
-    # object with the variant as its one key. Anything else is `""`, so no variant matches.
-    fn tag(self) -> str:
-        match self:
-            Value.Str(s):
-                return s
-            Value.Obj(m):
-                for k, _ in m:
-                    return k
-                return ""
-            Value.Null:
-                return ""
-            Value.Bool(_):
-                return ""
-            Value.Int(_):
-                return ""
-            Value.Float(_):
-                return ""
-            Value.Arr(_):
-                return ""
+    # The elements.
+    fn items(self) -> List[Source]!:
+        match self.j:
+            json.Json.Arr(xs):
+                out: List[Source] = []
+                for x in xs:
+                    out.push(JsonSource(x))
+                return ?out
+            _: return !("expected array, found " + self.kind())
+
+    # The members.
+    fn entries(self) -> List[(str, Source)]!:
+        match self.j:
+            json.Json.Obj(m):
+                out: List[(str, Source)] = []
+                for k, x in m:
+                    out.push((k, JsonSource(x)))
+                return ?out
+            _: return !("expected object, found " + self.kind())
+
+# The nesting `json.stringify` allows.
+_MAX_JSON_DEPTH := 2000
+
+# A `Sink` that builds JSON text.
+struct JsonSink(Sink):
+    # The text so far, in pieces.
+    parts: List[str]
+    # Whether the next value or key needs a comma before it.
+    comma: bool
+    # How many objects and arrays are open.
+    depth: int
+
+    # Add one value's text.
+    fn _value(self, text: str):
+        if self.comma:
+            self.parts.push(",")
+        self.parts.push(text)
+        self.comma = true
+
+    # Open an object or array.
+    fn _begin(self, text: str):
+        if self.depth >= _MAX_JSON_DEPTH:
+            panic("json.encode: exceeded max depth")
+        self.depth += 1
+        self._value(text)
+        self.comma = false
+
+    # Close an object or array.
+    fn _end(self, text: str):
+        self.depth -= 1
+        self.parts.push(text)
+        self.comma = true
+
+    # Write a null.
+    fn null(self):
+        self._value("null")
+
+    # Write an int.
+    fn int(self, n: int):
+        self._value("{n}")
+
+    # Write a float; a non-finite one faults, as in `json.stringify`.
+    fn float(self, x: float):
+        self._value(json.stringify(json.Json.Num(x)))
+
+    # Write a str, quoted and escaped.
+    fn str(self, s: str):
+        self._value(json.escape(s))
+
+    # Write a bool.
+    fn bool(self, b: bool):
+        self._value("{b}")
+
+    # Start an object.
+    fn begin_object(self):
+        self._begin("{{")
+
+    # Name the object's next value.
+    fn key(self, name: str):
+        self._value(json.escape(name) + ":")
+        self.comma = false
+
+    # End the innermost object.
+    fn end_object(self):
+        self._end("}}")
+
+    # Start an array.
+    fn begin_list(self):
+        self._begin("[")
+
+    # End the innermost array.
+    fn end_list(self):
+        self._end("]")
+
+# A decoder over a parsed JSON document: `User.read(json_decoder(json.parse(text)?))`.
+fn json_decoder(j: json.Json) -> Decoder:
+    return Decoder(JsonSource(j))
+
+# ----- shapes: a type's description as data ------------------------------------------------------
 
 # One field of a derived `Shape`: its name and its declared type as source text.
 struct ShapeField:
@@ -238,55 +486,6 @@ struct Shape:
             parts.push(f.to_source())
         return self.name + "(" + ", ".join(parts) + ")"
 
-# Convert a codec Value into a json.Json tree.
-fn json_of_value(v: Value) -> json.Json!:
-    match v:
-        Value.Null:
-            return ?json.Json.Null
-        Value.Bool(b):
-            return ?json.Json.Bool(b)
-        Value.Int(n):
-            return ?json.Json.Int(n)
-        Value.Float(f):
-            return ?json.Json.Num(f)
-        Value.Str(s):
-            return ?json.Json.Str(s)
-        Value.Arr(xs):
-            out: List[json.Json] = []
-            for x in xs:
-                out.push(json_of_value(x)?)
-            return ?json.Json.Arr(out)
-        Value.Obj(m):
-            out: Map[str, json.Json] = {}
-            for k, v in m:
-                out[k] = json_of_value(v)?
-            return ?json.Json.Obj(out)
-
-# `std.json`'s tree as a `Value`. Every JSON shape maps one-to-one; the only failing case is a
-# defect in the parser, so the `!` channel carries it rather than a panic.
-fn value_of(j: json.Json) -> Value!:
-    match j:
-        json.Json.Null:
-            return ?Value.Null
-        json.Json.Bool(b):
-            return ?Value.Bool(b)
-        json.Json.Int(n):
-            return ?Value.Int(n)
-        json.Json.Num(f):
-            return ?Value.Float(f)
-        json.Json.Str(s):
-            return ?Value.Str(s)
-        json.Json.Arr(xs):
-            out: List[Value] = []
-            for x in xs:
-                out.push(value_of(x)?)
-            return ?Value.Arr(out)
-        json.Json.Obj(m):
-            out: Map[str, Value] = {}
-            for k, v in m:
-                out[k] = value_of(v)?
-            return ?Value.Obj(out)
-
 # ----- the attribute macros --------------------------------------------------------------------
 
 # `@rename("wire")` on a field: the field's document key, overriding the type policy. The macro
@@ -310,19 +509,28 @@ fn rename(wire: std.meta.Expr) -> Attr:
 fn rename_all(style: std.meta.Expr) -> Attr:
     return Attr("rename_all", [style.to_source()])
 
-# A type that can describe its shape and convert to and from Value.
+# A type that reads itself from a document and writes itself to one, in any format.
 protocol Schema:
     @generated_by(derive_schema)
+    # Read a value of this type.
+    fn read(decoder: Decoder) -> Self!
+    @generated_by(derive_schema)
+    # Write this value.
+    fn write(self, encoder: Encoder)
+
+    # This value as JSON text. Nesting past 2000 and a non-finite float fault, as in `json.encode`.
+    fn to_json(self) -> str:
+        sink := JsonSink([], false, 0)
+        self.write(Encoder(sink))
+        return "".join(sink.parts)
+
+# A type that describes its declaration as data, under its wire names.
+protocol Shaped:
+    @generated_by(derive_shape)
     # The type's Shape description.
     fn shape() -> Shape
-    @generated_by(derive_schema)
-    # Build a value of this type from a decoded Value.
-    fn build(v: Value) -> Self!
-    @generated_by(derive_schema)
-    # Dump a value of this type to a Value.
-    fn dump(self) -> Value
 
-# ----- the derive ------------------------------------------------------------------------------
+# ----- the derives -----------------------------------------------------------------------------
 
 # Build a string-literal syntax node. A macro that wants a name or literal in its
 # output builds one here, since runtime `str` holes are not auto-wrapped.
@@ -390,6 +598,30 @@ fn styled(words: List[str], style: str) -> str:
             out = out + capitalize(lowered[i])
     return out
 
+# The value of an attribute argument that is a string literal, or None for any other source text:
+# `Attr.args` holds rendered source, where `std.meta` escapes a quote, a backslash, a line break and a
+# tab, and doubles a brace.
+fn literal_text(arg: str) -> str?:
+    if not arg.starts_with("\"") or not arg.ends_with("\""):
+        return None
+    cs := arg.strip_prefix("\"").strip_suffix("\"").chars()
+    out := ""
+    i := 0
+    while i < cs.len():
+        c := cs[i]
+        if c == "\\":
+            i += 1
+            match cs[i]:
+                "n": c = "\n"
+                "r": c = "\r"
+                "t": c = "\t"
+                other: c = other
+        elif c == "{{" or c == "}}":
+            i += 1
+        out = out + c
+        i += 1
+    return ?out
+
 # The type's one wire-name policy, or `""` for none. Both type views carry their attribute list and
 # name span, so the same reader serves a struct and an enum; every policy error points at the type's
 # name span. The policy is read once, from the declaration's own attributes, and only a known style
@@ -409,10 +641,9 @@ fn wire_style(attrs: List[std.meta.Attr], span: std.meta.Span) -> str:
             return std.meta.compile_error("`@rename_all` is written once per type", span)
         if a.args.len() != 1:
             return std.meta.compile_error("`@rename_all` takes one style string", span)
-        arg := a.args[0]
-        if not arg.starts_with("\"") or not arg.ends_with("\""):
+        value := literal_text(a.args[0]) else:
             return std.meta.compile_error("`@rename_all` takes a string literal", span)
-        style = arg.strip_prefix("\"").strip_suffix("\"")
+        style = value
         if not is_wire_style(style):
             return std.meta.compile_error(
                 "unknown wire-name style '" + style + "': write snake_case, camelCase, PascalCase or kebab-case",
@@ -423,7 +654,7 @@ fn wire_style(attrs: List[std.meta.Attr], span: std.meta.Span) -> str:
 
 # The wire name of a field: its `@rename("…")` argument (which overrides the policy), else the type
 # policy applied to the field's Chezzi name, else that name. Every member generator reads this one
-# helper, so `shape`, `build` and `dump` cannot disagree. `Attr.args` holds each argument's rendered
+# helper, so `shape`, `read` and `write` cannot disagree. `Attr.args` holds each argument's rendered
 # source, so a string literal still carries its quotes.
 fn wire_name(name: str, attrs: List[std.meta.Attr], style: str, span: std.meta.Span) -> str:
     wire := ""
@@ -441,16 +672,17 @@ fn wire_name(name: str, attrs: List[std.meta.Attr], style: str, span: std.meta.S
             return std.meta.compile_error(
                 "`@rename` takes one string: `@rename(\"wire\")`", span
             )
-        arg := a.args[0]
-        if not arg.starts_with("\"") or not arg.ends_with("\""):
+        value := literal_text(a.args[0]) else:
             return std.meta.compile_error("`@rename` takes a string literal", span)
-        wire = arg.strip_prefix("\"").strip_suffix("\"")
+        wire = value
         renamed = true
     if renamed:
         return wire
     if style == "":
         return name
     return styled(words_of(name), style)
+
+# ----- shape bodies ----------------------------------------------------------------------------
 
 # Build the ShapeField expression for one struct field.
 fn shape_field(f: std.meta.Field, style: str) -> std.meta.Expr:
@@ -463,77 +695,6 @@ fn struct_shape(s: std.meta.Struct, style: str) -> std.meta.Expr:
     for f in s.fields:
         parts.push(shape_field(f, style))
     return @quote: Shape($(str_expr(s.name)), [$(parts...)], [])
-
-# `(v.field("id")?).as_int()?` — the inner `?` propagates a missing field, the outer one a wrong
-# kind, so `build` reports a bad document instead of faulting. The parentheses are load-bearing:
-# `v.field(…)?` followed by `.` would parse as an optional chain (`?.`), which a quote cannot
-# capture yet. The ONE scalar table: a struct field and an enum payload both read through it.
-fn read_scalar(v: std.meta.Expr, key: str, ty: str, span: std.meta.Span) -> std.meta.Expr:
-    match ty:
-        "int":
-            return @quote: ($(v).field($(str_expr(key)))?).as_int()?
-        "float":
-            return @quote: ($(v).field($(str_expr(key)))?).as_float()?
-        "str":
-            return @quote: ($(v).field($(str_expr(key)))?).as_str()?
-        "bool":
-            return @quote: ($(v).field($(str_expr(key)))?).as_bool()?
-        _:
-            return std.meta.compile_error(
-                "derive_schema: unsupported type '" + ty + "'", span
-            )
-
-# Build the expression that reads one struct field from a Value.
-fn read_field(v: std.meta.Expr, f: std.meta.Field, style: str) -> std.meta.Expr:
-    key := wire_name(f.name, f.attrs, style, f.span)
-    return read_scalar(v, key, f.ty.text, f.span)
-
-# Build the expression for a generated struct build().
-fn struct_build(s: std.meta.Struct, sig: std.meta.Member, style: str) -> std.meta.Expr:
-    if sig.params.len() != 1:
-        return std.meta.compile_error("build must take one `Value` parameter", sig.span)
-    v := std.meta.ident(sig.params[0].name)
-    reads: List[std.meta.Expr] = []
-    for f in s.fields:
-        reads.push(read_field(v, f, style))
-    return @quote: ?$(std.meta.ident(s.name))($(reads...))
-
-# Build a `self.field` expression node.
-fn self_field(f: std.meta.Field) -> std.meta.Expr:
-    return std.meta.Expr(
-        std.meta.Span(0, 0), std.meta.ExprKind.Field(std.meta.ident("self"), f.name)
-    )
-
-# Build the dump expression for one struct field.
-fn dump_field(f: std.meta.Field) -> std.meta.Expr:
-    return dump_scalar(f.ty.text, self_field(f), f.span)
-
-# Build the Value expression for one scalar field.
-fn dump_scalar(ty: str, access: std.meta.Expr, span: std.meta.Span) -> std.meta.Expr:
-    match ty:
-        "int":
-            return @quote: Value.Int($(access))
-        "float":
-            return @quote: Value.Float($(access))
-        "str":
-            return @quote: Value.Str($(access))
-        "bool":
-            return @quote: Value.Bool($(access))
-        _:
-            return std.meta.compile_error(
-                "derive_schema: unsupported type '" + ty + "'", span
-            )
-
-# Build the expression for a generated struct dump().
-fn struct_dump(s: std.meta.Struct, style: str) -> std.meta.Expr:
-    flat: List[std.meta.Expr] = []
-    for f in s.fields:
-        flat.push(str_expr(wire_name(f.name, f.attrs, style, f.span)))
-        flat.push(dump_field(f))
-    obj := std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Map(flat))
-    return @quote: Value.Obj($(obj))
-
-# ----- enums: a wire tag selects the variant ---------------------------------------------------
 
 # One variant of the derived `Shape`, with its wire name and its positional payload types as text.
 fn variant_shape(v: std.meta.Variant, style: str) -> std.meta.Expr:
@@ -550,27 +711,164 @@ fn enum_shape(e: std.meta.Enum, style: str) -> std.meta.Expr:
         parts.push(variant_shape(v, style))
     return @quote: Shape($(str_expr(e.name)), [], [$(parts...)])
 
-# Element `idx` of a multi-payload list: `((v.field("V")?).payload_elem(i, n)?).as_int()?` and kin.
-# `payload_elem` enforces the exact arity, so a wrong-length list errors on every element expression
-# (the first one wins) instead of faulting.
-fn read_payload_elem(
-    v: std.meta.Expr, key: str, idx: int, count: int, ty: str, span: std.meta.Span
+# ----- a type's reader and writer --------------------------------------------------------------
+
+# The generic arguments in `text`, split at its top-level commas: `str, Map[str, int]` is two.
+fn split_args(text: str) -> List[str]:
+    out: List[str] = []
+    arg := ""
+    depth := 0
+    for c in text:
+        if c == "[" or c == "(":
+            depth += 1
+        elif c == "]" or c == ")":
+            depth -= 1
+        if c == "," and depth == 0:
+            out.push(arg.trim())
+            arg = ""
+        else:
+            arg = arg + c
+    out.push(arg.trim())
+    return out
+
+# True when `text` is a plain or dotted name whose last part starts with a capital letter.
+fn is_type_name(text: str) -> bool:
+    for c in text:
+        if not is_alnum(c) and c != "_" and c != ".":
+            return false
+    parts := text.split(".")
+    last := parts[parts.len() - 1]
+    return last != "" and is_upper(last.chars()[0])
+
+# `a.b.C` as a name expression at `span`, so a type error about it points at the user's field.
+fn dotted(path: str, span: std.meta.Span) -> std.meta.Expr:
+    parts := path.split(".")
+    e := std.meta.with_span(std.meta.ident(parts[0]), span)
+    for p in parts[1..]:
+        e = std.meta.Expr(span, std.meta.ExprKind.Field(e, p))
+    return e
+
+# The function that reads (`side` is `Decoder`, `member` is `read`) or writes (`Encoder`, `write`) a
+# value of type `ty`: `Decoder.int`, `User.read`, `Decoder.list_of(User.read)`. The ONE type table:
+# struct fields and enum payloads, in both directions, go through it. `tps` are the declaring type's
+# parameters: they are erased, so there is no `T.read` to call.
+fn codec_fn(
+    ty: str, side: str, member: str, tps: List[str], span: std.meta.Span
 ) -> std.meta.Expr:
-    i := int_expr(idx)
-    n := int_expr(count)
-    match ty:
-        "int":
-            return @quote: (($(v).field($(str_expr(key)))?).payload_elem($(i), $(n))?).as_int()?
-        "float":
-            return @quote: (($(v).field($(str_expr(key)))?).payload_elem($(i), $(n))?).as_float()?
-        "str":
-            return @quote: (($(v).field($(str_expr(key)))?).payload_elem($(i), $(n))?).as_str()?
-        "bool":
-            return @quote: (($(v).field($(str_expr(key)))?).payload_elem($(i), $(n))?).as_bool()?
-        _:
+    combinator := ""
+    inner := ""
+    if ty.ends_with("?"):
+        combinator = "opt_of"
+        inner = ty.strip_suffix("?")
+    elif ty.starts_with("List[") and ty.ends_with("]"):
+        combinator = "list_of"
+        inner = ty.strip_prefix("List[").strip_suffix("]")
+    elif ty.starts_with("Map[") and ty.ends_with("]"):
+        args := split_args(ty.strip_prefix("Map[").strip_suffix("]"))
+        if args[0] != "str":
             return std.meta.compile_error(
-                "derive_schema: unsupported payload type '" + ty + "'", span
+                "Schema: a map key must be `str`, found '" + args[0] + "' in '" + ty + "'", span
             )
+        combinator = "map_of"
+        inner = args[1]
+    if combinator != "":
+        make := dotted(side + "." + combinator, span)
+        return @quote: $(make)($(codec_fn(inner, side, member, tps, span)))
+    if ty == "int" or ty == "float" or ty == "str" or ty == "bool":
+        return dotted(side + "." + ty, span)
+    if tps.contains(ty):
+        return std.meta.compile_error(
+            "Schema: a type parameter ('" + ty + "') is erased, so its `" + member + "` is unknown: write `" + member + "` by hand",
+            span
+        )
+    if is_type_name(ty):
+        return dotted(ty + "." + member, span)
+    return std.meta.compile_error(
+        "Schema: unsupported type '" + ty + "': write `read` and `write` by hand", span
+    )
+
+# The function that reads a `ty`.
+fn reader(ty: str, tps: List[str], span: std.meta.Span) -> std.meta.Expr:
+    return codec_fn(ty, "Decoder", "read", tps, span)
+
+# The function that writes a `ty`.
+fn writer(ty: str, tps: List[str], span: std.meta.Span) -> std.meta.Expr:
+    return codec_fn(ty, "Encoder", "write", tps, span)
+
+# A generated body of several statements.
+fn block(stmts: List[std.meta.Stmt]) -> std.meta.Expr:
+    return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Block(stmts))
+
+# The protocol member `sig` with `body`: a statement block, or one expression.
+fn with_body(sig: std.meta.Member, body: std.meta.Expr) -> std.meta.Member:
+    stmts := body
+    match body.kind:
+        std.meta.ExprKind.Block(_): pass
+        _: stmts = block([std.meta.Stmt.Plain(body)])
+    return std.meta.Member(
+        sig.name, sig.params, sig.ret, sig.type_params, sig.where_bounds, ?stmts, sig.span, sig.doc
+    )
+
+# ----- structs ---------------------------------------------------------------------------------
+
+# The static method that holds a field's default. No source can spell its name, and the `_` keeps it
+# out of editor completion. In a function of its own the default sees the type's module and none of the names in `read`, and a fault in it is
+# reported in the user's file.
+fn default_member(f: std.meta.Field, value: std.meta.Expr) -> std.meta.Member:
+    match value.kind:
+        std.meta.ExprKind.Other(text):
+            return std.meta.compile_error(
+                "Schema: the default of '" + f.name + "' (`" + text + "`) cannot be copied into a generated `read`: write `read` by hand",
+                f.span
+            )
+        _:
+            pass
+    body := block([std.meta.Stmt.Ret(?value)])
+    return std.meta.Member("_default$" + f.name, [], f.ty, [], [], ?body, f.span)
+
+# The expression that reads one struct field from the object at `d`. A default (`None` for a `T?`
+# without one) is an arm of a `match`, so it runs only when the key is missing.
+fn read_field(
+    d: std.meta.Expr, owner: str, f: std.meta.Field, tps: List[str], style: str
+) -> std.meta.Expr:
+    key := str_expr(wire_name(f.name, f.attrs, style, f.span))
+    read := reader(f.ty.text, tps, f.span)
+    call := @quote: $(read)($(d).field($(key))?)
+    value := @quote: $(std.meta.with_span(call, f.span))?
+    missing := @quote: None
+    if f.default != None:
+        missing = @quote: $(dotted(owner + "._default$" + f.name, f.span))()
+    elif not f.ty.text.ends_with("?"):
+        return value
+    arms := [std.meta.Arm(std.meta.Pat.Str("no"), missing), std.meta.Arm(std.meta.Pat.Wild, value)]
+    has := @quote: $(d).has($(key))
+    return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Match(has, arms))
+
+# The body of a struct's `read`.
+fn struct_read(s: std.meta.Struct, d: std.meta.Expr, style: str) -> std.meta.Expr:
+    reads: List[std.meta.Expr] = []
+    for f in s.fields:
+        reads.push(read_field(d, s.name, f, s.type_params, style))
+    # Without this a struct whose fields all have a default would read from any value.
+    check := @quote: $(d).expect("object")?
+    value := @quote: ?$(std.meta.ident(s.name))($(reads...))
+    return block([std.meta.Stmt.Plain(check), std.meta.Stmt.Ret(?value)])
+
+# The body of a struct's `write`.
+fn struct_write(s: std.meta.Struct, e: std.meta.Expr, style: str) -> std.meta.Expr:
+    begin := @quote: $(e).out.begin_object()
+    stmts := [std.meta.Stmt.Plain(begin)]
+    for f in s.fields:
+        key := @quote: $(e).out.key($(str_expr(wire_name(f.name, f.attrs, style, f.span))))
+        write := writer(f.ty.text, s.type_params, f.span)
+        value := @quote: $(write)($(dotted("self." + f.name, f.span)), $(e))
+        stmts.push(std.meta.Stmt.Plain(key))
+        stmts.push(std.meta.Stmt.Plain(std.meta.with_span(value, f.span)))
+    end := @quote: $(e).out.end_object()
+    stmts.push(std.meta.Stmt.Plain(end))
+    return block(stmts)
+
+# ----- enums: a wire tag selects the variant ---------------------------------------------------
 
 # `?Type.Variant` (unit) or `?Type.Variant(arg…)` (payload): the generated value is `Self!`.
 fn variant_value(ty: str, variant: str, args: List[std.meta.Expr]) -> std.meta.Expr:
@@ -582,140 +880,108 @@ fn variant_value(ty: str, variant: str, args: List[std.meta.Expr]) -> std.meta.E
         inner = std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Call(head, args))
     return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Unary("?", inner))
 
-# Build the expression for an unknown-variant error.
-fn unknown_variant() -> std.meta.Expr:
-    return std.meta.Expr(
-        std.meta.Span(0, 0),
-        std.meta.ExprKind.Unary("!", str_expr("unknown variant for this type")),
-    )
-
-# Build the expression for a generated enum build().
-fn enum_build(e: std.meta.Enum, sig: std.meta.Member, style: str) -> std.meta.Expr:
-    if sig.params.len() != 1:
-        return std.meta.compile_error("build must take one `Value` parameter", sig.span)
-    v := std.meta.ident(sig.params[0].name)
-    # The WIRE tag is the `Value`'s string or its object key; a unit variant travels as a bare
-    # string, a payload one as `{"tag": payload}`.
-    tag := @quote: $(v).tag()
+# The body of an enum's `read`: a `match` on the document's tag.
+fn enum_read(en: std.meta.Enum, d: std.meta.Expr, style: str) -> std.meta.Expr:
     arms: List[std.meta.Arm] = []
-    for variant in e.variants:
-        wire := wire_name(variant.name, variant.attrs, style, variant.span)
+    for v in en.variants:
+        wire := wire_name(v.name, v.attrs, style, v.span)
+        n := v.payload.len()
         args: List[std.meta.Expr] = []
-        if variant.payload.len() == 1:
-            p := variant.payload[0]
-            args.push(read_scalar(v, wire, p.text, variant.span))
-        elif variant.payload.len() > 1:
-            idx := 0
-            for p in variant.payload:
-                args.push(
-                    read_payload_elem(v, wire, idx, variant.payload.len(), p.text, variant.span)
-                )
-                idx = idx + 1
-        body := variant_value(e.name, variant.name, args)
-        arms.push(std.meta.Arm(std.meta.Pat.Str(wire), body))
-    arms.push(std.meta.Arm(std.meta.Pat.Wild, unknown_variant()))
+        for i in 0..n:
+            read := reader(v.payload[i].text, en.type_params, v.span)
+            at := @quote: $(d).field($(str_expr(wire)))?
+            if n > 1:
+                at = @quote: ($(at)).elem($(int_expr(i)), $(int_expr(n)))?
+            call := @quote: $(read)($(at))
+            arg := @quote: $(std.meta.with_span(call, v.span))?
+            args.push(arg)
+        arms.push(std.meta.Arm(std.meta.Pat.Str(wire), variant_value(en.name, v.name, args)))
+    unknown := @quote: !$(d).unknown_variant()
+    arms.push(std.meta.Arm(std.meta.Pat.Wild, unknown))
+    tag := @quote: $(d).tag()?
     return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Match(tag, arms))
 
-# `match self: Active: Value.Str("Active")  Suspended(n): Value.Obj({"Suspended": Value.Int(n)})`
-# `Both(a, b): Value.Obj({"Both": Value.Arr([Value.Int(a), Value.Str(b)])})`. Payload binders are
-# `gensym`-minted, so two payloads cannot collide and a user name cannot capture one.
-fn enum_dump(e: std.meta.Enum, style: str) -> std.meta.Expr:
+# The body of an enum's `write`. Payload binders are `gensym`-minted, so two payloads cannot collide
+# and a user name cannot capture one.
+fn enum_write(en: std.meta.Enum, e: std.meta.Expr, style: str) -> std.meta.Expr:
     arms: List[std.meta.Arm] = []
-    for variant in e.variants:
-        wire := wire_name(variant.name, variant.attrs, style, variant.span)
-        if variant.payload.len() == 0:
-            unit := @quote: Value.Str($(str_expr(wire)))
-            arms.push(std.meta.Arm(std.meta.Pat.Variant(e.name, variant.name, []), unit))
-        elif variant.payload.len() == 1:
-            bind := std.meta.gensym("payload")
-            p := variant.payload[0]
-            inner := dump_scalar(p.text, bind, variant.span)
-            flat: List[std.meta.Expr] = [str_expr(wire), inner]
-            obj := std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Map(flat))
-            wrapped := @quote: Value.Obj($(obj))
-            arms.push(
-                std.meta.Arm(
-                    std.meta.Pat.Variant(e.name, variant.name, [bind.to_source()]), wrapped
-                )
-            )
-        else:
-            bindings: List[str] = []
-            elems: List[std.meta.Expr] = []
-            for p in variant.payload:
+    for v in en.variants:
+        wire := str_expr(wire_name(v.name, v.attrs, style, v.span))
+        n := int_expr(v.payload.len())
+        body := @quote: $(e).out.str($(wire))
+        binders: List[str] = []
+        if v.payload.len() > 0:
+            body = @quote: $(e).begin_variant($(wire), $(n))
+            for p in v.payload:
                 bind := std.meta.gensym("payload")
-                bindings.push(bind.to_source())
-                elems.push(dump_scalar(p.text, bind, variant.span))
-            arr := std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.List(elems))
-            inner := @quote: Value.Arr($(arr))
-            flat: List[std.meta.Expr] = [str_expr(wire), inner]
-            obj := std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Map(flat))
-            wrapped := @quote: Value.Obj($(obj))
-            arms.push(
-                std.meta.Arm(
-                    std.meta.Pat.Variant(e.name, variant.name, bindings), wrapped
-                )
-            )
-    return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Match(std.meta.ident("self"), arms))
+                binders.push(bind.to_source())
+                body = @quote: $(body).put($(bind), $(writer(p.text, en.type_params, v.span)))
+            body = @quote: $(body).end_variant($(n))
+        arms.push(std.meta.Arm(std.meta.Pat.Variant(en.name, v.name, binders), body))
+    return std.meta.Expr(
+        std.meta.Span(0, 0), std.meta.ExprKind.Match(std.meta.ident("self"), arms)
+    )
 
-@macro
-# Derive shape, build and dump for a struct or enum that lists Schema.
-fn derive_schema(sig: std.meta.Member, item: Item) -> std.meta.Expr:
+# ----- the derive macros -----------------------------------------------------------------------
+
+# The wire-name style of a declaration, after the check that every derive makes: two members may not
+# share a wire name, or a document could not tell them apart. The check runs on the POST-policy
+# names, and the SECOND member owns the error.
+fn checked_style(item: Item) -> str:
+    style := ""
+    what := "fields"
+    wires: List[(str, std.meta.Span)] = []
     match item:
         Item.Struct(s):
-            style := wire_style(s.attrs, s.span)
-            # One validation pass over the whole type: two fields (renamed or not) may not share a
-            # wire name, or a document could not tell them apart. The check runs on the POST-policy
-            # name, and the SECOND field owns the error.
-            seen: List[str] = []
+            style = wire_style(s.attrs, s.span)
             for f in s.fields:
-                w := wire_name(f.name, f.attrs, style, f.span)
-                if seen.contains(w):
-                    return std.meta.compile_error(
-                        "derive_schema: two fields share the wire name '" + w + "'", f.span
-                    )
-                seen.push(w)
-            match sig.name:
-                "shape":
-                    return struct_shape(s, style)
-                "build":
-                    return struct_build(s, sig, style)
-                "dump":
-                    return struct_dump(s, style)
-                _:
-                    return std.meta.compile_error(
-                        "no generated member '" + sig.name + "'", sig.span
-                    )
+                wires.push((wire_name(f.name, f.attrs, style, f.span), f.span))
         Item.Enum(e):
-            style := wire_style(e.attrs, e.span)
-            # The same one-pass check as a struct's fields: two variants may not share a wire name,
-            # on the POST-policy name, and the SECOND variant owns the error.
-            seen: List[str] = []
+            style = wire_style(e.attrs, e.span)
+            what = "variants"
             for v in e.variants:
-                w := wire_name(v.name, v.attrs, style, v.span)
-                if seen.contains(w):
-                    return std.meta.compile_error(
-                        "derive_schema: two variants share the wire name '" + w + "'", v.span
-                    )
-                seen.push(w)
-            match sig.name:
-                "shape":
-                    return enum_shape(e, style)
-                "build":
-                    return enum_build(e, sig, style)
-                "dump":
-                    return enum_dump(e, style)
-                _:
-                    return std.meta.compile_error(
-                        "no generated member '" + sig.name + "'", sig.span
-                    )
+                wires.push((wire_name(v.name, v.attrs, style, v.span), v.span))
+    seen: List[str] = []
+    for wire, span in wires:
+        if seen.contains(wire):
+            return std.meta.compile_error("two " + what + " share the wire name '" + wire + "'", span)
+        seen.push(wire)
+    return style
 
-# ----- the codec-side decode/encode pair --------------------------------------------------------
+@macro
+# Derive `read` and `write` for a struct or enum that lists Schema. A struct's `read` comes with one
+# method for each field default.
+fn derive_schema(sig: std.meta.Member, item: Item) -> List[std.meta.Member]:
+    if sig.name != "read" and sig.name != "write":
+        return std.meta.compile_error("no generated member '" + sig.name + "'", sig.span)
+    # `read` takes the decoder and `write` takes `self` and the encoder: the last parameter of each.
+    if sig.params.len() == 0:
+        return std.meta.compile_error("`" + sig.name + "` must take a parameter", sig.span)
+    place := std.meta.ident(sig.params[sig.params.len() - 1].name)
+    style := checked_style(item)
+    match item:
+        Item.Struct(s):
+            if sig.name == "write":
+                return [with_body(sig, struct_write(s, place, style))]
+            members := [with_body(sig, struct_read(s, place, style))]
+            for f in s.fields:
+                match f.default:
+                    ?value: members.push(default_member(f, value))
+                    None: pass
+            return members
+        Item.Enum(e):
+            if sig.name == "read":
+                return [with_body(sig, enum_read(e, place, style))]
+            return [with_body(sig, enum_write(e, place, style))]
 
-# Decode a JSON string into a Schema type.
-fn decode[T: Schema](s: str) -> T!:
-    return T.build(value_of(json.parse(s)?)?)
-
-# The derive-aware inverse of `decode`: `dump` is the wire document, so a renamed field encodes
-# under its wire name (plain `json.encode` walks the Chezzi field names and cannot see the derive).
-fn encode[T: Schema](v: T) -> str!:
-    return ?json.stringify(json_of_value(v.dump())?)
+@macro
+# Derive `shape` for a struct or enum that lists Shaped.
+fn derive_shape(sig: std.meta.Member, item: Item) -> std.meta.Expr:
+    if sig.name != "shape":
+        return std.meta.compile_error("no generated member '" + sig.name + "'", sig.span)
+    style := checked_style(item)
+    match item:
+        Item.Struct(s):
+            return struct_shape(s, style)
+        Item.Enum(e):
+            return enum_shape(e, style)

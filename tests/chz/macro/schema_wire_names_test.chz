@@ -1,51 +1,51 @@
 # T3: `@rename_all` on the type sets every field's wire name; a field's `@rename`
-# overrides it. `shape`, `dump`, `build`, `encode` and `decode` all read the one `wire_name` helper.
+# overrides it. `shape`, `write` and `read` all use the one `wire_name` helper.
 
 import std.json
-import Schema, decode, encode, rename, rename_all from std.codec
-import Shape, ShapeField, Value, value_of from std.codec
+import Schema, Decoder, Encoder, json_decoder, rename, rename_all from std.codec
+import Shaped, Shape, ShapeField from std.codec
 
 @rename_all("camelCase")
-struct User(Schema):
+struct User(Schema, Shaped):
     user_name: str
     @rename("id")
     user_id: int
 
 @rename_all("snake_case")
-struct Snake(Schema):
+struct Snake(Schema, Shaped):
     userName: str
 
 @rename_all("PascalCase")
-struct Pascal(Schema):
+struct Pascal(Schema, Shaped):
     user_name: str
 
 @rename_all("kebab-case")
-struct Kebab(Schema):
+struct Kebab(Schema, Shaped):
     userName: str
 
 @rename_all("camelCase")
-struct Acronym(Schema):
+struct Acronym(Schema, Shaped):
     HTTPCode: str
     http_url: str
-
-fn parse_value(s: str) -> Value!:
-    return value_of(json.parse(s)?)
 
 test fn shape_uses_the_policy_and_the_field_override():
     assert User.shape().to_source() == "User(userName: str, id: int)"
 
-test fn dump_uses_the_policy_and_the_field_override():
-    dumped := User("ann", 7).dump()
-    match parse_value(r"""{"userName": "ann", "id": 7}"""):
-        ?want:
-            assert dumped == want
+test fn write_uses_the_policy_and_the_field_override():
+    match json.parse(User("ann", 7).to_json()):
+        ?written:
+            match json.parse(r"""{"userName": "ann", "id": 7}"""):
+                ?want:
+                    assert written == want
+                !e:
+                    assert false
         !e:
             assert false
 
-test fn build_reads_the_policy_names():
-    match parse_value(r"""{"userName": "bob", "id": 9}"""):
-        ?v:
-            match User.build(v):
+test fn read_uses_the_policy_names():
+    match json.parse(r"""{"userName": "bob", "id": 9}"""):
+        ?j:
+            match User.read(json_decoder(j)):
                 ?u:
                     assert u.user_name == "bob"
                     assert u.user_id == 9
@@ -54,12 +54,13 @@ test fn build_reads_the_policy_names():
         !e:
             assert false
 
-test fn encode_and_decode_use_the_policy_names():
-    match encode[User](User("ann", 7)):
-        ?text:
-            assert text.contains("userName")
-            assert text.contains("\"id\"")
-            match decode[User](text):
+test fn to_json_and_read_round_trip_under_the_policy_names():
+    text := User("ann", 7).to_json()
+    assert text.contains("userName")
+    assert text.contains("\"id\"")
+    match json.parse(text):
+        ?j:
+            match User.read(json_decoder(j)):
                 ?u:
                     assert u.user_name == "ann"
                     assert u.user_id == 7

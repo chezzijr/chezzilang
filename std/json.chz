@@ -4,6 +4,11 @@
 # Use `parse` to read a string into a `Json` tree, `stringify` to serialize one back, and
 # the `as_*` / `get` / `at` accessors to pull typed values out without a full `match`.
 # (For decoding straight into a struct or typed map, see `json.decode[T]` — built on top.)
+#
+# `json.decode[T]` and `encode` use a type's own `read` and `write` when the type lists `std.codec`'s
+# `Schema`, at any depth of `T` or of the value. That covers wire names (`@rename`), enums and recursive
+# types, which `json.decode` refuses otherwise. An error in a `read` names the whole path:
+# `expected int, found string at $.users[1].id`.
 
 # A JSON value: one of null, bool, int, float, str, array or object.
 enum Json:
@@ -23,424 +28,63 @@ enum Json:
     # JSON object.
     Obj(Map[str, Json])
 
-# Opcode-backed runtime seam for `encode` — the compiler lowers this
-# bare call to `Op::JsonToValue` at its one call site below. Module-private: the module-export pass
-# has no `StmtKind::Native` arm, so `json._to_json` is unreachable from user code. `std.json`
-# deliberately stays a NON-native module (`harvest_native_module` has no pass for a plain `enum` or
-# a plain `struct`, and this module declares both), so this is the seam instead of a native member.
-native fn _to_json(x: Any) -> Json
+# The runtime half of `parse`, `stringify`, `escape` and `encode`: the compiler lowers each bare
+# call to `Op::Json`. Module-private: the module-export pass has no `StmtKind::Native` arm, so
+# `json._parse` is unreachable from user code. `std.json` deliberately stays a NON-native module
+# (`harvest_native_module` has no pass for a plain `enum`, which this module declares), so this is
+# the seam instead of native members.
+native fn _parse(s: str) -> Json!
+# `stringify`'s body.
+native fn _stringify(j: Json) -> str
+# `escape`'s body.
+native fn _escape(s: str) -> str
+# `encode`'s body. With a `Schema` value inside, its result is `fill`'s.
+native fn _encode(x: Any, fill: fn(str, List[(_ToJson, str)]) -> str) -> str
+# `text`, or `encode`'s fault when the JSON in it nests past 2000.
+native fn _nested(text: str) -> str
+
+# A value whose type lists `std.codec`'s `Schema`. This module does not import `std.codec`, so a
+# program that uses JSON alone does not load it.
+protocol _ToJson:
+    fn to_json(self) -> str
 
 # The inverse of `decode[T]`: `encode(x)` converts a scalar, list, map, optional or
 # struct value into `Json` and serializes it in one call, so `decode[T](encode(x))`
-# gives back `x`. Integers encode as `Json.Int` rather than a float. A value that
-# cannot be encoded (for example a function or a non-optional enum) faults recoverably.
+# gives back `x`. An int is written as an integer numeral, not as a float. A value, at any depth, whose
+# type lists `std.codec`'s `Schema` is written by its own `to_json`, so `@rename` and a hand-written
+# `write` count. A value that cannot be encoded (a function, an enum without `Schema`) faults
+# recoverably.
 fn encode(x: Any) -> str:
-    return stringify(_to_json(x))
+    return _encode(x, _fill)
+
+# `encode`'s text when the value holds `Schema` values: `_encode` calls this with the text up to the
+# first one, and each one with the text after it. The nesting cap is on the whole text.
+fn _fill(text: str, schema: List[(_ToJson, str)]) -> str:
+    parts := [text]
+    for v, after in schema:
+        parts.push(v.to_json())
+        parts.push(after)
+    return _nested("".join(parts))
 
 # ----- parsing -------------------------------------------------------------------------------
 
-# Maximum array/object nesting depth accepted by parse and stringify.
-MAX_NEST_DEPTH := 2000
-
-# Recursive-descent parser state for one JSON document.
-struct Parser:
-    # Input characters.
-    src: List[str]
-    # Current character offset.
-    pos: int
-    # Input length in characters.
-    len: int
-    # Current container nesting depth.
-    depth: int
-
-    # Current character, or empty string at end of input.
-    fn peek(self) -> str:
-        if self.pos >= self.len:
-            return ""
-        return self.src[self.pos]
-
-    # Consume and return the current character.
-    fn bump(self) -> str:
-        c := self.peek()
-        self.pos += 1
-        return c
-
-    # Skip JSON whitespace.
-    fn skip_ws(self):
-        while self.pos < self.len:
-            c := self.src[self.pos]
-            if c == " " or c == "\t" or c == "\n" or c == "\r":
-                self.pos += 1
-            else:
-                return
-
-    # The message with the exact spot in the input it was raised at appended: ` at line L column C
-    # (char N)` — CPython's `json.loads` shape. Uses the CURRENT position.
-    fn at(self, msg: str) -> str:
-        return self.at_pos(msg, self.pos)
-
-    # Format an error message with a line/column position for `pos`.
-    fn at_pos(self, msg: str, pos: int) -> str:
-        p := pos
-        if p > self.len:
-            p = self.len
-        if p < 0:
-            p = 0
-        line := 1
-        col := 1
-        for i in 0..p:
-            if self.src[i] == "\n":
-                line += 1
-                col = 1
-            else:
-                col += 1
-        return msg + " at line {line} column {col} (char {pos})"
-
-    # Parse one JSON value at the current position.
-    fn parse_value(self) -> Json!:
-        self.skip_ws()
-        c := self.peek()
-        if c == "":
-            return !self.at("unexpected end of input")
-        if c == "{{":
-            return self.parse_object()
-        if c == "[":
-            return self.parse_array()
-        if c == "\"":
-            s := self.parse_string()?
-            return ?Json.Str(s)
-        if c == "t":
-            return self.parse_lit("true", Json.Bool(true))
-        if c == "f":
-            return self.parse_lit("false", Json.Bool(false))
-        if c == "n":
-            return self.parse_lit("null", Json.Null)
-        if c == "-" or (c >= "0" and c <= "9"):
-            return self.parse_number()
-        return !self.at("unexpected character '" + c + "'")
-
-    # Parse a literal word such as true, false or null.
-    fn parse_lit(self, word: str, val: Json) -> Json!:
-        start := self.pos
-        for expected in word:
-            if self.bump() != expected:
-                return !self.at_pos("invalid literal, expected '" + word + "'", start)
-        return ?val
-
-    # Parse a quoted JSON string.
-    fn parse_string(self) -> str!:
-        open_quote := self.pos
-        self.pos += 1                       # consume the opening quote
-        parts: List[str] = []
-        run := self.pos
-        while true:
-            if self.pos >= self.len:
-                # The OPENING quote: CPython's json.loads and docs/contributing/gaps.md M24-7 both point an
-                # unterminated delimiter at its opener.
-                return !self.at_pos("unterminated string", open_quote)
-            c := self.src[self.pos]
-            if c == "\"":
-                if run < self.pos:
-                    parts.push("".join(self.src[run..self.pos]))
-                self.pos += 1
-                return ?"".join(parts)
-            if c == "\\":
-                if run < self.pos:
-                    parts.push("".join(self.src[run..self.pos]))
-                self.pos += 1
-                e := self.bump()
-                match e:
-                    "\"": parts.push("\"")
-                    "\\": parts.push("\\")
-                    "/": parts.push("/")
-                    "n": parts.push("\n")
-                    "t": parts.push("\t")
-                    "r": parts.push("\r")
-                    "b": parts.push(chr(8))
-                    "f": parts.push(chr(12))
-                    "u": parts.push(self.parse_unicode()?)
-                    _: return !self.at_pos("invalid escape '\\" + e + "'", self.pos - 1)
-                run = self.pos
-            elif ord(c) < 32:
-                # RFC-8259: raw control chars U+0000..U+001F must be `\u`-escaped, never literal.
-                return !self.at_pos("invalid control character in string", self.pos)
-            else:
-                self.pos += 1
-
-    # A `\uXXXX` escape, combining a high+low surrogate pair into one codepoint.
-    fn parse_unicode(self) -> str!:
-        hi := self.parse_hex4()?
-        if hi >= 55296 and hi <= 56319:                 # high surrogate
-            if self.bump() != "\\" or self.bump() != "u":
-                return !self.at("expected low surrogate")
-            lo := self.parse_hex4()?
-            if lo < 56320 or lo > 57343:
-                return !self.at("invalid low surrogate")
-            cp := 65536 + (hi - 55296) * 1024 + (lo - 56320)
-            return ?chr(cp)
-        if hi >= 56320 and hi <= 57343:
-            return !self.at("unexpected low surrogate")
-        return ?chr(hi)
-
-    # Parse four hex digits as a number.
-    fn parse_hex4(self) -> int!:
-        n := 0
-        for i in 0..4:
-            c := self.bump()
-            match hex_val(c):
-                ?d: n = n * 16 + d
-                # `hex_val` is a free fn with no `self`, so the location wraps here instead.
-                !m: return !self.at_pos(m.error(), self.pos - 1)
-        return ?n
-
-    # Parse a JSON number into Json.Int or Json.Num.
-    fn parse_number(self) -> Json!:
-        # Scan a JSON number, validating its shape FIRST so `raw.to_float()` below only ever sees a
-        # well-formed numeral (a bad numeral would otherwise abort the program, not return an error).
-        start := self.pos
-        if self.peek() == "-":
-            self.pos += 1
-        int_digits := 0
-        zero_first := (self.peek() == "0")
-        while is_digit(self.peek()):
-            self.pos += 1
-            int_digits += 1
-        if int_digits == 0:
-            return !self.at_pos("invalid number: expected a digit", start)
-        # RFC-8259: the integer part is either a single `0` or a nonzero digit followed by more —
-        # a leading `0` before another digit (`01`, `007`) is invalid.
-        if zero_first and int_digits > 1:
-            return !self.at_pos("invalid number: leading zero", start)
-        # An integer-shaped numeral stays integer-shaped until a `.`/`e`/`E` proves otherwise.
-        is_int := true
-        if self.peek() == ".":
-            is_int = false
-            dot := self.pos
-            self.pos += 1
-            frac := 0
-            while is_digit(self.peek()):
-                self.pos += 1
-                frac += 1
-            if frac == 0:
-                return !self.at_pos("invalid number: digits required after '.'", dot)
-        if self.peek() == "e" or self.peek() == "E":
-            is_int = false
-            # The e/E itself, not self.pos - 1: this branch may consume a '+'/'-' sign after it.
-            exp_at := self.pos
-            self.pos += 1
-            if self.peek() == "+" or self.peek() == "-":
-                self.pos += 1
-            exp := 0
-            while is_digit(self.peek()):
-                self.pos += 1
-                exp += 1
-            if exp == 0:
-                return !self.at_pos("invalid number: digits required in exponent", exp_at)
-        raw := "".join(self.src[start..self.pos])
-        if is_int:
-            match raw.to_int():
-                ?i: return ?Json.Int(i)
-                # Outside the i64 window: Chezzi has no bignum, so fall back to the lossy f64 path.
-                !_: return self.num_float(raw, start)
-        return self.num_float(raw, start)
-
-    # Parse a float numeral, rejecting non-finite values.
-    fn num_float(self, raw: str, start: int) -> Json!:
-        # `raw` is a numeral the scanner checked; a text Rust's f64 parser still rejects is a decode error.
-        f := raw.to_float() else:
-            return !self.at_pos("invalid number", start)
-        # Go's `encoding/json` rejects a numeral that overflows f64 (`1e400` → +inf) AT DECODE, so we
-        # never manufacture a `Json.Num(inf/-inf/NaN)` that our own `stringify` (num_str) would then
-        # refuse to serialize. `f - f` is `0.0` for every finite `f` and NaN for a non-finite one.
-        # (Underflow like `1e-400` → `0.0` is finite and stays accepted.)
-        if f - f != 0.0:
-            return !self.at_pos("invalid number: value out of range", start)
-        return ?Json.Num(f)
-
-    # Parse a JSON array.
-    fn parse_array(self) -> Json!:
-        # `?` on a nested `parse_value` propagates an `!e` straight out of the whole `parse()`
-        # call (no mid-parse recovery reuses this `Parser`), so `depth` only needs decrementing on
-        # the SUCCESS paths below — a sibling array at the same nesting level must see `depth` back
-        # where it started, not inflated by an earlier sibling's subtree.
-        self.depth += 1
-        if self.depth > MAX_NEST_DEPTH:
-            return !"exceeded max depth"
-        self.pos += 1                       # consume '['
-        items: List[Json] = []
-        self.skip_ws()
-        if self.peek() == "]":
-            self.pos += 1
-            self.depth -= 1
-            return ?Json.Arr(items)
-        while true:
-            v := self.parse_value()?
-            items.push(v)
-            self.skip_ws()
-            c := self.bump()
-            if c == "]":
-                self.depth -= 1
-                return ?Json.Arr(items)
-            if c != ",":
-                return !self.at_pos("expected ',' or ']' in array", self.pos - 1)
-
-    # Parse a JSON object.
-    fn parse_object(self) -> Json!:
-        self.depth += 1
-        if self.depth > MAX_NEST_DEPTH:
-            return !"exceeded max depth"
-        self.pos += 1                       # consume '{'
-        obj: Map[str, Json] = {}
-        self.skip_ws()
-        if self.peek() == "}}":
-            self.pos += 1
-            self.depth -= 1
-            return ?Json.Obj(obj)
-        while true:
-            self.skip_ws()
-            if self.peek() != "\"":
-                return !self.at("expected string key in object")
-            key := self.parse_string()?
-            self.skip_ws()
-            if self.bump() != ":":
-                return !self.at_pos("expected ':' after object key", self.pos - 1)
-            v := self.parse_value()?
-            obj[key] = v
-            self.skip_ws()
-            c := self.bump()
-            if c == "}}":
-                self.depth -= 1
-                return ?Json.Obj(obj)
-            if c != ",":
-                return !self.at_pos("expected ',' or '}}' in object", self.pos - 1)
-
-# True when `c` is an ASCII digit.
-fn is_digit(c: str) -> bool:
-    return c >= "0" and c <= "9"
-
-# Hex digit value, or an error for a non-hex character.
-fn hex_val(c: str) -> int!:
-    if c >= "0" and c <= "9":
-        return ?(ord(c) - ord("0"))
-    if c >= "a" and c <= "f":
-        return ?(ord(c) - ord("a") + 10)
-    if c >= "A" and c <= "F":
-        return ?(ord(c) - ord("A") + 10)
-    return !("invalid hex digit '" + c + "'")
-
-# Parse a JSON document into a `Json` tree. Trailing non-whitespace is an error.
+# Parse a JSON document into a `Json` tree. Trailing non-whitespace is an error, and so is
+# array/object nesting past 2000. An error names its line, column and character offset. A repeated
+# object key keeps its first position and takes the last value.
 fn parse(s: str) -> Json!:
-    p := Parser(s.chars(), 0, s.len(), 0)
-    v := p.parse_value()?
-    p.skip_ws()
-    if p.pos < p.len:
-        return !p.at("trailing characters after JSON value")
-    return ?v
+    return _parse(s)
 
 # ----- serializing ---------------------------------------------------------------------------
 
 # Quote and escape a string as a JSON string literal.
 fn escape(s: str) -> str:
-    # Control chars U+0000..U+001F with no shorthand escape become `\u00XX` (Go `encoding/json`
-    # / RFC-8259 policy); emitting the raw byte would produce invalid JSON that `json.parse`
-    # (and Python) reject as an "invalid control character".
-    hex := "0123456789abcdef"
-    cs := s.chars()
-    end := cs.len()
-    parts: List[str] = ["\""]
-    run := 0
-    i := 0
-    while i < end:
-        c := cs[i]
-        n := ord(c)
-        if n >= 32 and c != "\"" and c != "\\":
-            i += 1
-        else:
-            if run < i:
-                parts.push("".join(cs[run..i]))
-            if c == "\"":
-                parts.push("\\\"")
-            elif c == "\\":
-                parts.push("\\\\")
-            elif n == 10:
-                parts.push("\\n")
-            elif n == 9:
-                parts.push("\\t")
-            elif n == 13:
-                parts.push("\\r")
-            elif n == 8:
-                parts.push("\\b")
-            elif n == 12:
-                parts.push("\\f")
-            else:
-                parts.push("\\u00" + hex[n / 16] + hex[n % 16])
-            i += 1
-            run = i
-    if run < end:
-        parts.push("".join(cs[run..end]))
-    parts.push("\"")
-    return "".join(parts)
-
-# Render a `Json.Num` float. `Json.Int` (a separate variant) covers the integer case, so a `Num`
-# always renders as a float — CPython prints `3.0` for `json.dumps(3.0)` and `3` for
-# `json.dumps(3)`; the same split holds here since `"{f}"` matches CPython's `repr(f)` shape.
-fn num_str(f: float) -> str:
-    # Standard JSON has no NaN/Infinity. A non-finite float (NaN / +inf / -inf) can never round-trip
-    # through valid JSON (Chezzi's own `json.parse` rejects the bare tokens), so FAULT loudly rather
-    # than emit malformed output. `f - f` is `0.0` for every finite `f` and NaN for non-finite `f`
-    # (inf-inf, -inf - -inf and NaN-NaN are all NaN), and NaN != 0.0 — so this fires iff `f` is
-    # non-finite.
-    if f - f != 0.0:
-        panic("cannot serialize non-finite float to JSON")
-    return "{f}"
+    return _escape(s)
 
 # Serialize a Json tree to a JSON document. Array and object nesting is capped at
-# MAX_NEST_DEPTH, counted the same way as parse; a tree built in memory past the cap
+# 2000, counted the same way as parse; a tree built in memory past the cap
 # faults recoverably. A non-finite float faults instead of emitting invalid JSON.
 fn stringify(j: Json) -> str:
-    return stringify_depth(j, 0)
-
-# `depth` counts ENCLOSING containers, so this container is level `depth + 1` — parse's count,
-# outermost = 1, a scalar adds none (W12-20a).
-fn _check_stringify_depth(depth: int):
-    if depth + 1 > MAX_NEST_DEPTH:
-        panic("json.stringify: exceeded max depth")
-
-# Serialize a Json tree at the given enclosing depth.
-fn stringify_depth(j: Json, depth: int) -> str:
-    match j:
-        Json.Null: return "null"
-        Json.Bool(b):
-            if b:
-                return "true"
-            return "false"
-        Json.Int(i): return "{i}"
-        Json.Num(n): return num_str(n)
-        Json.Str(s): return escape(s)
-        Json.Arr(xs):
-            _check_stringify_depth(depth)
-            parts: List[str] = ["["]
-            first := true
-            for x in xs:
-                if not first:
-                    parts.push(",")
-                parts.push(stringify_depth(x, depth + 1))
-                first = false
-            parts.push("]")
-            return "".join(parts)
-        Json.Obj(m):
-            _check_stringify_depth(depth)
-            parts: List[str] = ["{{"]
-            first := true
-            for k in m.keys():
-                if not first:
-                    parts.push(",")
-                parts.push(escape(k))
-                parts.push(":")
-                parts.push(stringify_depth(m[k], depth + 1))
-                first = false
-            parts.push("}}")
-            return "".join(parts)
+    return _stringify(j)
 
 # ----- accessors -----------------------------------------------------------------------------
 # (Enums can't carry methods yet, so these are free functions: `json.as_int(j)`.)

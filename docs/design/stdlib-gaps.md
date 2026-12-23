@@ -233,13 +233,13 @@ Correctness notes after S1-S3:
 
 | area | missing | ancestor |
 |---|---|---|
-| serialization | YAML, TOML, MessagePack, CBOR (JSON and CSV exist; `std.codec` is the schema derive for scalar fields/payloads) | serde ecosystem |
+| serialization | YAML, TOML, MessagePack, CBOR (JSON and CSV exist; `std.codec`'s `Schema` types work with any format that implements its `Source` and `Sink`) | serde ecosystem |
 | testing | table-driven subtests, skip/xfail, benchmark helper | Go `testing`, pytest |
 | concurrency | a `Task` arm in `wait:` and `Task.run(f)` (see §2.2) | Rust `JoinHandle`, tokio `select!` |
 | ergonomics | receiver forwarders `List.enumerate/zip/any/all/find/flatten/reduce/take/drop` (see `backlog.md`) | Python `list`/`itertools` |
 | checksums | `crc32`, `adler32`, `fnv` | Python `zlib.crc32`, Go `hash/crc32` |
 | regex | a compiled `Regex` handle, named groups (the per-worker cache exists, the handle does not) | Python `re`, Rust `regex` |
-| json | streaming parser, JSON pointer/patch; `json.decode[T: Schema]` waits on one shared `Value` tree (a `json -> codec -> json` cycle) | serde_json, Go `encoding/json` |
+| json | streaming parser, JSON pointer/patch | serde_json, Go `encoding/json` |
 | log | structured fields, handlers | Go `slog`, Python `logging` |
 | flag | subcommands, required flags, duplicate detection | Go `flag`/`cobra` |
 | os | raw argv/env bytes (the current map is deliberately lossy) | Python `os.environb`, Go `os.Environ` |

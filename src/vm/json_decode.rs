@@ -3,23 +3,44 @@
 
 use super::call::DecodeFail;
 use super::*;
-use crate::base::json_desc::{DefaultThunk, TypeDescriptor as D};
+use crate::base::json_desc::{DecodeThunk, TypeDescriptor as D};
+use crate::base::op::{VID_ERR, VID_OK};
 use crate::native::std_embed::JsonVariant as J;
 
-/// A decode target's descriptor, its field defaults compiled to thunks.
-type Desc = D<DefaultThunk>;
+/// A decode target's descriptor, its field defaults and its `Schema` types' readers compiled to
+/// thunks.
+type Desc = D<DecodeThunk, DecodeThunk>;
 
 /// The slots a decode level keeps on the operand stack before its children: `[src, prev]`, the
 /// parsed array or object and the slot of the level below (`-1` under the outermost).
 const LEVEL: usize = 2;
 
 /// A decode level as the walk reads it: its slot, its container's descriptor (every `T?`
-/// peeled) and the `Some` wrappers its value takes. Rebuilt from the slots when a default's
-/// frame returns ([`Vm::json_default_resume`]).
+/// peeled) and the `Some` wrappers its value takes. Rebuilt from the slots when a thunk's frame
+/// returns ([`Vm::decode_levels`]).
 struct Level<'d> {
     at: usize,
     desc: &'d Desc,
     wraps: usize,
+}
+
+/// One step of a node's path.
+enum Step<'d> {
+    /// An array element.
+    Index(usize),
+    /// A map's key, a str of the parsed tree.
+    Key(Value),
+    /// A struct's field.
+    Field(&'d str),
+}
+
+/// What entering a node gave ([`Vm::decode_enter`]).
+enum Entered {
+    Value(Value),
+    /// A container: its level is on top.
+    Level,
+    /// A `Schema` type: its `read` runs in a frame, whose return resumes the walk.
+    Frame,
 }
 
 /// Why a node does not decode; the decode's `Err` text once its path is known
@@ -50,7 +71,7 @@ fn child_desc(d: &Desc, i: usize) -> &Desc {
         D::List(inner) | D::Map(inner) => inner,
         D::Tuple(elems) => &elems[i],
         D::Struct { fields, .. } => &fields[i].desc,
-        D::Int | D::Float | D::Bool | D::Str | D::Option(_) => {
+        D::Int | D::Float | D::Bool | D::Str | D::Option(_) | D::Schema { .. } => {
             unreachable!("a decode level is a container")
         }
     }
@@ -85,11 +106,11 @@ impl Vm {
     }
 
     /// `Op::JsonDecode`: pop the `Result[Json]` from `parse`, coerce its `Ok` payload against the
-    /// descriptor (passing through an `Err`), push the resulting `Result[T]`. A field default runs
-    /// as a frame at its field ([`Vm::coerce_json`]); its return resumes the decode
-    /// ([`Vm::json_default_resume`]).
+    /// descriptor (passing through an `Err`), push the resulting `Result[T]`. A field default
+    /// and a `Schema` type's `read` run as a frame at their node ([`Vm::coerce_json`]); its return
+    /// resumes the decode ([`Vm::decode_levels`]).
     pub(super) fn json_decode(&mut self, desc: &Desc, span: Span) -> Result<(), RuntimeError> {
-        // `res` stays on the operand stack while the coercion runs: a field default's frame can
+        // `res` stays on the operand stack while the coercion runs: a thunk's frame can
         // park, and the parsed tree must survive a collection. `base - 1` is `res`'s slot.
         let res = self.stack[self.stack.len() - 1];
         let base = self.stack.len();
@@ -107,9 +128,11 @@ impl Vm {
             "Err" => Ok(()),
             "Ok" if payload.len() == 1 => {
                 let mut levels = Vec::new();
-                let r = match self.decode_enter(payload[0], desc, &mut levels) {
-                    Ok(None) => self.coerce_json(&mut levels, None, span),
-                    r @ (Ok(Some(_)) | Err(_)) => r,
+                let r = match self.decode_enter(payload[0], desc, &mut levels, span) {
+                    Ok(Entered::Level) => self.coerce_json(&mut levels, None, span),
+                    Ok(Entered::Value(v)) => Ok(Some(v)),
+                    Ok(Entered::Frame) => Ok(None),
+                    Err(e) => Err(e),
                 };
                 self.decode_end(r, base)
             }
@@ -145,34 +168,61 @@ impl Vm {
     }
 
     /// A field default's frame returned ([`RetAction::JsonDefault`]): its value on the stack top,
-    /// over the slot of the decode's top level. Rebuild the levels from their slots and the
-    /// descriptor of the caller's `Op::JsonDecode`, and run the decode on from that field.
+    /// over the slot of the decode's top level. Run the decode on from that field.
     pub(super) fn json_default_resume(&mut self, span: Span) -> Result<(), RuntimeError> {
         let v = self.pop();
-        let top = self.pop().as_int() as usize;
         let program = Arc::clone(&self.program);
-        let caller = self.frames.last().expect("a default returns to its decode");
+        let (mut levels, _) = self.decode_levels(&program);
+        let base = levels[0].at;
+        let r = self.coerce_json(&mut levels, Some(v), span);
+        self.decode_end(r, base)
+    }
+
+    /// A `Schema` type's `read` returned ([`RetAction::JsonRead`]): its `T!` on the stack top, over
+    /// the slot of the decode's top level. `Ok(v)` is the node's value, and the decode runs on from
+    /// there; an `Err` is the decode's own result.
+    pub(super) fn json_read_resume(&mut self, span: Span) -> Result<(), RuntimeError> {
+        let out = self.pop();
+        let program = Arc::clone(&self.program);
+        let (mut levels, wraps) = self.decode_levels(&program);
+        let base = levels.first().map_or(self.stack.len(), |l| l.at);
+        let v = match out.as_obj().and_then(|h| self.heap.get(h).as_enum()) {
+            Some((VID_OK, payload)) => payload.get(0),
+            Some((VID_ERR, _)) => {
+                self.stack.truncate(base - 1);
+                self.push(out);
+                return Ok(());
+            }
+            Some(_) | None => unreachable!("the checker holds `read` to `-> Self!`"),
+        };
+        let v = self.wrap_some(v, wraps);
+        let r = self.coerce_json(&mut levels, Some(v), span);
+        self.decode_end(r, base)
+    }
+
+    /// The levels of the decode whose thunk returned, rebuilt from their slots and the descriptor of
+    /// the caller's `Op::JsonDecode`, and the `Some` wrappers of the node the thunk ran for. Pops the
+    /// slot of the top level (`-1`: the node is the document).
+    fn decode_levels<'d>(&mut self, program: &'d Program) -> (Vec<Level<'d>>, usize) {
+        let mut at = self.pop().as_int();
+        let caller = self.frames.last().expect("a thunk returns to its decode");
         let Op::JsonDecode(root) = &program.protos[caller.proto].code[caller.ip - 1] else {
-            unreachable!("a default frame is pushed only by Op::JsonDecode")
+            unreachable!("a thunk's frame is pushed only by Op::JsonDecode")
         };
         let mut ats = Vec::new();
-        let mut at = top as i64;
         while at >= 0 {
             ats.push(at as usize);
             at = self.stack[at as usize + 1].as_int();
         }
         let mut levels: Vec<Level> = Vec::with_capacity(ats.len());
-        for &at in ats.iter().rev() {
-            let child = match levels.last() {
-                Some(p) => child_desc(p.desc, at - p.at - LEVEL),
-                None => root,
-            };
-            let (desc, wraps) = peel(child);
+        let mut node = root;
+        for (k, &at) in ats.iter().enumerate().rev() {
+            let (desc, wraps) = peel(node);
             levels.push(Level { at, desc, wraps });
+            let next = if k == 0 { self.stack.len() } else { ats[k - 1] };
+            node = child_desc(desc, next - at - LEVEL);
         }
-        let base = levels[0].at;
-        let r = self.coerce_json(&mut levels, Some(v), span);
-        self.decode_end(r, base)
+        (levels, peel(node).1)
     }
 
     /// The enum type, variant name, and (copied) payload of an enum value; `None` if not an enum.
@@ -202,15 +252,18 @@ impl Vm {
         (o.as_list().map(|items| items.len())).or_else(|| o.as_map().map(|m| m.entries.len()))
     }
 
-    /// Run a missing field's default, as `S(...)` runs it for an omitted field: afresh each time,
-    /// homed in the declaring module, as a frame over the slot of the top level `top`, so a wait
-    /// in it parks (`Ok(None)`). A fault inside it is a fault, never a decode `Err`.
-    fn decode_default(
+    /// Run thunk `t` on `args`, homed in its module, as a frame over the slot of the top level `top`
+    /// (`-1` for none), so a wait in it parks; `ret` resumes the walk. A missing field's default runs
+    /// as `S(...)` runs it for an omitted field: afresh each time. A fault inside a thunk is a fault,
+    /// never a decode `Err`.
+    fn decode_thunk(
         &mut self,
-        t: DefaultThunk,
-        top: usize,
+        t: DecodeThunk,
+        args: &[Value],
+        top: i64,
+        ret: RetAction,
         span: Span,
-    ) -> Result<Option<Value>, DecodeFail> {
+    ) -> Result<(), DecodeFail> {
         let Some(home) = self.module_objs.get(t.module) else {
             return Err(DecodeFail::Fault(self.err(
                 "json.decode: the module that declares this default has not been initialized yet"
@@ -218,41 +271,34 @@ impl Vm {
                 span,
             )));
         };
-        // The per-default cancel point: the decode loop's back-edge.
+        // The per-thunk cancel point: the decode loop's back-edge.
         self.guarded_checkpoint().map_err(DecodeFail::Fault)?;
         self.frame_depth_guard(true, span)
             .map_err(DecodeFail::Fault)?;
-        self.push(Value::int(top as i64));
+        self.push(Value::int(top));
         let base = self.stack.len();
-        self.finish_frame(
-            t.proto,
-            home,
-            None,
-            base,
-            true,
-            false,
-            span,
-            RetAction::JsonDefault,
-        );
-        Ok(None)
+        self.stack.extend_from_slice(args);
+        self.finish_frame(t.proto, home, None, base, true, false, span, ret);
+        Ok(())
     }
 
-    /// The decode of `jv` against `desc`, under `levels` (empty at the root): its value, or
-    /// `Ok(None)` when `jv` is a container, whose level is now on top.
+    /// The decode of `jv` against `desc`, under `levels` (empty at the root).
     fn decode_enter<'d>(
         &mut self,
         jv: Value,
         desc: &'d Desc,
         levels: &mut Vec<Level<'d>>,
-    ) -> Result<Option<Value>, DecodeFail> {
+        span: Span,
+    ) -> Result<Entered, DecodeFail> {
         let Some((variant, p0)) = self.json_parts(jv) else {
             return Err(self.decode_bad(levels, Bad::NotJson));
         };
         // `T?`: `null` is None; anything else decodes as `T`, wrapped in `Some`.
         if variant == J::Null && matches!(desc, D::Option(_)) {
-            return Ok(Some(self.alloc_enum("Option", "None", &[])));
+            return Ok(Entered::Value(self.alloc_enum("Option", "None", &[])));
         }
         let (desc, wraps) = peel(desc);
+        let prev = levels.last().map_or(-1, |l| l.at as i64);
         // What the node must be, when it is not.
         let want = match desc {
             D::Int | D::Float | D::Bool | D::Str => {
@@ -260,7 +306,12 @@ impl Vm {
                     Ok(v) => v,
                     Err(b) => return Err(self.decode_bad(levels, b)),
                 };
-                return Ok(Some(self.wrap_some(v, wraps)));
+                return Ok(Entered::Value(self.wrap_some(v, wraps)));
+            }
+            D::Schema { read, .. } => {
+                let prefix = self.decode_prefix(levels);
+                self.decode_thunk(*read, &[jv, prefix], prev, RetAction::JsonRead, span)?;
+                return Ok(Entered::Frame);
             }
             D::List(_) => match (variant, self.json_len(p0)) {
                 (J::Arr, Some(_)) => None,
@@ -288,18 +339,17 @@ impl Vm {
         if let Some(want) = want {
             return Err(self.decode_bad(levels, Bad::Want(want, variant)));
         }
-        let prev = levels.last().map_or(-1, |l| l.at as i64);
         let at = self.stack.len();
         self.stack.extend([p0, Value::int(prev)]);
         levels.push(Level { at, desc, wraps });
-        Ok(None)
+        Ok(Entered::Level)
     }
 
     /// Coerce a parsed `Json` value into a concrete value of the descriptor's type: the decode
     /// walk over `levels`, on the operand stack, from `done`, the value of the top level's next
     /// child (`None` to pick it). Each level is `[src, prev]` and then its decoded children,
-    /// rooted until their container owns them. `Ok(None)`: a field default's frame was pushed
-    /// ([`Vm::decode_default`]); its return resumes the walk at that field.
+    /// rooted until their container owns them. `Ok(None)`: a thunk's frame was pushed
+    /// ([`Vm::decode_thunk`]); its return resumes the walk at that node.
     fn coerce_json<'d>(
         &mut self,
         levels: &mut Vec<Level<'d>>,
@@ -333,10 +383,11 @@ impl Vm {
                         // default an `Option` field is None and anything else is an error.
                         None => {
                             done = match (&field.default, &field.desc) {
-                                (Some(t), _) => match self.decode_default(*t, at, span)? {
-                                    Some(v) => Some(v),
-                                    None => return Ok(None),
-                                },
+                                (Some(t), _) => {
+                                    let ret = RetAction::JsonDefault;
+                                    self.decode_thunk(*t, &[], at as i64, ret, span)?;
+                                    return Ok(None);
+                                }
                                 (None, D::Option(_)) => {
                                     Some(self.alloc_enum("Option", "None", &[]))
                                 }
@@ -353,12 +404,16 @@ impl Vm {
                         }
                     },
                 },
-                D::Int | D::Float | D::Bool | D::Str | D::Option(_) => {
+                D::Int | D::Float | D::Bool | D::Str | D::Option(_) | D::Schema { .. } => {
                     unreachable!("a decode level is a container")
                 }
             };
             done = match child {
-                Some(jv) => self.decode_enter(jv, child_desc(desc, i), levels)?,
+                Some(jv) => match self.decode_enter(jv, child_desc(desc, i), levels, span)? {
+                    Entered::Value(v) => Some(v),
+                    Entered::Level => None,
+                    Entered::Frame => return Ok(None),
+                },
                 None => Some(self.decode_finish(levels)?),
             };
         }
@@ -412,7 +467,7 @@ impl Vm {
                 });
                 Value::obj(h)
             }
-            D::Int | D::Float | D::Bool | D::Str | D::Option(_) => {
+            D::Int | D::Float | D::Bool | D::Str | D::Option(_) | D::Schema { .. } => {
                 unreachable!("a decode level is a container")
             }
         };
@@ -438,31 +493,65 @@ impl Vm {
             .map(|(_, _, v)| v)
     }
 
+    /// The steps from the document to the top level's node (`child`: to its next child), outermost
+    /// first.
+    fn decode_steps<'d>(&self, levels: &[Level<'d>], child: bool) -> Vec<Step<'d>> {
+        let n = levels.len() - usize::from(!child);
+        let step = |(k, l): (usize, &Level<'d>)| {
+            let end = levels.get(k + 1).map_or(self.stack.len(), |x| x.at);
+            let i = end - l.at - LEVEL;
+            match l.desc {
+                D::List(_) | D::Tuple(_) => Step::Index(i),
+                D::Map(_) => match self.heap.get(self.stack[l.at].as_gcref()).as_map() {
+                    Some(m) => Step::Key(m.entries.get(i).1),
+                    None => unreachable!("a map level's source is an object"),
+                },
+                D::Struct { fields, .. } => Step::Field(&fields[i].name),
+                D::Int | D::Float | D::Bool | D::Str | D::Option(_) | D::Schema { .. } => {
+                    unreachable!("a decode level is a container")
+                }
+            }
+        };
+        levels[..n].iter().enumerate().map(step).collect()
+    }
+
     /// The JSON-pointer-ish breadcrumb of the top level's node (`child`: of its next child) for
     /// error messages: `$`, then `[i]` per array element and `.key` per object key.
     fn decode_path(&self, levels: &[Level<'_>], child: bool) -> String {
-        use std::fmt::Write as _;
         let mut path = String::from("$");
-        let n = levels.len() - usize::from(!child);
-        for (k, l) in levels[..n].iter().enumerate() {
-            let end = levels.get(k + 1).map_or(self.stack.len(), |x| x.at);
-            let i = end - l.at - LEVEL;
-            let _ = match l.desc {
-                D::List(_) | D::Tuple(_) => write!(path, "[{i}]"),
-                D::Map(_) => {
-                    let key = match self.heap.get(self.stack[l.at].as_gcref()).as_map() {
-                        Some(m) => self.val_str(m.entries.get(i).1).unwrap_or_default(),
-                        None => String::new(),
-                    };
-                    write!(path, ".{key}")
+        for step in self.decode_steps(levels, child) {
+            match step {
+                Step::Index(i) => path.push_str(&format!("[{i}]")),
+                Step::Key(key) => {
+                    path.push('.');
+                    path.push_str(self.str_of(key).unwrap_or_default());
                 }
-                D::Struct { fields, .. } => write!(path, ".{}", fields[i].name),
-                D::Int | D::Float | D::Bool | D::Str | D::Option(_) => {
-                    unreachable!("a decode level is a container")
+                Step::Field(name) => {
+                    path.push('.');
+                    path.push_str(name);
                 }
-            };
+            }
         }
         path
+    }
+
+    /// The path of the node being entered, as `Decoder._prefix`: [`Vm::decode_path`]'s text in
+    /// pieces, or `None` for the document itself. A map key is the parsed tree's own str: a node
+    /// costs its depth in the target type, never the length of the keys above it.
+    fn decode_prefix(&mut self, levels: &[Level<'_>]) -> Value {
+        if levels.is_empty() {
+            return self.alloc_enum("Option", "None", &[]);
+        }
+        let mut parts = vec![self.alloc_str("$".to_string())];
+        for step in self.decode_steps(levels, true) {
+            match step {
+                Step::Index(i) => parts.push(self.alloc_str(format!("[{i}]"))),
+                Step::Key(key) => parts.extend([self.alloc_str(".".to_string()), key]),
+                Step::Field(name) => parts.push(self.alloc_str(format!(".{name}"))),
+            }
+        }
+        let parts = Value::obj(self.heap.alloc(Obj::List(parts.into())));
+        self.alloc_enum("Option", "Some", &[parts])
     }
 
     /// The decode's `Err` for the node being entered under `levels`.
@@ -528,7 +617,12 @@ impl Vm {
                     Err(mismatch("str"))
                 }
             }
-            D::List(_) | D::Tuple(_) | D::Map(_) | D::Struct { .. } | D::Option(_) => {
+            D::List(_)
+            | D::Tuple(_)
+            | D::Map(_)
+            | D::Struct { .. }
+            | D::Option(_)
+            | D::Schema { .. } => {
                 unreachable!("a scalar descriptor")
             }
         }
@@ -554,199 +648,16 @@ impl Vm {
         }
     }
 
-    /// Depth cap for `json.encode`'s runtime walk (`json_of`) — independent of `stringify`'s own
-    /// cap in `std/json.chz`, which only guards a `Json` tree that already exists. A Chezzi struct
-    /// is a reference value and may be cyclic, so this is what stops `json.encode` on one from
-    /// recursing forever. Tied to `std/json.chz`'s `MAX_NEST_DEPTH`.
-    const JSON_ENCODE_MAX_DEPTH: usize = 2000;
-
-    /// Enter one more bracket level of `json.encode`'s walk, counting exactly as `json.parse`/
-    /// `json.stringify` do: the outermost container is level 1, and only a value that actually
-    /// emits a JSON bracket (`List`/`Tuple`/`Map`/`Struct`) calls this. A scalar, `None`, an
-    /// already-built `Json` value and a `Some` wrapper add no level (W13-19).
-    fn json_enter(depth: usize) -> Result<usize, String> {
-        if depth >= Self::JSON_ENCODE_MAX_DEPTH {
-            Err("json.encode: exceeded max depth".to_string())
-        } else {
-            Ok(depth + 1)
-        }
-    }
-
-    /// `Op::JsonToValue`: pop one runtime value, push the `Json` tree that `std.json`'s own
-    /// `stringify` then renders — `json.encode(x)` is `stringify(_to_json(x))` in Chezzi.
-    pub(super) fn json_to_value(&mut self, span: Span) -> Result<(), RuntimeError> {
-        let v = self.pop();
-        match self.json_of(v, 0) {
-            Ok(jv) => {
-                self.push(jv);
-                Ok(())
-            }
-            Err(msg) => Err(self.err(msg, span)),
-        }
-    }
-
-    /// Build a `Json.<variant>` enum value, keyed by `Program::variants[("Json", variant)]` (the
-    /// runtime key `std.json` registers itself under — bare, as every std type is). Only
-    /// `std.json`'s own `_to_json` emits the op that reaches here, so a miss is an internal fault.
-    fn json_variant(
-        &mut self,
-        variant: crate::native::std_embed::JsonVariant,
-        payload: Vec<Value>,
-    ) -> Result<Value, String> {
-        let variant_id = self
-            .program
-            .variants
-            .get(&("Json".to_string(), variant.name().to_string()))
-            .map(|d| d.variant_id)
-            .ok_or_else(|| format!("internal: Json.{} is not registered", variant.name()))?;
-        Ok(Value::obj(self.heap.alloc(Obj::Enum {
-            variant_id,
-            payload: payload.into(),
-        })))
-    }
-
-    /// The `Arr` node of a list's or a tuple's elements, one bracket level down.
-    fn json_arr(&mut self, items: Vec<Value>, depth: usize) -> Result<Value, String> {
-        let inner = Self::json_enter(depth)?;
-        let mut out = Vec::with_capacity(items.len());
-        for it in items {
-            out.push(self.json_of(it, inner)?);
-        }
-        let lv = Value::obj(self.heap.alloc(Obj::List(out.into())));
-        self.json_variant(crate::native::std_embed::JsonVariant::Arr, vec![lv])
-    }
-
-    /// The runtime walk behind `json.encode`: a `Value` -> the `Json` tree that mirrors its shape.
-    /// Accumulates children into a plain `Vec<Value>`/`MapData`, same allocation idiom as
-    /// `coerce_json` (no new rooting scheme).
-    fn json_of(&mut self, v: Value, depth: usize) -> Result<Value, String> {
-        use crate::base::op::{VID_ERR, VID_NONE_VARIANT, VID_OK, VID_SOME};
-        use crate::native::std_embed::JsonVariant as J;
-        // Peel every `Some` wrapper iteratively: it emits no JSON bracket, so it must charge
-        // neither a bracket level (W13-19) nor a Rust stack frame (a recursive arm here would let
-        // an `Option`-linked chain reach two Rust frames per bracket level, defeating the reason
-        // DEC-110 wanted a depth guard at all).
-        let mut v = v;
-        while let Some(h) = v.as_obj() {
-            let Obj::Enum {
-                variant_id,
-                payload,
-            } = self.heap.get(h)
-            else {
-                break;
-            };
-            if *variant_id != VID_SOME {
-                break;
-            }
-            v = payload.get(0);
-        }
-        match v.view() {
-            ValueView::Nil => self.json_variant(J::Null, Vec::new()),
-            ValueView::Bool(b) => self.json_variant(J::Bool, vec![Value::bool(b)]),
-            ValueView::Int(n) => self.json_variant(J::Int, vec![Value::int(n)]),
-            ValueView::Obj(h) => match self.heap.get(h).clone() {
-                Obj::FloatBox(f) => {
-                    let fv = self.box_float(f);
-                    self.json_variant(J::Num, vec![fv])
-                }
-                Obj::BigInt(n) => {
-                    let iv = self.make_int(n);
-                    self.json_variant(J::Int, vec![iv])
-                }
-                Obj::Str(s) => {
-                    let sv = self.alloc_str(s.to_string());
-                    self.json_variant(J::Str, vec![sv])
-                }
-                Obj::List(items) => self.json_arr(items.to_vec(), depth),
-                Obj::Tuple(items) => self.json_arr(items, depth),
-                Obj::Map(m) => {
-                    let inner = Self::json_enter(depth)?;
-                    let out = MapData::default();
-                    for (hk, k, val) in &m.entries {
-                        if self.val_str(k).is_none() {
-                            return Err(format!(
-                                "json.encode: object keys must be str, found {}",
-                                self.type_name(k)
-                            ));
-                        }
-                        let jv = self.json_of(val, inner)?;
-                        out.push(&self.heap, hk, k, jv);
-                    }
-                    let mv = Value::obj(self.heap.alloc(Obj::Map(out)));
-                    self.json_variant(J::Obj, vec![mv])
-                }
-                Obj::Struct { tid, fields } => {
-                    let inner = Self::json_enter(depth)?;
-                    let key = self.struct_name_of_tid(tid).to_string();
-                    let field_names = self
-                        .program
-                        .structs
-                        .get(&key)
-                        .map(|d| d.fields.clone())
-                        .unwrap_or_default();
-                    let field_vals: Vec<Value> = fields.to_vec();
-                    let out = MapData::default();
-                    for (fname, fval) in field_names.into_iter().zip(field_vals) {
-                        let key_v = self.alloc_str(fname);
-                        let hk = self.scalar_hash(key_v);
-                        let jv = self.json_of(fval, inner)?;
-                        out.push(&self.heap, hk, key_v, jv);
-                    }
-                    let mv = Value::obj(self.heap.alloc(Obj::Map(out)));
-                    self.json_variant(J::Obj, vec![mv])
-                }
-                Obj::Enum {
-                    variant_id,
-                    payload: _,
-                } => {
-                    let (ty, _) = self.enum_names(variant_id);
-                    if ty == "Json" {
-                        return Ok(v);
-                    }
-                    match variant_id {
-                        // `VID_SOME` is peeled at the top of this fn, before this match.
-                        VID_NONE_VARIANT => self.json_variant(J::Null, Vec::new()),
-                        VID_OK | VID_ERR => {
-                            Err(format!("json.encode: cannot encode {}", self.type_name(v)))
-                        }
-                        _ => Err(format!("json.encode: cannot encode enum {ty}")),
-                    }
-                }
-                Obj::Bytes(_)
-                | Obj::ByteArray(_)
-                | Obj::Iter { .. }
-                | Obj::Set(_)
-                | Obj::Cell(_)
-                | Obj::Func { .. }
-                | Obj::Closure { .. }
-                | Obj::Module(_)
-                | Obj::Native { .. }
-                | Obj::Builtin(_)
-                | Obj::Cffi(_)
-                | Obj::Ptr(_)
-                | Obj::Channel(_)
-                | Obj::Shared(_)
-                | Obj::RwShared(_)
-                | Obj::Atomic(_)
-                | Obj::AtomicInt(_)
-                | Obj::Socket(_)
-                | Obj::Udp(_)
-                | Obj::Listener(_)
-                | Obj::Writer(_)
-                | Obj::Reader(_)
-                | Obj::Child(_)
-                | Obj::Generator(_) => {
-                    Err(format!("json.encode: cannot encode {}", self.type_name(v)))
-                }
-            },
-        }
-    }
-
     /// The owned text of a str value, else `None`.
     pub(super) fn val_str(&self, v: Value) -> Option<String> {
+        self.str_of(v).map(str::to_string)
+    }
+
+    /// The text of a str value, else `None`.
+    pub(super) fn str_of(&self, v: Value) -> Option<&str> {
         let h = v.as_obj()?;
         match self.heap.get(h) {
-            Obj::Str(s) => Some(s.to_string()),
+            Obj::Str(s) => Some(s),
             Obj::Bytes(_)
             | Obj::ByteArray(_)
             | Obj::BigInt(_)

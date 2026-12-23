@@ -1,9 +1,6 @@
 # tests/chz/stdlib/json_test.chz — std.json depth guard + json.len's scalar fault.
 #
-# `parse` is recursive-descent in pure Chezzi, so nesting depth in the INPUT becomes call-stack
-# depth in the program; past `MAX_NEST_DEPTH` (2000, measured — the release binary dies at nesting
-# depth 5000 with a bare document) it now returns a clean `!e` instead of aborting the process
-# (`docs/contributing/gaps.md` W8-5). `stringify` has no `T!E` to put an error in, so it faults instead, with a
+# Past 2000 levels of nesting in the INPUT, `parse` returns a clean `!e` (`docs/contributing/gaps.md` W8-5). `stringify` has no `T!E` to put an error in, so it faults instead, with a
 # message naming the cause. `json.len` faults on the three scalar variants instead of silently
 # returning `0`. Run: `cargo run -- test tests/chz/`. Gated by `chz_suite_passes` (`tests/chz_suite.rs`).
 

@@ -413,10 +413,19 @@ fn run(name: &str, src: &str) -> (bool, String, String) {
     )
 }
 
+/// The std protocols that only a declared type satisfies: no operator calls their methods and no
+/// builtin answers them, so they have no `HOOKS` or `Unhooked` row.
+const DECLARED_ONLY: [(&str, &str); 3] = [
+    ("Sink", "what a `std.codec` format writes to"),
+    ("Source", "what a `std.codec` format reads from"),
+    ("_ToJson", "`std.json`'s private view of a `Schema` value"),
+];
+
 /// The decl column: each `HOOKS` and `Unhooked` protocol's method is the one own method of its std
 /// decl, and each other std protocol with a method has only static methods (`From[S]`) or only
 /// conversions keyed by their target (`Into[T]`'s `into(self) -> T`, called `x.into[T]()`; the
-/// checker's gate decides, `chezzi::checker::std_target_keyed_protocols`).
+/// checker's gate decides, `chezzi::checker::std_target_keyed_protocols`), or is in
+/// [`DECLARED_ONLY`].
 #[test]
 fn every_hook_method_is_its_std_decls_method() {
     let decls = std_decls();
@@ -452,10 +461,16 @@ fn every_hook_method_is_its_std_decls_method() {
             && !d.is_static
             && !target_keyed.contains(name)
             && !intrinsic.contains(name.as_str())
+            && !DECLARED_ONLY.iter().any(|(p, _)| p == name)
         {
             bad.push(format!(
                 "std protocol {name} has an instance method and no hook or Unhooked owner"
             ));
+        }
+    }
+    for (name, why) in DECLARED_ONLY {
+        if !decls.contains_key(name) || Owner::of(name).is_some() || intrinsic.contains(name) {
+            bad.push(format!("stale DECLARED_ONLY row {name} ({why})"));
         }
     }
     assert!(

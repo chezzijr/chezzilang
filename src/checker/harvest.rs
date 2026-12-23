@@ -730,7 +730,7 @@ impl Checker {
         }
         let outer_std = std::mem::replace(&mut self.current_module_is_stdlib, true);
         // A protocol sig may name a nominal type declared in a sibling std module (`Schema` names
-        // `Shape`/`Value` from `std.codec`): the harvest runs with no declaring module's
+        // `Decoder`/`Encoder` from `std.codec`): the harvest runs with no declaring module's
         // scope, so make every embedded std struct/enum name visible for the harvest only (the
         // caller's sets are restored below; `begin_module` clears them per module regardless).
         let outer_struct_names = std::mem::take(&mut self.struct_names);

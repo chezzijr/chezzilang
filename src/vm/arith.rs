@@ -440,7 +440,7 @@ impl Vm {
             | Op::Drain(_)
             | Op::Try
             | Op::JsonDecode(_)
-            | Op::JsonToValue
+            | Op::Json(_)
             | Op::ErrorOrigin
             | Op::NewList(_)
             | Op::NewTuple(_)
@@ -568,7 +568,7 @@ impl Vm {
                 | Op::Drain(_)
                 | Op::Try
                 | Op::JsonDecode(_)
-                | Op::JsonToValue
+                | Op::Json(_)
                 | Op::ErrorOrigin
                 | Op::NewList(_)
                 | Op::NewTuple(_)
@@ -904,7 +904,7 @@ impl Vm {
             | Op::Drain(_)
             | Op::Try
             | Op::JsonDecode(_)
-            | Op::JsonToValue
+            | Op::Json(_)
             | Op::ErrorOrigin
             | Op::NewList(_)
             | Op::NewTuple(_)
@@ -1035,7 +1035,7 @@ impl Vm {
             | Op::Drain(_)
             | Op::Try
             | Op::JsonDecode(_)
-            | Op::JsonToValue
+            | Op::Json(_)
             | Op::ErrorOrigin
             | Op::NewList(_)
             | Op::NewTuple(_)
@@ -1178,7 +1178,7 @@ impl Vm {
                         | Op::Drain(_)
                         | Op::Try
                         | Op::JsonDecode(_)
-                        | Op::JsonToValue
+                        | Op::Json(_)
                         | Op::ErrorOrigin
                         | Op::NewList(_)
                         | Op::NewTuple(_)

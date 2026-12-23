@@ -159,6 +159,9 @@ fn std_internal_names_are_hidden_from_user_modules() {
     );
     let want_methods: std::collections::BTreeSet<(String, String, String)> = [
         ("std.cancel", "Token", "_mark"),
+        ("std.codec", "JsonSink", "_value"),
+        ("std.codec", "JsonSink", "_begin"),
+        ("std.codec", "JsonSink", "_end"),
         ("std.concurrency.executor", "Executor", "_worker"),
         ("std.concurrency.broadcast", "Receiver", "_accept"),
         ("std.concurrency.broadcast", "Receiver", "_step"),
@@ -203,6 +206,7 @@ fn std_internal_names_are_hidden_from_user_modules() {
         ("std.concurrency.sync", "Event", "_st"),
         ("std.concurrency.sync", "Ticker", "_ticks"),
         ("std.concurrency.sync", "Ticker", "_stop"),
+        ("std.codec", "Decoder", "_prefix"),
     ]
     .iter()
     .map(|(m, o, n)| (m.to_string(), o.to_string(), n.to_string()))
@@ -213,7 +217,10 @@ fn std_internal_names_are_hidden_from_user_modules() {
     );
     let task = "import Executor from std.concurrency.executor\nimport std.cancel\nfn f(_: cancel.Token) -> int: return 1\nex := Executor.new(1)\nt := ex.submit(f)\n";
     let bcast = "import Broadcast from std.concurrency.broadcast\nb := Broadcast[int].new(2)\nrx := b.subscribe()\n";
+    let codec =
+        "import json_decoder from std.codec\nimport std.json\nd := json_decoder(json.Json.Null)\n";
     for (setup, recv, _ty, name) in [
+        (codec, "d", "Decoder", "_prefix"),
         (task, "t", "Task[int]", "_ch"),
         (task, "t", "Task[int]", "_out"),
         (task, "t", "Task[int]", "_state"),
@@ -260,6 +267,13 @@ fn std_internal_names_are_hidden_from_user_modules() {
         "'_mark' is private to module 'std.cancel'",
     );
     entry_ok("import std.cancel\nt := cancel.manual()\nt.cancel()\nassert t.cancelled()\n");
+    for call in ["_value(\"1\")", "_begin(\"[\")", "_end(\"]\")"] {
+        let name = leading_ident(call);
+        entry_rejects(
+            &format!("import JsonSink from std.codec\ns := JsonSink([], false, 0)\ns.{call}\n"),
+            &format!("'{name}' is private to module 'std.codec'"),
+        );
+    }
     // TICKET-288: a `Receiver`'s `_` methods are hidden as `Token._mark` is; `recv` stays public.
     for (call, name) in [("rx._accept(1)", "_accept"), ("rx._step(true)", "_step")] {
         entry_rejects(

@@ -7,6 +7,8 @@
 mod render;
 mod signature;
 
+pub(crate) use signature::expr_source;
+
 #[cfg(test)]
 mod tests;
 

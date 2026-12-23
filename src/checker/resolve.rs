@@ -437,7 +437,12 @@ impl Checker {
                     .collect()
             })
         };
-        match crate::checker::json_decode::from_ty(target, &shape, &mut Vec::new()) {
+        let schema = |key: &str| {
+            self.listed_protocols
+                .get(key)
+                .is_some_and(|listed| crate::base::json_desc::lists_schema(listed))
+        };
+        match crate::checker::json_decode::from_ty(target, &shape, &schema, &mut Vec::new()) {
             Ok(desc) => {
                 self.commit_resolution(id, Resolution::Decode(desc), span);
                 true

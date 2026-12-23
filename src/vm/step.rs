@@ -292,9 +292,7 @@ impl Vm {
                 let desc = desc.clone();
                 self.json_decode(&desc, span)?;
             }
-            Op::JsonToValue => {
-                self.json_to_value(span)?;
-            }
+            Op::Json(op) => self.json_op(*op, span)?,
             Op::ErrorOrigin => {
                 let recv = self.pop();
                 let origin = self.error_origin(recv);

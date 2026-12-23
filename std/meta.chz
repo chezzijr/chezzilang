@@ -33,6 +33,12 @@ struct Span:
     fn to_source(self) -> str:
         return "{self.line}:{self.col}"
 
+    # Encode the position in the macro wire format: `line:col`, then `:file` unless synthesized.
+    fn encode(self) -> str:
+        if self.file == 0:
+            return self.to_source()
+        return self.to_source() + ":{self.file}"
+
 # One statement of a generated body. Only statements a quote can capture are represented; any
 # other statement is refused with a compile error. `Ret(None)` is a bare `return`.
 enum Stmt:
@@ -97,7 +103,7 @@ struct Expr:
 
     # Encode the expression in wire form.
     fn encode(self) -> str:
-        return "(" + tag(self.kind) + " " + "{self.span.line}:{self.span.col}" + payload(self.kind) + ")"
+        return "(" + tag(self.kind) + " " + self.span.encode() + payload(self.kind) + ")"
 
 # ----- item views (M4): a macro reads a declaration as pure data ----------------------------
 
@@ -166,6 +172,10 @@ struct Field:
     span: Span
     # The field's doc comment, or empty when absent.
     doc: str = ""
+    # The field's default as syntax, or None when it has none. A default that a quotation cannot
+    # hold (a closure, a comprehension) is `ExprKind.Other(text)`: a macro can report it, not
+    # splice it.
+    default: Expr? = None
 
     # Render the field as `name: type`.
     fn to_source(self) -> str:
@@ -190,7 +200,7 @@ struct Param:
 
     # Encode the parameter in the macro wire format.
     fn encode(self) -> str:
-        return "(param " + wire(self.name) + " " + "{self.span.line}:{self.span.col}" + " " + wire(self.ty.text) + " " + "{self.ty.span.line}:{self.ty.span.col}" + ")"
+        return "(param " + wire(self.name) + " " + self.span.encode() + " " + wire(self.ty.text) + " " + self.ty.span.encode() + ")"
 
 # One protocol member signature as a macro sees it: its name, parameters, return
 # type, type parameter names, where bounds, optional body and span.
@@ -241,9 +251,9 @@ struct Member:
 
     # Encode the member in the macro wire format.
     fn encode(self) -> str:
-        out := "(member " + "{self.span.line}:{self.span.col} " + wire(self.name) + " " + wire(self.doc)
+        out := "(member " + self.span.encode() + " " + wire(self.name) + " " + wire(self.doc)
         out = out + " {self.params.len()}" + enc_params(self.params)
-        out = out + " " + wire(self.ret.text) + " " + "{self.ret.span.line}:{self.ret.span.col}"
+        out = out + " " + wire(self.ret.text) + " " + self.ret.span.encode()
         out = out + " " + enc_strs(self.type_params)
         out = out + " " + enc_strs(self.where_bounds)
         out = out + " " + enc_body(self.body)
@@ -393,7 +403,7 @@ fn pat_source(p: Pat) -> str:
                 return head
             return head + "(" + ", ".join(bindings) + ")"
         Pat.Str(s):
-            return "\"" + s + "\""
+            return quote_str(s)
         Pat.Wild:
             return "_"
 

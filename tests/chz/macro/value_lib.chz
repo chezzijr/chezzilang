@@ -1,0 +1,225 @@
+# Helper MODULE for the macro tests that write their own `Schema` derive: a JSON value tree and its
+# conversions from and to `std.json`. (No tests of its own; `chezzi test` ignores it.)
+
+import std.json
+
+# A decoded JSON value.
+enum Value:
+    # JSON null.
+    Null
+    # JSON boolean.
+    Bool(bool)
+    # JSON integer.
+    Int(int)
+    # JSON floating-point number.
+    Float(float)
+    # JSON string.
+    Str(str)
+    # JSON array.
+    Arr(List[Value])
+    # JSON object.
+    Obj(Map[str, Value])
+
+    # The value's shape as a word, for a diagnostic ("expected an int, found str").
+    fn kind(self) -> str:
+        match self:
+            Value.Null:
+                return "null"
+            Value.Bool(_):
+                return "bool"
+            Value.Int(_):
+                return "int"
+            Value.Float(_):
+                return "float"
+            Value.Str(_):
+                return "str"
+            Value.Arr(_):
+                return "list"
+            Value.Obj(_):
+                return "object"
+
+    # The member `name` of this object; an error when this is not an object or the key is absent.
+    fn field(self, name: str) -> Value!:
+        match self:
+            Value.Obj(m):
+                match m.get(name):
+                    ?v:
+                        return ?v
+                    None:
+                        return !("missing field '" + name + "'")
+            Value.Null:
+                return !("expected an object for field '" + name + "', found null")
+            Value.Bool(_):
+                return !("expected an object for field '" + name + "', found bool")
+            Value.Int(_):
+                return !("expected an object for field '" + name + "', found int")
+            Value.Float(_):
+                return !("expected an object for field '" + name + "', found float")
+            Value.Str(_):
+                return !("expected an object for field '" + name + "', found str")
+            Value.Arr(_):
+                return !("expected an object for field '" + name + "', found list")
+
+    # The value as an int, or an error naming the actual value kind.
+    fn as_int(self) -> int!:
+        match self:
+            Value.Int(n):
+                return ?n
+            Value.Null:
+                return !"expected an int, found null"
+            Value.Bool(_):
+                return !"expected an int, found bool"
+            Value.Float(_):
+                return !"expected an int, found float"
+            Value.Str(_):
+                return !"expected an int, found str"
+            Value.Arr(_):
+                return !"expected an int, found list"
+            Value.Obj(_):
+                return !"expected an int, found object"
+
+    # An int widens to float (the language's one-way numeric rule), so `1` decodes into a float.
+    fn as_float(self) -> float!:
+        match self:
+            Value.Float(f):
+                return ?f
+            Value.Int(n):
+                return ?n.to_float()
+            Value.Null:
+                return !"expected a float, found null"
+            Value.Bool(_):
+                return !"expected a float, found bool"
+            Value.Str(_):
+                return !"expected a float, found str"
+            Value.Arr(_):
+                return !"expected a float, found list"
+            Value.Obj(_):
+                return !"expected a float, found object"
+
+    # The value as a str, or an error naming the actual value kind.
+    fn as_str(self) -> str!:
+        match self:
+            Value.Str(s):
+                return ?s
+            Value.Null:
+                return !"expected a str, found null"
+            Value.Bool(_):
+                return !"expected a str, found bool"
+            Value.Int(_):
+                return !"expected a str, found int"
+            Value.Float(_):
+                return !"expected a str, found float"
+            Value.Arr(_):
+                return !"expected a str, found list"
+            Value.Obj(_):
+                return !"expected a str, found object"
+
+    # The value as a bool, or an error naming the actual value kind.
+    fn as_bool(self) -> bool!:
+        match self:
+            Value.Bool(b):
+                return ?b
+            Value.Null:
+                return !"expected a bool, found null"
+            Value.Int(_):
+                return !"expected a bool, found int"
+            Value.Float(_):
+                return !"expected a bool, found float"
+            Value.Str(_):
+                return !"expected a bool, found str"
+            Value.Arr(_):
+                return !"expected a bool, found list"
+            Value.Obj(_):
+                return !"expected a bool, found object"
+
+    # The `i`-th element of a multi-payload list, requiring exactly `n` elements. A multi-payload
+    # variant travels as a JSON list, so a wrong arity (either direction) or a non-list payload is a
+    # decode error here, never a fault at indexing.
+    fn payload_elem(self, i: int, n: int) -> Value!:
+        match self:
+            Value.Arr(xs):
+                if xs.len() != n:
+                    return !("expected {n} payload elements, found {xs.len()}")
+                return ?xs[i]
+            Value.Null:
+                return !"expected a payload list, found null"
+            Value.Bool(_):
+                return !"expected a payload list, found bool"
+            Value.Int(_):
+                return !"expected a payload list, found int"
+            Value.Float(_):
+                return !"expected a payload list, found float"
+            Value.Str(_):
+                return !"expected a payload list, found str"
+            Value.Obj(_):
+                return !"expected a payload list, found object"
+
+    # The variant tag a document names: a unit variant is the bare string, a payload variant an
+    # object with the variant as its one key. Anything else is `""`, so no variant matches.
+    fn tag(self) -> str:
+        match self:
+            Value.Str(s):
+                return s
+            Value.Obj(m):
+                for k, _ in m:
+                    return k
+                return ""
+            Value.Null:
+                return ""
+            Value.Bool(_):
+                return ""
+            Value.Int(_):
+                return ""
+            Value.Float(_):
+                return ""
+            Value.Arr(_):
+                return ""
+
+# Convert a codec Value into a json.Json tree.
+fn json_of_value(v: Value) -> json.Json!:
+    match v:
+        Value.Null:
+            return ?json.Json.Null
+        Value.Bool(b):
+            return ?json.Json.Bool(b)
+        Value.Int(n):
+            return ?json.Json.Int(n)
+        Value.Float(f):
+            return ?json.Json.Num(f)
+        Value.Str(s):
+            return ?json.Json.Str(s)
+        Value.Arr(xs):
+            out: List[json.Json] = []
+            for x in xs:
+                out.push(json_of_value(x)?)
+            return ?json.Json.Arr(out)
+        Value.Obj(m):
+            out: Map[str, json.Json] = {}
+            for k, v in m:
+                out[k] = json_of_value(v)?
+            return ?json.Json.Obj(out)
+
+# `std.json`'s tree as a `Value`. Every JSON shape maps one-to-one; the only failing case is a
+# defect in the parser, so the `!` channel carries it rather than a panic.
+fn value_of(j: json.Json) -> Value!:
+    match j:
+        json.Json.Null:
+            return ?Value.Null
+        json.Json.Bool(b):
+            return ?Value.Bool(b)
+        json.Json.Int(n):
+            return ?Value.Int(n)
+        json.Json.Num(f):
+            return ?Value.Float(f)
+        json.Json.Str(s):
+            return ?Value.Str(s)
+        json.Json.Arr(xs):
+            out: List[Value] = []
+            for x in xs:
+                out.push(value_of(x)?)
+            return ?Value.Arr(out)
+        json.Json.Obj(m):
+            out: Map[str, Value] = {}
+            for k, v in m:
+                out[k] = value_of(v)?
+            return ?Value.Obj(out)

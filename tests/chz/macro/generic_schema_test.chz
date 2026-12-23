@@ -15,7 +15,8 @@
 import std.meta
 import Item from std.meta
 import std.json
-import Shape, ShapeField, Value, value_of, json_of_value from std.codec
+import Shape, ShapeField from std.codec
+import Value, value_of, json_of_value from value_lib
 
 protocol Schema:
     @generated_by(derive_generic)

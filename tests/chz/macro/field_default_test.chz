@@ -1,0 +1,77 @@
+# `Field.default`: a derive reads a field's default as syntax, captured by the rules of `@quote:`.
+
+import std.meta
+import Item from std.meta
+
+protocol Defaulted:
+    @generated_by(derive_defaults)
+    # Each field's default as source text, or `-` for a field without one.
+    fn defaults() -> List[str]
+    @generated_by(derive_defaults)
+    # A value built from the defaults alone; a field without one gets `0`.
+    fn blank() -> Self
+
+BASE := 40
+
+fn twice(n: int) -> int:
+    return n * 2
+
+struct Config(Defaulted):
+    id: int
+    n: int = 40 + 2
+    name: str = "a\"b"
+    base: int = BASE
+    called: int = twice(BASE)
+    low: int = -1
+    tags: List[str] = ["x", "y"]
+    note: str? = None
+
+# A default that a quotation cannot hold does not stop a macro that never reads it.
+struct Opaque(Defaulted):
+    n: int = 1
+    squares: List[int] = [x * x for x in 0..3]
+    label: str = "n{BASE}"
+
+@macro
+fn derive_defaults(sig: std.meta.Member, item: Item) -> std.meta.Expr:
+    match item:
+        Item.Struct(s):
+            texts: List[std.meta.Expr] = []
+            values: List[std.meta.Expr] = []
+            opaque := false
+            for f in s.fields:
+                text := "-"
+                value := @quote: 0
+                match f.default:
+                    ?e:
+                        text = e.to_source()
+                        value = e
+                        match e.kind:
+                            std.meta.ExprKind.Other(_):
+                                text = "other"
+                                opaque = true
+                            _:
+                                pass
+                    None:
+                        pass
+                texts.push(std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Str(text)))
+                values.push(value)
+            if sig.name == "defaults":
+                return @quote: [$(texts...)]
+            if opaque:
+                return @quote: $(std.meta.ident(s.name))()
+            return @quote: $(std.meta.ident(s.name))($(values...))
+        Item.Enum(e):
+            return std.meta.compile_error("a struct only", e.span)
+
+test fn a_default_reaches_the_macro_as_syntax_and_a_missing_one_as_none():
+    assert Config.defaults() == [
+        "-", "40 + 2", "\"a\\\"b\"", "BASE", "twice(BASE)", "-1", "[\"x\", \"y\"]", "None"
+    ]
+
+test fn a_default_spliced_into_generated_code_evaluates_like_the_written_one():
+    assert Config.blank() == Config(0)
+
+test fn a_default_a_quotation_cannot_hold_arrives_as_other():
+    assert Opaque.defaults() == ["1", "other", "other"]
+    assert Opaque.blank().squares == [0, 1, 4]

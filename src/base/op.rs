@@ -117,11 +117,33 @@ pub enum DrainStep {
     Next,
 }
 
+/// What `Op::Json` does with its operand: the runtime half of the `std.json` fn of the same name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JsonOp {
+    /// `[str] → [Json!]`
+    Parse,
+    /// `[Json] → [str]`
+    Stringify,
+    /// `[str] → [str]`, a JSON string literal
+    Escape,
+    /// `[any value, fill] → [str]`. A value whose type lists `std.codec`'s `Schema` writes its own
+    /// text, so with one inside, this ends as a call of `fill`: `std.json`'s fn that takes the text up
+    /// to the first such value, and each one with the text after it.
+    Encode,
+    /// `[JSON text] → [it]`, or `json.encode`'s depth fault: a `Schema` value's own text counts its
+    /// nesting from zero, so only the joined text shows how deep it is.
+    Nested,
+}
+
 /// The opcode a bodyless `native fn` of a compiled std module lowers to: such a decl names an engine
 /// operation, not a native member. `None` for every other name (a prelude builtin, say).
 pub fn native_decl_op(name: &str) -> Option<Op> {
     match name {
-        "_to_json" => Some(Op::JsonToValue),
+        "_parse" => Some(Op::Json(JsonOp::Parse)),
+        "_stringify" => Some(Op::Json(JsonOp::Stringify)),
+        "_escape" => Some(Op::Json(JsonOp::Escape)),
+        "_encode" => Some(Op::Json(JsonOp::Encode)),
+        "_nested" => Some(Op::Json(JsonOp::Nested)),
         "_origin_of" => Some(Op::ErrorOrigin),
         _ => None,
     }
@@ -360,12 +382,16 @@ pub enum Op {
     /// `Result[Json]` produced by `json.parse(s)`. Pops it and pushes `Result[T]`: if the parse
     /// errored, the `Err` passes through; otherwise the inner `Json` is coerced against the
     /// descriptor (→ `Ok(value)` or `Err(msg)`).
-    JsonDecode(crate::base::json_desc::TypeDescriptor<crate::base::json_desc::DefaultThunk>),
-    /// `json.encode(x)`'s runtime seam (`std/json.chz`'s bodyless `native fn _to_json`). Pops one
-    /// runtime value and pushes the `Json` enum tree that `std.json`'s own `stringify` then renders
-    /// — `encode` is `stringify(_to_json(x))` in Chezzi, so number/string formatting have exactly
-    /// one implementation.
-    JsonToValue,
+    JsonDecode(
+        crate::base::json_desc::TypeDescriptor<
+            crate::base::json_desc::DecodeThunk,
+            crate::base::json_desc::DecodeThunk,
+        >,
+    ),
+    /// A `std/json.chz` bodyless `native fn` (`_parse`, `_stringify`, `_escape`, `_encode`,
+    /// `_nested`): pops its arguments, pushes its result (`vm/json_text.rs`). Runs to its end with no safepoint;
+    /// [`JsonOp::Encode`] can then push a frame, as `Call` does.
+    Json(JsonOp),
     /// `Error.origin`'s engine seam (`std/prelude.chz`'s bodyless `native fn _origin_of`). Pops the
     /// receiver and pushes its stored first-error stamp as `Location?` — `Some(Location(line, col,
     /// file))`, or `None` when it was never made an error (or was made inside the stdlib).
@@ -826,6 +852,9 @@ pub struct Program {
     pub hooks_struct: Vec<u32>,
     /// The enum twin of [`Self::hooks_struct`], indexed by `variant_id`.
     pub hooks_enum: Vec<u32>,
+    /// The runtime keys of the types that list `std.codec`'s `Schema`
+    /// ([`crate::base::json_desc::lists_schema`]): `json.encode` leaves their text to `to_json`.
+    pub schema_types: std::collections::HashSet<String>,
     /// M19 Phase 4 — number of struct-field inline-cache sites (dense ids `0..field_ic_sites`
     /// baked into `GetField`/`SetField` ops). The VM pre-sizes its per-`Vm` `field_ic` vector to
     /// this length. Carries no heap state, so it is never snapshotted or swapped.

@@ -149,6 +149,27 @@ pub fn meta_member_name(stmts: &[Stmt], member: &str) -> Option<String> {
     meta_member_names(stmts, member).into_iter().next()
 }
 
+/// The AST that builds `e` as a `std.meta.Expr` value, under the capture rules of `@quote: e`; an
+/// error when a quotation cannot hold `e`. `expr`, `span` and `kind` spell `std.meta`'s `Expr`, `Span`
+/// and `ExprKind` in the module the result goes to.
+pub fn capture_expr(
+    e: Expr,
+    expr: String,
+    span: String,
+    kind: String,
+) -> Result<Expr, ResolveError> {
+    let access = MetaAccess {
+        expr,
+        span,
+        kind,
+        stmt: None,
+        member: None,
+        param: None,
+        type_expr: None,
+    };
+    lower(e, Pos::Expr, &access)
+}
+
 /// Lower one `@quote:` expression to the AST that builds its `std.meta.Expr` value.
 pub(super) fn lower_quote(quote: Quote, access: Option<&MetaAccess>) -> Result<Expr, ResolveError> {
     let Some(access) = access else {
@@ -669,15 +690,7 @@ fn some(a: &MetaAccess, span: Span, variant: &str, args: Vec<Expr>) -> Expr {
 
 /// `Expr(span, kind)` — one captured node.
 fn expr_node(span: Span, kind: Expr, a: &MetaAccess) -> Expr {
-    let span_value = call(
-        &a.span,
-        vec![
-            int_lit(i64::from(span.line), span),
-            int_lit(i64::from(span.col), span),
-        ],
-        span,
-    );
-    call(&a.expr, vec![span_value, kind], span)
+    call(&a.expr, vec![span_cell(span, a), kind], span)
 }
 
 fn call(path: &str, args: Vec<Expr>, span: Span) -> Expr {

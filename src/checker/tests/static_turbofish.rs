@@ -1065,7 +1065,7 @@ fn prelude_table_is_single_source_of_truth() {
     let mut parsed_names: BTreeSet<&str> = BTreeSet::new();
     for s in &prelude_mod.ast.stmts {
         if let StmtKind::Native(d) = &s.kind {
-            // A compiler-op seam (`std.json`'s `_to_json`, `std/prelude.chz`'s `_origin_of`) names
+            // A compiler-op seam (`std.json`'s `_encode`, `std/prelude.chz`'s `_origin_of`) names
             // an engine operation, not a builtin: the backend lowers its call site.
             if crate::base::op::native_decl_op(&d.name).is_some() {
                 continue;
