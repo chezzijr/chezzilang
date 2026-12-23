@@ -24,15 +24,16 @@
 //! hold none. A macro may be declared in another module of the graph and imported by name (`import m
 //! from derive`, M12/D26): the runner then keeps the DEFINING module's reachable fns and
 //! sandbox-checks its imports. The driver always lives in the entry, so one program serves every use
-//! of a macro in the graph. A macro may not call another macro (macro-generated macros are a
-//! non-goal).
+//! of a macro in the graph. A macro's result may hold macro calls (`macro_expand/calls.rs`); the code
+//! that the macro itself runs may not.
 
 use crate::ast::{
-    Attr, Bound, Expr, ExprKind, FnDecl, Import, MacroCallInfo, MethodSig, NodeId, Param, Pattern,
-    Quote, Span, Stmt, StmtKind, Type, TypeParam, type_param_text, type_source, visit_exprs,
-    visit_exprs_in_block, visit_exprs_in_block_all,
+    Attr, Block, Bound, Expr, ExprKind, FnDecl, Import, MacroCallInfo, MethodSig, NodeId, Param,
+    Pattern, Quote, SourceText, Span, Stmt, StmtKind, Type, TypeParam, type_param_text,
+    type_source, visit_exprs, visit_exprs_in_block, visit_exprs_in_block_all,
 };
 use crate::base::module_id::{ModuleId, ResolvedImport};
+use crate::desugar::as_block;
 use crate::native::HostConfig;
 use crate::resolver::{ModuleGraph, ResolveError};
 use crate::vm::{on_vm_stack, run_built_entries_with_fuel};
@@ -108,125 +109,51 @@ fn expand_impl(
     let user: Vec<usize> = (0..graph.modules.len())
         .filter(|&i| !graph.modules[i].is_std())
         .collect();
+    // One for the whole expansion run: deterministic per compilation, unique across every macro
+    // spelling and batch in it (splice hygiene, productionization item 5).
+    let mut fresh = Fresh::default();
     for &module in &user {
         // Before anything reads the module: give its quotes an unshadowable spelling of std.meta.
         bind_meta_alias(graph, module);
-        refuse_nested_macros(&mut graph.modules[module].ast.stmts)?;
+        let stmts = &mut graph.modules[module].ast.stmts;
+        fresh.count_written(stmts);
+        for stmt in stmts {
+            if let StmtKind::Fn(decl) = &stmt.kind
+                && decl.attrs.iter().any(|a| a.name == "macro")
+                && let Err(e) = refuse_run_calls(stmt, "a macro")
+            {
+                return Err(in_module(graph, module, e));
+            }
+        }
     }
-    // One fresh-name counter for the whole expansion run: deterministic per compilation, unique
-    // across every macro spelling and batch in it (splice hygiene, productionization item 5).
-    let mut fresh = 0u32;
     // Reports are collected with their spans and emitted SORTED: expansion runs in phases
     // (generated members first, then one batch per macro spelling), so emission order is not
     // source order, and the contract is source order.
     let mut entries: Vec<(Span, String)> = Vec::new();
+    let mut calls = Calls::default();
     // D5: attributes run BEFORE any derive reads them (and before generated members expand).
-    expand_attribute_macros(graph, &mut fresh, &mut entries, with_source)?;
-    generated::expand_generated_members(graph, entry, &mut fresh, &mut entries, with_source)?;
-    // Each expansion removes one call site and splices a node with no macro call in it (the wire
-    // form has no macro tag), so the loop is bounded by the call sites present at the start. One
-    // runner program serves EVERY call site of one macro spelling, in every module, so N sites cost
-    // one compile, not N (productionization item 4).
-    let mut budget = 64;
-    for &module in &user {
-        budget += count_calls(&mut graph.modules[module].ast.stmts);
+    expand_attribute_macros(graph, &mut calls, &mut fresh, &mut entries, with_source)?;
+    generated::expand_generated_members(
+        graph,
+        entry,
+        &mut calls,
+        &mut fresh,
+        &mut entries,
+        with_source,
+    )?;
+    expand_calls(
+        graph,
+        None,
+        &mut calls,
+        &mut fresh,
+        &mut entries,
+        with_source,
+    )?;
+    entries.sort_by_key(|(span, _)| (span.line, span.col));
+    for (_, line) in &entries {
+        report(line);
     }
-    loop {
-        let Some((scope, first)) = user.iter().find_map(|&module| {
-            first_call(&mut graph.modules[module].ast.stmts).map(|c| (module, c))
-        }) else {
-            entries.sort_by_key(|(span, _)| (span.line, span.col));
-            for (_, line) in &entries {
-                report(line);
-            }
-            return Ok(());
-        };
-        let name = first.name;
-        let m = resolve_macro(graph, scope, &name, first.name_span)?;
-        let mut calls: Vec<(usize, MacroCallInfo)> = Vec::new();
-        for &module in &user {
-            let here = calls_named(&mut graph.modules[module].ast.stmts, &name);
-            // The same spelling may name another macro there; that one gets its own program.
-            let same = here.first().is_some_and(|c| {
-                resolve_macro(graph, module, &name, c.name_span).is_ok_and(|other| other == m)
-            });
-            if same {
-                calls.extend(here.into_iter().map(|c| (module, c)));
-            }
-        }
-        if budget < calls.len() {
-            return Err(err(
-                first.span,
-                "macro expansion did not terminate: the expansion budget was exhausted".to_string(),
-            ));
-        }
-        budget -= calls.len();
-        let jobs: Vec<Job> = calls
-            .iter()
-            .map(|(module, c)| Job {
-                span: c.span,
-                module: *module,
-                args: quote_args(&c.args),
-            })
-            .collect();
-        let driver = format!("$macro_batch_{}", first.id.0);
-        let values = run_batch(
-            graph,
-            entry,
-            &m,
-            &name,
-            first.name_span,
-            &jobs,
-            &driver,
-            &mut fresh,
-            with_source,
-            // A call's arguments are quoted source; only a generated member builds `Item` views.
-            false,
-        )?;
-        for ((module, call), (value, sources)) in calls.iter().zip(values) {
-            let source = sources.join("\n");
-            if *module == entry && !source.is_empty() {
-                entries.push((
-                    call.span,
-                    format!(
-                        "{}:{} @{} -> {}",
-                        call.span.line, call.span.col, name, source
-                    ),
-                ));
-            }
-            let value = match value {
-                Decoded::Expr(e) => e,
-                Decoded::Block(_) => {
-                    return Err(err(
-                        call.span,
-                        "an expression macro's result must be one expression; a `@quote:` block \
-                         is only legal as a `@generated_by` member body"
-                            .to_string(),
-                    ));
-                }
-                Decoded::Member(_) => {
-                    unreachable!("decode_lines aggregates a member into Members")
-                }
-                Decoded::Members(_) => {
-                    return Err(err(
-                        call.span,
-                        "a macro that returns members can only expand a `@generated_by` member; \
-                         an expression call site needs one expression"
-                            .to_string(),
-                    ));
-                }
-                Decoded::Attr(_) | Decoded::Attrs(_) => {
-                    return Err(err(
-                        call.span,
-                        "a macro that returns an attribute can only decorate a declaration; an \
-                         expression call site needs one expression"
-                            .to_string(),
-                    ));
-                }
-            };
-            replace_by_id(&mut graph.modules[*module].ast.stmts, call.id, value);
-        }
-    }
+    Ok(())
 }
 
 /// Resolve `entry` and expand its macros (resolve → expand → desugar). The CLI's one builder.
@@ -265,102 +192,29 @@ pub fn compile_entry(
     crate::compiler::compile_graph(&graph)
 }
 
-/// A macro's own body may not call a macro: the runner would need to expand the inner call first,
-/// which is macro-generated macros (a stated non-goal).
-fn refuse_nested_macros(stmts: &mut [Stmt]) -> Result<(), ResolveError> {
-    for stmt in stmts.iter_mut() {
-        if let StmtKind::Fn(decl) = &mut stmt.kind
-            && decl.attrs.iter().any(|a| a.name == "macro")
-            && let Some(inner) = first_call(&mut decl.body)
-        {
-            return Err(err(
-                inner.span,
-                format!(
-                    "a macro may not call another macro (`@{}`); macro-generated macros are out of                      scope",
-                    inner.name
-                ),
-            ));
-        }
+/// `e` with the path of `module`, when that is not the entry.
+fn in_module(graph: &ModuleGraph, module: usize, mut e: ResolveError) -> ResolveError {
+    if module + 1 != graph.modules.len() {
+        e.path = Some(graph.modules[module].id.0.clone());
+        e.module = Some(graph.modules[module].label());
     }
-    Ok(())
+    e
 }
 
-/// The first `MacroCall` in source order, cloned out of the tree.
-fn first_call(stmts: &mut [Stmt]) -> Option<MacroCallInfo> {
-    let mut found = None;
-    visit_exprs_in_block(stmts, &mut |e| {
-        if let ExprKind::MacroCall {
-            name,
-            name_span,
-            args,
-        } = &e.kind
-        {
-            found = Some(MacroCallInfo {
-                id: e.id,
-                name: name.clone(),
-                name_span: *name_span,
-                args: args.clone(),
-                span: e.span,
-            });
-            false
-        } else {
-            true
-        }
-    });
-    found
-}
-
-/// How many `MacroCall` nodes the tree holds.
-fn count_calls(stmts: &mut [Stmt]) -> usize {
-    let mut n = 0;
-    visit_exprs_in_block(stmts, &mut |e| {
-        if matches!(e.kind, ExprKind::MacroCall { .. }) {
-            n += 1;
-        }
-        true
-    });
-    n
-}
-
-/// Every `MacroCall` named `name`, in source order, cloned out of the tree.
-fn calls_named(stmts: &mut [Stmt], name: &str) -> Vec<MacroCallInfo> {
-    let mut found = Vec::new();
-    visit_exprs_in_block(stmts, &mut |e| {
-        if let ExprKind::MacroCall {
-            name: n,
-            name_span,
-            args,
-        } = &e.kind
-            && n == name
-        {
-            found.push(MacroCallInfo {
-                id: e.id,
-                name: n.clone(),
-                name_span: *name_span,
-                args: args.clone(),
-                span: e.span,
-            });
-        }
-        true
-    });
-    found
-}
-
-/// Replace the expression whose id is `id` with `value`.
-fn replace_by_id(stmts: &mut [Stmt], id: NodeId, value: Expr) -> bool {
-    let mut done = false;
-    visit_exprs_in_block(stmts, &mut |e| {
-        // `NodeId`'s `PartialEq` is deliberately ALWAYS true (equality-neutral AST), so compare the
-        // raw id: `e.id == id` would replace the first expression visited, not the call.
-        if e.id.0 == id.0 {
-            *e = value.clone();
-            done = true;
-            false
-        } else {
-            true
-        }
-    });
-    done
+/// Refuse a call in code that runs in the runner: `who` would need the result while the macros still
+/// expand. A call in a quote is no such code.
+fn refuse_run_calls(stmt: &Stmt, who: &str) -> Result<(), ResolveError> {
+    match outer_calls(&mut vec![stmt.clone()]).first() {
+        Some(inner) => Err(err(
+            inner.span,
+            format!(
+                "{who} may not call another macro (`@{}`) while it runs: put the call in the \
+                 `@quote:` that the macro returns",
+                inner.name
+            ),
+        )),
+        None => Ok(()),
+    }
 }
 
 // ----- rendering views to std.meta constructor calls ---------------------------------------
@@ -428,18 +282,37 @@ struct MacroRef {
     decl_name: String,
 }
 
-/// Resolve `name` (the spelling at the call site) in module `scope` to its declaring module.
-///
-/// A same-module top-level fn wins, because a module's own declaration shadows an import. Otherwise
-/// the name must be bound by a `from`-import whose target module declares it.
+/// Resolve `name` (the spelling at the call site) in module `scope` to its declaring module. A name that
+/// a quote wrote is the macro that the quote's module binds; when that module binds none, the caller's.
 fn resolve_macro(
     graph: &ModuleGraph,
     scope: usize,
     name: &str,
     span: Span,
 ) -> Result<MacroRef, ResolveError> {
+    let (home, name) =
+        names::split_quoted(graph, name).map_or((None, name), |(home, _, bare)| (Some(home), bare));
+    let quoted = home.and_then(|home| bound_macro(graph, home, name));
+    quoted
+        .or_else(|| bound_macro(graph, scope, name))
+        .ok_or_else(|| {
+            err(
+                span,
+                format!(
+                    "unknown macro `@{name}`: no top-level fn `{name}` in this module or in a \
+                     module it imports by name"
+                ),
+            )
+        })
+}
+
+/// What module `scope` binds `name` to.
+///
+/// A same-module top-level fn wins, because a module's own declaration shadows an import. Otherwise
+/// the name must be bound by a `from`-import whose target module declares it.
+fn bound_macro(graph: &ModuleGraph, scope: usize, name: &str) -> Option<MacroRef> {
     if declares_fn(&graph.modules[scope].ast.stmts, name) {
-        return Ok(MacroRef {
+        return Some(MacroRef {
             home: scope,
             decl_name: name.to_string(),
         });
@@ -457,18 +330,12 @@ fn resolve_macro(
         let Some(home) = graph.modules.iter().position(|m| m.id == ri.target) else {
             continue;
         };
-        return Ok(MacroRef {
+        return Some(MacroRef {
             home,
             decl_name: member.clone(),
         });
     }
-    Err(err(
-        span,
-        format!(
-            "unknown macro `@{name}`: no top-level fn `{name}` in this module or in a module it \
-             imports by name"
-        ),
-    ))
+    None
 }
 
 /// Does the module declare a top-level fn `name`?
@@ -489,21 +356,39 @@ struct Job {
 
 /// A `@macro` call's arguments are source expressions: each is captured as a syntax value by wrapping
 /// it in a quotation that the call site's module lowers, so a spliced hole keeps the caller's span.
-fn quote_args(args: &[Expr]) -> Vec<Expr> {
-    args.iter()
-        .map(|arg| {
-            Expr::new(
-                ExprKind::Quote(Box::new(Quote {
-                    body: vec![Stmt {
-                        kind: StmtKind::Expr(arg.clone()),
-                        span: arg.span,
-                    }],
-                    span: arg.span,
-                })),
-                arg.span,
-            )
-        })
-        .collect()
+fn quote_args(args: &[Expr], sources: &[SourceText]) -> Result<Vec<Expr>, ResolveError> {
+    let mut out = Vec::with_capacity(args.len());
+    for (i, arg) in args.iter().enumerate() {
+        let mut nested = None;
+        visit_exprs(&mut arg.clone(), &mut |x| {
+            if matches!(&x.kind, ExprKind::Quote(q) if q.written) {
+                nested = Some(x.span);
+            }
+            nested.is_none()
+        });
+        if let Some(span) = nested {
+            let message = "a macro argument cannot hold an `@quote:`";
+            return Err(err(span, message.to_string()));
+        }
+        out.push(quote_expr(arg, sources.get(i).cloned()));
+    }
+    Ok(out)
+}
+
+/// `e` in a quotation, with its text.
+fn quote_expr(e: &Expr, source: Option<SourceText>) -> Expr {
+    Expr::new(
+        ExprKind::Quote(Box::new(Quote {
+            body: vec![Stmt {
+                kind: StmtKind::Expr(e.clone()),
+                span: e.span,
+            }],
+            span: e.span,
+            source,
+            written: false,
+        })),
+        e.span,
+    )
 }
 
 /// Run macro `m` once per job in ONE runner program and decode every result, in job order.
@@ -511,7 +396,8 @@ fn quote_args(args: &[Expr]) -> Vec<Expr> {
 /// Compiling the reduced graph and starting a VM is ~12 ms of a ~16 ms call site, so N call sites of
 /// one macro share one compile (productionization item 4). Each job's arguments are embedded in the
 /// driver, so jobs must belong to the same macro spelling. Every name in a job's output is noted in
-/// `graph` here, so the program of the next macro has the bodies that output reaches.
+/// `graph` here, so the program of the next macro has the bodies that output reaches. `as_argument` keeps
+/// the results in the form of code that a macro takes as an argument next ([`template::fill`]).
 #[allow(clippy::too_many_arguments)]
 fn run_batch(
     graph: &mut ModuleGraph,
@@ -521,9 +407,10 @@ fn run_batch(
     name_span: Span,
     jobs: &[Job],
     driver: &str,
-    fresh: &mut u32,
+    fresh: &mut Fresh,
     with_source: bool,
     needs_item: bool,
+    as_argument: bool,
 ) -> Result<Vec<(Decoded, Vec<String>)>, ResolveError> {
     let home = m.home;
     let driver = driver.to_string();
@@ -564,7 +451,7 @@ fn run_batch(
     // entry binds it through a synthesized from-import under an unspellable alias (T1, D40), so no
     // user binding can shadow it and the user imports only the PROTOCOL.
     let callee = if home == entry {
-        call_name.to_string()
+        m.decl_name.clone()
     } else {
         format!("$macro_call_{}_{home}", m.decl_name)
     };
@@ -584,7 +471,7 @@ fn run_batch(
     }
     if home == entry {
         let mut reduced = check_reduce(stmts, &kept, &table, &runner, entry);
-        refuse_nested_calls(&mut reduced)?;
+        refuse_nested_calls(&reduced)?;
         reduced.extend(driver_stmts(&callee, &spots, &driver, with_source, shape));
         runner.modules[entry].ast.stmts = reduced;
         inject_meta_alias(&mut runner, entry);
@@ -611,8 +498,8 @@ fn run_batch(
             });
             kept.fns.insert(exported.clone());
         }
-        let mut reduced = check_reduce_home(stmts, &kept, &table, &imported, &runner, home);
-        refuse_nested_calls(&mut reduced)?;
+        let reduced = check_reduce_home(stmts, &kept, &table, &imported, &runner, home);
+        refuse_nested_calls(&reduced)?;
         runner.modules[home].ast.stmts = reduced;
         let entry_stmts = std::mem::take(&mut runner.modules[entry].ast.stmts);
         let mut entry_out = check_reduce(entry_stmts, &Kept::default(), &table, &runner, entry);
@@ -626,13 +513,13 @@ fn run_batch(
     }
     bind_meta_alias(&mut runner, entry);
     let call_span = jobs.first().map(|j| j.span).unwrap_or(name_span);
-    crate::desugar::run(&mut runner).map_err(|e| {
+    let templates = crate::desugar::run_reduced(&mut runner, graph).map_err(|e| {
         // Keep the offending node's span (an argument's closure, a helper's quote), which is what
         // makes a batched failure point at the right site; a synthesized span falls back to the call.
         let span = if e.span.line == 0 && e.span.col == 0 {
             call_span
         } else {
-            e.span
+            e.span.in_copy(0)
         };
         let mut d = err(span, e.message);
         if home != entry && d.span.file == runner.modules[home].file {
@@ -650,11 +537,11 @@ fn run_batch(
         let home_file = runner.modules[home].file;
         let first = errs
             .iter()
-            .find(|e| e.span.file == home_file)
+            .find(|e| e.span.source_file() == home_file)
             .unwrap_or(&errs[0]);
         let mut e = err(first.span, first.message.clone());
         // A span in ANOTHER module than the entry is meaningless without its file name.
-        if home != entry && first.span.file == home_file {
+        if home != entry && first.span.source_file() == home_file {
             e.path = Some(runner.modules[home].id.0.clone());
             e.module = Some(runner.modules[home].label());
         }
@@ -693,19 +580,44 @@ fn run_batch(
         for line in &lines {
             graph.note_words(job.module, line);
         }
-        let (mut decoded, sources) = decode_lines(&lines, with_source, shape, job.span, call_name)
-            .map_err(|m| err(job.span, m))?;
+        let mut splice = Splice {
+            templates: &templates,
+            fresh: &mut *fresh,
+            text: String::new(),
+        };
+        let (mut decoded, sources) =
+            decode_lines(&lines, with_source, shape, job.span, call_name, &mut splice)
+                .map_err(|m| err(job.span, m))?;
+        graph.note_words(job.module, &splice.text);
+        let names = &mut fresh.names;
         // Macro-built binders are freshened before splicing, so they cannot capture call-site
         // names (productionization item 5; see `freshen.rs`). A block's statements are walked in
         // order, so a `let` binder is visible to the statements after it. A returned member's body
         // is a block too, so it gets the same treatment.
+        let finish = |code: &mut Block, params: &[Param], names: &mut u32| {
+            freshen::number_rest(code, params, names);
+            if !as_argument {
+                template::flatten(code);
+            }
+        };
         match &mut decoded {
-            Decoded::Expr(e) => freshen::freshen_binders(e, fresh),
-            Decoded::Block(stmts) => freshen::freshen_statements(stmts, fresh),
+            Decoded::Expr(e) => {
+                freshen::freshen_binders(e, names);
+                as_block(e, |code| finish(code, &[], names));
+            }
+            Decoded::Block(stmts) => {
+                freshen::freshen_statements(stmts, names);
+                finish(stmts, &[], names);
+            }
             Decoded::Members(ms) => {
                 for m in ms {
+                    names::settle_signature(graph, m);
+                    for default in m.params.iter_mut().filter_map(|p| p.default.as_mut()) {
+                        as_block(default, |code| finish(code, &[], names));
+                    }
                     if let Some(body) = &mut m.body {
-                        freshen::freshen_statements(body, fresh);
+                        freshen::freshen_statements(body, names);
+                        finish(body, &m.params, names);
                     }
                 }
             }
@@ -732,6 +644,7 @@ struct AttrSite {
     span: Span,
     name_span: Span,
     args: Vec<Expr>,
+    arg_sources: Vec<SourceText>,
 }
 
 /// Which attribute run of a declaration a site belongs to.
@@ -767,6 +680,7 @@ fn collect_attr_sites(graph: &ModuleGraph) -> Vec<AttrSite> {
                 span: a.span,
                 name_span: a.name_span,
                 args: a.args.clone(),
+                arg_sources: a.arg_sources.clone(),
             });
         }
     }
@@ -876,7 +790,8 @@ fn attr_run_mut<'a>(
 /// macro attaches attributes rather than rewriting the declaration.
 fn expand_attribute_macros(
     graph: &mut ModuleGraph,
-    fresh: &mut u32,
+    calls: &mut Calls,
+    fresh: &mut Fresh,
     entries: &mut Vec<(Span, String)>,
     with_source: bool,
 ) -> Result<(), ResolveError> {
@@ -898,14 +813,14 @@ fn expand_attribute_macros(
     }
     let mut results: Vec<Option<Vec<QuotedAttr>>> = (0..sites.len()).map(|_| None).collect();
     for (k, (m, spelling, indices)) in groups.iter().enumerate() {
-        let jobs: Vec<Job> = indices
-            .iter()
-            .map(|&i| Job {
+        let mut jobs: Vec<Job> = Vec::with_capacity(indices.len());
+        for &i in indices {
+            jobs.push(Job {
                 span: sites[i].span,
                 module: sites[i].module,
-                args: quote_args(&sites[i].args),
-            })
-            .collect();
+                args: quote_args(&sites[i].args, &sites[i].arg_sources)?,
+            });
+        }
         let driver = format!("$macro_attr_{k}");
         let first = &sites[indices[0]];
         let values = run_batch(
@@ -918,6 +833,7 @@ fn expand_attribute_macros(
             &driver,
             fresh,
             with_source,
+            false,
             false,
         )?;
         for (&i, (value, sources)) in indices.iter().zip(values) {
@@ -948,6 +864,57 @@ fn expand_attribute_macros(
             });
         }
     }
+    // The macro calls in the returned arguments, each argument in a quote as it goes to a derive.
+    let mut held: Vec<(usize, Block)> = Vec::new();
+    let mut waiting: Vec<(usize, usize, usize)> = Vec::new();
+    let mut attached: Vec<Vec<Attr>> = Vec::with_capacity(sites.len());
+    for (i, site) in sites.iter().enumerate() {
+        let mut attrs = Vec::new();
+        for a in results[i].take().expect("every site produced a result") {
+            if is_compiler_attr(&a.name) {
+                return Err(err(
+                    site.span,
+                    format!(
+                        "macro `@{}` returns the compiler form `@{}`; only source may write \
+                         `@macro` or `@generated_by`",
+                        site.name, a.name
+                    ),
+                ));
+            }
+            let mut args = Vec::with_capacity(a.args.len());
+            let mut arg_sources = Vec::with_capacity(a.args.len());
+            for text in a.args {
+                let (arg, source) =
+                    parse_expr_text(&text, site.span).map_err(|m| err(site.span, m))?;
+                let mut code = vec![Stmt {
+                    kind: StmtKind::Expr(quote_expr(&arg, Some(source.clone()))),
+                    span: site.span,
+                }];
+                if !outer_calls(&mut code).is_empty() {
+                    let written = calls.written(site.span);
+                    calls.enter(written, &mut code)?;
+                    held.push((site.module, code));
+                    waiting.push((i, attrs.len(), args.len()));
+                }
+                args.push(arg);
+                arg_sources.push(source);
+            }
+            attrs.push(Attr {
+                name: a.name,
+                name_span: site.name_span,
+                args,
+                arg_sources,
+                span: site.span,
+            });
+        }
+        attached.push(attrs);
+    }
+    expand_calls(graph, Some(&mut held), calls, fresh, entries, with_source)?;
+    for ((_, mut code), (i, attr, arg)) in held.into_iter().zip(waiting) {
+        if let Some(StmtKind::Expr(e)) = code.pop().map(|s| s.kind) {
+            attached[i][attr].args[arg] = e;
+        }
+    }
     // Attach highest index first, so replacing a run's element never shifts a site still to come.
     let mut order: Vec<usize> = (0..sites.len()).collect();
     order.sort_by_key(|&i| {
@@ -961,31 +928,8 @@ fn expand_attribute_macros(
     order.reverse();
     for i in order {
         let site = &sites[i];
-        let mut attached = Vec::new();
-        for a in results[i].take().expect("every site produced a result") {
-            if is_compiler_attr(&a.name) {
-                return Err(err(
-                    site.span,
-                    format!(
-                        "macro `@{}` returns the compiler form `@{}`; only source may write \
-                         `@macro` or `@generated_by`",
-                        site.name, a.name
-                    ),
-                ));
-            }
-            let mut args = Vec::with_capacity(a.args.len());
-            for text in a.args {
-                args.push(parse_expr_text(&text, site.span).map_err(|m| err(site.span, m))?);
-            }
-            attached.push(Attr {
-                name: a.name,
-                name_span: site.name_span,
-                args,
-                span: site.span,
-            });
-        }
         attr_run_mut(&mut graph.modules[site.module].ast.stmts, site)?
-            .splice(site.index..=site.index, attached);
+            .splice(site.index..=site.index, std::mem::take(&mut attached[i]));
     }
     Ok(())
 }
@@ -1025,36 +969,14 @@ fn inject_meta_alias(graph: &mut ModuleGraph, module: usize) {
     }) {
         return;
     }
-    let Some(meta) = graph
+    let meta = graph
         .modules
         .iter()
-        .find(|m| m.dotted == ["std".to_string(), "meta".to_string()])
-        .map(|m| m.id.clone())
-    else {
-        // No `std.meta` in the graph: no quote can lower (it would need the import anyway).
-        return;
-    };
-    // A synthesized span: it must not pair with any real import statement (the checker pairs a
-    // from-import with its resolved imports BY SPAN, so reusing a neighbour's span would bind this
-    // alias twice).
-    let span = Span::default();
-    let import = Import::Module {
-        path: vec!["std".to_string(), "meta".to_string()],
-        alias: Some(META_ALIAS.to_string()),
-        name_span: span,
-    };
-    graph.modules[module].ast.stmts.insert(
-        0,
-        Stmt {
-            kind: StmtKind::Import(import.clone()),
-            span,
-        },
-    );
-    graph.modules[module].imports.push(ResolvedImport {
-        target: meta,
-        import,
-        span,
-    });
+        .position(|m| m.dotted == ["std", "meta"]);
+    // With no `std.meta` in the graph no quote can lower (it would need the import anyway).
+    if let Some(meta) = meta {
+        inject_import(graph, module, meta, None, META_ALIAS);
+    }
 }
 
 /// Whether the module contains a `@macro` call, whose synthesized argument quotes are lowered here.
@@ -1077,23 +999,10 @@ fn contains_quote(stmts: &mut [Stmt]) -> bool {
     found
 }
 
-/// Refuse a kept helper that calls another macro: macro-generated macros are a stated non-goal.
-fn refuse_nested_calls(out: &mut [Stmt]) -> Result<(), ResolveError> {
-    for stmt in out.iter_mut() {
-        if let StmtKind::Fn(decl) = &mut stmt.kind
-            && let Some(inner) = first_call(&mut decl.body)
-        {
-            return Err(err(
-                inner.span,
-                format!(
-                    "a macro helper may not call another macro (`@{}`); macro-generated macros are \
-                     out of scope",
-                    inner.name
-                ),
-            ));
-        }
-    }
-    Ok(())
+/// Refuse code that the macro reaches and that still holds a macro call.
+fn refuse_nested_calls(reduced: &[Stmt]) -> Result<(), ResolveError> {
+    let mut stmts = reduced.iter();
+    stmts.try_for_each(|stmt| refuse_run_calls(stmt, "a macro helper"))
 }
 
 /// Protocol facts the CHECK graph needs: every required (body-less) member name, and each protocol's
@@ -1448,7 +1357,8 @@ fn refuse_foreign_reads(
             continue;
         }
         let mut body = vec![stmt.clone()];
-        let mut reads: Vec<(NodeId, String, Span, &String)> = Vec::new();
+        let free = crate::compiler::free_reads(&body);
+        let mut reads: Vec<(NodeId, Span, &String)> = Vec::new();
         visit_exprs_in_block(&mut body, &mut |e| {
             let path = if let ExprKind::Ident(n) = &e.kind {
                 Some(n.clone())
@@ -1456,14 +1366,14 @@ fn refuse_foreign_reads(
                 crate::ast::dotted_path(e)
             };
             if let Some(shown) = path.and_then(|p| foreign.get(&p))
-                && let Some((head, name)) = path_head(e)
+                && let Some(head) = path_head(e)
             {
-                reads.push((head, name.to_string(), e.span, shown));
+                reads.push((head, e.span, shown));
             }
             true
         });
-        for (head, name, span, shown) in reads {
-            if is_free_read(&body, head, &name) {
+        for (head, span, shown) in reads {
+            if free.contains(&head.0) {
                 return Err(err(
                     span,
                     format!(
@@ -1477,31 +1387,15 @@ fn refuse_foreign_reads(
     Ok(())
 }
 
-/// The identifier a dotted path starts with: its node and its name.
-fn path_head(e: &Expr) -> Option<(NodeId, &str)> {
+/// The identifier a dotted path starts with.
+fn path_head(e: &Expr) -> Option<NodeId> {
     if let ExprKind::Field { obj, .. } = &e.kind {
         path_head(obj)
-    } else if let ExprKind::Ident(n) = &e.kind {
-        Some((e.id, n))
+    } else if let ExprKind::Ident(_) = &e.kind {
+        Some(e.id)
     } else {
         None
     }
-}
-
-/// Is this use of `name`, the identifier `head`, a use of a name that `body` does not bind? The
-/// compiler's own free-name walk answers, on a copy where every other use of `name` is blanked.
-fn is_free_read(body: &[Stmt], head: NodeId, name: &str) -> bool {
-    let mut only = body.to_vec();
-    visit_exprs_in_block(&mut only, &mut |e| {
-        if e.id.0 != head.0
-            && let ExprKind::Ident(n) = &e.kind
-            && n == name
-        {
-            e.kind = ExprKind::NoneLit;
-        }
-        true
-    });
-    crate::compiler::free_names_of_block(&only, &HashSet::new()).contains(name)
 }
 
 /// The DECLARED names any module `from`-imports out of `home`. An unreached top-level binding of that
@@ -2012,28 +1906,54 @@ fn inject_from_alias(
     decl: &str,
     alias: &str,
 ) {
-    let Some(home) = graph.modules.iter().position(|m| m.dotted == dotted) else {
-        return;
+    if let Some(home) = graph.modules.iter().position(|m| m.dotted == dotted) {
+        inject_import(graph, entry, home, Some(decl.to_string()), alias);
+    }
+}
+
+/// Bind `alias` in `module` to the declaration `decl` of module `target`, or to `target` itself. The
+/// one injector of an import that no one wrote.
+fn inject_import(
+    graph: &mut ModuleGraph,
+    module: usize,
+    target: usize,
+    decl: Option<String>,
+    alias: &str,
+) {
+    // The checker pairs an import statement with its resolved import by span, so each injected one
+    // has a span of its own. Line 0 is no position in a source.
+    let span = Span {
+        col: graph.modules[module].imports.len() as u32,
+        ..Span::default()
     };
-    let span = Span::default();
-    let import = Import::From {
-        path: dotted.to_vec(),
-        names: vec![(decl.to_string(), Some(alias.to_string()))],
-        name_spans: vec![span],
+    let path = graph.modules[target].dotted.clone();
+    let alias = Some(alias.to_string());
+    let import = match &decl {
+        Some(decl) => Import::From {
+            path,
+            names: vec![(decl.clone(), alias)],
+            name_spans: vec![span],
+        },
+        None => Import::Module {
+            path,
+            alias,
+            name_span: span,
+        },
     };
-    graph.modules[entry].ast.stmts.insert(
+    graph.modules[module].ast.stmts.insert(
         0,
         Stmt {
             kind: StmtKind::Import(import.clone()),
             span,
         },
     );
-    let target = graph.modules[home].id.clone();
-    graph.modules[entry].imports.push(ResolvedImport {
+    let target = graph.modules[target].id.clone();
+    graph.modules[module].imports.push(ResolvedImport {
         target,
         import,
         span,
     });
+    graph.note_import(module, decl.as_deref());
 }
 
 /// The synthesized drivers, ONE per job: `fn <base>_<k>(): print(<callee>(<arg>…).encode())`. `args`
@@ -2054,7 +1974,7 @@ fn driver_stmts(
         .map(|(k, (span, args))| {
             let span = *span;
             let result = || Expr::new(ExprKind::Ident(RESULT_BINDING.to_string()), span);
-            let method = |obj: Expr, name: &str| {
+            let method = |obj: Expr, name: &str, args: Vec<Expr>| {
                 Expr::new(
                     ExprKind::Call {
                         callee: Box::new(Expr::new(
@@ -2065,12 +1985,23 @@ fn driver_stmts(
                             },
                             span,
                         )),
-                        args: Vec::new(),
+                        args,
                         named: Vec::new(),
                         type_args: Vec::new(),
                         bracket: None,
                     },
                     span,
+                )
+            };
+            // The text of a value, on one line; `decode_lines` reads the escapes.
+            let source = |value: Expr| {
+                let text = method(value, "to_source", Vec::new());
+                [("\\", "\\\\"), ("\n", "\\n"), ("\r", "\\r")].iter().fold(
+                    text,
+                    |text, (from, to)| {
+                        let args = vec![str_lit(from, span), str_lit(to, span)];
+                        method(text, "replace", args)
+                    },
                 )
             };
             let print = |arg: Expr| {
@@ -2115,12 +2046,12 @@ fn driver_stmts(
                 let mut loop_body = Vec::new();
                 if with_source {
                     loop_body.push(Stmt {
-                        kind: StmtKind::Expr(print(method(element(), "to_source"))),
+                        kind: StmtKind::Expr(print(source(element()))),
                         span,
                     });
                 }
                 loop_body.push(Stmt {
-                    kind: StmtKind::Expr(print(method(element(), "encode"))),
+                    kind: StmtKind::Expr(print(method(element(), "encode", Vec::new()))),
                     span,
                 });
                 body.push(Stmt {
@@ -2134,12 +2065,12 @@ fn driver_stmts(
             } else {
                 if with_source {
                     body.push(Stmt {
-                        kind: StmtKind::Expr(print(method(result(), "to_source"))),
+                        kind: StmtKind::Expr(print(source(result()))),
                         span,
                     });
                 }
                 body.push(Stmt {
-                    kind: StmtKind::Expr(print(method(result(), "encode"))),
+                    kind: StmtKind::Expr(print(method(result(), "encode", Vec::new()))),
                     span,
                 });
             }
@@ -2247,15 +2178,21 @@ fn unary_op(text: &str) -> Option<crate::ast::UnaryOp> {
 fn err(span: Span, message: String) -> ResolveError {
     ResolveError {
         message,
-        span,
+        // A copy of the source has no other line to show.
+        span: span.in_copy(0),
         module: None,
         path: None,
     }
 }
 
+mod calls;
 mod freshen;
 mod generated;
+mod names;
+mod template;
 mod wire;
+use calls::{Calls, expand_calls, outer_calls};
+use template::Fresh;
 use wire::*;
 
 // The wire decoder's tests live beside it; the behaviour tests are Chezzi (`tests/chz/meta`).

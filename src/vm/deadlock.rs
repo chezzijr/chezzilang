@@ -454,7 +454,7 @@ pub fn render(tasks: &[BlockedTask], files: &[(u32, std::path::PathBuf)]) -> Vec
             "  task {}: {} at {}",
             i + 1,
             t.wait,
-            crate::lexer::render_span(t.span, path_for(t.span.file))
+            crate::lexer::render_span(t.span, path_for(t.span.source_file()))
         ));
         for entry in super::format_frames(&t.frames, files) {
             out.push(entry.replace("\n  ", "\n    ").replacen("  ", "    ", 1));

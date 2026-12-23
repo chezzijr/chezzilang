@@ -23,8 +23,7 @@
 # Another format needs only a `Source` (to read) and a `Sink` (to write):
 # `User.read(Decoder(MySource(doc)))` and `u.write(Encoder(MySink()))` work with no change to `User`.
 #
-# `Shaped` is a separate protocol: `shape()` describes a type as data (import `Shape`, `ShapeField`,
-# and for an enum `ShapeVariant`).
+# `Shaped` is a separate protocol: `shape()` describes a type as data (import `Shape`).
 
 import std.meta
 import std.json
@@ -815,14 +814,6 @@ fn with_body(sig: std.meta.Member, body: std.meta.Expr) -> std.meta.Member:
 # out of editor completion. In a function of its own the default sees the type's module and none of the names in `read`, and a fault in it is
 # reported in the user's file.
 fn default_member(f: std.meta.Field, value: std.meta.Expr) -> std.meta.Member:
-    match value.kind:
-        std.meta.ExprKind.Other(text):
-            return std.meta.compile_error(
-                "Schema: the default of '" + f.name + "' (`" + text + "`) cannot be copied into a generated `read`: write `read` by hand",
-                f.span
-            )
-        _:
-            pass
     body := block([std.meta.Stmt.Ret(?value)])
     return std.meta.Member("_default$" + f.name, [], f.ty, [], [], ?body, f.span)
 

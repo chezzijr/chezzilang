@@ -3,7 +3,10 @@
 //! expression). Split out of `macro_expand.rs` to keep that file under its topic cap; `super::*` is
 //! the parent module.
 
+use super::template::{Fresh, HoleValue, fill};
 use super::*;
+use crate::base::provider_name::split_module_name;
+use crate::desugar::Templates;
 
 // ----- decoding the wire form ----------------------------------------------------------
 
@@ -32,6 +35,7 @@ pub(super) fn compile_error_at(message: &str, fallback: Span) -> Option<(Span, S
             col,
             file: if file == 0 { fallback.file } else { file },
         }
+        .in_copy(0)
     };
     Some((span, text.to_string()))
 }
@@ -115,13 +119,32 @@ pub(super) fn driver_shape(stmts: &[Stmt], decl: &FnDecl) -> DriverShape {
     DriverShape::Expr
 }
 
+/// What the decoder needs to place a result in the program.
+pub(super) struct Splice<'a> {
+    /// The quoted code of the runner program the results came from.
+    pub(super) templates: &'a Templates,
+    pub(super) fresh: &'a mut Fresh,
+    /// The text of every template used, which spells the names it brings into the program.
+    pub(super) text: String,
+}
+
+/// The refusal of a `Block` where an expression must stand.
+pub(super) const NESTED_BLOCK: &str =
+    "a `block` is only legal as a generated member body, not as a nested expression";
+
 /// Decode one macro result (`text`) into an expression, a statement block or one member.
-pub(super) fn decode(text: &str, span: Span, macro_name: &str) -> Result<Decoded, String> {
+pub(super) fn decode(
+    text: &str,
+    span: Span,
+    macro_name: &str,
+    splice: &mut Splice,
+) -> Result<Decoded, String> {
     let mut d = Wire {
         bytes: text.as_bytes(),
         pos: 0,
-        file: span.file,
+        file: span.source_file(),
         macro_name,
+        splice,
     };
     let result = d.result()?;
     d.ws();
@@ -176,6 +199,17 @@ pub(super) fn parse_type_text(text: &str, span: Span) -> Result<Type, String> {
         .ok_or_else(|| format!("a member's type `{text}` is not one type"))
 }
 
+/// [`parse_type_text`] for a type that a macro returned: the text of one that an `@quote:` wrote has the
+/// quote's module (`homed` in `std/meta.chz`). `own` are the type parameters in scope.
+pub(super) fn returned_type(text: &str, span: Span, own: &[String]) -> Result<Type, String> {
+    let (home, text) = split_module_name(text).unwrap_or((0, text));
+    let mut ty = parse_type_text(text, span)?;
+    if home != 0 {
+        names::homed_type(&mut ty, home, own);
+    }
+    Ok(ty)
+}
+
 /// `ty` with every name in it at `span`.
 fn type_at(ty: Type, span: Span) -> Type {
     let all = |ts: Vec<Type>| ts.into_iter().map(|t| type_at(t, span)).collect();
@@ -205,11 +239,12 @@ fn type_at(ty: Type, span: Span) -> Type {
 
 /// Parse one expression's source text with the ONE parser (T2): an attribute macro returns each
 /// argument as source text, and the attached `Attr` carries real `Expr`s like a written attribute.
-pub(super) fn parse_expr_text(text: &str, span: Span) -> Result<Expr, String> {
+/// The probe is a macro call, so the argument comes with its [`SourceText`], as a written one does.
+pub(super) fn parse_expr_text(text: &str, span: Span) -> Result<(Expr, SourceText), String> {
     if text.contains('\n') || text.contains('\r') {
         return Err(format!("an attribute argument `{text}` must be one line"));
     }
-    let src = format!("fn attr_probe():\n    return {text}\n");
+    let src = format!("@attr_probe({text})\n");
     let (module, _) =
         crate::parser::parse_module_source(&src, span.file, &|_| false).map_err(|e| match e {
             crate::parser::SourceError::Lex(e) => {
@@ -222,32 +257,37 @@ pub(super) fn parse_expr_text(text: &str, span: Span) -> Result<Expr, String> {
                 )
             }
         })?;
-    let mut stmts = module.stmts;
-    if stmts.len() != 1 {
-        return Err(format!(
-            "an attribute argument `{text}` is not one expression"
-        ));
+    if let [stmt] = module.stmts.as_slice()
+        && let StmtKind::Expr(call) = &stmt.kind
+        && let ExprKind::MacroCall {
+            args, arg_sources, ..
+        } = &call.kind
+        && let ([arg], [source]) = (args.as_slice(), arg_sources.as_slice())
+    {
+        return Ok((arg.clone(), source.clone()));
     }
-    let Some(Stmt {
-        kind: StmtKind::Fn(decl),
-        ..
-    }) = stmts.pop()
-    else {
-        return Err(format!(
-            "an attribute argument `{text}` is not one expression"
-        ));
-    };
-    match decl.body.as_slice() {
-        [
-            Stmt {
-                kind: StmtKind::Return(Some(e)),
-                ..
-            },
-        ] => Ok(e.clone()),
-        _ => Err(format!(
-            "an attribute argument `{text}` is not one expression"
-        )),
+    Err(format!(
+        "an attribute argument `{text}` is not one expression"
+    ))
+}
+
+/// The text of a driver's source line: it prints the line ends in it as escapes, so that one value
+/// is one line.
+fn unescape(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut chars = line.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some('n') => out.push('\n'),
+            Some('r') => out.push('\r'),
+            other => out.extend(other),
+        }
     }
+    out
 }
 
 /// Decode a driver's non-empty output lines. The driver prints each value as
@@ -260,16 +300,17 @@ pub(super) fn decode_lines(
     shape: DriverShape,
     span: Span,
     macro_name: &str,
+    splice: &mut Splice,
 ) -> Result<(Decoded, Vec<String>), String> {
     let mut pieces: Vec<(Decoded, String)> = Vec::new();
     let mut i = lines.len();
     while i > 0 {
         let wire = lines[i - 1];
         i -= 1;
-        let decoded = decode(wire, span, macro_name)?;
+        let decoded = decode(wire, span, macro_name, splice)?;
         let source = if with_source && i > 0 {
             i -= 1;
-            lines[i].to_string()
+            unescape(lines[i])
         } else {
             String::new()
         };
@@ -329,14 +370,15 @@ pub(super) fn decode_lines(
     Ok((decoded, vec![source]))
 }
 
-struct Wire<'a> {
+struct Wire<'a, 'b, 'c> {
     bytes: &'a [u8],
     pos: usize,
     file: u32,
     macro_name: &'a str,
+    splice: &'b mut Splice<'c>,
 }
 
-impl<'a> Wire<'a> {
+impl<'a> Wire<'a, '_, '_> {
     fn ws(&mut self) {
         while self.pos < self.bytes.len() && self.bytes[self.pos].is_ascii_whitespace() {
             self.pos += 1;
@@ -453,11 +495,79 @@ impl<'a> Wire<'a> {
         let tag = self.word()?.to_string();
         self.pos = save;
         match tag.as_str() {
-            "block" => self.block().map(Decoded::Block),
             "member" => self.member().map(Decoded::Member),
             "attr" => self.attr().map(Decoded::Attr),
-            _ => self.expr().map(Decoded::Expr),
+            _ => self.value().map(|v| match v {
+                HoleValue::Expr(e) => Decoded::Expr(e),
+                HoleValue::Block(stmts) => Decoded::Block(stmts),
+            }),
         }
+    }
+
+    /// One `std.meta.Expr` that may be a statement list: the statements of a `block`, a statement
+    /// that is a `code`, or an expression.
+    fn value(&mut self) -> Result<HoleValue, String> {
+        self.ws();
+        let save = self.pos;
+        self.expect(b'(')?;
+        let tag = self.word()?;
+        self.pos = save;
+        match tag {
+            "block" => self.block().map(HoleValue::Block),
+            "code" => {
+                let code = self.code()?;
+                let span = code.span;
+                let is_expr = matches!(code.body[0].kind, StmtKind::Expr(_));
+                let e = Expr::new(ExprKind::Quote(Box::new(code)), span);
+                Ok(match is_expr {
+                    true => HoleValue::Expr(e),
+                    false => HoleValue::Block(vec![Stmt {
+                        kind: StmtKind::Expr(e),
+                        span,
+                    }]),
+                })
+            }
+            _ => self.expr().map(HoleValue::Expr),
+        }
+    }
+
+    /// `(code <span> <id> <n> <value>…)` — quoted code that stayed in the compiler, and what stands
+    /// in each of its holes.
+    fn code(&mut self) -> Result<Quote, String> {
+        self.ws();
+        self.expect(b'(')?;
+        self.word()?;
+        let span = self.span()?;
+        let id = self.number()?;
+        let n = self.count("hole count")?;
+        let mut values = Vec::with_capacity(n);
+        for _ in 0..n {
+            values.push(self.value()?);
+        }
+        self.ws();
+        self.expect(b')')?;
+        // A binder that a hole brings is renamed here, while the holes stand apart from the code
+        // around them: only they can hold a `$` name.
+        freshen::freshen_values(&mut values, &mut self.splice.fresh.names);
+        let templates = self.splice.templates;
+        let Some(template) = u32::try_from(id).ok().and_then(|id| templates.get(&id)) else {
+            return Err(format!(
+                "macro `@{}` returned a `std.meta.Code` that no quoted code has",
+                self.macro_name
+            ));
+        };
+        if let Some(source) = &template.0.source {
+            self.splice.text.push_str(&source.text);
+        }
+        self.splice.text.push('\n');
+        let mut code = fill(template, values, self.splice.fresh)?;
+        // `with_span` moves an expression.
+        if let StmtKind::Expr(e) = &mut code.body[0].kind
+            && span.in_copy(0) != e.span.in_copy(0)
+        {
+            e.span = self.splice.fresh.place(span);
+        }
+        Ok(code)
     }
 
     /// `(attr |name| <n> |arg|…)` — one returned attribute (T2). Each argument is source text that
@@ -494,6 +604,7 @@ impl<'a> Wire<'a> {
             ));
         }
         let span = self.span()?;
+        let span = self.splice.fresh.place(span);
         let name = self.wire()?;
         let doc = self.wire()?;
         let n = self.count("parameter count")?;
@@ -517,10 +628,9 @@ impl<'a> Wire<'a> {
         let body = if has_body { Some(self.block()?) } else { None };
         self.ws();
         self.expect(b')')?;
-        let ret = if ret_text == "None" {
-            None
-        } else {
-            Some(parse_type_text(&ret_text, ret_span)?)
+        let ret = match split_module_name(&ret_text).map_or(ret_text.as_str(), |(_, t)| t) {
+            "None" => None,
+            _ => Some(returned_type(&ret_text, ret_span, &[])?),
         };
         Ok(QuotedMember {
             name,
@@ -534,8 +644,8 @@ impl<'a> Wire<'a> {
         })
     }
 
-    /// `(param |name| <name span> |type| <type span>)` — one parameter of a returned member. `self`
-    /// is stored un-annotated (Chezzi's receiver rule), whatever text its view carried.
+    /// `(param |name| <name span> |type| <type span> [variadic] [default <expr>])` — one parameter of
+    /// a returned member. `self` is stored un-annotated (Chezzi's receiver rule), whatever text its view carried.
     fn param(&mut self) -> Result<Param, String> {
         self.ws();
         self.expect(b'(')?;
@@ -549,27 +659,50 @@ impl<'a> Wire<'a> {
         let name_span = self.span()?;
         let ty_text = self.wire()?;
         let ty_span = self.span()?;
+        let mut word = self.word()?;
+        let is_variadic = word == "variadic";
+        if is_variadic {
+            word = self.word()?;
+        }
+        let default = match word {
+            "default" => Some(self.expr()?),
+            _ => None,
+        };
         self.ws();
         self.expect(b')')?;
         let ty = if crate::ast::is_self_name(&name) {
             None
         } else {
-            Some(parse_type_text(&ty_text, ty_span)?)
+            Some(returned_type(&ty_text, ty_span, &[])?)
         };
         Ok(Param {
             name,
             name_span,
             ty,
-            default: None,
-            is_variadic: false,
+            default,
+            is_variadic,
         })
     }
 
     fn expr(&mut self) -> Result<Expr, String> {
         self.ws();
+        let save = self.pos;
         self.expect(b'(')?;
         let tag = self.word()?.to_string();
+        if tag == "code" {
+            self.pos = save;
+            let code = self.code()?;
+            let StmtKind::Expr(_) = &code.body[0].kind else {
+                return Err(format!(
+                    "macro `@{}` puts a statement where an expression must stand",
+                    self.macro_name
+                ));
+            };
+            let span = code.span;
+            return Ok(Expr::new(ExprKind::Quote(Box::new(code)), span));
+        }
         let span = self.span()?;
+        let span = self.splice.fresh.place(span);
         let kind = match tag.as_str() {
             "int" => ExprKind::Int(self.number()?),
             "float" => ExprKind::Float(
@@ -657,10 +790,7 @@ impl<'a> Wire<'a> {
                 ));
             }
             "block" => {
-                return Err(
-                    "a `block` is only legal as a generated member body, not as a nested expression"
-                        .to_string(),
-                );
+                return Err(NESTED_BLOCK.to_string());
             }
             other => return Err(format!("unknown node tag `{other}` in macro result")),
         };
@@ -709,15 +839,16 @@ impl<'a> Wire<'a> {
         let n = self.count("statement count")?;
         let mut out = Vec::with_capacity(n);
         for _ in 0..n {
-            out.push(self.stmt(span)?);
+            self.stmt(span, &mut out)?;
         }
         self.ws();
         self.expect(b')')?;
+        freshen::number_copy(&mut out, &mut self.splice.fresh.names);
         Ok(out)
     }
 
-    /// `(stmt-let |name| <expr>)`, `(stmt-ret 0)` / `(stmt-ret 1 <expr>)`, `(stmt-plain <expr>)`.
-    fn stmt(&mut self, span: Span) -> Result<Stmt, String> {
+    /// `(stmt-let |name| <expr>)`, `(stmt-ret 0)` / `(stmt-ret 1 <expr>)`, `(stmt-plain <value>)`.
+    fn stmt(&mut self, span: Span, out: &mut Vec<Stmt>) -> Result<(), String> {
         self.ws();
         self.expect(b'(')?;
         let word = self.word()?.to_string();
@@ -738,12 +869,20 @@ impl<'a> Wire<'a> {
                 let value = if has { Some(self.expr()?) } else { None };
                 StmtKind::Return(value)
             }
-            "stmt-plain" => StmtKind::Expr(self.expr()?),
+            "stmt-plain" => match self.value()? {
+                HoleValue::Expr(e) => StmtKind::Expr(e),
+                HoleValue::Block(stmts) => {
+                    out.extend(stmts);
+                    self.ws();
+                    return self.expect(b')');
+                }
+            },
             other => return Err(format!("unknown statement `{other}` in macro result")),
         };
         self.ws();
         self.expect(b')')?;
-        Ok(Stmt { kind, span })
+        out.push(Stmt { kind, span });
+        Ok(())
     }
 
     /// `(arm <pat> <expr>)` repeated `count` times.

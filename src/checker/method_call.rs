@@ -196,13 +196,9 @@ impl Checker {
         match &obj_ty {
             // `module.fn(args)` is a plain call on the member — no `self`.
             Ty::Module(mname) => {
-                let sig = self
-                    .imported_modules
-                    .get(mname)
-                    .and_then(|id| self.module_sigs.get(id));
                 // TICKET-196: the module's one export record for the slot, cloned here so the
-                // `sig` borrow ends before the first `&mut self` call below.
-                let member = sig.and_then(|s| s.member(method)).cloned();
+                // borrow ends before the first `&mut self` call below.
+                let member = self.module_slot(mname, method).cloned();
                 let fsig = member.as_ref().and_then(|m| m.certain_fn.clone());
                 let vty = member.as_ref().map(|m| m.ty.clone());
                 // Editor hover (CASE 2): record `module.fn`'s native signature at the method name —

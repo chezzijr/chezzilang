@@ -3,6 +3,7 @@
 
 use super::setup::BindSite;
 use super::*;
+use crate::base::provider_name::written_name;
 
 impl Checker {
     /// A free closure's param type, inferred from how its body USES the param (sources #2/#3 — only
@@ -726,7 +727,10 @@ impl Checker {
         // closure value (`cb := fn(name: str): …; cb(name="X")`) resolves. It is the one value with
         // no declaration to read slots from, so it declares its own: every param named, none
         // defaulted.
-        let labels: Vec<Option<String>> = params.iter().map(|p| Some(p.name.clone())).collect();
+        let labels: Vec<Option<String>> = params
+            .iter()
+            .map(|p| Some(written_name(&p.name).to_string()))
+            .collect();
         let n = labels.len();
         Ty::Func {
             params: param_tys,

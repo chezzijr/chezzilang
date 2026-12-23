@@ -3,7 +3,7 @@
 //! `super::*` is `parser::tests`.
 
 use super::*;
-use crate::ast::{Attr, Expr, ExprKind, StmtKind};
+use crate::ast::{Attr, Expr, ExprKind, Quote, SourceText, StmtKind, TextRange};
 
 /// The `@macro` fn in a one-item module.
 fn macro_fn(src: &str) -> crate::ast::FnDecl {
@@ -196,4 +196,208 @@ fn an_attribute_before_an_import_is_still_refused() {
     let e = parse_err("@skip\nimport x from y\n");
     assert!(e.message.contains("struct"), "{}", e.message);
     assert!(e.message.contains("enum"), "{}", e.message);
+}
+
+/// The chars `range` of `text`.
+fn chars_of(text: &str, range: TextRange) -> String {
+    text.chars()
+        .skip(range.0 as usize)
+        .take((range.1 - range.0) as usize)
+        .collect()
+}
+
+/// `src` as the module graph parses it: with its source text.
+fn parse_source(src: &str) -> Module {
+    parse_module_source(src, 0, &|_| false)
+        .unwrap_or_else(|e| panic!("parse failed: {e:?}\n{src}"))
+        .0
+}
+
+/// The value of the `x := …` that ends `src`.
+fn last_value(src: &str) -> Expr {
+    match parse_source(src).stmts.pop().expect("a statement").kind {
+        StmtKind::Let { value, .. } => value,
+        other => panic!("expected a let, got {other:?}"),
+    }
+}
+
+fn quote_of(e: Expr) -> Quote {
+    match e.kind {
+        ExprKind::Quote(q) => *q,
+        other => panic!("expected a quote, got {other:?}"),
+    }
+}
+
+/// Every expression of `body` has a range in `source`, and the text there parses to the same kind
+/// of expression.
+fn every_node_has_its_text(body: &mut [crate::ast::Stmt], source: &SourceText, at: &str) {
+    crate::ast::visit_exprs_in_block_all(body, &mut |e| {
+        let range = source
+            .nodes
+            .iter()
+            .find(|(id, _)| id.0 == e.id.0)
+            .unwrap_or_else(|| panic!("{at}: no range for {e:?}"))
+            .1;
+        let text = chars_of(&source.text, range);
+        let alone = quote_of(last_value(&format!("x := @quote: ({text}\n)\n")));
+        let StmtKind::Expr(again) = &alone.body[0].kind else {
+            panic!("{at}: `{text}` is no expression");
+        };
+        assert_eq!(
+            std::mem::discriminant(&again.kind),
+            std::mem::discriminant(&e.kind),
+            "{at}: `{text}` for {e:?}"
+        );
+        true
+    });
+}
+
+#[test]
+fn quoted_code_keeps_its_source_text_and_hole_ranges() {
+    // (the code, its holes in source order)
+    let shapes: [(&str, &[&str]); 8] = [
+        ("fn(x: int) -> int: x + $(e)", &["$(e)"]),
+        ("[x * 2 for x in $(e) if x > $n]", &["$(e)", "$n"]),
+        ("\"v={$(e)}\"", &["$(e)"]),
+        ("\"é{\"b{$(e)}\"}{x:>{$w}}\"", &["$(e)", "$w"]),
+        ("a + $(e)  # not part of it", &["$(e)"]),
+        ("f(\n    $(xs...), # kept\n    k=1,\n)", &["$(xs...)"]),
+        ("(a ?? $(e)) * b?.c[$(i)]", &["$(e)", "$(i)"]),
+        ("not (1 < a < $n) or xs[1..][-k](z)!= g[int](y)?", &["$n"]),
+    ];
+    for (code, holes) in shapes {
+        let text = code.strip_suffix("  # not part of it").unwrap_or(code);
+        let deeper = code.replace('\n', "\n    ");
+        let one_line = quote_of(last_value(&format!("x := @quote: {code}\n")));
+        let indented = quote_of(last_value(&format!(
+            "x := @quote:  # opens\n    # above\n    a := 1\n\n    {deeper}\n    b := 2\n"
+        )));
+        let call = quote_of(last_value(&format!("x := @quote: @m(0, {code}\n)\n")));
+        let StmtKind::Expr(call) = call.body.into_iter().next().expect("a call").kind else {
+            panic!("expected an expression");
+        };
+        let ExprKind::MacroCall {
+            mut args,
+            mut arg_sources,
+            ..
+        } = call.kind
+        else {
+            panic!("expected a macro call");
+        };
+        assert_eq!(arg_sources.len(), 2);
+        let arg = crate::ast::Stmt {
+            span: args[1].span,
+            kind: StmtKind::Expr(args.remove(1)),
+        };
+        for (at, want, mut body, source) in [
+            ("one line", text.to_string(), one_line.body, one_line.source),
+            (
+                "indented",
+                format!("a := 1\n\n{code}\nb := 2"),
+                indented.body,
+                indented.source,
+            ),
+            ("argument", text.to_string(), vec![arg], arg_sources.pop()),
+        ] {
+            let at = format!("{at} `{code}`");
+            let source = source.unwrap_or_else(|| panic!("{at}: no source"));
+            assert_eq!(source.text, want, "{at}");
+            let found: Vec<String> = source
+                .holes
+                .iter()
+                .map(|r| chars_of(&source.text, *r))
+                .collect();
+            assert_eq!(found, holes, "{at}");
+            every_node_has_its_text(&mut body, &source, &at);
+        }
+    }
+}
+
+#[test]
+fn a_quoted_statement_keeps_its_source_text() {
+    let src = "x := @quote:\r\n    fn m(self) -> int:\r\n        \
+               t := match a:\r\n            1: \"\"\"p\r\n    q\"\"\"\r\n            _: $(e)\r\n        \
+               v := f() else err: return 0  # c\r\n        \
+               if t: g() else: h()\r\n        \
+               for i, j in xs: t += i\r\n        \
+               a, b = b, a\r\n        \
+               return t, v\r\n";
+    let mut quote = quote_of(last_value(src));
+    let source = quote.source.take().expect("a source");
+    assert_eq!(
+        source.text,
+        "fn m(self) -> int:\n    t := match a:\n        1: \"\"\"p\n    q\"\"\"\n        _: $(e)\n    \
+         v := f() else err: return 0  # c\n    if t: g() else: h()\n    for i, j in xs: t += i\n    \
+         a, b = b, a\n    return t, v",
+        "the quote's own indentation goes away, a literal's does not"
+    );
+    let stmts: Vec<String> = source
+        .stmts
+        .iter()
+        .map(|(_, r)| chars_of(&source.text, *r))
+        .collect();
+    assert_eq!(
+        stmts[..8],
+        [
+            "t := match a:\n        1: \"\"\"p\n    q\"\"\"\n        _: $(e)",
+            "return 0",
+            "v := f() else err: return 0",
+            "g()",
+            "if t: g() else: h()",
+            "t += i",
+            "for i, j in xs: t += i",
+            "a, b = b, a",
+        ]
+    );
+    assert_eq!(stmts[9], source.text, "the whole fn");
+    let StmtKind::Fn(f) = &quote.body[0].kind else {
+        panic!("expected a fn");
+    };
+    for stmt in &f.body {
+        assert!(source.stmts.iter().any(|(at, _)| *at == stmt.span));
+    }
+    let text_of = |e: &Expr| {
+        let found = source.nodes.iter().find(|(id, _)| id.0 == e.id.0);
+        chars_of(&source.text, found.expect("a range").1)
+    };
+    let StmtKind::Let { value, .. } = &f.body[1].kind else {
+        panic!("expected a let");
+    };
+    assert_eq!(text_of(value), "f() else err: return 0");
+    let StmtKind::Expr(value) = &f.body[2].kind else {
+        panic!("expected an expression");
+    };
+    assert_eq!(text_of(value), "if t: g() else: h()");
+    let StmtKind::Assign { target, value, .. } = &f.body[4].kind else {
+        panic!("expected an assignment");
+    };
+    assert_eq!(
+        (text_of(target), text_of(value)),
+        ("a, b".into(), "b, a".into())
+    );
+}
+
+#[test]
+fn a_rejected_reading_leaves_no_second_hole() {
+    // `?.fs[…]` is read as an indexed call first, then again as a subscript.
+    let quote = quote_of(last_value("x := @quote: h?.fs[$(i)] + $j\n"));
+    let source = quote.source.expect("a source");
+    let found: Vec<String> = source
+        .holes
+        .iter()
+        .map(|r| chars_of(&source.text, *r))
+        .collect();
+    assert_eq!(found, ["$(i)", "$j"]);
+}
+
+#[test]
+fn a_field_default_keeps_its_source_text() {
+    let mut m = parse_source("struct S:\n    a: int\n    b: fn(int) -> int = fn(x): x + 1  # c\n");
+    let StmtKind::Struct { fields, .. } = m.stmts.remove(0).kind else {
+        panic!("expected a struct");
+    };
+    assert!(fields[0].default_source.is_none());
+    let source = fields[1].default_source.as_ref().expect("a source");
+    assert_eq!(source.text, "fn(x): x + 1");
+    assert!(source.holes.is_empty());
 }

@@ -10,6 +10,7 @@ fn call() -> MacroCallInfo {
         name: "m".to_string(),
         name_span: Span::RUNTIME,
         args: Vec::new(),
+        arg_sources: Vec::new(),
         span: Span {
             line: 1,
             col: 1,
@@ -35,7 +36,12 @@ fn decode_at(text: &str) -> Result<Expr, String> {
 /// Decode `text` as any result (an expression or a statement block).
 fn decode_result_at(text: &str) -> Result<Decoded, String> {
     let c = call();
-    decode(text, c.span, &c.name)
+    let mut splice = Splice {
+        templates: &crate::desugar::Templates::new(),
+        fresh: &mut Fresh::default(),
+        text: String::new(),
+    };
+    decode(text, c.span, &c.name, &mut splice)
 }
 
 #[test]
@@ -610,7 +616,10 @@ fn a_macro_call_in_another_module_expands() {
     ])
     .expect("a macro call in an imported module expands");
     for module in &mut graph.modules {
-        assert_eq!(count_calls(&mut module.ast.stmts), 0, "a call is left");
+        assert!(
+            outer_calls(&mut module.ast.stmts).is_empty(),
+            "a call is left"
+        );
     }
     crate::checker::check_graph(&graph).expect("the program checks");
 }
@@ -1076,12 +1085,11 @@ fn a_parent_chain_split_across_modules_still_checks() {
     crate::checker::check_graph(&graph).expect("User conforms through the split chain");
 }
 
-// ----- quoted-fn params the Member wire cannot carry are refused (T38, review) ----------------
+// ----- the parameters of a quoted fn (T38, review) -------------------------------------------
 
-/// A member quote whose `helper` fn carries `params` must be refused during lowering, at the
-/// helper fn's line — never spliced with a silently changed signature.
-fn member_quote_param_refusal(params: &str) -> crate::resolver::ResolveError {
-    let src = format!(
+/// A derive whose member quote has a `helper` fn with `params`.
+fn member_quote_with_params(params: &str) -> String {
+    format!(
         "import std.meta\n\
          import Item from std.meta\n\
          protocol P:\n    \
@@ -1095,22 +1103,41 @@ fn member_quote_param_refusal(params: &str) -> crate::resolver::ResolveError {
                      return \"a\"\n        \
                  fn helper(self, {params}) -> str:\n            \
                      return \"b\"\n"
-    );
-    expand_res(&src)
+    )
+}
+
+fn member_quote_param_refusal(params: &str) -> crate::resolver::ResolveError {
+    expand_res(&member_quote_with_params(params))
+}
+
+/// The spliced `helper` of [`member_quote_with_params`], in a program that checks.
+fn member_quote_helper(params: &str) -> FnDecl {
+    let dir = crate::test_support::TmpDir::new();
+    let entry = dir.write("main.chz", &member_quote_with_params(params));
+    let graph = super::build_graph(&entry, None, None, None).expect("expands");
+    crate::checker::check_graph(&graph).expect("the program checks");
+    let stmts = &graph.modules[graph.modules.len() - 1].ast.stmts;
+    let helper = stmts.iter().find_map(|s| {
+        if let StmtKind::Struct { methods, .. } = &s.kind {
+            methods.iter().find(|m| m.name == "helper")
+        } else {
+            None
+        }
+    });
+    helper.expect("the member").clone()
 }
 
 #[test]
-fn a_quoted_member_param_with_a_default_is_refused() {
-    let e = member_quote_param_refusal("n: int = 7");
-    assert!(e.message.contains("default"), "{}", e.message);
-    assert_eq!(e.span.line, 13, "the quoted fn's own line");
+fn a_quoted_member_param_keeps_its_default() {
+    let helper = member_quote_helper("n: int = 7");
+    let default = helper.params[1].default.as_ref().expect("a default");
+    assert!(matches!(default.kind, ExprKind::Int(7)), "{default:?}");
 }
 
 #[test]
-fn a_quoted_member_variadic_param_is_refused() {
-    let e = member_quote_param_refusal("...xs: int");
-    assert!(e.message.contains("variadic"), "{}", e.message);
-    assert_eq!(e.span.line, 13, "the quoted fn's own line");
+fn a_quoted_member_param_stays_variadic() {
+    let helper = member_quote_helper("...xs: int");
+    assert!(helper.params[1].is_variadic);
 }
 
 #[test]
@@ -1840,10 +1867,9 @@ fn a_schema_field_the_derive_cannot_handle_is_refused_at_the_field() {
             assert_eq!((e.span.line, e.span.col), (5, 5), "{body}");
         }
     }
-    let e = codec_err("struct U(Schema):\n    ok: int\n    bad: int = [x for x in 0..3][0]\n");
-    assert!(e.message.contains("the default of 'bad'"), "{}", e.message);
-    assert!(e.message.contains("write `read` by hand"), "{}", e.message);
-    assert_eq!((e.span.line, e.span.col), (5, 5));
+    // Only the type decides: a default may be any expression.
+    let any = "struct U(Schema):\n    ok: int\n    any: int = [x for x in 0..3][0]\n";
+    expand_files(&[("main.chz", &format!("{CODEC_ENTRY}{any}"))]).expect("the derive expands");
 }
 
 // ----- the wire grid is exhaustive over std/meta's declarations ------------------------------
@@ -2002,8 +2028,9 @@ fn the_wire_grid_covers_every_meta_variant() {
     let called = grid_test_calls(GRID);
     let kinds = enum_variants(META, "ExprKind");
     assert!(kinds.len() > 10, "parsed ExprKind variants: {kinds:?}");
-    // `Other` is the one kind with no cell: it is an opaque node the decoder REFUSES by design
-    // (`an_other_node_is_refused_by_the_decoder`), so it can never be spliced. It must stay last.
+    // `Other` has no cell: one that a macro builds has no code, and the decoder refuses it
+    // (`an_other_node_is_refused_by_the_decoder`). One from a quote is in `any_syntax_test.chz`. It
+    // must stay last.
     // `Block` has no EXPRESSION cell: it is legal only as a `@generated_by` member body, so an
     // expression call site refuses it (`a_block_returned_to_an_expression_call_site_is_refused`);
     // its executing proof is `tests/chz/macro/block_body_test.chz`, not a call in this grid.
@@ -2072,10 +2099,9 @@ fn a_block_returned_to_an_expression_call_site_is_refused() {
     assert_eq!(e.span.line, 7, "the call site");
 }
 
-/// A block body is `let`, `return` and expression statements only; any other statement is refused
-/// at the statement's own span, never silently dropped.
 #[test]
-fn an_indented_quote_refuses_a_statement_kind_outside_let_return_and_expression() {
+fn a_quote_of_a_loop_is_a_block() {
+    // The loop is captured; the call site then refuses it as it refuses any block.
     let src = "import std.meta\n\
                @macro\n\
                fn block_macro() -> std.meta.Expr:\n    \
@@ -2085,13 +2111,211 @@ fn an_indented_quote_refuses_a_statement_kind_outside_let_return_and_expression(
                print(@block_macro())\n";
     let e = expand_res(src);
     assert!(
-        e.message
-            .contains("supports `let`, `return` and expression statements"),
+        e.message.contains("must be one expression"),
         "{}",
         e.message
     );
-    assert!(e.message.contains("`for` loop"), "{}", e.message);
-    assert_eq!(e.span.line, 5, "the statement's own span");
+    assert_eq!(e.span.line, 7, "the call site");
+}
+
+/// The test in `tests/chz/meta/any_syntax_test.chz` that takes this kind through a macro.
+fn expr_program(kind: &ExprKind) -> &'static str {
+    match kind {
+        ExprKind::Int(_)
+        | ExprKind::Float(_)
+        | ExprKind::Str(_)
+        | ExprKind::Bool(_)
+        | ExprKind::NoneLit
+        | ExprKind::Ident(_)
+        | ExprKind::List(..)
+        | ExprKind::Tuple(_)
+        | ExprKind::Map(_)
+        | ExprKind::Unary { .. }
+        | ExprKind::Binary { .. } => "leaves",
+        ExprKind::Interp(_) => "interp",
+        ExprKind::Bytes(_) => "bytes",
+        ExprKind::RawStr(_) => "raw_str",
+        ExprKind::Pass => "pass_body",
+        ExprKind::Set(_) => "set_literal",
+        ExprKind::Comprehension { .. } => "comprehension",
+        ExprKind::Compare { .. } => "compare",
+        ExprKind::Range { .. } => "range",
+        ExprKind::Call { .. } => "call",
+        ExprKind::Field { .. } => "postfix",
+        ExprKind::Index { .. } => "index",
+        ExprKind::Try(_) => "try_expr",
+        ExprKind::OptChain { .. } => "opt_chain",
+        ExprKind::NullCoalesce { .. } => "coalesce",
+        ExprKind::Closure { .. } => "closure",
+        ExprKind::Match { .. } => "match_expr",
+        ExprKind::IfElse { .. } => "if_else",
+        ExprKind::Recover(..) => "recover_expr",
+        ExprKind::ElseGuard { .. } => "else_guard",
+        ExprKind::Hole { .. } => "a_quotes_text_holds_the_text_of_its_holes",
+        // Refused: `a_quote_or_an_argument_refuses_a_macro_call`.
+        ExprKind::Quote(_) | ExprKind::MacroCall { .. } => "",
+    }
+}
+
+/// [`expr_program`] for a statement.
+fn stmt_program(kind: &StmtKind) -> &'static str {
+    match kind {
+        StmtKind::Let { .. } => "lets",
+        StmtKind::Assign { .. }
+        | StmtKind::For { .. }
+        | StmtKind::If { .. }
+        | StmtKind::Return(_) => "for_and_if_and_assign",
+        StmtKind::Fn(_) => "nested_fn",
+        StmtKind::While { .. } | StmtKind::Break | StmtKind::Continue => "while_break_continue",
+        StmtKind::Match { .. } => "match_stmt",
+        StmtKind::Yield(_) => "yield_stmt",
+        StmtKind::Defer(_) => "defer_stmt",
+        StmtKind::Parallel { .. } | StmtKind::Spawn(_) | StmtKind::Wait { .. } => {
+            "parallel_spawn_wait"
+        }
+        StmtKind::Assert { .. } | StmtKind::Pass => "assert_and_pass",
+        StmtKind::Expr(_) => "a_statement_hole_holds_a_block",
+        // The parser refuses these below the top level of a module, so in a quote too.
+        StmtKind::Struct { .. }
+        | StmtKind::Protocol { .. }
+        | StmtKind::Enum { .. }
+        | StmtKind::TypeAlias { .. }
+        | StmtKind::Import(_)
+        | StmtKind::Extern { .. }
+        | StmtKind::Native(_)
+        | StmtKind::NativeStruct { .. }
+        | StmtKind::NativeEnum { .. }
+        | StmtKind::NativeType { .. } => "",
+    }
+}
+
+#[test]
+fn every_kind_has_a_quoted_program() {
+    // The two matches are exhaustive, so a new kind does not compile without its test. This checks
+    // that each kind stands in a quote of that file, and that its test exists.
+    const SRC: &str = include_str!("../../tests/chz/meta/any_syntax_test.chz");
+    struct Seen(HashSet<&'static str>);
+    impl crate::ast::Visitor for Seen {
+        fn expr(&mut self, e: &mut Expr) -> bool {
+            self.0.insert(expr_program(&e.kind));
+            true
+        }
+        fn block(&mut self, stmts: &mut crate::ast::Block) {
+            self.0.extend(stmts.iter().map(|s| stmt_program(&s.kind)));
+        }
+    }
+    let (mut module, _) =
+        crate::parser::parse_module_source(SRC, 1, &|_| false).unwrap_or_else(|_| panic!("parses"));
+    let mut seen = Seen(HashSet::new());
+    visit_exprs_in_block(&mut module.stmts, &mut |e| {
+        if let ExprKind::Quote(q) = &mut e.kind {
+            crate::ast::walk_block(&mut q.body, &mut seen);
+        }
+        true
+    });
+    let mut missing: Vec<&str> = Vec::new();
+    for name in [
+        "leaves",
+        "interp",
+        "bytes",
+        "raw_str",
+        "pass_body",
+        "set_literal",
+        "comprehension",
+        "compare",
+        "range",
+        "call",
+        "postfix",
+        "index",
+        "try_expr",
+        "opt_chain",
+        "coalesce",
+        "closure",
+        "match_expr",
+        "if_else",
+        "recover_expr",
+        "else_guard",
+        "a_quotes_text_holds_the_text_of_its_holes",
+        "lets",
+        "for_and_if_and_assign",
+        "nested_fn",
+        "while_break_continue",
+        "match_stmt",
+        "yield_stmt",
+        "defer_stmt",
+        "parallel_spawn_wait",
+        "assert_and_pass",
+        "a_statement_hole_holds_a_block",
+    ] {
+        if !seen.0.remove(name) || !SRC.contains(&format!("\ntest fn {name}():")) {
+            missing.push(name);
+        }
+    }
+    assert!(missing.is_empty(), "not quoted or not tested: {missing:?}");
+    assert!(seen.0.is_empty(), "add these to the list: {:?}", seen.0);
+}
+
+#[test]
+fn a_code_that_no_quote_made_is_refused() {
+    for (code, want) in [
+        ("std.meta.Code(1, [])", "no quoted code has"),
+        (
+            "std.meta.Code(c.code.unwrap().id, [])",
+            "changed the `holes`",
+        ),
+    ] {
+        let e = expand_err(&format!(
+            "import std.meta\n@macro\nfn m(e: std.meta.Expr) -> std.meta.Expr:\n    \
+             c := @quote: 0..$(e)\n    \
+             return std.meta.Expr(c.span, c.kind, ?{code})\nprint(@m(1))\n"
+        ));
+        assert!(e.contains(want), "{code}: {e}");
+    }
+}
+
+#[test]
+fn a_quoted_statement_is_refused_as_an_operand() {
+    let e = expand_err(
+        "import std.meta\n@macro\nfn m() -> std.meta.Expr:\n    \
+         b := @quote:\n        while true:\n            break\n    \
+         match b.kind:\n        \
+             std.meta.ExprKind.Block(stmts):\n            match stmts[0]:\n                \
+                 std.meta.Stmt.Plain(s): return @quote: 1 + $(s)\n                \
+                 _: return b\n        \
+             _: return b\nprint(@m())\n",
+    );
+    assert!(e.contains("a statement where an expression must"), "{e}");
+}
+
+#[test]
+fn two_copies_of_one_quote_share_no_id_and_no_name_position() {
+    // The checker's side tables key on both. A message still points at the quote's own file.
+    let graph = expand_files(&[
+        (
+            "mac.chz",
+            "import std.meta\n@macro\nfn m(e: std.meta.Expr) -> std.meta.Expr:\n    \
+             return @quote: fn() -> int: $(e)?.x ?? 0\n",
+        ),
+        (
+            "main.chz",
+            "import m from mac\nstruct P:\n    x: int\np: P? = None\nprint(@m(p)(), @m(p)())\n",
+        ),
+    ])
+    .expect("expands");
+    let mac = graph.modules[graph.modules.len() - 2].file;
+    let mut module = graph.modules[graph.modules.len() - 1].ast.clone();
+    assert!(crate::ast::duplicate_ids(&module).is_empty());
+    let mut ops = Vec::new();
+    visit_exprs_in_block(&mut module.stmts, &mut |e| {
+        if let ExprKind::NullCoalesce { op_span, .. } = &e.kind {
+            ops.push(*op_span);
+        }
+        true
+    });
+    assert_eq!(ops.len(), 2);
+    assert_ne!(ops[0], ops[1]);
+    assert_eq!(ops[0].in_copy(0), ops[1].in_copy(0));
+    assert_eq!(ops[1].source_file(), mac);
 }
 
 /// The wire's operator payloads are spellings, not enum tags, so the decode table is the one place a
@@ -2158,20 +2382,20 @@ fn a_batched_failure_points_at_the_failing_call_site() {
 
 #[test]
 fn a_batched_desugar_error_points_at_the_offending_argument() {
-    // Argument capture lowers through `@quote:`, which refuses a closure. The span must be the
-    // closure in the SECOND call, not the first call's invocation span.
+    // An argument may not hold a quote. The span must be that of the inner quote in the SECOND
+    // call's argument, not the first call's invocation span.
     let src = "import std.meta\n\
                @macro\n\
                fn id(e: std.meta.Expr) -> std.meta.Expr:\n    return e\n\
                print(@id(1))\n\
-               print(@id(fn(): 5))\n";
+               print(@id(fn() -> int:\n    q := @quote: 2\n    return 1\n))\n";
     let e = expand_res(src);
     assert!(
-        e.message.contains("cannot capture a closure"),
+        e.message.contains("cannot hold an `@quote:`"),
         "{}",
         e.message
     );
-    assert_eq!(e.span.line, 6, "the closure argument");
+    assert_eq!((e.span.line, e.span.col), (7, 10), "the inner quote");
 }
 
 // ----- view rendering -----------------------------------------------------------------------
@@ -2773,7 +2997,7 @@ fn an_error_in_a_call_argument_names_the_calling_file() {
         ("mac.chz", TWICE_LIB),
         (
             "user.chz",
-            "import twice from mac\nfn f() -> int:\n    return @twice(fn(): 5)\n",
+            "import twice from mac\nfn f() -> int:\n    return @twice(@quote: 5)\n",
         ),
         ("main.chz", "import f from user\nprint(f())\n"),
     ]);
@@ -3012,4 +3236,137 @@ fn an_unknown_built_name_is_reported_at_the_macro_call() {
     assert_eq!(errs.len(), 1, "{errs:?}");
     assert!(errs[0].message.contains("unknown name 'nope'"), "{errs:?}");
     assert_eq!(errs[0].span.line, 4, "{errs:?}");
+}
+
+/// The errors and the warnings of a program whose macros expand, as `line: message`.
+fn diagnostics(src: &str) -> Vec<String> {
+    let graph = expand_files(&[("main.chz", src)]).unwrap_or_else(|e| panic!("{src}{}", e.message));
+    let (result, warnings) = crate::checker::check_graph_diags(&graph, None);
+    let errors = result.err().unwrap_or_default();
+    errors
+        .iter()
+        .chain(&warnings)
+        .map(|e| format!("{}: {}{:?}", e.span.line, e.message, e.help))
+        .collect()
+}
+
+/// A macro `m` whose quote is a call of a closure with `body`, and a caller with a used `t`.
+fn quoted_body(body: &str) -> String {
+    format!(
+        "import std.meta\n@macro\nfn m(e: std.meta.Expr) -> std.meta.Expr:\n    \
+         return @quote: (fn() -> int:\n        {body})()\n\
+         fn f(t: int):\n    print(@m(t))\n"
+    )
+}
+
+#[test]
+fn a_message_shows_a_quoted_local_as_written() {
+    for (body, want) in [
+        ("t := $(e)\n        return t.nope", "no field 'nope'"),
+        ("t: str = $(e)\n        return 1", "variable of type str"),
+        ("t := $(e)\n        return 1", "unused variable 't'"),
+        (
+            "for t in [$(e)]: pass\n        return 1",
+            "unused variable 't'",
+        ),
+        (
+            "fn t(): pass\n        return $(e)",
+            "function 't' is never used",
+        ),
+        (
+            "fn t(a: int): print(a)\n        t()\n        return $(e)",
+            "'t' expects 1",
+        ),
+        (
+            "fn t(a: int): print(a)\n        t(a=1, z=2)\n        return $(e)",
+            "are: a)",
+        ),
+        (
+            "g := fn(t: int) -> int: t\n        return g(z=1) + $(e)",
+            "are: t)",
+        ),
+        (
+            "g := fn(t: int) -> int: t\n        return g",
+            "fn(int) -> int",
+        ),
+        (
+            "t := $(e)\n        fn g(k: int = t) -> int:\n            return k\n        return g()",
+            "'t' is local here",
+        ),
+    ] {
+        let found = diagnostics(&quoted_body(body));
+        assert!(!found.is_empty(), "{body}");
+        assert!(found.iter().any(|m| m.contains(want)), "{body}: {found:?}");
+        assert!(!found.iter().any(|m| m.contains('$')), "{body}: {found:?}");
+    }
+}
+
+#[test]
+fn a_quoted_local_is_no_use_of_the_callers_name() {
+    let found = diagnostics(
+        "import std.meta\n@macro\nfn m() -> std.meta.Expr:\n    \
+         return @quote: (fn() -> int:\n        t := 1\n        return t)()\n\
+         fn f():\n    t := 5\n    print(@m())\n",
+    );
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].starts_with("8: unused variable 't'"), "{found:?}");
+    // A near name in the caller's code is not the quote's.
+    let src =
+        quoted_body("tally := 1\n        return tally + $(e)").replace("@m(t)", "@m(t + taly)");
+    let found = diagnostics(&src);
+    assert!(
+        found.iter().any(|m| m == "8: unknown name 'taly'None"),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn a_quoted_bare_pattern_head_is_a_variant_that_the_module_imports() {
+    let lib = "enum C:\n    Red\n    Green\n";
+    let mac = "import std.meta\n@macro\nfn m(e: std.meta.Expr) -> std.meta.Expr:\n    \
+               return @quote: (fn() -> int:\n        return match $(e):\n            \
+               Red: 1\n            _: 2)()\n";
+    let head = "import C from lib\nimport Red from C\n";
+    let main = |rest: &str| format!("{head}{rest}x: int = @m(C.Green)\nprint(x, Red)\n");
+    let own = main(mac);
+    let imported = main("import m from mac\n");
+    for main in [own, imported] {
+        let files = [("lib.chz", lib), ("mac.chz", mac), ("main.chz", &main)];
+        let graph = expand_files(&files).expect("expands");
+        let (result, warnings) = crate::checker::check_graph_diags(&graph, None);
+        assert!(
+            result.is_ok() && warnings.is_empty(),
+            "{main}{result:?}{warnings:?}"
+        );
+    }
+}
+
+#[test]
+fn a_quoted_bare_variant_that_nothing_imports_is_no_catch_all() {
+    let mac = "import std.meta\n@macro\nfn m(e: std.meta.Expr) -> std.meta.Expr:\n    \
+               return @quote: (fn() -> int:\n        return match $(e):\n            \
+               Red: 1\n            _: 2)()\n";
+    let main = "import m from mac\nenum C:\n    Red\n    Green\nx: int = @m(C.Green)\n";
+    let errs = check_files(&[("mac.chz", mac), ("main.chz", main)]);
+    assert_eq!(errs.len(), 1, "{errs:?}");
+    assert!(
+        errs[0].message.contains("write it qualified as 'C.Red'"),
+        "{errs:?}"
+    );
+}
+
+#[test]
+fn a_nested_fns_default_is_a_read_of_the_other_modules_binding() {
+    let body = "fn h(a: str = S) -> str: return a\n    n := h()";
+    for result in expand_reader(&reader("import S from cfg", "", body)) {
+        let Err(e) = result else {
+            panic!("expected a refusal");
+        };
+        assert!(
+            e.message.contains("a macro may not read `cfg.S`"),
+            "{}",
+            e.message
+        );
+        assert_eq!(e.span.line, 5, "{}", e.message);
+    }
 }

@@ -26,7 +26,10 @@ pub use names::{
     type_source, unprivate,
 };
 pub use protocol::{Bound, ListedProtocol, MethodSig};
-pub use visit::{visit_exprs, visit_exprs_in_block, visit_exprs_in_block_all};
+pub use visit::{
+    Binder, Visitor, visit_exprs, visit_exprs_in_block, visit_exprs_in_block_all, walk_block,
+    walk_type,
+};
 
 /// A whole parsed source file: a flat sequence of top-level statements.
 #[derive(Debug, Clone, PartialEq, borsh::BorshSerialize, borsh::BorshDeserialize)]
@@ -534,6 +537,8 @@ pub struct Attr {
     pub name_span: Span,
     /// Parenthesized arguments, in source order. Empty for a bare `@name`.
     pub args: Vec<Expr>,
+    /// Each argument as written, as in [`ExprKind::MacroCall`].
+    pub arg_sources: Vec<SourceText>,
     /// Span of the `@` that opens the attribute.
     pub span: Span,
 }
@@ -654,6 +659,8 @@ pub struct Field {
     pub name_span: Span,
     pub ty: Type,
     pub default: Option<Expr>,
+    /// The default as written: a macro sees it as syntax, like an argument.
+    pub default_source: Option<SourceText>,
     /// Doc-comment (see `Let::doc`): the contiguous `#` comment run immediately above the field.
     /// Surfaced by `std.meta.Field.doc` and generated docs; runtime-inert.
     pub doc: Option<String>,
@@ -771,6 +778,17 @@ impl Pattern {
             .collect()
     }
 
+    /// The names `binders` lists, each with the id of its node.
+    pub fn bare_ids(&self) -> impl Iterator<Item = (&str, NodeId)> {
+        self.bare_names().into_iter().filter_map(|node| {
+            if let Pattern::Ident(name, _, id) | Pattern::Variant { name, id, .. } = node {
+                Some((name.as_str(), *id))
+            } else {
+                None
+            }
+        })
+    }
+
     /// THE one walk over a pattern's bare-name nodes, in order: each `Ident` and each bare,
     /// payload-free, unqualified head (`whole:`, TICKET-139/W14-1 + DEC-107). Such a head is a
     /// whole-value catch-all binder or, when a variant of that name is in scope, the variant
@@ -804,6 +822,25 @@ impl Pattern {
             }
             Pattern::Carrier { inner, .. } => inner.collect_bare_names(out),
             Pattern::Literal(_) | Pattern::Range { .. } | Pattern::Wildcard => {}
+        }
+    }
+
+    /// The names of the nodes `bare_names` lists, to rename them.
+    pub fn bare_names_mut(&mut self) -> Vec<&mut String> {
+        match self {
+            Pattern::Ident(name, ..) => vec![name],
+            Pattern::Variant {
+                name,
+                bindings,
+                enum_name: None,
+                module_name: None,
+                ..
+            } if bindings.is_empty() => vec![name],
+            Pattern::Variant { bindings: subs, .. } | Pattern::Tuple(subs) | Pattern::Or(subs) => {
+                subs.iter_mut().flat_map(Self::bare_names_mut).collect()
+            }
+            Pattern::Carrier { inner, .. } => inner.bare_names_mut(),
+            Pattern::Literal(_) | Pattern::Range { .. } | Pattern::Wildcard => Vec::new(),
         }
     }
 
@@ -1239,6 +1276,46 @@ pub struct Quote {
     pub body: Block,
     /// Span of the `@` that opens the quote.
     pub span: Span,
+    /// The body as written. `None` when no source text came with the tokens (`parser::parse`) or
+    /// the compiler built the quote.
+    pub source: Option<SourceText>,
+    /// Whether this is an `@quote:`. `false` when the compiler quoted the caller's code, a macro
+    /// argument or a field default: the names in it are the caller's. So is what fills a `$` hole in an
+    /// argument of a macro call that a macro returned, because that call takes the argument as syntax.
+    pub written: bool,
+}
+
+impl Expr {
+    /// Is this what fills a `$` hole: a quote that the compiler made, or a list of them for a
+    /// `$(xs...)`?
+    pub fn is_captured(&self) -> bool {
+        if let ExprKind::List(xs, _) = &self.kind {
+            xs.iter().all(Expr::is_captured)
+        } else {
+            matches!(&self.kind, ExprKind::Quote(q) if !q.written)
+        }
+    }
+}
+
+/// A first char and the char after the last, in [`SourceText::text`].
+pub type TextRange = (u32, u32);
+
+/// A quote body, a macro argument or a field default as written, and where each node inside it
+/// sits, so the exact text of any part can be cut out. A [`Span`] cannot give that: it has no end,
+/// and `a`, `a.b` and `a.b + c` share one.
+#[derive(Debug, Clone, PartialEq, borsh::BorshSerialize, borsh::BorshDeserialize)]
+pub struct SourceText {
+    /// From the first token to the last, comments between them included. The body of an indented
+    /// quote loses the quote's own indentation, except inside a multi-line literal.
+    pub text: String,
+    /// Each `$` hole, in source order.
+    pub holes: Vec<TextRange>,
+    /// Each expression, by its id, with the parentheses around it, but not the `if` an `elif`
+    /// makes: its text is no expression. An id that no node has, from a rejected reading of a
+    /// bracket, may be here too.
+    pub nodes: Vec<(NodeId, TextRange)>,
+    /// Each statement, by its span: a statement has no id, and no two start at one token.
+    pub stmts: Vec<(Span, TextRange)>,
 }
 
 /// A `MacroCall` lifted out of the tree by the expander (plan M3): the node's id (so the rewritten
@@ -1250,6 +1327,7 @@ pub struct MacroCallInfo {
     pub name: String,
     pub name_span: Span,
     pub args: Vec<Expr>,
+    pub arg_sources: Vec<SourceText>,
     pub span: Span,
 }
 
@@ -1323,6 +1401,9 @@ pub enum ExprKind {
         /// Source span of the macro NAME token (after the `@`). Diagnostic-only.
         name_span: Span,
         args: Vec<Expr>,
+        /// Each argument as written, in order. Empty when no source text came with the tokens
+        /// (`parser::parse`).
+        arg_sources: Vec<SourceText>,
     },
     Ident(String),
     /// `[a, b, c]` — plus the node's ORIGIN, which is `None` for every list the user wrote and

@@ -3,6 +3,7 @@
 
 use super::proto::HookMiss;
 use super::*;
+use crate::base::provider_name::written_name;
 
 /// Where a spelled type sits: `None` ("returns nothing") is a type only in a `Void` position.
 #[derive(Clone, Copy, PartialEq)]
@@ -276,7 +277,7 @@ impl Checker {
                 if p.is_self() {
                     None
                 } else {
-                    Some(p.name.clone())
+                    Some(written_name(&p.name).to_string())
                 }
             })
             .collect();

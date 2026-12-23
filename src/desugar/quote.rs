@@ -13,21 +13,52 @@
 //! import to name the types it builds.
 //!
 //! Scope: expression quotes, (plan D35) an indented statement-list quote that lowers to a
-//! `std.meta.ExprKind.Block` of `Let` / `Ret` / `Plain` statements, and (plan T33) a member quote
-//! whose body is one or more `fn` declarations. A member quote lowers each `fn` to a
-//! `std.meta.Member` value (one `fn` → a `Member`, several → a `List[Member]`), so a derive can
-//! return a whole member signature instead of only a body. Any other statement kind or an
-//! unsupported node kind is refused with a clear error, never faked. Spans: literal quote nodes
-//! carry the quote's own span; a spliced hole keeps its own.
+//! `std.meta.ExprKind.Block`, and (plan T33) a member quote whose body is one or more `fn`
+//! declarations. A member quote lowers each `fn` to a `std.meta.Member` value (one `fn` → a
+//! `Member`, several → a `List[Member]`), so a derive can return a whole member signature instead of
+//! only a body. An expression or statement that `std.meta` has no variant for stays in the compiler
+//! as a [`Template`]; the macro gets `ExprKind.Other(text)` with a `Code` that names it ([`code`]).
+//! Spans: literal quote nodes carry the quote's own span; a spliced hole keeps its own.
 
 use crate::ast::{
-    Expr, ExprKind, FnDecl, Import, Pattern, Quote, Stmt, StmtKind, type_param_text, type_source,
+    Binder, Block, Expr, ExprKind, FnDecl, Import, NodeId, Pattern, Quote, SourceText, Stmt,
+    StmtKind, TextRange, Visitor, type_param_text, type_source, walk_block,
 };
+use crate::base::provider_name::{hidden_local, module_name, split_module_name};
+use crate::compiler::free_reads;
 use crate::lexer::Span;
-use crate::resolver::ResolveError;
+use crate::resolver::{ModuleGraph, ResolveError};
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+
+/// Quoted code that `std.meta` has no variant for, waiting for the splice.
+///
+/// The body is one statement; an expression is an expression statement. Each `$` hole's expression is
+/// `Int(k)`: the hole takes value `k` of the `std.meta.Code`. The source is the code as written, each
+/// hole a `$`, with the places in it that a copy needs when a macro takes it as an argument in turn.
+/// Every name in the code is in its text.
+#[derive(Debug)]
+pub struct Template(pub Quote);
+
+/// The templates of one [`super::run`], by `std.meta.Code.id`.
+pub type Templates = HashMap<u32, Template>;
+
+/// What lowering one quote reads and writes. It derefs to the module's names for `std.meta`.
+struct Lower<'a> {
+    meta: &'a MetaAccess,
+    source: Option<SourceText>,
+    templates: RefCell<&'a mut Templates>,
+}
+
+impl std::ops::Deref for Lower<'_> {
+    type Target = MetaAccess;
+    fn deref(&self) -> &MetaAccess {
+        self.meta
+    }
+}
 
 /// The spellings that name the `std.meta` types a lowered quote builds. `stmt`, `member`, `param`
-/// and `type_expr` are resolved the same way but only needed by the quote shape that uses them, so
+/// `type_expr` and `code` are resolved the same way but only needed by the quote shape that uses them, so
 /// an expression-only module that from-imports `Expr`/`Span`/`ExprKind` keeps working.
 pub(super) struct MetaAccess {
     expr: String,
@@ -37,6 +68,9 @@ pub(super) struct MetaAccess {
     member: Option<String>,
     param: Option<String>,
     type_expr: Option<String>,
+    code: Option<String>,
+    /// Empty for a module without a graph.
+    pub(super) arm_names: ArmNames,
 }
 
 /// Which names this module's `std.meta` import gives the types a lowered quote builds.
@@ -52,7 +86,249 @@ pub(super) fn meta_access(stmts: &[Stmt]) -> Option<MetaAccess> {
         member: meta_member_name(stmts, "Member"),
         param: meta_member_name(stmts, "Param"),
         type_expr: meta_member_name(stmts, "TypeExpr"),
+        code: meta_member_name(stmts, "Code"),
+        arm_names: ArmNames::default(),
     })
+}
+
+/// Where a binder stands, for [`ArmNames::holds`].
+#[derive(Clone, Copy, PartialEq)]
+pub enum ArmAt {
+    /// In no `match` arm.
+    Outside,
+    /// In an arm, where code around it binds the same name.
+    Bound,
+    /// In an arm, where the name can only be a top-level one.
+    Open,
+}
+
+/// The names that are no binder in a `match` arm of one module.
+#[derive(Default)]
+pub struct ArmNames {
+    /// The module's enum variants, and the variants it imports.
+    variants: HashSet<String>,
+    /// The constants it declares or imports. A local of the same name shadows one.
+    consts: HashSet<String>,
+}
+
+impl ArmNames {
+    /// Those of module `at` of `graph`, whose statements are `stmts`.
+    pub fn of(stmts: &[Stmt], graph: &ModuleGraph, at: usize) -> ArmNames {
+        let mut out = ArmNames {
+            variants: HashSet::from([crate::lexer::NONE.to_string()]),
+            consts: consts(stmts).collect(),
+        };
+        for s in stmts {
+            if let StmtKind::Import(Import::Variants { names, .. }) = &s.kind {
+                let bound = names.iter().map(|(n, alias)| alias.as_ref().unwrap_or(n));
+                out.variants.extend(bound.cloned());
+            } else if let StmtKind::Enum { variants, .. } = &s.kind {
+                out.variants.extend(variants.iter().map(|v| v.name.clone()));
+            }
+        }
+        for ri in &graph.modules[at].imports {
+            if let Import::From { names, .. } = &ri.import
+                && let Some(home) = graph.modules.iter().find(|m| m.id == ri.target)
+            {
+                let theirs: HashSet<String> = consts(&home.ast.stmts).collect();
+                let bound = names.iter().filter(|(n, _)| theirs.contains(n));
+                out.consts
+                    .extend(bound.map(|(n, alias)| alias.as_ref().unwrap_or(n).clone()));
+            }
+        }
+        out
+    }
+
+    /// Does `name` in a binder's place at `at` name a variant or a constant?
+    pub fn holds(&self, name: &str, at: ArmAt) -> bool {
+        at != ArmAt::Outside && self.variants.contains(name)
+            || at == ArmAt::Open && self.consts.contains(name)
+    }
+}
+
+fn consts(stmts: &[Stmt]) -> impl Iterator<Item = String> {
+    stmts.iter().flat_map(|s| {
+        if let StmtKind::Let {
+            target,
+            is_const: true,
+            ..
+        } = &s.kind
+        {
+            target.binder_names()
+        } else {
+            Vec::new()
+        }
+    })
+}
+
+/// Give every name that `code` binds a spelling no `$` hole can hold ([`hidden_local`]), and each use
+/// of it with it. What a hole holds stays as it is. `params` are bound around `code`.
+fn hide_locals(code: &mut Block, meta: &MetaAccess, params: &HashSet<String>) {
+    let hidden = |name: &str, at: ArmAt| {
+        let at = match at {
+            ArmAt::Open if params.contains(name) => ArmAt::Bound,
+            ArmAt::Open | ArmAt::Bound | ArmAt::Outside => at,
+        };
+        let fixed = crate::ast::is_blank_name(name) || crate::ast::is_self_name(name);
+        (!fixed && !meta.arm_names.holds(name, at)).then(|| hidden_local(name, NodeId::fresh().0))
+    };
+    rename_binders(code, &hidden, &HashSet::new());
+}
+
+/// Give each binder in `code` the spelling that `rename(name, its place)` answers, and each use of it
+/// with it. The identifiers with an id in `stay` keep their name.
+///
+/// The compiler's free-name walk says what a use means: when one binder gets its new name, the uses
+/// that are free now, and were not before, are its uses. The walk visits an outer binder first, so a
+/// use that an inner binder of the same name catches stays bound until that one's turn.
+pub fn rename_binders(
+    code: &mut Block,
+    rename: &dyn Fn(&str, ArmAt) -> Option<String>,
+    stay: &HashSet<u32>,
+) {
+    struct RenameNth<'a> {
+        nth: usize,
+        free: &'a HashSet<u32>,
+        rename: &'a dyn Fn(&str, ArmAt) -> Option<String>,
+        renamed: Option<HashMap<String, String>>,
+    }
+    impl Visitor for RenameNth<'_> {
+        fn expr(&mut self, _: &mut Expr) -> bool {
+            self.renamed.is_none()
+        }
+        fn binder(&mut self, binder: Binder<'_>) {
+            if self.nth > 0 || self.renamed.is_some() {
+                self.nth = self.nth.saturating_sub(1);
+                return;
+            }
+            let mut open: HashSet<String> = HashSet::new();
+            let in_arm = if let Binder::Arm(p) = &binder {
+                let free = p.bare_ids().filter(|(_, id)| self.free.contains(&id.0));
+                open.extend(free.map(|(name, _)| name.to_string()));
+                true
+            } else {
+                false
+            };
+            let mut renamed: HashMap<String, String> = HashMap::new();
+            for name in binder.names() {
+                let new = match renamed.get(name) {
+                    Some(new) => new.clone(),
+                    None => {
+                        let at = match (in_arm, open.contains(name)) {
+                            (false, _) => ArmAt::Outside,
+                            (true, false) => ArmAt::Bound,
+                            (true, true) => ArmAt::Open,
+                        };
+                        let Some(new) = (self.rename)(name, at) else {
+                            continue;
+                        };
+                        renamed.insert(name.clone(), new.clone());
+                        new
+                    }
+                };
+                *name = new;
+            }
+            self.renamed = Some(renamed);
+        }
+    }
+    struct Follow(HashMap<String, String>, HashSet<u32>);
+    impl Visitor for Follow {
+        fn expr(&mut self, e: &mut Expr) -> bool {
+            if let ExprKind::Ident(name) = &mut e.kind
+                && self.1.contains(&e.id.0)
+                && let Some(new) = self.0.get(name)
+            {
+                name.clone_from(new);
+            }
+            true
+        }
+    }
+    let free = free_reads(code);
+    for nth in 0.. {
+        let mut visitor = RenameNth {
+            nth,
+            free: &free,
+            rename,
+            renamed: None,
+        };
+        walk_block(code, &mut visitor);
+        let Some(renamed) = visitor.renamed else {
+            return;
+        };
+        if renamed.is_empty() {
+            continue;
+        }
+        let mut uses = free_reads(code);
+        uses.retain(|id| !free.contains(id) && !stay.contains(id));
+        walk_block(code, &mut Follow(renamed, uses));
+    }
+}
+
+/// Gives each free name of quoted code the [`module_name`] of the module that holds the quote. A
+/// quoted local has its hidden spelling by now ([`hide_locals`]), so every other name is free.
+struct Homes {
+    file: u32,
+    /// The type parameters: they keep their spelling.
+    types: HashSet<String>,
+    /// The parameters of a quoted member, which keep it too, but name no type.
+    params: HashSet<String>,
+}
+
+impl Homes {
+    fn mark(&self, name: &mut String) {
+        let kept =
+            crate::ast::is_blank_name(name) || name.contains('$') || crate::ast::is_self_name(name);
+        // File 0 is code that no file holds.
+        if !kept && self.file != 0 && !self.types.contains(name) {
+            *name = module_name(self.file, name);
+        }
+    }
+
+    /// A bare name that [`hide_locals`] left is a variant or a constant.
+    fn pattern(&self, p: &mut Pattern) {
+        match p {
+            Pattern::Ident(name, ..) => self.mark(name),
+            Pattern::Variant {
+                name,
+                bindings,
+                enum_name,
+                module_name,
+                ..
+            } => {
+                if let Some(head) = module_name.as_mut().or(enum_name.as_mut()) {
+                    self.mark(head);
+                } else {
+                    self.mark(name);
+                }
+                bindings.iter_mut().for_each(|b| self.pattern(b));
+            }
+            Pattern::Tuple(ps) | Pattern::Or(ps) => ps.iter_mut().for_each(|p| self.pattern(p)),
+            Pattern::Carrier { inner, .. } => self.pattern(inner),
+            Pattern::Literal(_) | Pattern::Range { .. } | Pattern::Wildcard => {}
+        }
+    }
+}
+
+impl Visitor for Homes {
+    fn expr(&mut self, e: &mut Expr) -> bool {
+        if let ExprKind::Ident(name) | ExprKind::MacroCall { name, .. } = &mut e.kind
+            && !self.params.contains(name)
+        {
+            self.mark(name);
+        }
+        true
+    }
+    fn binder(&mut self, binder: Binder<'_>) {
+        if let Binder::Arm(p) = binder {
+            self.pattern(p);
+        }
+    }
+    fn type_head(&mut self, name: &mut String) {
+        self.mark(name);
+    }
+    fn type_param(&mut self, name: &str) {
+        self.types.insert(name.to_string());
+    }
 }
 
 impl MetaAccess {
@@ -67,7 +343,7 @@ impl MetaAccess {
             err(
                 span,
                 format!(
-                    "a member `@quote:` needs `{member}` from `std.meta`: add `import std.meta` \
+                    "this `@quote:` needs `{member}` from `std.meta`: add `import std.meta` \
                      (or import `{member}` from std.meta) to this module"
                 ),
             )
@@ -149,30 +425,24 @@ pub fn meta_member_name(stmts: &[Stmt], member: &str) -> Option<String> {
     meta_member_names(stmts, member).into_iter().next()
 }
 
-/// The AST that builds `e` as a `std.meta.Expr` value, under the capture rules of `@quote: e`; an
-/// error when a quotation cannot hold `e`. `expr`, `span` and `kind` spell `std.meta`'s `Expr`, `Span`
-/// and `ExprKind` in the module the result goes to.
-pub fn capture_expr(
-    e: Expr,
-    expr: String,
-    span: String,
-    kind: String,
-) -> Result<Expr, ResolveError> {
-    let access = MetaAccess {
-        expr,
-        span,
-        kind,
-        stmt: None,
-        member: None,
-        param: None,
-        type_expr: None,
-    };
-    lower(e, Pos::Expr, &access)
+/// Run `f` on `e` as a statement list.
+pub fn as_block(e: &mut Expr, f: impl FnOnce(&mut Block)) {
+    let span = e.span;
+    let kind = StmtKind::Expr(std::mem::replace(e, int_lit(0, span)));
+    let mut code = vec![Stmt { kind, span }];
+    f(&mut code);
+    if let Some(StmtKind::Expr(done)) = code.pop().map(|s| s.kind) {
+        *e = done;
+    }
 }
 
 /// Lower one `@quote:` expression to the AST that builds its `std.meta.Expr` value.
-pub(super) fn lower_quote(quote: Quote, access: Option<&MetaAccess>) -> Result<Expr, ResolveError> {
-    let Some(access) = access else {
+pub(super) fn lower_quote(
+    quote: Quote,
+    access: Option<&MetaAccess>,
+    templates: &mut Templates,
+) -> Result<Expr, ResolveError> {
+    let Some(meta) = access else {
         return Err(err(
             quote.span,
             "an `@quote:` needs `import std.meta` (or `import Expr, Span, ExprKind from std.meta`) \
@@ -180,8 +450,42 @@ pub(super) fn lower_quote(quote: Quote, access: Option<&MetaAccess>) -> Result<E
                 .to_string(),
         ));
     };
+    let access = &Lower {
+        meta,
+        source: quote.source,
+        templates: RefCell::new(templates),
+    };
     let span = quote.span;
     let mut body = quote.body;
+    let mut homes = Homes {
+        file: if quote.written { span.source_file() } else { 0 },
+        types: HashSet::new(),
+        params: HashSet::new(),
+    };
+    if quote.written {
+        // The name, the parameters and the type parameters of a quoted member are its signature.
+        if body.iter().all(|s| matches!(s.kind, StmtKind::Fn(_))) {
+            for s in &mut body {
+                let StmtKind::Fn(decl) = &mut s.kind else {
+                    unreachable!("checked above")
+                };
+                homes.types = decl.type_params.iter().map(|t| t.name.clone()).collect();
+                for default in decl.params.iter_mut().filter_map(|p| p.default.as_mut()) {
+                    as_block(default, |code| {
+                        hide_locals(code, meta, &HashSet::new());
+                        walk_block(code, &mut homes);
+                    });
+                }
+                homes.params = decl.params.iter().map(|p| p.name.clone()).collect();
+                hide_locals(&mut decl.body, meta, &homes.params);
+                walk_block(&mut decl.body, &mut homes);
+                homes.params.clear();
+            }
+        } else {
+            hide_locals(&mut body, meta, &HashSet::new());
+            walk_block(&mut body, &mut homes);
+        }
+    }
     // One expression keeps the expression shape every existing derive depends on (plan D35): an
     // indented quote is only a `Block` when it actually holds a statement list.
     if body.len() == 1 && matches!(body[0].kind, StmtKind::Expr(_)) {
@@ -190,7 +494,11 @@ pub(super) fn lower_quote(quote: Quote, access: Option<&MetaAccess>) -> Result<E
         };
         return lower(e, Pos::Expr, access);
     }
-    if body.is_empty() {
+    // The statement of a `Template` that fills a hole; any other statement list is a `Block`.
+    if !quote.written && access.source.is_some() && body.len() == 1 {
+        return code(body.remove(0), false, access);
+    }
+    if body.is_empty() && quote.written {
         return Err(err(span, "an `@quote:` needs a body".to_string()));
     }
     // A member quote (plan T33) is an indented `@quote:` whose body is `fn` declarations: each
@@ -208,13 +516,13 @@ pub(super) fn lower_quote(quote: Quote, access: Option<&MetaAccess>) -> Result<E
                     .to_string(),
             ));
         }
-        return lower_members(span, body, access);
+        return lower_members(span, body, homes.file, access);
     }
     lower_block(span, body, access)
 }
 
 /// An indented expression quote: the statement list as a `std.meta.ExprKind.Block` value.
-fn lower_block(span: Span, body: Vec<Stmt>, access: &MetaAccess) -> Result<Expr, ResolveError> {
+fn lower_block(span: Span, body: Vec<Stmt>, access: &Lower) -> Result<Expr, ResolveError> {
     let Some(stmt_name) = access.stmt.clone() else {
         return Err(err(
             span,
@@ -236,14 +544,19 @@ fn lower_block(span: Span, body: Vec<Stmt>, access: &MetaAccess) -> Result<Expr,
 }
 
 /// The `fn` declarations of a member quote as one `Member` value (one `fn`) or a `List[Member]`.
-fn lower_members(span: Span, body: Vec<Stmt>, access: &MetaAccess) -> Result<Expr, ResolveError> {
+fn lower_members(
+    span: Span,
+    body: Vec<Stmt>,
+    home: u32,
+    access: &Lower,
+) -> Result<Expr, ResolveError> {
     let member = access.need("Member", &access.member, span)?;
     let mut values = Vec::with_capacity(body.len());
     for s in body {
         let StmtKind::Fn(decl) = s.kind else {
             unreachable!("the caller checked that every statement is a fn")
         };
-        values.push(lower_member(decl, &member, access)?);
+        values.push(lower_member(decl, &member, home, access)?);
     }
     if values.len() == 1 {
         return Ok(values.pop().expect("one member"));
@@ -256,35 +569,18 @@ fn lower_members(span: Span, body: Vec<Stmt>, access: &MetaAccess) -> Result<Exp
 /// The parameter/return types keep their SURFACE spelling (the one owner is `ast::type_source`), so
 /// the spliced member parses back to the same type. `self` has no annotation; it is spelled `None`,
 /// the void text the input view already uses for it, and the decoder restores it as untyped.
-fn lower_member(decl: FnDecl, member: &str, access: &MetaAccess) -> Result<Expr, ResolveError> {
+fn lower_member(
+    decl: FnDecl,
+    member: &str,
+    home: u32,
+    access: &Lower,
+) -> Result<Expr, ResolveError> {
     let span = decl.name_span;
+    let home = || int_lit(i64::from(home), span);
     let param_name = access.need("Param", &access.param, span)?;
     let type_name = access.need("TypeExpr", &access.type_expr, span)?;
     let mut params = Vec::with_capacity(decl.params.len());
-    for p in &decl.params {
-        // The Member wire form carries a param as (name, type text) only: a default, a variadic
-        // marker or a missing type would splice a silently changed signature. Refuse them here,
-        // at the param, like `lower_stmt` refuses statements it cannot capture — never fake.
-        if p.default.is_some() {
-            return Err(err(
-                p.name_span,
-                format!(
-                    "a quoted member's parameter `{}` cannot carry a default value yet (the \
-                     `Member` form has no cell for it)",
-                    p.name
-                ),
-            ));
-        }
-        if p.is_variadic {
-            return Err(err(
-                p.name_span,
-                format!(
-                    "a quoted member's parameter `{}` cannot be variadic yet (the `Member` form \
-                     has no cell for it)",
-                    p.name
-                ),
-            ));
-        }
+    for p in decl.params {
         if p.ty.is_none() && !crate::ast::is_self_name(&p.name) {
             return Err(err(
                 p.name_span,
@@ -300,15 +596,25 @@ fn lower_member(decl: FnDecl, member: &str, access: &MetaAccess) -> Result<Expr,
                 .unwrap_or_else(|| "None".to_string());
         let ty = call(
             &type_name,
-            vec![str_lit(text, p.name_span), span_cell(p.name_span, access)],
+            vec![
+                str_lit(text, p.name_span),
+                span_cell(p.name_span, access),
+                home(),
+            ],
             p.name_span,
         );
+        let default = match p.default {
+            Some(e) => wrap_some(lower(e, Pos::Expr, access)?, p.name_span),
+            None => Expr::new(ExprKind::NoneLit, p.name_span),
+        };
         params.push(call(
             &param_name,
             vec![
-                str_lit(p.name.clone(), p.name_span),
+                str_lit(p.name, p.name_span),
                 ty,
                 span_cell(p.name_span, access),
+                default,
+                bool_lit(p.is_variadic, p.name_span),
             ],
             p.name_span,
         ));
@@ -320,7 +626,7 @@ fn lower_member(decl: FnDecl, member: &str, access: &MetaAccess) -> Result<Expr,
         .unwrap_or_else(|| "None".to_string());
     let ret = call(
         &type_name,
-        vec![str_lit(ret_text, span), span_cell(span, access)],
+        vec![str_lit(ret_text, span), span_cell(span, access), home()],
         span,
     );
     let type_params = str_list(
@@ -348,6 +654,8 @@ fn lower_member(decl: FnDecl, member: &str, access: &MetaAccess) -> Result<Expr,
             where_bounds,
             wrap_some(body, span),
             span_cell(span, access),
+            str_lit(String::new(), span),
+            home(),
         ],
         span,
     ))
@@ -362,7 +670,7 @@ fn str_list(items: Vec<String>, span: Span) -> Expr {
 }
 
 /// `Span(line, col, file)` for a node.
-fn span_cell(span: Span, access: &MetaAccess) -> Expr {
+fn span_cell(span: Span, access: &Lower) -> Expr {
     call(
         &access.span,
         vec![
@@ -374,43 +682,21 @@ fn span_cell(span: Span, access: &MetaAccess) -> Expr {
     )
 }
 
-/// One statement of an indented `@quote:`. The meta `Stmt` set is `Let`, `Ret` and `Plain`; every
-/// other statement is refused AT ITS OWN SPAN, never dropped (plan D35).
-fn lower_stmt(s: Stmt, stmt_name: &str, a: &MetaAccess) -> Result<Expr, ResolveError> {
+/// One statement of an indented `@quote:`. A plain `name := …`, a `return` and an expression have a
+/// `std.meta.Stmt` variant; every other statement is a [`Template`] inside `Stmt.Plain`.
+fn lower_stmt(s: Stmt, stmt_name: &str, a: &Lower) -> Result<Expr, ResolveError> {
     let span = s.span;
     let (variant, args) = match s.kind {
         StmtKind::Let {
-            target,
-            ty,
+            target: Pattern::Ident(name, _, _),
+            ty: None,
             value,
-            is_const,
+            is_const: false,
             ..
-        } => {
-            let Pattern::Ident(name, _, _) = target else {
-                return Err(err(
-                    span,
-                    "an indented `@quote:` supports `name := …` with a plain name, not a \
-                     destructuring pattern"
-                        .to_string(),
-                ));
-            };
-            if ty.is_some() {
-                return Err(err(
-                    span,
-                    "an indented `@quote:` let cannot carry a type annotation yet".to_string(),
-                ));
-            }
-            if is_const {
-                return Err(err(
-                    span,
-                    "an indented `@quote:` cannot capture a `const` binding yet".to_string(),
-                ));
-            }
-            (
-                "Let",
-                vec![str_lit(name, span), lower(value, Pos::Expr, a)?],
-            )
-        }
+        } => (
+            "Let",
+            vec![str_lit(name, span), lower(value, Pos::Expr, a)?],
+        ),
         StmtKind::Return(value) => {
             let payload = match value {
                 Some(e) => wrap_some(lower(e, Pos::Expr, a)?, span),
@@ -419,7 +705,8 @@ fn lower_stmt(s: Stmt, stmt_name: &str, a: &MetaAccess) -> Result<Expr, ResolveE
             ("Ret", vec![payload])
         }
         StmtKind::Expr(e) => ("Plain", vec![lower(e, Pos::Expr, a)?]),
-        other @ (StmtKind::Assign { .. }
+        kind @ (StmtKind::Let { .. }
+        | StmtKind::Assign { .. }
         | StmtKind::Fn(_)
         | StmtKind::Struct { .. }
         | StmtKind::Protocol { .. }
@@ -443,16 +730,7 @@ fn lower_stmt(s: Stmt, stmt_name: &str, a: &MetaAccess) -> Result<Expr, ResolveE
         | StmtKind::NativeStruct { .. }
         | StmtKind::NativeEnum { .. }
         | StmtKind::NativeType { .. }
-        | StmtKind::Assert { .. }) => {
-            return Err(err(
-                span,
-                format!(
-                    "an indented `@quote:` supports `let`, `return` and expression statements; \
-                     {} is not implemented yet",
-                    stmt_kind_name(&other)
-                ),
-            ));
-        }
+        | StmtKind::Assert { .. }) => ("Plain", vec![code(Stmt { kind, span }, false, a)?]),
     };
     Ok(call(&format!("{stmt_name}.{variant}"), args, span))
 }
@@ -477,17 +755,19 @@ enum Pos {
     Name,
 }
 
-fn lower(e: Expr, pos: Pos, a: &MetaAccess) -> Result<Expr, ResolveError> {
+fn lower(e: Expr, pos: Pos, a: &Lower) -> Result<Expr, ResolveError> {
     let span = e.span;
-    // The refusal names WHICH node is uncapturable; computed before the kind is moved.
-    let refused = kind_name(&e.kind);
     let kind = match e.kind {
         ExprKind::Int(n) => some(a, span, "Int", vec![int_lit(n, span)]),
         ExprKind::Float(f) => some(a, span, "Float", vec![float_lit(f, span)]),
         ExprKind::Str(s) | ExprKind::RawStr(s) => some(a, span, "Str", vec![str_lit(s, span)]),
         ExprKind::Bool(b) => some(a, span, "Bool", vec![bool_lit(b, span)]),
         ExprKind::NoneLit => some(a, span, "NoneLit", vec![]),
-        ExprKind::Ident(n) => some(a, span, "Ident", vec![str_lit(n, span)]),
+        ExprKind::Ident(n) => {
+            let (home, name) = split_module_name(&n).unwrap_or((0, &n));
+            let kind = some(a, span, "Ident", vec![str_lit(name.to_string(), span)]);
+            return Ok(homed_node(span, kind, home, a));
+        }
         ExprKind::List(items, _) => some(a, span, "List", vec![list_value(items, span, a)?]),
         ExprKind::Tuple(items) => some(a, span, "Tuple", vec![list_value(items, span, a)?]),
         ExprKind::Map(pairs) => {
@@ -514,8 +794,7 @@ fn lower(e: Expr, pos: Pos, a: &MetaAccess) -> Result<Expr, ResolveError> {
             "Unary",
             vec![str_lit(unary_text(op), span), lower(*expr, Pos::Expr, a)?],
         ),
-        // `callee(args)`: positional args only in M2. A named argument or a type application needs
-        // a wider meta vocabulary than the kind enum has today, so it is refused, not lost.
+        // `callee(args)` with positional arguments; `ExprKind.Call` has no place for a name or a type.
         ExprKind::Call {
             callee,
             args,
@@ -534,29 +813,27 @@ fn lower(e: Expr, pos: Pos, a: &MetaAccess) -> Result<Expr, ResolveError> {
             "Field",
             vec![lower(*obj, Pos::Expr, a)?, str_lit(name, span)],
         ),
-        ExprKind::Index { obj, index, types } if types.is_empty() => match index {
-            Some(ix) => some(
-                a,
-                span,
-                "Index",
-                vec![lower(*obj, Pos::Expr, a)?, lower(*ix, Pos::Expr, a)?],
-            ),
-            None => return Err(unsupported(span, "a type application")),
-        },
+        // `xs[i]` can also be read as a type application: only a bracket that no type fits is an
+        // `ExprKind.Index`, and the checker chooses for the others after the splice.
+        ExprKind::Index {
+            obj,
+            index: Some(ix),
+            types,
+        } if types.is_empty() => some(
+            a,
+            span,
+            "Index",
+            vec![lower(*obj, Pos::Expr, a)?, lower(*ix, Pos::Expr, a)?],
+        ),
         ExprKind::Try(inner) => some(a, span, "Try", vec![lower(*inner, Pos::Expr, a)?]),
         ExprKind::Hole {
             expr,
             spread: false,
         } => return hole(*expr, pos, a),
-        ExprKind::Hole { spread: true, .. } => {
-            return Err(err(
-                span,
-                "`$(xs...)` spreads only inside a list, tuple, map or call argument list"
-                    .to_string(),
-            ));
-        }
-        // Everything else has no meta representation in this build; the error names it.
-        ExprKind::Interp(_)
+        ExprKind::Hole { spread: true, .. } => return Err(misplaced_spread(span)),
+        // Its code has a source of its own; the walk over the result lowers it.
+        ExprKind::Quote(ref q) if !q.written => return Ok(e),
+        kind @ (ExprKind::Interp(_)
         | ExprKind::Bytes(_)
         | ExprKind::Pass
         | ExprKind::Compare { .. }
@@ -573,7 +850,16 @@ fn lower(e: Expr, pos: Pos, a: &MetaAccess) -> Result<Expr, ResolveError> {
         | ExprKind::Recover(..)
         | ExprKind::ElseGuard { .. }
         | ExprKind::Quote(_)
-        | ExprKind::MacroCall { .. } => return Err(unsupported(span, refused)),
+        | ExprKind::MacroCall { .. }) => {
+            let loose = is_loose(&kind);
+            let e = Expr {
+                kind,
+                span,
+                id: e.id,
+            };
+            let kind = StmtKind::Expr(e);
+            return code(Stmt { kind, span }, loose, a);
+        }
     };
     Ok(expr_node(span, kind, a))
 }
@@ -581,7 +867,7 @@ fn lower(e: Expr, pos: Pos, a: &MetaAccess) -> Result<Expr, ResolveError> {
 /// One `$(e)` hole: a literal becomes a literal NODE (so `$(1)` is an `Int` quote and `$(x)` in a
 /// callee position is an `Ident`); anything else is already an `Expr` value in the macro's scope
 /// and splices as itself.
-fn hole(e: Expr, pos: Pos, a: &MetaAccess) -> Result<Expr, ResolveError> {
+fn hole(e: Expr, pos: Pos, a: &Lower) -> Result<Expr, ResolveError> {
     let span = e.span;
     let kind = match e.kind {
         ExprKind::Int(n) => some(a, span, "Int", vec![int_lit(n, span)]),
@@ -626,7 +912,7 @@ fn hole(e: Expr, pos: Pos, a: &MetaAccess) -> Result<Expr, ResolveError> {
 
 /// A `List[Expr]` value for a list/tuple/map/argument list, flattening `$(xs...)` spreads into
 /// `[…] + xs + […]` (list `+` concatenates).
-fn list_value(items: Vec<Expr>, span: Span, a: &MetaAccess) -> Result<Expr, ResolveError> {
+fn list_value(items: Vec<Expr>, span: Span, a: &Lower) -> Result<Expr, ResolveError> {
     if !items
         .iter()
         .any(|i| matches!(i.kind, ExprKind::Hole { spread: true, .. }))
@@ -681,16 +967,324 @@ fn list_value(items: Vec<Expr>, span: Span, a: &MetaAccess) -> Result<Expr, Reso
     Ok(out.unwrap_or_else(|| Expr::new(ExprKind::List(Vec::new(), None), span)))
 }
 
+fn misplaced_spread(span: Span) -> ResolveError {
+    err(
+        span,
+        "`$(xs...)` spreads only inside a list, tuple, map, set or call argument list".to_string(),
+    )
+}
+
+// ----- code that std.meta has no variant for -----------------------------------------------
+
+/// Whether code of this kind, written without parentheses, needs them as an operand.
+fn is_loose(kind: &ExprKind) -> bool {
+    matches!(
+        kind,
+        ExprKind::Compare { .. }
+            | ExprKind::Range { .. }
+            | ExprKind::NullCoalesce { .. }
+            | ExprKind::Closure { .. }
+            | ExprKind::Match { .. }
+            | ExprKind::IfElse { .. }
+            | ExprKind::Recover(..)
+            | ExprKind::ElseGuard { .. }
+    )
+}
+
+/// A `$` hole inside a template.
+struct FoundHole {
+    id: NodeId,
+    span: Span,
+    expr: Expr,
+    spread: bool,
+    pos: Pos,
+    /// Where the hole sits in the quote's text.
+    at: TextRange,
+}
+
+/// Takes the holes out of a template.
+struct TakeHoles<'a> {
+    source: Option<&'a SourceText>,
+    found: Vec<FoundHole>,
+    /// The ids of holes that are a callee.
+    callees: HashSet<u32>,
+    /// The ids of holes that stand in a list, where `$(xs...)` is legal.
+    items: HashSet<u32>,
+    /// The ids of the macro calls: the expander puts a result in the place of one that waits in a quote
+    /// of its own.
+    calls: HashSet<u32>,
+    refused: Option<ResolveError>,
+}
+
+impl Visitor for TakeHoles<'_> {
+    fn expr(&mut self, e: &mut Expr) -> bool {
+        if let ExprKind::List(xs, _) | ExprKind::Tuple(xs) | ExprKind::Set(xs) = &e.kind {
+            self.items.extend(xs.iter().map(|x| x.id.0));
+        } else if let ExprKind::Call { callee, args, .. } = &e.kind {
+            self.callees.insert(callee.id.0);
+            self.items.extend(args.iter().map(|x| x.id.0));
+        } else if let ExprKind::OptChain { call: Some(c), .. } = &e.kind {
+            self.items.extend(c.args.iter().map(|x| x.id.0));
+        } else if let ExprKind::MacroCall { .. } = &e.kind {
+            self.calls.insert(e.id.0);
+        }
+        let ExprKind::Hole { expr, spread } = &mut e.kind else {
+            return true;
+        };
+        if *spread && !self.items.contains(&e.id.0) {
+            self.refused = Some(misplaced_spread(e.span));
+            return false;
+        }
+        let written = self.source.and_then(|s| {
+            let (from, to) = node_range(s, e.id)?;
+            // The node's range has the parentheses around the hole.
+            s.holes.iter().find(|h| h.0 >= from && h.1 <= to)
+        });
+        let nth = self.found.len() as u32;
+        self.found.push(FoundHole {
+            id: e.id,
+            span: e.span,
+            expr: std::mem::replace(expr, int_lit(0, e.span)),
+            spread: *spread,
+            pos: match self.callees.contains(&e.id.0) {
+                true => Pos::Name,
+                false => Pos::Expr,
+            },
+            at: written.copied().unwrap_or((nth, nth)),
+        });
+        true
+    }
+}
+
+fn node_range(source: &SourceText, id: NodeId) -> Option<TextRange> {
+    let at = source.nodes.iter().find(|(n, _)| n.0 == id.0);
+    at.map(|(_, range)| *range)
+}
+
+/// `Code.node(…)`: one statement, or one expression as an expression statement, as a value of kind
+/// `Other(text)`. The tree goes to [`Lower::templates`], and the value holds its id and what the
+/// holes evaluate to, each once. `loose` is [`is_loose`].
+///
+/// The text is what was written, each hole replaced by the text of its value. A tree that came with
+/// no source text (only `parser::parse` makes one) has the text `…`.
+fn code(stmt: Stmt, loose: bool, a: &Lower) -> Result<Expr, ResolveError> {
+    let span = stmt.span;
+    let source = a.source.as_ref();
+    let range = source.and_then(|s| {
+        if let StmtKind::Expr(e) = &stmt.kind {
+            return node_range(s, e.id);
+        }
+        let at = s.stmts.iter().find(|(at, _)| *at == span);
+        at.map(|(_, range)| *range)
+    });
+    let mut take = TakeHoles {
+        source,
+        found: Vec::new(),
+        callees: HashSet::new(),
+        items: HashSet::new(),
+        calls: HashSet::new(),
+        refused: None,
+    };
+    let mut template = vec![stmt];
+    walk_block(&mut template, &mut take);
+    if let Some(e) = take.refused {
+        return Err(e);
+    }
+    // The parser can read one bracket twice, so two nodes can be one written hole.
+    let mut holes = take.found;
+    holes.sort_by_key(|h| h.at);
+    let mut index: HashMap<u32, i64> = HashMap::new();
+    let mut written: Vec<FoundHole> = Vec::new();
+    for h in holes {
+        if written.last().is_none_or(|w| w.at != h.at) {
+            written.push(h);
+            index.insert(written[written.len() - 1].id.0, written.len() as i64 - 1);
+        } else {
+            index.insert(h.id.0, written.len() as i64 - 1);
+        }
+    }
+    struct Number(HashMap<u32, i64>);
+    impl Visitor for Number {
+        fn expr(&mut self, e: &mut Expr) -> bool {
+            if let ExprKind::Hole { expr, .. } = &mut e.kind {
+                expr.kind = ExprKind::Int(self.0[&e.id.0]);
+            }
+            true
+        }
+    }
+    walk_block(&mut template, &mut Number(index.clone()));
+
+    let mut parts = vec!["…".to_string()];
+    let mut nodes: Vec<(NodeId, TextRange)> = Vec::new();
+    let mut open = loose;
+    let chars: Vec<char> = source.map(|s| s.text.chars().collect()).unwrap_or_default();
+    if let Some((from, to)) = range {
+        let ends = written.iter().map(|h| h.at.0).chain([to]);
+        let starts = [from].into_iter().chain(written.iter().map(|h| h.at.1));
+        let pad = indent_of(&chars, from as usize);
+        let cut = |i: u32, j: u32| {
+            let part: String = chars[i as usize..j as usize].iter().collect();
+            part.replace(&pad, "\n")
+        };
+        let spans: Vec<TextRange> = starts.zip(ends).collect();
+        parts = spans.iter().map(|(i, j)| cut(*i, *j)).collect();
+        // Where the char `at` of the quote's text is in the template's.
+        let place = |at: u32| {
+            let k = spans.iter().position(|(_, j)| at <= *j).unwrap_or(0);
+            let before: usize = parts[..k].iter().map(|p| p.chars().count() + 1).sum();
+            (before + cut(spans[k].0, at.max(spans[k].0)).chars().count()) as u32
+        };
+        let first = first_operand(&template).map(|x| x.id.0);
+        let kept = source.iter().flat_map(|s| &s.nodes).filter(|(id, at)| {
+            let wanted = take.calls.contains(&id.0) || first == Some(id.0);
+            wanted && at.0 >= from && at.1 <= to
+        });
+        nodes.extend(kept.map(|(id, at)| (*id, (place(at.0), place(at.1)))));
+        open &= !is_parenthesized(&template, source, from, &chars);
+    }
+    let mut values = Vec::with_capacity(written.len());
+    let mut forms = Vec::with_capacity(written.len());
+    for h in written {
+        forms.push(str_lit(
+            match (h.spread, stands_alone(&chars, h.at)) {
+                (true, _) => "list",
+                (false, true) => "whole",
+                (false, false) => "operand",
+            }
+            .to_string(),
+            h.span,
+        ));
+        values.push(match h.spread {
+            true => expr_node(h.span, some(a, h.span, "List", vec![h.expr]), a),
+            false => hole(h.expr, h.pos, a)?,
+        });
+    }
+    let text = parts.join("$");
+    let whole = (0, text.chars().count() as u32);
+    let mut stmts = Vec::new();
+    if let StmtKind::Expr(e) = &template[0].kind {
+        nodes.push((e.id, whole));
+    } else {
+        stmts.push((span, whole));
+    }
+    let mut end = 0;
+    let gaps = parts.iter().take(values.len()).map(|part| {
+        let at = end + part.chars().count() as u32;
+        end = at + 1;
+        (at, end)
+    });
+    let holes: Vec<TextRange> = gaps.collect();
+    nodes.extend(index.iter().filter_map(|(id, k)| {
+        let at = holes.get(*k as usize)?;
+        Some((NodeId(*id), *at))
+    }));
+    let list = |items| Expr::new(ExprKind::List(items, None), span);
+    let id = NodeId::fresh().0;
+    let node = format!("{}.node", a.need("Code", &a.code, span)?);
+    let args = vec![
+        span_cell(span, a),
+        int_lit(i64::from(id), span),
+        bool_lit(open, span),
+        list(parts.into_iter().map(|p| str_lit(p, span)).collect()),
+        list(values),
+        list(forms),
+    ];
+    let source = SourceText {
+        text,
+        holes,
+        nodes,
+        stmts,
+    };
+    let template = Template(Quote {
+        body: template,
+        span,
+        source: Some(source),
+        written: false,
+    });
+    a.templates.borrow_mut().insert(id, template);
+    Ok(call(&node, args, span))
+}
+
+/// The line end and the indentation of the line where char `at` starts, or the line end alone when
+/// other text stands before `at`: a statement cut from its block loses the block's indentation.
+fn indent_of(chars: &[char], at: usize) -> String {
+    let pad = chars[..at].iter().rev().take_while(|c| **c == ' ').count();
+    let starts_line = at == pad || chars[at - pad - 1] == '\n';
+    format!("\n{}", " ".repeat(if starts_line { pad } else { 0 }))
+}
+
+/// The operand that the expression of `template` starts with.
+fn first_operand(template: &[Stmt]) -> Option<&Expr> {
+    let StmtKind::Expr(e) = &template[0].kind else {
+        return None;
+    };
+    if let ExprKind::Compare { operands, .. } = &e.kind {
+        operands.first()
+    } else if let ExprKind::NullCoalesce { lhs: value, .. } | ExprKind::ElseGuard { value, .. } =
+        &e.kind
+    {
+        Some(&**value)
+    } else if let ExprKind::Range { start, .. } = &e.kind {
+        start.as_deref()
+    } else {
+        None
+    }
+}
+
+/// Is the expression of `template`, whose text starts at `from`, written inside parentheses?
+fn is_parenthesized(
+    template: &[Stmt],
+    source: Option<&SourceText>,
+    from: u32,
+    chars: &[char],
+) -> bool {
+    // `(a) ?? b` starts with a parenthesis too, but it is the operand's.
+    let operand = first_operand(template).and_then(|x| node_range(source?, x.id));
+    let is_expr = matches!(template[0].kind, StmtKind::Expr(_));
+    is_expr && chars[from as usize] == '(' && operand.is_none_or(|(start, _)| start != from)
+}
+
+/// Does the hole at `at` stand between brackets, commas, colons or line ends, so that no text of its
+/// value needs parentheses there?
+fn stands_alone(chars: &[char], at: TextRange) -> bool {
+    let before = |n: usize| {
+        let mut left = chars[..(at.0 as usize).min(chars.len())].iter().rev();
+        left.by_ref()
+            .find(|c| **c != ' ')
+            .into_iter()
+            .chain(left)
+            .nth(n)
+    };
+    let opened = match before(0) {
+        None => true,
+        Some('=') => before(1).is_none_or(|c| !"=!<>".contains(*c)),
+        Some(c) => "([{,:\n".contains(*c),
+    };
+    let mut right = chars[(at.1 as usize).min(chars.len())..].iter();
+    opened
+        && right
+            .find(|c| **c != ' ')
+            .is_none_or(|c| ")]},:\n".contains(*c))
+}
+
 // ----- AST builders -------------------------------------------------------------------------
 
 /// The `ExprKind` value for a captured node (`ExprKind.Int(1)`, …).
-fn some(a: &MetaAccess, span: Span, variant: &str, args: Vec<Expr>) -> Expr {
+fn some(a: &Lower, span: Span, variant: &str, args: Vec<Expr>) -> Expr {
     call(&format!("{}.{}", a.kind, variant), args, span)
 }
 
 /// `Expr(span, kind)` — one captured node.
-fn expr_node(span: Span, kind: Expr, a: &MetaAccess) -> Expr {
-    call(&a.expr, vec![span_cell(span, a), kind], span)
+fn expr_node(span: Span, kind: Expr, a: &Lower) -> Expr {
+    homed_node(span, kind, 0, a)
+}
+
+/// `Expr(span, kind, None, home)`. Every field is written: `Checker::bind_call` copies the arguments of
+/// a call that leaves out a default, so a nested quote would be copied once for each level.
+fn homed_node(span: Span, kind: Expr, home: u32, a: &Lower) -> Expr {
+    let no_code = Expr::new(ExprKind::NoneLit, span);
+    let home = int_lit(i64::from(home), span);
+    call(&a.expr, vec![span_cell(span, a), kind, no_code, home], span)
 }
 
 fn call(path: &str, args: Vec<Expr>, span: Span) -> Expr {
@@ -775,88 +1369,6 @@ fn unary_text(op: crate::ast::UnaryOp) -> String {
         Wrap => "?",
     }
     .to_string()
-}
-
-fn unsupported(span: Span, what: &str) -> ResolveError {
-    err(
-        span,
-        format!("an `@quote:` cannot capture {what} yet (M2 captures expressions only)"),
-    )
-}
-
-/// The one name each uncapturable node reports, so the refusal says WHICH thing is unsupported.
-fn kind_name(k: &ExprKind) -> &'static str {
-    match k {
-        ExprKind::Interp(_) => "an interpolated string",
-        ExprKind::Bytes(_) => "a byte-string literal",
-        ExprKind::Pass => "`pass`",
-        ExprKind::Compare { .. } => "a chained comparison",
-        ExprKind::Range { .. } => "a range",
-        ExprKind::Set(_) => "a set literal",
-        ExprKind::Comprehension { .. } => "a comprehension",
-        ExprKind::Call { .. } => "a call with named or type arguments",
-        ExprKind::Index { .. } => "a type application",
-        ExprKind::OptChain { .. } => "an optional chain (`?.`)",
-        ExprKind::NullCoalesce { .. } => "a null-coalesce (`??`)",
-        ExprKind::Closure { .. } => "a closure",
-        ExprKind::Match { .. } => "a match expression",
-        ExprKind::IfElse { .. } => "an if-else expression",
-        ExprKind::Recover(..) => "a `recover:` block",
-        ExprKind::ElseGuard { .. } => "an `else` guard",
-        ExprKind::Quote(_) => "a nested quote",
-        ExprKind::Hole { .. } => "a hole",
-        ExprKind::MacroCall { .. } => "a macro call",
-        // Captured nodes are matched above; these arms exist only so the match stays exhaustive.
-        ExprKind::Int(_)
-        | ExprKind::Float(_)
-        | ExprKind::Str(_)
-        | ExprKind::RawStr(_)
-        | ExprKind::Bool(_)
-        | ExprKind::NoneLit
-        | ExprKind::Ident(_)
-        | ExprKind::List(..)
-        | ExprKind::Tuple(_)
-        | ExprKind::Map(_)
-        | ExprKind::Unary { .. }
-        | ExprKind::Binary { .. }
-        | ExprKind::Field { .. }
-        | ExprKind::Try(_) => "this node",
-    }
-}
-
-/// The one name each uncapturable STATEMENT reports (an indented quote captures only `let`,
-/// `return` and an expression statement).
-fn stmt_kind_name(s: &StmtKind) -> &'static str {
-    match s {
-        StmtKind::Let { .. } => "a `let`",
-        StmtKind::Assign { .. } => "an assignment",
-        StmtKind::Fn(_) => "a nested `fn`",
-        StmtKind::Struct { .. } => "a nested struct declaration",
-        StmtKind::Protocol { .. } => "a nested protocol declaration",
-        StmtKind::Enum { .. } => "a nested enum declaration",
-        StmtKind::TypeAlias { .. } => "a nested type alias",
-        StmtKind::If { .. } => "an `if` statement",
-        StmtKind::For { .. } => "a `for` loop",
-        StmtKind::While { .. } => "a `while` loop",
-        StmtKind::Match { .. } => "a `match` statement",
-        StmtKind::Return(_) => "a `return`",
-        StmtKind::Yield(_) => "a `yield`",
-        StmtKind::Defer(_) => "a `defer`",
-        StmtKind::Parallel { .. } => "a `parallel:` block",
-        StmtKind::Spawn(_) => "a `spawn`",
-        StmtKind::Wait { .. } => "a `wait:` block",
-        StmtKind::Break => "`break`",
-        StmtKind::Continue => "`continue`",
-        StmtKind::Pass => "`pass`",
-        StmtKind::Import(_) => "an import",
-        StmtKind::Extern { .. } => "an `extern` block",
-        StmtKind::Native(_) => "a `native fn`",
-        StmtKind::NativeStruct { .. } => "a `native struct`",
-        StmtKind::NativeEnum { .. } => "a `native enum`",
-        StmtKind::NativeType { .. } => "a `native type`",
-        StmtKind::Assert { .. } => "an `assert`",
-        StmtKind::Expr(_) => "an expression statement",
-    }
 }
 
 fn err(span: Span, message: String) -> ResolveError {

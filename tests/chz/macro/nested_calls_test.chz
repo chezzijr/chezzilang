@@ -1,0 +1,85 @@
+# A macro call in a macro's argument or in its result runs in its turn, the outer call first.
+
+import std.meta
+import both, callers_step, count, text, text_around, text_of_option, everywhere, nest from nested_calls_lib
+import hold_3, hold_shared, Held, Described, label from nested_calls_lib
+
+LIMIT := 7
+
+fn _twice(n: int) -> int:
+    return n * 1000
+
+@macro
+fn step(e: std.meta.Expr) -> std.meta.Expr:
+    return @quote: $(e) - 1
+
+@macro
+fn only_the_caller(e: std.meta.Expr) -> std.meta.Expr:
+    return @quote: $(e) * 5
+
+@macro
+fn more(e: std.meta.Expr) -> std.meta.Expr:
+    return @quote: $(e) + 1
+
+test fn a_call_in_an_argument():
+    assert @more(@more(4)) == 6
+    assert @more([@more(x) for x in 0..2].len()) == 3
+    assert "{@more(@more(1))}" == "3"
+    f := fn(n: int) -> int: @more(@step(n))
+    assert f(9) == 9
+
+test fn a_quoted_call_is_of_the_quotes_module():
+    # `step` and `_more` are that module's; the caller has another `step`, and `_twice` too.
+    assert @both(4) == 10
+    assert @step(4) == 3
+    assert @callers_step(4) == 20
+
+test fn a_macro_that_calls_itself_stops():
+    assert @count(3) == 3
+    assert @count(100) == 100
+
+test fn an_argument_is_the_code_as_written():
+    ys := [1, 2]
+    assert @text(@more(1)) == ("@more(1)", 2)
+    assert @text(@text(ys)) == ("@text(ys)", ("ys", [1, 2]))
+    assert @text(fn(n: int) -> int: @more(n)).0 == "fn(n: int) -> int: @more(n)"
+
+test fn an_argument_of_a_quoted_call_has_the_text_of_its_holes():
+    ys := [1, 2]
+    assert @text_around(ys) == ("[_twice(x) for x in ys] + [LIMIT]", [2, 4, 100])
+    maybe := ?3
+    shown, value := @text_of_option(maybe)
+    assert shown == "(maybe ?? 0) + (fn(n: int) -> int: n * maybe.unwrap())(2)"
+    assert value == 9
+    # The hole's code is itself code with a hole, and a parenthesized operand.
+    assert @text_around([y for y in ys]).0 == "[_twice(x) for x in [y for y in ys]] + [LIMIT]"
+
+test fn a_quoted_call_stands_anywhere():
+    n := 4
+    assert @everywhere(n) == ("5", [1, 2], 15, 45)
+    assert @everywhere(@more(n)) == ("6", [1, 2], 16, 56)
+
+test fn each_level_has_its_own_locals():
+    t := 7
+    assert @nest(t, 0) == 7
+    assert @nest(t, 1) == 17
+    assert @nest(t, 3) == 37
+
+test fn gensym_names_of_two_levels_stay_distinct():
+    assert @hold_3(1) == 5004
+    assert @hold_shared(1) == 5004
+
+fn with_parameter(_twice: int) -> int:
+    return @both(_twice) + @more(@more(_twice))
+
+test fn a_parameter_does_not_catch_a_quoted_name_in_an_argument():
+    assert with_parameter(_twice=1) == 7
+    assert with_parameter(2) == 10
+
+@label(@more(1))
+struct Tagged(Described):
+    x: int
+
+test fn a_derived_method_and_an_attribute_hold_calls():
+    assert Tagged(4).describe() == "8 1 + 1; (1 + (1 + 0)) * 2; [(x - 1) for x in [1]]"
+    assert [Tagged(4).total(), Tagged(4).total(by=1)] == [12, 6]

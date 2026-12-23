@@ -358,7 +358,8 @@ impl Checker {
             self.local_decls
                 .insert((self.graph_module_idx, scope, name.to_string()), span);
             if self.refs_probe {
-                self.decl_spans.insert((span.file, span.line, span.col));
+                self.decl_spans
+                    .insert((span.source_file(), span.line, span.col));
             }
         }
     }

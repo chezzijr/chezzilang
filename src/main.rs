@@ -1688,6 +1688,8 @@ fn report_fatal(
     json: bool,
     entry: Option<(&std::path::Path, &str)>,
 ) {
+    // A compile error in code that a macro placed points at the text it came from.
+    let span = span.in_copy(0);
     if json {
         // Same renderer as a type error, so `severity` is present on EVERY object a consumer can
         // receive — a schema that carries the key only sometimes is worse than one that never does.

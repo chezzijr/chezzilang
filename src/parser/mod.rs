@@ -135,7 +135,8 @@ pub fn parse_with_tokens(tokens: Vec<Tok>) -> (PResult<Module>, Vec<Tok>) {
     (module, p.toks)
 }
 
-/// Parse a token stream into a `Module`, attaching doc-comments from the lexer side-channel.
+/// Parse the token stream of `source` into a `Module`, attaching doc-comments from the lexer
+/// side-channel, and the source text of each quote, macro argument and field default.
 ///
 /// `comments` is the `(line, stripped_text)` table from [`crate::lexer::tokenize_with_comments`]:
 /// each comment-only source line. A declaration's doc is the contiguous run of comment lines
@@ -143,11 +144,13 @@ pub fn parse_with_tokens(tokens: Vec<Tok>) -> (PResult<Module>, Vec<Tok>) {
 /// block attaches). All existing `parse` callers get `doc = None` (zero behavior change); only the
 /// resolver routes docs in. The docs are purely informational (LSP hover) and runtime-inert.
 pub fn parse_with_docs(
+    source: &str,
     tokens: Vec<Tok>,
     comments: Vec<crate::lexer::DocComment>,
 ) -> PResult<Module> {
     let doc = leading_doc(&comments);
     let mut p = Parser::new(tokens);
+    p.source = Some(crate::lexer::source_chars(source));
     p.docs = comments.into_iter().collect();
     let mut module = p.parse_module()?;
     module.doc = doc;
@@ -297,6 +300,10 @@ struct Parser {
     /// How many `@quote:` bodies enclose the current position. A `$` hole is legal only when this
     /// is non-zero; a nested quote is rejected in M1.
     quote_depth: usize,
+    /// The chars the tokens' `start` / `end` index. `None` for [`parse`], which gets tokens only.
+    source: Option<Vec<char>>,
+    /// The nodes read inside the open quotes, macro arguments and field defaults.
+    recorded: macro_surface::Recorded,
 }
 
 impl Parser {
@@ -322,6 +329,8 @@ impl Parser {
             bang_eq: None,
             hole_parsed: false,
             quote_depth: 0,
+            source: None,
+            recorded: Default::default(),
         }
     }
 
@@ -415,7 +424,7 @@ pub fn parse_module_source(
     });
     words.members.sort();
     words.members.dedup();
-    let mut ast = parse_with_docs(tokens, comments).map_err(SourceError::Parse)?;
+    let mut ast = parse_with_docs(source, tokens, comments).map_err(SourceError::Parse)?;
     crate::ast::classify_variant_imports(&mut ast, is_project_module);
     Ok((ast, words))
 }
@@ -428,6 +437,7 @@ mod interp;
 mod macro_surface;
 mod pattern;
 mod stmt;
+pub use stmt::body_contains_yield;
 #[cfg(test)]
 mod tests;
 mod types;

@@ -47,6 +47,7 @@ impl Parser {
         // children so their fold-depths accumulate here, restore `max`-combined on the way out.
         let outer_fold = self.fold_depth;
         self.fold_depth = 0;
+        let start = self.cur_start();
         // `not` sits between `and` and the comparisons (Python's grammar), not in the unary tier,
         // so `not x in xs` is `not (x in xs)` and `1 + not y` is a parse error. Gated on `min_bp`
         // rather than a token check alone, so `not` still parses in every loose position (an `if`
@@ -86,6 +87,7 @@ impl Parser {
             if l_bp < min_bp || self.ended_at_block() {
                 break;
             }
+            self.note_expr(lhs.id, start);
             chain += 1;
             if self.depth + self.fold_depth + chain > MAX_AST_DEPTH {
                 return Err(self.too_deep());
@@ -177,6 +179,7 @@ impl Parser {
                 },
             };
         }
+        self.note_expr(lhs.id, start);
         self.fold_depth = outer_fold.max(self.fold_depth + chain);
         self.depth -= 1;
         Ok(lhs)
@@ -190,6 +193,7 @@ impl Parser {
             return Err(self.too_deep());
         }
         let span = self.cur_span();
+        let start = self.cur_start();
         let op = match self.peek() {
             Token::Minus => Some(UnaryOp::Neg),
             Token::Bang => Some(UnaryOp::ErrVal),
@@ -314,6 +318,9 @@ impl Parser {
         } else {
             self.parse_postfix(allow_newline)
         };
+        if let Ok(e) = &result {
+            self.note_expr(e.id, start);
+        }
         self.depth -= 1;
         result
     }
@@ -326,9 +333,11 @@ impl Parser {
         // at most one per frame, itself bounded by `MAX_DEPTH`).
         let outer_fold = self.fold_depth;
         self.fold_depth = 0;
+        let start = self.cur_start();
         let mut e = self.parse_primary()?;
         let mut chain = 0usize;
         loop {
+            self.note_expr(e.id, start);
             chain += 1;
             if self.depth + self.fold_depth + chain > MAX_AST_DEPTH {
                 return Err(self.too_deep());

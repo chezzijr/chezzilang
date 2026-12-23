@@ -565,6 +565,7 @@ impl Parser {
                 name_span: fname_span,
                 ty,
                 default: None,
+                default_source: None,
                 doc: fdoc,
             });
             self.skip_newlines();
@@ -912,13 +913,14 @@ impl Parser {
                 let fname = self.expect_ident()?;
                 self.expect(&Token::Colon)?;
                 let ty = self.parse_type()?;
-                let default = if self.eat_type_assign() {
+                let (default, default_source) = if self.eat_type_assign() {
                     // Any expression is allowed; the desugar pass rejects one that references another
                     // field (it is cloned into the caller's scope at the constructor call site).
-                    let e = self.parse_value(ValueSite::FieldDefault)?;
-                    Some(e)
+                    let (e, source) =
+                        self.with_source(|p| p.parse_value(ValueSite::FieldDefault))?;
+                    (Some(e), source)
                 } else {
-                    None
+                    (None, None)
                 };
                 self.expect_member_end("struct field", &fname)?;
                 if default.is_some() {
@@ -934,6 +936,7 @@ impl Parser {
                     name_span: fname_span,
                     ty,
                     default,
+                    default_source,
                     doc: fdoc,
                 });
             }

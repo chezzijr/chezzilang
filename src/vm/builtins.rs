@@ -110,7 +110,7 @@ impl Vm {
     /// An inline value (int, float, bool, `None`) carries no stamp; none satisfies `Error`.
     pub(super) fn stamp_err_span(&mut self, msg: Value, sp: Span) {
         if let Some(mh) = msg.as_obj()
-            && !self.program.file_is_std(sp.file)
+            && !self.program.file_is_std(sp.source_file())
         {
             self.heap.set_err_span(mh, sp);
         }
@@ -134,7 +134,7 @@ impl Vm {
             .as_obj()
             .and_then(|r| self.heap.err_span(r))
             .and_then(|sp| {
-                let path = self.program.file_path(sp.file)?;
+                let path = self.program.file_path(sp.source_file())?;
                 Some((
                     sp,
                     crate::lexer::display_path(path)

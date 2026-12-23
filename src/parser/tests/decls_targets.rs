@@ -463,7 +463,8 @@ fn else_owner_after_block_grid() {
 /// Parse with the lexer's doc-comment side-channel attached, returning the FIRST statement's kind.
 fn first_with_docs(src: &str) -> StmtKind {
     let (toks, comments) = lexer::tokenize_with_comments(src, 0).unwrap();
-    let mut m = parse_with_docs(toks, comments).unwrap_or_else(|e| panic!("parse failed: {e}"));
+    let mut m =
+        parse_with_docs(src, toks, comments).unwrap_or_else(|e| panic!("parse failed: {e}"));
     m.stmts.remove(0).kind
 }
 
@@ -1473,7 +1474,7 @@ fn field_or_variant_doc_detaches_on_blank_line() {
 fn module_header_doc_is_leading_comment_run() {
     let src = "# std.example — a header.\n# Second line.\n\n# decl doc\nfn f():\n    1\n";
     let (toks, comments) = lexer::tokenize_with_comments(src, 0).unwrap();
-    let m = parse_with_docs(toks, comments).unwrap();
+    let m = parse_with_docs(src, toks, comments).unwrap();
     assert_eq!(
         m.doc.as_deref(),
         Some("std.example — a header.\nSecond line.")
@@ -1481,12 +1482,12 @@ fn module_header_doc_is_leading_comment_run() {
 
     let src = "# Copyright note.\n\n# std.example — the module.\nfn f():\n    1\n";
     let (toks, comments) = lexer::tokenize_with_comments(src, 0).unwrap();
-    let m = parse_with_docs(toks, comments).unwrap();
+    let m = parse_with_docs(src, toks, comments).unwrap();
     assert_eq!(m.doc.as_deref(), Some("Copyright note."));
 
     let src = "fn f():\n    1\n# trailing\n";
     let (toks, comments) = lexer::tokenize_with_comments(src, 0).unwrap();
-    let m = parse_with_docs(toks, comments).unwrap();
+    let m = parse_with_docs(src, toks, comments).unwrap();
     assert_eq!(m.doc, None);
 }
 

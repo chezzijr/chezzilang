@@ -523,10 +523,13 @@ impl Parser {
         }
         let span = first.span;
         // No trailing comma here: `x := 1,` is an error, not a 1-tuple.
+        let first_id = first.id;
         let (values, _) = self.comma_tail(first, &[], Self::parse_expr)?;
+        let id = crate::ast::NodeId::fresh();
+        self.note_expr_from(id, first_id);
         Ok((
             Expr {
-                id: crate::ast::NodeId::fresh(),
+                id,
                 kind: ExprKind::Tuple(values),
                 span,
             },

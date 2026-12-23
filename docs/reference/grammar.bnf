@@ -913,7 +913,7 @@
                | "AT" <attrName> "LPAREN" <attrArgs> "RPAREN" "NEWLINE"
 <attrArgs>   ::= <expr> | <expr> "COMMA" <attrArgs>
 # A macro call in expression position: `@name(...)`. No trailing comma (the parser's argument loop
-# expects `)` right after the last argument).
+# expects `)` right after the last argument). An argument, and a quotation, may hold further macro calls.
 <macroCall>  ::= "AT" "IDENT" "LPAREN" "RPAREN"
                | "AT" "IDENT" "LPAREN" <macroArgs> "RPAREN"
 <macroArgs>  ::= <expr> | <expr> "COMMA" <macroArgs>

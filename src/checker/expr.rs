@@ -1144,7 +1144,7 @@ impl Checker {
             Dflt::Inline(e) => Some(ArgFill::Inline {
                 module: self
                     .module_idx_of_file
-                    .get(&e.span.file)
+                    .get(&e.span.source_file())
                     .copied()
                     .unwrap_or(self.graph_module_idx),
                 expr: e.clone(),
@@ -1277,10 +1277,7 @@ impl Checker {
                 self.struct_field_ty(sname, targs, member)
             }
             Ty::Module(mname) => self
-                .imported_modules
-                .get(mname)
-                .and_then(|id| self.module_sigs.get(id))
-                .and_then(|sig| sig.member(member))
+                .module_slot(mname, member)
                 .filter(|m| !m.holds_fn())
                 .map(|m| m.ty.clone()),
             Ty::Int

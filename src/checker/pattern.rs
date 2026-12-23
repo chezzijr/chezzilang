@@ -4,6 +4,7 @@
 use super::setup::BindSite;
 use super::*;
 use crate::ast::CarrierTag;
+use crate::base::provider_name::written_name;
 
 /// One or-pattern alternative's snapshot: `(alternative index, name → unified type, name → binder
 /// span)`. The span map is empty off the definition probe; it lets the agreed set re-declared into
@@ -45,13 +46,26 @@ impl BareName {
 }
 
 impl Checker {
+    /// The variant that an `import V from Enum` of this module binds to the pattern head `name`. A
+    /// macro may quote a bare head that only the caller imports, which its `@quote:` took for a
+    /// binder.
+    pub(super) fn imported_variant(&self, name: &str) -> Option<&ImportedVariant> {
+        self.imported_variants.get(written_name(name))
+    }
+
+    /// Is the pattern head `name` a variant of an enum this module sees? A quoted head too, as in
+    /// [`Self::imported_variant`].
+    fn names_variant(&self, name: &str) -> bool {
+        self.variant_owners.contains_key(written_name(name))
+    }
+
     pub(super) fn bare_pattern_name(&self, name: &str) -> BareName {
-        if let Some(iv) = self.imported_variants.get(name) {
+        if let Some(iv) = self.imported_variant(name) {
             BareName::Imported {
                 key: iv.head.key.clone(),
                 variant: iv.variant.clone(),
             }
-        } else if self.variant_owners.contains_key(name) {
+        } else if self.names_variant(name) {
             BareName::Variant
         } else if self.is_const_decl(name) {
             BareName::Const
@@ -230,12 +244,12 @@ impl Checker {
         name: &str,
         ekey: Option<&str>,
     ) -> Option<String> {
-        match self.imported_variants.get(name).filter(|_| bare) {
+        match self.imported_variant(name).filter(|_| bare) {
             Some(iv) => (ekey == Some(iv.head.key.as_str())).then(|| iv.variant.clone()),
             // A bare head no import binds names a variant only when one of that name is in scope
             // (its use is then the qualify error); a carrier's variants are in no user module's
             // scope, so `Some(v)` never reaches the carrier by its spelling.
-            None if bare && !self.variant_owners.contains_key(name) => None,
+            None if bare && !self.names_variant(name) => None,
             None => Some(name.to_string()),
         }
     }
@@ -251,7 +265,7 @@ impl Checker {
         name: &str,
         span: Span,
     ) {
-        let Some(iv) = self.imported_variants.get(name) else {
+        let Some(iv) = self.imported_variant(name) else {
             return;
         };
         if enum_name.as_deref().is_none_or(|e| e == iv.head.name) {
@@ -1428,6 +1442,7 @@ impl Checker {
     /// Falls back to "unknown name" if the name isn't a known variant (shouldn't normally happen at
     /// the call sites, which guard on `variant_owners` first).
     pub(super) fn qualify_hint(&self, name: &str) -> String {
+        let name = written_name(name);
         match self.variant_owners.get(name).map(Vec::as_slice) {
             Some([en]) => {
                 format!("'{name}' is a variant of enum '{en}'; write it qualified as '{en}.{name}'")
@@ -1584,9 +1599,7 @@ impl Checker {
             None => {
                 // A bare variant name in a pattern must be imported (`import V from Enum`, or the
                 // prelude's four) or written qualified.
-                if !self.imported_variants.contains_key(name)
-                    && self.variant_owners.contains_key(name)
-                {
+                if self.imported_variant(name).is_none() && self.names_variant(name) {
                     let hint = self.qualify_hint(name);
                     self.error(span, hint);
                 }

@@ -303,18 +303,6 @@ fn rows() -> Vec<Row> {
     rows
 }
 
-/// Non-block forms a row cannot take for a reason unrelated to block placement. A macro ARGUMENT is
-/// captured by wrapping it in `@quote:`, and the M2 lowerer refuses a closure, a `recover:`
-/// expression and an `if` expression (plan D15; productionization item 9), so those three never
-/// reach the parser's block rule. The block forms are still tested.
-fn skipped_forms(row: &Row) -> &'static [&'static str] {
-    if row.rules.contains(&"macroArgs") {
-        &["inline recover", "one-line if", "lambda"]
-    } else {
-        &[]
-    }
-}
-
 /// The program of one cell.
 fn render(row: &Row, form: &Form) -> String {
     let mut text = form.head.to_string();
@@ -355,9 +343,6 @@ fn block_forms_are_values_only_and_one_line_forms_are_expressions() {
     let mut cells = 0;
     for (r, row) in rows().iter().enumerate() {
         for (f, form) in FORMS.iter().enumerate() {
-            if skipped_forms(row).contains(&form.name) {
-                continue;
-            }
             cells += 1;
             let src = render(row, form);
             let dir = root.join(format!("r{r}f{f}"));

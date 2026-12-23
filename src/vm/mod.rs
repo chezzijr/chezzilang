@@ -301,7 +301,7 @@ pub fn format_trace(e: &RunError) -> String {
     };
     let mut s = format!(
         "runtime error ({}): {}",
-        render_span(e.span, path_for(e.span.file)),
+        render_span(e.span, path_for(e.span.source_file())),
         e.message
     );
     let entries = if e.blocked.is_empty() {
@@ -340,7 +340,7 @@ pub fn format_frames(trace: &[TraceFrame], files: &[(u32, std::path::PathBuf)]) 
         let mut entry = format!(
             "  at {} (called at {})",
             frame.function,
-            render_span(frame.span, path_for(frame.span.file))
+            render_span(frame.span, path_for(frame.span.source_file()))
         );
         let run = j - i;
         if run > 1 {

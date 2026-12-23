@@ -322,10 +322,10 @@ impl Vm {
                 .lines
                 .iter()
                 .find(|s| s.file != 0);
-            if !own.is_some_and(|s| self.program.file_is_std(s.file)) {
+            if !own.is_some_and(|s| self.program.file_is_std(s.source_file())) {
                 return None;
             }
-            if f.call_span.file != 0 && !self.program.file_is_std(f.call_span.file) {
+            if f.call_span.file != 0 && !self.program.file_is_std(f.call_span.source_file()) {
                 return Some(f.call_span);
             }
         }
@@ -827,11 +827,12 @@ impl Vm {
         // TICKET-148 — computed while the frames are intact; applied below (at the catch's
         // stamp, and to the uncaught headline) only if the error is still this one (a
         // faulting `defer` may supersede it).
-        let std_site = if !fatal && !rte.is_panic && self.program.file_is_std(rte.span.file) {
-            self.std_entry_call_site().map(|site| (rte.span, site))
-        } else {
-            None
-        };
+        let std_site =
+            if !fatal && !rte.is_panic && self.program.file_is_std(rte.span.source_file()) {
+                self.std_entry_call_site().map(|site| (rte.span, site))
+            } else {
+                None
+            };
         let target = match self.handlers.last().copied() {
             Some(h) if !fatal && h.frame_len > floor => h.frame_len,
             _ => floor,

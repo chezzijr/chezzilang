@@ -20,6 +20,7 @@ impl Parser {
 
     pub(super) fn parse_if(&mut self) -> PResult<StmtKind> {
         let span = self.cur_span();
+        let start = self.cur_start();
         self.expect(&Token::If)?;
         let cond = self.parse_expr()?;
         let (mut body, on_line) = self.if_body()?;
@@ -34,6 +35,7 @@ impl Parser {
                 return Err(self.err(IF_BRANCH.to_string()));
             };
             let expr = self.parse_if_expr_tail(span, cond, then)?;
+            self.note_expr(expr.id, start);
             // anything left on the line means the else branch was not an expression
             // (`else: x = 2`, `else: return 2`)
             self.expect_stmt_end().map_err(|e| ParseError {
@@ -390,8 +392,10 @@ impl Parser {
             }
         };
         let body = self.parse_block()?;
+        let id = crate::ast::NodeId::fresh();
+        self.note_expr_from(id, value.id);
         Ok(Expr {
-            id: crate::ast::NodeId::fresh(),
+            id,
             kind: ExprKind::ElseGuard {
                 value: Box::new(value),
                 err,
@@ -430,7 +434,9 @@ impl Parser {
         } else {
             self.expect(&Token::Colon)?;
             let body_span = self.cur_span();
+            let start = self.cur_start();
             let value = self.parse_expr()?;
+            self.note_stmt(body_span, start);
             (
                 vec![Stmt {
                     kind: StmtKind::Expr(value),

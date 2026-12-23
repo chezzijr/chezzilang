@@ -1,13 +1,20 @@
 //! The build-time std artifact: AST values encoded with `borsh`, their node ids shifted on decode.
+//! [`copy_of`] uses the same encoding to copy a tree with new ids and spans.
 
-use super::{NEXT_NODE_ID, NodeId};
+use super::{CARRIER_IDS, NEXT_NODE_ID, NodeId, Span};
 use borsh::{BorshDeserialize, BorshSerialize};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::sync::atomic::Ordering;
 
 thread_local! {
     /// What [`decode`] adds to each node id it reads. 0 outside a decode.
     static ID_SHIFT: Cell<u32> = const { Cell::new(0) };
+    /// The copy number [`copy_of`] stamps, or `Some(None)` to keep each span's. `None` outside a copy.
+    static COPY: Cell<Option<Option<u32>>> = const { Cell::new(None) };
+    /// The new id of each id [`copy_of`] read: a tree can name one node twice
+    /// (`SourceText::nodes`).
+    static COPY_IDS: RefCell<HashMap<u32, NodeId>> = RefCell::default();
 }
 
 impl BorshSerialize for NodeId {
@@ -23,8 +30,42 @@ impl BorshDeserialize for NodeId {
         if raw == NodeId::SYNTH.0 {
             return Ok(NodeId::SYNTH);
         }
+        if COPY.with(Cell::get).is_some() {
+            // The reader does not know the node's kind, so each id gets a carrier's block.
+            let fresh = |ids: &RefCell<HashMap<u32, NodeId>>| {
+                *ids.borrow_mut()
+                    .entry(raw)
+                    .or_insert_with(|| NodeId::fresh_block(CARRIER_IDS))
+            };
+            return Ok(COPY_IDS.with(fresh));
+        }
         Ok(NodeId(raw.wrapping_add(ID_SHIFT.with(Cell::get))))
     }
+}
+
+impl BorshDeserialize for Span {
+    fn deserialize_reader<R: std::io::Read>(r: &mut R) -> std::io::Result<Self> {
+        let span = Span {
+            line: u32::deserialize_reader(r)?,
+            col: u32::deserialize_reader(r)?,
+            file: u32::deserialize_reader(r)?,
+        };
+        Ok(match COPY.with(Cell::get) {
+            Some(Some(n)) => span.in_copy(n),
+            Some(None) | None => span,
+        })
+    }
+}
+
+/// A copy of `tree` that can stand beside it in one module: every node id is new, and every span,
+/// wherever it sits, is in copy `n` of its source, or stays with `None`.
+pub fn copy_of<T: BorshSerialize + BorshDeserialize>(tree: &T, n: Option<u32>) -> T {
+    let bytes = borsh::to_vec(tree).expect("an AST encodes");
+    COPY.with(|c| c.set(Some(n)));
+    let copy = T::try_from_slice(&bytes).expect("an encoded AST decodes");
+    COPY.with(|c| c.set(None));
+    COPY_IDS.with(|ids| ids.borrow_mut().clear());
+    copy
 }
 
 /// Run `f` and return the node ids it drew with its result. Single-threaded callers only (the

@@ -20,7 +20,8 @@ special. `@macro` also makes the fn compile-time only: runtime code cannot call 
 value (the expander runs it before checking), and hover on its declaration says so. It runs on the
 VM at compile time in a sandbox, with a 10M-step budget per call site. Every call site of one macro,
 and every member it derives, shares one compiled runner; each still runs in its own VM, so state and
-fuel are per call. A macro may not call another macro.
+fuel are per call. A macro call may stand in an argument and in a quotation ([Macro calls
+nest](#macro-calls-nest)), but not in code that a macro runs.
 
 ### What the sandbox is
 
@@ -84,27 +85,129 @@ always wins.)
 | Syntax | Meaning |
 |---|---|
 | `@quote: expr` | one quoted expression (or a block holding one expression statement) |
-| indented `@quote:` of `let`/`return`/expression statements | a `std.meta.ExprKind.Block` of `std.meta.Stmt` values |
+| indented `@quote:` of statements | a `std.meta.ExprKind.Block` of `std.meta.Stmt` values |
 | indented `@quote:` of `fn` declarations | one `std.meta.Member` (one `fn`) or a `List[Member]` (several) |
 | `$(e)` | splice the syntax value `e` here |
 | `$(xs...)` | splice every element of a list |
 | `$name` | sugar for `$(name)` |
 | `$` outside a quotation | parse error (`a `$` hole is only allowed inside an `@quote:` body`) |
 
+A quotation holds every expression and every statement that a function body can hold: a loop, an
+assignment, a closure, a comprehension, a string with `{…}`. So does a macro argument. A hole fits
+wherever an expression fits, also inside a string's `{…}`: `@quote: "v={$(e)}"`.
+
+```chezzi
+@quote: [x * 2 for x in $(e)]
+@quote: "v={$(e)}"
+@quote:
+    fn total(self) -> int:
+        t := 0
+        for x in $(e):
+            t += x
+        return t
+```
+
+`$(xs...)` works in a list, tuple, set, map or call argument list. A hole that is a whole statement
+may hold a `Block`: its statements take the hole's place. An import and a type declaration are legal
+only at the top level of a module, so a quotation has none.
+
 Literal parts of a quotation carry the call site's span; spliced (hole) parts keep their own, so a
 diagnostic can point at the user's field. Quotation-introduced constructors resolve through an
-internal `$meta` alias that no user binding can shadow. A binder a macro builds into its result
-(today: a `match` arm binding or a block `let` binder) is hygienic when its name is unspellable — a `$` name, which
-`gensym("tmp")` produces: the caller cannot write that name, and the expander freshens every `$`
-binder as it splices, so two sites of one macro never share a binder. `gensym` is task-safe within
-a run. A plain-spelled binder keeps capture-by-spelling semantics: inside its arm it shadows a
-same-named call-site local, hole references included. Nested quotations are not supported.
+internal `$meta` alias that no user binding can shadow. Nested quotations are not supported.
+
+**A local of a quotation belongs to that quotation.** Each name it binds (a `let`, a `for`, a
+comprehension, a `match` arm, a `wait:` arm, a parameter of a closure, a nested `fn` and its
+parameters, the error of an `else` guard) is hidden from all other code. A hole never sees it:
+
+```chezzi
+@macro
+fn scaled(e: std.meta.Expr) -> std.meta.Expr:
+    return @quote: (fn(t: int) -> int: t * 100 + $(e))(2)
+
+t := 7
+print(@scaled(t))   # 207: the caller's `t`, not the parameter
+```
+
+- A name used before the quotation binds it, or that it never binds, is not a local.
+- The name, the parameters and the type parameters of a quoted member `fn` are its signature and
+  stay as written.
+- Another quotation does not see the local. To share one between two quotations, name it with
+  `gensym("tmp")` and splice the identifier. `ident("t")` is the caller's `t`.
+- `to_source()` and error messages show the name as written. The payload of `ExprKind.Ident` and
+  `Stmt.Let` for such a name has a hidden suffix.
+- A bare name in a `match` arm (`Red:`) is a variant when the macro's module or the caller imports
+  that variant (`import Red from Color`), and a binder otherwise. The name of a constant of the
+  macro's module is an error there, as in plain code.
+
+**A name in a quotation means the macro module's own name.** When the module that holds the `@quote:`
+declares or imports the name at its top level, the spliced code uses that one, wherever the call stands:
+
+```chezzi
+# lib.chz
+import std.meta
+
+fn _twice(n: int) -> int:
+    return n * 2
+
+@macro
+fn double(e: std.meta.Expr) -> std.meta.Expr:
+    return @quote: _twice($(e))
+
+# main.chz
+import double from lib
+
+fn show(_twice: int) -> int:
+    return @double(_twice)     # lib's `_twice`, called with the parameter
+```
+
+- The caller imports only the macro. This holds for functions, bindings, types, variants, modules and
+  the types in the signature of a quoted member. The name may start with `_`; a `_` field or method
+  of a struct stays private to its module.
+- A binding is read when the code runs, so a value that the macro's module assigned later is seen. As with
+  `lib.x = 1`, code in another module cannot assign it.
+- A name that the macro's module does not bind is the caller's (`K` in `@quote: K + 1`, or `print`).
+- `std.meta.ident("x")`, a macro argument and a field's default always mean the caller's names.
+
+A binder that a macro builds from strings (`std.meta.Pat`, `Stmt.Let`) keeps its spelling: with a
+plain name it shadows the caller's name in the holes in its scope. `gensym` gives a `$` name, which
+no source can spell; the expander gives each splice its own copy. `gensym` is task-safe within a run.
 
 ### Macro arguments are syntax
 
 Each argument of `@name(...)` is captured, not evaluated — the macro receives a `std.meta.Expr`
 for the source the user wrote. A macro decides what to do with it, which is how a Rust-style
 `assert_eq!` can report the argument's own text (`expr.to_source()`).
+
+### Macro calls nest
+
+A macro call can stand in an argument of another one, and in a quotation:
+
+```chezzi
+import std.meta
+
+@macro
+fn next(e: std.meta.Expr) -> std.meta.Expr:
+    return @quote: $(e) + 1
+
+@macro
+fn next_two(e: std.meta.Expr) -> std.meta.Expr:
+    return @quote: @next(@next($(e)))
+
+print(@next(@next(4)))      # 6
+print(@next_two(4))         # 6
+```
+
+- The outer call runs first. It gets the inner call as syntax (`e.to_source()` is `"@next(4)"`), and the
+  calls in its result run after it.
+- The name of a call in a quotation follows the rule for names: it is the macro that the quotation's
+  module declares or imports, `_` ones included, and the caller's when that module has none. The caller
+  imports only the macro it writes.
+- Calls in a generated member and in the arguments of a returned `Attr` run too. A derive sees the
+  attribute's argument after that.
+- A macro may return a call of itself, on a smaller argument for example. More than 128 levels, or more
+  than 10,000 calls from one written call, is a compile error at the written call.
+- Code that a macro runs (its body, its defaults, a helper) may not call a macro: put the call in the
+  quotation that the macro returns.
 
 ### Generating protocol members: `@generated_by(m)`
 
@@ -182,8 +285,8 @@ json.encode(Team([User(1, "ann")], None))
 # {"users":[{"id":1,"name":"ann"}],"lead":null,"title":"untitled"}
 ```
 
-`Decoder`/`Encoder` are imported in the listing module because the protocol's signatures — and the
-generated bodies spliced into it — spell those names there. `to_json` is an ordinary default method
+`Decoder`/`Encoder` are imported in the listing module because the protocol's signatures spell those
+names there. `to_json` is an ordinary default method
 of `Schema`: the text that `json.encode` writes for the value.
 
 `json.decode[T]` and `json.encode` use a type's own members wherever the type stands: `T` itself, a
@@ -202,7 +305,7 @@ then; without a default a `T?` field is `None`, and any other field is an error.
 place: `expected int, found string at $.users[1].id`, `missing key 'name' at $`. A default runs as it
 does in `Team()`: its names are the module's, and a fault in it points at the field's line. The
 derive keeps each default in a hidden static method, which `chezzi expand` prints as
-`_default$title`. A default that a quotation cannot hold is a compile error at the field.
+`_default$title`.
 
 The two members work with any format. A format is a `Source` (one value of a parsed document: `kind`,
 `int`, `float`, `str`, `bool`, `get`, `items`, `entries`) and a `Sink` (one call per written
@@ -226,7 +329,7 @@ struct Pair(Schema):
 `Shaped` generates `shape()`, a description of the declaration as data:
 
 ```chezzi
-import Shaped, Shape, ShapeField from std.codec
+import Shaped, Shape from std.codec
 
 struct Point(Shaped):
     x: int
@@ -253,8 +356,8 @@ style, or either attribute in a position its derive never reads, is an error nam
 position. The document key changes while code keeps the source name — presentation only, decided by
 the macro reading `Struct.attrs` / `Enum.attrs` / `Field.attrs` / `Variant.attrs`.
 
-An enum that lists `Shaped` needs `ShapeVariant` imported besides `Shape`, because the spliced
-`shape` names it.
+A type that lists `Shaped` imports `Shape`, which the signature of `shape` names. The names that only
+its body holds (`ShapeField`, `ShapeVariant`) need no import.
 
 ### Macros from other modules
 
@@ -299,7 +402,7 @@ struct User(Schema):
 ```
 
 That is the body the macro returned, rendered by `to_source()`, so it reads like the code that will
-be spliced in. Two things it does not show: the post-expansion type check (`chezzi check` owns
+be spliced in. A quoted statement or closure of several lines keeps its lines. Two things it does not show: the post-expansion type check (`chezzi check` owns
 that), and splice hygiene — a binder a macro named with `gensym` reads `v$1` here and is spliced as
 `v$1$0`. Running `chezzi expand` twice on one file prints the same bytes, which is the determinism
 the compile step relies on. A marking in another module reports at the **type's** line — the
@@ -322,11 +425,18 @@ points at the marking. Every view also has `to_source()`; `Expr` has the `kind` 
 `Attr(name, args)` data (a type's own `attrs` are the ones written above its declaration), with each
 argument as its rendered source text; whether an attribute means anything is the macro's decision.
 `Struct.type_params` and `Enum.type_params` list the declaration's type-parameter names.
-`Field.default` is the field's default as an `Expr`, or `None` for a field without one. It follows
-the capture rules of `@quote:`, so a macro can splice it into the code it returns. A default that a
-quotation cannot hold (a closure, a comprehension, an interpolated string) arrives as
-`ExprKind.Other(text)`: `text` is a short rendering for a message (`…` stands for a part that has
-none), and splicing it is a compile error. A macro that does not read `default` works on such a type.
+`Field.default` is the field's default as an `Expr`, or `None` for a field without one. A macro can
+splice it into the code it returns. `Param.default` and `Param.variadic` are the default and the
+`...` of a returned member's parameter.
+
+`ExprKind` has a variant for each kind of code that a macro can take apart: literals, names, lists,
+tuples, maps, calls with positional arguments, fields, `xs[0]`, operators, `e?`, `match` with
+`std.meta.Pat` arms, and a `Block` whose `Stmt`s are `Let` (a plain `name := e`), `Ret` and `Plain`.
+All other code is `ExprKind.Other(text)`, and any other statement is a `Plain` of one. `text` is the
+code as written, with the text of what the holes hold. `xs[i]` is an `Other` too, because `xs[T]` can
+also be a type application. A macro can return, move and print an `Other` that came from source;
+`Expr.code` names the code it stands for. An `Other` that a macro builds from a string has no `code`,
+and splicing it is a compile error.
 
 **Doc comments are data too.** The contiguous `#` lines immediately above a declaration are
 available to macros: `Struct.doc`, `Enum.doc`, `Field.doc`, `Variant.doc` and `Member.doc` hold
@@ -375,9 +485,10 @@ generated method and its Markdown.
 
 ### Limits in this build
 
-- A quotation's statements are `let`, `return` and expression statements only: a loop, assignment
-  or nested declaration inside `@quote:` is refused at that statement.
-- No macro-generated macros, no nested quotations, and no statement macros: an expression call
+- A `$` hole is an expression: not a type, a parameter name, a field name, a pattern or the target
+  of an assignment.
+- `$(xs...)` does not spread into the arguments of a macro call.
+- A quotation cannot declare a macro. No nested quotations, and no statement macros: an expression call
   site takes one expression (a `Block` or `Member` result is refused there), and a `@generated_by`
   result is a body, one member, or a list of members — never a whole new item.
 - A generated `read` cannot construct a value of a type-parameter type: generics are erased, so a

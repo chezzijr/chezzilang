@@ -46,8 +46,9 @@ test fn a_closure_param_named_like_a_meta_import_does_not_shadow_a_quote():
 # hole that names the caller's own `value`. A plain-spelled binder (`"value"`) keeps
 # capture-by-spelling semantics by contract — renaming it would rename the hole's ref too (see
 # `freshen.rs`). Per-SITE freshening (two call sites of one macro never sharing a binder) cannot
-# show up in a Chezzi test: two sites are never in one scope here, and a nested macro call is
-# refused, so `src/macro_expand/tests.rs`'s two-site test owns it.
+# show up in a Chezzi test: two sites are never in one scope here, so
+# `src/macro_expand/tests.rs`'s two-site test owns it, and `tests/chz/macro/nested_calls_test.chz` nested
+# calls.
 enum ProbeChoice:
     Some(int)
     Empty
@@ -122,3 +123,324 @@ test fn concurrent_gensym_names_never_repeat():
     names := box.get()
     assert names.len() == 100
     assert names.unique().len() == 100
+
+# ----- a local of a quote ----------------------------------------------------------------------
+
+# Each macro below binds `t` in its `@quote:` around a hole. The caller has a `t` of its own, so a
+# hole that mentions `t` must give the caller's value.
+
+@macro
+fn own_param(e: Expr) -> Expr:
+    return @quote: (fn(t: int) -> int: t * 1000 + $(e))(2)
+
+@macro
+fn own_let(e: Expr) -> Expr:
+    return @quote: (fn() -> int:
+        t := 2
+        return t * 1000 + $(e))()
+
+@macro
+fn own_typed_let(e: Expr) -> Expr:
+    return @quote: (fn() -> int:
+        t: int = 2
+        t += 0
+        return t * 1000 + $(e))()
+
+@macro
+fn own_destructuring(e: Expr) -> Expr:
+    return @quote: (fn() -> int:
+        t, u := (2, 3)
+        t, u = t, 0
+        return (t + u) * 1000 + $(e))()
+
+@macro
+fn own_for(e: Expr) -> Expr:
+    return @quote: (fn() -> int:
+        out := 0
+        for t in [2]:
+            out = t * 1000 + $(e)
+        return out)()
+
+@macro
+fn own_comprehension(e: Expr) -> Expr:
+    return @quote: [t * 1000 + $(e) for t in [t for t in [0, 2]] if t > 0 and $(e) > 0][0]
+
+@macro
+fn own_map_comprehension(e: Expr) -> Expr:
+    return @quote: {t: t * 1000 + $(e) for t, _ in [(2, 0)]}[2]
+
+@macro
+fn own_match_name(e: Expr) -> Expr:
+    return @quote: (fn() -> int:
+        return match 2:
+            t if t > 1: t * 1000 + $(e)
+            _: 0)()
+
+@macro
+fn own_match_payload(e: Expr) -> Expr:
+    return @quote: (fn() -> int:
+        return match ProbeChoice.Some(2):
+            ProbeChoice.Some(t) if $(e) > 0: t * 1000 + $(e)
+            _: 0)()
+
+@macro
+fn own_match_statement(e: Expr) -> Expr:
+    return @quote: (fn() -> int:
+        x: int? = ?2
+        match x:
+            ?0 | None: return 0
+            ?t: return t * 1000 + $(e))()
+
+@macro
+fn own_match_alternatives(e: Expr) -> Expr:
+    return @quote: (fn() -> int:
+        return match (0, 2):
+            (0, t) | (t, 0): t * 1000 + $(e)
+            _: 0)()
+
+@macro
+fn own_nested_fn_name(e: Expr) -> Expr:
+    return @quote: (fn() -> int:
+        fn t(n: int) -> int:
+            return if n == 0: 2 else: t(n - 1)
+        return t(3) * 1000 + $(e))()
+
+@macro
+fn own_nested_fn_param(e: Expr) -> Expr:
+    return @quote: (fn() -> int:
+        fn g(t: int, k: int = 1) -> int:
+            return t * k * 1000 + $(e)
+        return g(k=1, t=2))()
+
+@macro
+fn own_else_guard(e: Expr) -> Expr:
+    return @quote: (fn() -> int:
+        n := "x".to_int() else t: return "{t}".len() / 1000 + 2000 + $(e)
+        return n)()
+
+@macro
+fn own_wait(e: Expr) -> Expr:
+    return @quote: (fn() -> int:
+        ch := Channel[int](1)
+        ch.send(2)
+        wait:
+            t := ch.recv(): return t.unwrap() * 1000 + $(e))()
+
+@macro
+fn own_captured(e: Expr) -> Expr:
+    return @quote: (fn() -> int:
+        t := 1
+        parallel:
+            spawn:
+                t = t + 1
+        f := fn() -> int: t * 1000 + $(e)
+        return f())()
+
+@macro
+fn own_defer(e: Expr) -> Expr:
+    return @quote: (fn() -> int:
+        seen := [0]
+        for t in [2]:
+            defer: seen.push(t)
+            seen[0] = t * 1000 + $(e)
+        return seen[0])()
+
+test fn a_hole_never_sees_a_local_of_the_quote():
+    t := 7
+    assert @own_param(t) == 2007
+    assert @own_let(t) == 2007
+    assert @own_typed_let(t) == 2007
+    assert @own_destructuring(t) == 2007
+    assert @own_for(t) == 2007
+    assert @own_comprehension(t) == 2007
+    assert @own_map_comprehension(t) == 2007
+    assert @own_match_name(t) == 2007
+    assert @own_match_payload(t) == 2007
+    assert @own_match_statement(t) == 2007
+    assert @own_match_alternatives(t) == 2007
+    assert @own_nested_fn_name(t) == 2007
+    assert @own_nested_fn_param(t) == 2007
+    assert @own_else_guard(t) == 2007
+    assert @own_wait(t) == 2007
+    assert @own_captured(t) == 2007
+    assert @own_defer(t) == 2007
+
+@macro
+fn before_and_after(e: Expr) -> Expr:
+    return @quote: (fn() -> List[int]:
+        out := [t]
+        t := t + 1
+        out.push(t)
+        for t in [t + 1]:
+            out.push(t)
+        t := t * 10
+        if true:
+            t := 0
+            out.push(t)
+        out.push(t + $(e))
+        return out)()
+
+test fn a_name_is_the_callers_until_the_quote_binds_it():
+    t := 7
+    assert @before_and_after(t) == [7, 8, 9, 0, 87]
+
+@macro
+fn assigns() -> Expr:
+    return @quote: (fn() -> int:
+        t = t + 1
+        return 0)()
+
+test fn an_assignment_to_a_name_the_quote_does_not_bind_is_the_callers():
+    t := 7
+    assert @assigns() + t == 8
+
+struct Labels:
+    t: int = 0
+
+    fn put(self, t: int) -> int:
+        return self.t * 10 + t
+
+@macro
+fn labels_and_fields(e: Expr) -> Expr:
+    return @quote: (fn(t: int) -> int: Labels(t=t).put(t=$(e)) + Labels(t).t)(2)
+
+test fn a_label_and_a_field_are_no_use_of_a_local():
+    t := 7
+    assert @labels_and_fields(t) == 29
+
+@macro
+fn brackets(e: Expr) -> Expr:
+    return @quote: (fn(t: int, xs: List[int], fs: List[fn(int) -> int]) -> int:
+        return xs[t] + fs[t](xs[t]) + "{xs[t]:>{t}}".len() + $(e))(1, [10, 20], [fn(x: int) -> int: x, fn(x: int) -> int: x])
+
+test fn a_local_in_a_bracket_follows():
+    t := 7
+    assert @brackets(t) == 49
+
+@macro
+fn layered(e: Expr) -> Expr:
+    out := e
+    for i in 1..4:
+        out = @quote: (fn(t: int) -> int:
+            u := t
+            return u * 10 + $(out) + u - t)($(int_expr(i)))
+    return out
+
+test fn copies_of_one_quote_stay_apart():
+    t := 7
+    u := 1000
+    assert @layered(t + u) == 1067
+
+@macro
+fn asks_caller() -> Expr:
+    return @quote: (fn(t: int) -> int: t * 1000 + $(std.meta.ident("t")))(2)
+
+test fn ident_names_the_callers_name():
+    t := 7
+    assert @asks_caller() == 2007
+
+@macro
+fn argument_as_written(e: Expr) -> Expr:
+    return e
+
+test fn a_local_of_an_argument_is_not_renamed():
+    t := 7
+    assert @argument_as_written([t + 1 for t in [t]]) == [8]
+    assert @argument_as_written((fn(t: int) -> int: t)(t)) == 7
+
+@macro
+fn shown() -> Expr:
+    e := @quote: (fn(t: int) -> int: t)(1)
+    return Expr(e.span, ExprKind.Str(e.to_source()))
+
+test fn a_quote_prints_its_locals_as_written():
+    assert @shown() == "(fn(t: int) -> int: t)(1)"
+    block := @quote:
+        t := 1
+        for u in [t]:
+            t += u
+        return t
+    assert block.to_source() == "{{t := 1; for u in [t]:\n    t += u; return t}}"
+
+# Two copies of one quoted block in one scope: the statements of the inner copy stand between what
+# the outer copy binds and where it uses it.
+@macro
+fn derive_sum(_sig: std.meta.Member, _item: std.meta.Item) -> Expr:
+    body := @quote:
+        pass
+        out.push(0)
+    for i in 1..4:
+        body = @quote:
+            t := $(int_expr(i))
+            u: int = t * 10
+            v, w := (t, u)
+            g := fn(k: int) -> int: t + k
+            $(body)
+            for z in 0..1:
+                t := z + 100
+                $(body)
+                out.push(g(u) + v + w + t)
+    return body
+
+protocol Summed:
+    @generated_by(derive_sum)
+    fn sum(self, out: List[int])
+
+struct Sums(Summed):
+    x: int
+
+test fn copies_of_one_block_in_one_scope_stay_apart():
+    out: List[int] = []
+    Sums(1).sum(out)
+    # Copy i pushes g(10i) + i + 10i + 100 = 22i + 100.
+    one := [0, 0, 122]
+    two := one + one + [144]
+    assert out == two + two + [166]
+
+# The signature of a quoted member keeps its names; a local of its body does not clash with them.
+@macro
+fn derive_scaled(_sig: std.meta.Member, _item: std.meta.Item) -> std.meta.Member:
+    t := std.meta.ident("t")
+    return @quote:
+        fn scaled(self, t: int, by: int = [t for t in [2]][0]) -> int:
+            seen := t
+            t := $(t) * 10
+            for self_x in [self.x]:
+                t += self_x
+            return seen * 1000 + t * by
+
+protocol Scaled:
+    @generated_by(derive_scaled)
+    fn scaled(self, t: int, by: int) -> int
+
+struct Scales(Scaled):
+    x: int
+
+test fn a_quoted_member_keeps_its_signature():
+    assert Scales(3).scaled(t=1) == 1026
+    assert Scales(3).scaled(1, by=1) == 1013
+
+# A `gensym` name is the way to share a local between two quotes.
+@macro
+fn derive_shared(_sig: std.meta.Member, _item: std.meta.Item) -> Expr:
+    g := std.meta.gensym("t")
+    name := match g.kind:
+        ExprKind.Ident(n): n
+        _: ""
+    first := std.meta.Stmt.Let(name, int_expr(4))
+    next := @quote:
+        t := 1
+        return [$(g) + t for _ in 0..1][0]
+    match next.kind:
+        ExprKind.Block(rest): return Expr(next.span, ExprKind.Block([first] + rest))
+        _: return next
+
+protocol Shares:
+    @generated_by(derive_shared)
+    fn shared(self) -> int
+
+struct Sharer(Shares):
+    x: int
+
+test fn a_gensym_name_joins_two_quotes():
+    assert Sharer(0).shared() == 5

@@ -3,11 +3,8 @@
 //!
 //! The hygiene contract is by NAME SPELLING, decided when a macro author builds a binder: a
 //! binder named with `std.meta.gensym` (`prefix$n`, unspellable in Chezzi source because `$`
-//! starts a hole) can never capture a call-site name, and a plain-spelled binder can. Renaming
-//! plain binders at splice cannot change that: a hole's reference with the same spelling is
-//! indistinguishable from the macro's own reference in the decoded tree, so α-renaming renames
-//! both and capture survives (the pre-revision probe printed `2` either way). Plain binders
-//! therefore keep capture-by-spelling semantics, by contract.
+//! starts a hole) can never capture a call-site name, and a plain-spelled binder can. Plain binders
+//! keep capture-by-spelling semantics, by contract.
 //!
 //! What splice freshening DOES guarantee is that `$`-marked names stay unique across a whole
 //! compilation. The batch runner gives each call site a fresh VM, so the Chezzi-side gensym
@@ -16,17 +13,27 @@
 //! binders distinct, including nested-collision shapes (two binders that minted one spelling)
 //! once macro-in-hole expansions exist. Only the reference in a binder's own scope follows.
 //!
-//! Scope handled here is exactly what the wire decoder can produce: literals, name/list/map/call/
-//! field/index/operator/`try` nodes, `match` expressions (whose arm patterns are the only binders
-//! inside a decoded expression) and a generated body's statement list (`Let`, `Ret`, `Plain` — see
-//! `Wire::block`). This walk is not `ast::visit`'s: it carries a scope `env`, which that flat
-//! visitor cannot, so the kinds it enters are the producible ones and no others — a kind with no
-//! wire tag (a closure, a comprehension, an `else:` guard) is NOT entered, and adding one to the
-//! wire format means teaching its scope here in the same change. A binder the pass does not know
-//! would keep a repeatable spelling, which is the failure this pass exists to prevent. Fresh names
-//! are `{old}${n}`.
+//! A `$` binder can only be one that a macro builds node by node: a `match` arm's or a block's
+//! `let`. This walk carries the scope `env` for those. Every other kind comes from a template
+//! (`template.rs`), whose own binders have a number each, so no scope starts there: the flat
+//! `visit_exprs` renames the uses in it. The binders in a template's holes are already renamed
+//! ([`freshen_values`]). Fresh names are `{old}${n}`.
+//!
+//! A name that an `@quote:` binds is hidden already (`t$q41`, `desugar/quote.rs`), and code in a
+//! `$` hole never holds it, except a second copy of the same quote. The code of an inner copy
+//! stands in a scope of its own, or it is a block whose statements join those of the outer block:
+//! [`number_copy`] gives each block its own number.
+//!
+//! A result can hold a macro call, whose macro gets these names in its arguments and can bind them
+//! again: it can be the same quote, or a macro whose first `gensym` is `v$1` too. So [`number_rest`]
+//! numbers what is left in each result.
 
-use crate::ast::{Expr, ExprKind, Pattern, Stmt, StmtKind};
+use super::template::HoleValue;
+use crate::ast::{
+    Binder, Block, Expr, ExprKind, Param, Pattern, Stmt, StmtKind, Visitor, visit_exprs,
+    visit_exprs_in_block, walk_block,
+};
+use crate::base::provider_name::{is_uncopied_gensym, is_uncopied_local};
 
 /// Freshen every `$`-marked binder `e` introduces (plain-spelled binders keep their spelling by
 /// contract). `counter` is shared across a whole `expand()` run so two sites of one macro (each
@@ -37,12 +44,87 @@ pub fn freshen_binders(e: &mut Expr, counter: &mut u32) {
 }
 
 /// Freshen a generated body's statement list. Statements are walked in order, so a `$`-marked
-/// `let` binder is visible (and renamed) in the statements after it. Only `Let`, `Ret` and `Plain`
-/// can reach here (`Wire::block`); any other statement kind binds nothing and is left untouched.
+/// `let` binder is visible (and renamed) in the statements after it.
 pub fn freshen_statements(stmts: &mut [Stmt], counter: &mut u32) {
     let mut env: Env = Vec::new();
     for stmt in stmts {
         freshen_stmt(stmt, &mut env, counter);
+    }
+}
+
+/// Freshen the binders in the holes of one template, in source order. A `let` in one hole is visible
+/// in the holes after it (`$(setup)` and then `$(use)` in one loop body).
+pub(super) fn freshen_values(values: &mut [HoleValue], counter: &mut u32) {
+    let mut env: Env = Vec::new();
+    for value in values {
+        match value {
+            HoleValue::Expr(e) => freshen_expr(e, &mut env, counter),
+            HoleValue::Block(stmts) => {
+                for stmt in stmts {
+                    freshen_stmt(stmt, &mut env, counter);
+                }
+            }
+        }
+    }
+}
+
+/// Give the hidden locals of one decoded block the number of this copy. The blocks inside it have
+/// theirs.
+pub(super) fn number_copy(stmts: &mut Block, counter: &mut u32) {
+    number(stmts, &is_uncopied_local, counter);
+}
+
+/// Give each hidden local and `gensym` name in one freshened result that has no number yet the number
+/// of this result. `params` are the parameters of a returned member, which are its signature.
+pub(super) fn number_rest(stmts: &mut Block, params: &[Param], counter: &mut u32) {
+    let is_rest = |name: &str| {
+        is_uncopied_local(name) || is_uncopied_gensym(name) && params.iter().all(|p| p.name != name)
+    };
+    number(stmts, &is_rest, counter);
+}
+
+fn number(stmts: &mut Block, is_unnumbered: &dyn Fn(&str) -> bool, counter: &mut u32) {
+    struct Copy<'a> {
+        is_unnumbered: &'a dyn Fn(&str) -> bool,
+        n: u32,
+        used: bool,
+    }
+    impl Copy<'_> {
+        fn number(&mut self, name: &mut String) {
+            if (self.is_unnumbered)(name) {
+                *name = format!("{name}${}", self.n);
+                self.used = true;
+            }
+        }
+    }
+    impl Visitor for Copy<'_> {
+        fn expr(&mut self, e: &mut Expr) -> bool {
+            if let ExprKind::Ident(name) = &mut e.kind {
+                self.number(name);
+            }
+            true
+        }
+        fn binder(&mut self, binder: Binder<'_>) {
+            for name in binder.names() {
+                self.number(name);
+            }
+        }
+    }
+    let mut copy = Copy {
+        is_unnumbered,
+        n: *counter,
+        used: false,
+    };
+    walk_block(stmts, &mut copy);
+    *counter += u32::from(copy.used);
+}
+
+/// Rename `e` itself when it is a use of a binder in `env`.
+fn rename_use(e: &mut Expr, env: &Env) {
+    if let ExprKind::Ident(name) = &mut e.kind
+        && let Some(fresh) = lookup(env, name)
+    {
+        *name = fresh;
     }
 }
 
@@ -61,7 +143,7 @@ fn freshen_stmt(stmt: &mut Stmt, env: &mut Env, counter: &mut u32) {
         }
         StmtKind::Return(Some(e)) | StmtKind::Expr(e) => freshen_expr(e, env, counter),
         StmtKind::Return(None) => {}
-        // The decoder never produces these in a block (`Wire::stmt`); they bind nothing here.
+        // Template code.
         StmtKind::Assign { .. }
         | StmtKind::Fn(_)
         | StmtKind::Struct { .. }
@@ -86,7 +168,12 @@ fn freshen_stmt(stmt: &mut Stmt, env: &mut Env, counter: &mut u32) {
         | StmtKind::NativeStruct { .. }
         | StmtKind::NativeEnum { .. }
         | StmtKind::NativeType { .. }
-        | StmtKind::Assert { .. } => {}
+        | StmtKind::Assert { .. } => {
+            visit_exprs_in_block(std::slice::from_mut(stmt), &mut |e| {
+                rename_use(e, env);
+                true
+            });
+        }
     }
 }
 
@@ -108,11 +195,7 @@ fn fresh_name(old: &str, counter: &mut u32) -> String {
 
 fn freshen_expr(e: &mut Expr, env: &mut Env, counter: &mut u32) {
     match &mut e.kind {
-        ExprKind::Ident(name) => {
-            if let Some(fresh) = lookup(env, name) {
-                *name = fresh;
-            }
-        }
+        ExprKind::Ident(_) => rename_use(e, env),
         ExprKind::Match { scrutinee, arms } => {
             // Binders scope over their arm's guard and body only — never the scrutinee.
             freshen_expr(scrutinee, env, counter);
@@ -152,8 +235,6 @@ fn freshen_expr(e: &mut Expr, env: &mut Env, counter: &mut u32) {
             for arg in args {
                 freshen_expr(arg, env, counter);
             }
-            // The decoder builds every call with `named` and `bracket` empty. Walking them costs
-            // nothing and means a decoder that starts filling them cannot leave a value unrenamed.
             for (_, value) in named {
                 freshen_expr(value, env, counter);
             }
@@ -174,11 +255,7 @@ fn freshen_expr(e: &mut Expr, env: &mut Env, counter: &mut u32) {
             freshen_expr(rhs, env, counter);
         }
         ExprKind::Try(inner) => freshen_expr(inner, env, counter),
-        // No wire tag, so a decoded result cannot hold one: leaves carry nothing to rename, and
-        // the structured kinds (a closure, a comprehension, an `if` expression, `recover:`, an
-        // `else:` guard, a nested quote, a hole, a macro call) are refused by quote lowering and
-        // have no wire form, so their bodies are not entered. A kind that gains a tag is a new
-        // arm above, with its binders' scope.
+        // A leaf, or template code.
         ExprKind::Int(_)
         | ExprKind::Float(_)
         | ExprKind::Str(_)
@@ -200,7 +277,12 @@ fn freshen_expr(e: &mut Expr, env: &mut Env, counter: &mut u32) {
         | ExprKind::Closure { .. }
         | ExprKind::IfElse { .. }
         | ExprKind::Recover(..)
-        | ExprKind::ElseGuard { .. } => {}
+        | ExprKind::ElseGuard { .. } => {
+            visit_exprs(e, &mut |x| {
+                rename_use(x, env);
+                true
+            });
+        }
     }
 }
 
@@ -209,30 +291,18 @@ fn freshen_expr(e: &mut Expr, env: &mut Env, counter: &mut u32) {
 /// name. Plain-spelled binders are left untouched by contract (see the module doc); variant
 /// heads, literal patterns and wildcards bind nothing here.
 fn freshen_pattern(p: &mut Pattern, map: &mut Env, counter: &mut u32) {
-    match p {
-        Pattern::Ident(name, ..) if !name.contains('$') => {}
-        Pattern::Ident(name, ..) => {
-            let fresh = match lookup(map, name) {
-                Some(fresh) => fresh,
-                None => {
-                    let fresh = fresh_name(name, counter);
-                    map.push((name.clone(), fresh.clone()));
-                    fresh
-                }
-            };
-            *name = fresh;
+    for name in p.bare_names_mut() {
+        if !name.contains('$') {
+            continue;
         }
-        Pattern::Variant { bindings, .. } => {
-            for binding in bindings {
-                freshen_pattern(binding, map, counter);
+        let fresh = match lookup(map, name) {
+            Some(fresh) => fresh,
+            None => {
+                let fresh = fresh_name(name, counter);
+                map.push((name.clone(), fresh.clone()));
+                fresh
             }
-        }
-        Pattern::Tuple(patterns) | Pattern::Or(patterns) => {
-            for pattern in patterns {
-                freshen_pattern(pattern, map, counter);
-            }
-        }
-        Pattern::Carrier { inner, .. } => freshen_pattern(inner, map, counter),
-        Pattern::Literal(_) | Pattern::Range { .. } | Pattern::Wildcard => {}
+        };
+        *name = fresh;
     }
 }

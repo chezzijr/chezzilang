@@ -807,10 +807,10 @@ struct ModuleSig {
     /// `ProtocolInfo` record (unlike a struct/enum, spread over several maps), so this wraps it
     /// rather than re-listing its fields.
     protocol_defs: HashMap<String, ProtocolSigInfo>,
-    /// The `_` top-level names this module declared, removed from the maps above by
-    /// [`ModuleSig::seal_private`]. Kept only so an importer's miss can say "private to module 'm'"
-    /// instead of "has no member".
-    private_names: std::collections::HashSet<String>,
+    /// The `_` top-level names this module declared, moved out of the maps above by
+    /// [`ModuleSig::seal_private`]. An importer's miss reads them to say "private to module 'm'"
+    /// instead of "has no member", and a macro's hidden import may bind one ([`ModuleSig::seen_by`]).
+    private: Option<std::rc::Rc<ModuleSig>>,
 }
 
 /// What an importer may know about one exported module slot (TICKET-196). A new fact about an
@@ -848,27 +848,47 @@ pub fn is_module_private(name: &str) -> bool {
 }
 
 impl ModuleSig {
-    /// Remove every module-private name from this module's export record: a member, a type, a
-    /// method of an exported struct or enum. Runs at publication, after the module's own bodies are
-    /// checked, so an importer never sees the name and no reader site needs a check. The names are
-    /// kept in [`Self::private_names`] / [`StructInfo::private_methods`] for the importer's
-    /// diagnostic.
+    /// Move every module-private name out of this module's export record: a member and a type to
+    /// [`Self::private`], a method of a struct or enum to [`StructInfo::private_methods`]. Runs at
+    /// publication, after the module's own bodies are checked, so an importer never sees the name
+    /// and no reader site needs a check.
     fn seal_private(&mut self) {
-        let k = |n: &String| !is_module_private(n);
-        for n in self
-            .members
-            .keys()
-            .chain(self.types.iter())
-            .filter(|n| is_module_private(n))
-        {
-            self.private_names.insert(n.clone());
+        fn split<V>(all: &mut HashMap<String, V>) -> HashMap<String, V> {
+            all.extract_if(|n, _| is_module_private(n)).collect()
         }
-        self.members.retain(|n, _| k(n));
-        self.types.retain(k);
-        self.struct_defs.retain(|n, _| k(n));
-        self.enum_defs.retain(|n, _| k(n));
-        self.type_aliases.retain(|n, _| k(n));
-        self.protocol_defs.retain(|n, _| k(n));
+        let mut private = ModuleSig {
+            members: split(&mut self.members),
+            types: self.types.extract_if(|n| is_module_private(n)).collect(),
+            struct_defs: split(&mut self.struct_defs),
+            enum_defs: split(&mut self.enum_defs),
+            type_aliases: split(&mut self.type_aliases),
+            protocol_defs: split(&mut self.protocol_defs),
+            ..ModuleSig::default()
+        };
+        self.seal_methods();
+        private.seal_methods();
+        self.private = Some(std::rc::Rc::new(private));
+    }
+
+    /// The export record that an import under the name `bind` reads `member` from: the `_` names for
+    /// one that a macro's splice added ([`crate::base::provider_name::module_name`], which no source
+    /// can spell), and the public ones for every other.
+    fn seen_by(&self, bind: &str, member: &str) -> &ModuleSig {
+        let hidden = crate::base::provider_name::split_module_name(bind).is_some();
+        match &self.private {
+            Some(private) if hidden && is_module_private(member) => private,
+            Some(_) | None => self,
+        }
+    }
+
+    /// Is `name` a `_` top-level name of this module?
+    fn hides(&self, name: &str) -> bool {
+        let private = self.private.as_deref();
+        private.is_some_and(|p| p.members.contains_key(name) || p.types.contains(name))
+    }
+
+    fn seal_methods(&mut self) {
+        let k = |n: &String| !is_module_private(n);
         for d in self.struct_defs.values_mut() {
             for n in d.methods.keys().filter(|n| is_module_private(n)) {
                 d.private_methods.insert(n.clone());
@@ -1017,7 +1037,7 @@ impl TopStmt {
     /// which stands in another file or another statement, or none.
     pub(super) fn holds(&self, span: Span) -> bool {
         let at = (span.line, span.col);
-        span.file == self.span.file
+        span.source_file() == self.span.file
             && at >= (self.span.line, self.span.col)
             && self.next.is_none_or(|n| at < (n.line, n.col))
     }

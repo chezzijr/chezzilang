@@ -32,7 +32,9 @@ The core language is implemented through M24 and still evolves:
 - modules, including Python full paths (`a.b.X`) and `_` names private to their module;
 - attribute macros: every `@name` is a macro call (the import is the gate), a declaration-position
   macro returns `std.meta.Attr`, and `std.codec`'s `rename`/`rename_all` set Schema wire names;
-  derives and macro calls work in every user module (2026-12-23), not only in the entry;
+  derives and macro calls work in every user module (2026-12-23), not only in the entry; a `@quote:`
+  and a macro argument hold any expression or statement, a local of a quote cannot clash, and a name
+  in a quote is the macro module's own, `_` names included, and macro calls nest (2026-12-23);
 - a list or string repeat/pad larger than the memory available to the run (host free memory or a
   smaller cgroup limit) is a recoverable fault (`src/vm/alloc_budget.rs`);
 - generated stdlib docs and macro-visible docs (2026-12-20): `chezzi docs std` and `chezzi docs std.<module>` render from `std/**/*.chz`; the hand-written `docs/reference/stdlib/` chapters are gone, `std.meta` exposes `doc` on `Struct`/`Enum`/`Field`/`Variant`/`Member` plus `Item.doc()`, and `std.doc` renders those views as Markdown for a derive.

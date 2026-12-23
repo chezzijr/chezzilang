@@ -231,11 +231,8 @@ impl Checker {
                     return ty;
                 }
                 let member = self
-                    .imported_modules
-                    .get(mname)
-                    .and_then(|id| self.module_sigs.get(id))
+                    .module_slot(mname, name)
                     // TICKET-196: the slot's final type (`fn_value_ty` for a `certain_fn`).
-                    .and_then(|sig| sig.member(name))
                     .map(|m| (m.ty.clone(), m.holds_fn(), m.doc.clone()));
                 match member {
                     Some((ty, holds_fn, doc)) => {

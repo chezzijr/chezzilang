@@ -326,6 +326,26 @@ impl ModuleGraph {
         }
     }
 
+    /// Record that `modules[module]` got an import that its source does not have, of `member` or of a
+    /// whole module: it now reaches a skipped fn that one of its words names.
+    pub fn note_import(&mut self, module: usize, member: Option<&str>) {
+        if let Some(member) = member {
+            self.note_words(module, member);
+        }
+        let target = self.modules[module].imports.last().map(|ri| &ri.target);
+        let target = self.modules.iter().find(|m| Some(&m.id) == target);
+        let skipped = target.and_then(|m| self.skipped_fns.get(&m.file));
+        let words = self.words.get(&self.modules[module].file);
+        if let (Some(skipped), Some(words)) = (skipped, words)
+            && words
+                .at
+                .iter()
+                .any(|(_, r)| skipped.skips(&words.text[r.clone()]))
+        {
+            self.skipped_fns = unreached_std_fns(&self.modules, &self.entry, &self.words);
+        }
+    }
+
     /// TICKET-265 — the top-level fns of `lm` whose bodies are skipped; empty for a module the reach
     /// set does not gate.
     pub fn fn_skips(&self, lm: &LoadedModule) -> SkippedFns {
@@ -1065,6 +1085,7 @@ pub(super) fn finish_graph(mut graph: ModuleGraph) -> Result<ModuleGraph, Resolv
         // `vm::op::Program::file_path`: ids are DFS pre-order, `modules` is deps-first post-order, so
         // this MUST scan, never index) recovers the same path a resolve/lex/parse error would have
         // carried.
+        e.span = e.span.in_copy(0);
         if e.path.is_none() {
             e.path = graph
                 .modules
@@ -1528,6 +1549,10 @@ impl Builder {
         }
         // `Cell`, not `&mut self`: `parse` is called from `&self` contexts.
         let file = self.file_seq.get() + 1;
+        assert!(
+            file < 1 << crate::lexer::SOURCE_FILE_BITS,
+            "too many modules"
+        );
         self.file_seq.set(file);
         let (ast, words) = lex_and_parse(source, dotted, file, &|x: &str| {
             !std_file && self.name_is_module_head(module_path, x)

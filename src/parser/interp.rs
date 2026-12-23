@@ -111,9 +111,12 @@ impl Parser {
         let colon = self.pos - 1;
         let body = if self.check(&Token::Pass) {
             let pass_span = self.cur_span();
+            let start = self.cur_start();
             self.advance();
+            let id = crate::ast::NodeId::fresh();
+            self.note_expr(id, start);
             ClosureBody::Expr(Box::new(Expr {
-                id: crate::ast::NodeId::fresh(),
+                id,
                 kind: ExprKind::Pass,
                 span: pass_span,
             }))

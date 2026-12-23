@@ -4,8 +4,19 @@
 //! `super::*` is the parent module.
 
 use super::*;
-use crate::ast::{Attr, ExprKind, Quote};
+use crate::ast::{Attr, ExprKind, NodeId, Quote, SourceText, TextRange};
 use crate::lexer::Token;
+
+/// What the parser read inside the open fragments whose source text it keeps
+/// ([`Parser::with_source`]). The ranges index the module's source here.
+#[derive(Default)]
+pub(super) struct Recorded {
+    /// How many fragments are open. Nothing is recorded at 0.
+    open: usize,
+    holes: Vec<TextRange>,
+    nodes: Vec<(NodeId, TextRange)>,
+    stmts: Vec<(Span, TextRange)>,
+}
 
 impl Parser {
     /// The token index just past the `@name` / `@name(args)` attribute at the cursor, when that
@@ -88,10 +99,13 @@ impl Parser {
             let name_span = self.cur_span();
             let name = self.expect_ident()?;
             let mut args = Vec::new();
+            let mut arg_sources = Vec::new();
             if self.eat(&Token::LParen) {
                 if !self.check(&Token::RParen) {
                     loop {
-                        args.push(self.parse_expr()?);
+                        let (arg, source) = self.with_source(Self::parse_expr)?;
+                        args.push(arg);
+                        arg_sources.extend(source);
                         if !self.eat(&Token::Comma) {
                             break;
                         }
@@ -103,6 +117,7 @@ impl Parser {
                 name,
                 name_span,
                 args,
+                arg_sources,
                 span,
             });
             self.skip_newlines();
@@ -127,9 +142,12 @@ impl Parser {
         }
         self.expect(&Token::LParen)?;
         let mut args = Vec::new();
+        let mut arg_sources = Vec::new();
         if !self.check(&Token::RParen) {
             loop {
-                args.push(self.parse_expr()?);
+                let (arg, source) = self.with_source(Self::parse_expr)?;
+                args.push(arg);
+                arg_sources.extend(source);
                 if !self.eat(&Token::Comma) {
                     break;
                 }
@@ -140,6 +158,7 @@ impl Parser {
             name,
             name_span,
             args,
+            arg_sources,
         })
     }
 
@@ -148,10 +167,142 @@ impl Parser {
     /// inline quote is its one expression statement, an indented quote is the member shorthands the
     /// statement grammar can spell (a nested `fn`; field/item members arrive with M2's grammar).
     fn parse_quote_body(&mut self, span: Span) -> PResult<Quote> {
+        self.expect(&Token::Colon)?;
         self.quote_depth += 1;
-        let body = self.parse_block();
+        let body = self.with_source(Self::parse_block_after_colon);
         self.quote_depth -= 1;
-        Ok(Quote { body: body?, span })
+        let (body, source) = body?;
+        Ok(Quote {
+            body,
+            span,
+            source,
+            written: true,
+        })
+    }
+
+    /// The char index where the current token starts.
+    pub(super) fn cur_start(&self) -> u32 {
+        self.toks[self.pos].start
+    }
+
+    /// The char index after the last token read that has text.
+    fn read_end(&self) -> u32 {
+        let read = self.toks[..self.pos].iter().rev();
+        read.skip_while(|t| t.is_layout())
+            .map(|t| t.end)
+            .next()
+            .unwrap_or(0)
+    }
+
+    /// Record that the expression `id` runs from char `start` to the last token read. A second call
+    /// with the same id widens it: `(e)` is `e`.
+    pub(super) fn note_expr(&mut self, id: NodeId, start: u32) {
+        if self.recorded.open == 0 {
+            return;
+        }
+        let range = (start, self.read_end());
+        match self.recorded.nodes.last_mut() {
+            Some((last, at)) if last.0 == id.0 => *at = range,
+            _ => self.recorded.nodes.push((id, range)),
+        }
+    }
+
+    /// [`Self::note_expr`] for an expression that starts where its first operand `first` does.
+    pub(super) fn note_expr_from(&mut self, id: NodeId, first: NodeId) {
+        let nodes = self.recorded.nodes.iter().rev();
+        if let Some(&(_, (start, _))) = nodes.into_iter().find(|(n, _)| n.0 == first.0) {
+            self.note_expr(id, start);
+        }
+    }
+
+    /// Record that the statement at `span` runs from char `start` to the last token read.
+    pub(super) fn note_stmt(&mut self, span: Span, start: u32) {
+        if self.recorded.open > 0 {
+            let range = (start, self.read_end());
+            self.recorded.stmts.push((span, range));
+        }
+    }
+
+    /// Run `parse` and return its result with the source text it read; no text when the parser has
+    /// tokens only.
+    pub(super) fn with_source<T>(
+        &mut self,
+        parse: impl FnOnce(&mut Self) -> PResult<T>,
+    ) -> PResult<(T, Option<SourceText>)> {
+        if self.source.is_none() {
+            return Ok((parse(self)?, None));
+        }
+        let first = self.pos;
+        let r = &mut self.recorded;
+        r.open += 1;
+        let marks = (r.holes.len(), r.nodes.len(), r.stmts.len());
+        let result = parse(self);
+        self.recorded.open -= 1;
+        let source = match &result {
+            Ok(_) => self.cut_source(first, marks),
+            Err(_) => None,
+        };
+        if self.recorded.open == 0 {
+            self.recorded = Recorded::default();
+        }
+        Ok((result?, source))
+    }
+
+    /// The text of the tokens from `first` to the cursor, with what was recorded since `marks`.
+    fn cut_source(&self, first: usize, marks: (usize, usize, usize)) -> Option<SourceText> {
+        let chars = self.source.as_ref()?;
+        let toks = &self.toks[first..self.pos];
+        let lead = toks.iter().find(|t| !t.is_layout())?;
+        let (start, end) = (lead.start as usize, self.read_end() as usize);
+        // Only an indented block starts with a line end.
+        let indented = toks[0].kind == Token::Newline;
+        let width = lead.indent.filter(|_| indented).unwrap_or(0) as usize;
+        let mut text = String::with_capacity(end - start);
+        // Each cut: the first char kept after it, and how many chars all cuts so far removed.
+        let mut cuts: Vec<(usize, usize)> = Vec::new();
+        let mut i = start;
+        while i < end {
+            text.push(chars[i]);
+            i += 1;
+            if chars[i - 1] != '\n' || width == 0 {
+                continue;
+            }
+            // A line that starts inside a literal is the literal's text, not layout.
+            let before = toks.partition_point(|t| (t.start as usize) < i);
+            if before > 0 && toks[before - 1].end as usize > i {
+                continue;
+            }
+            let spaces = chars[i..end]
+                .iter()
+                .take(width)
+                .take_while(|c| **c == ' ')
+                .count();
+            i += spaces;
+            cuts.push((i, cuts.last().map_or(0, |c| c.1) + spaces));
+        }
+        let place = |at: u32| {
+            let n = cuts.partition_point(|c| c.0 <= at as usize);
+            let removed = if n == 0 { 0 } else { cuts[n - 1].1 };
+            at - (start + removed) as u32
+        };
+        let range = |(a, b): TextRange| (place(a), place(b));
+        let r = &self.recorded;
+        // A bracket read a second time records its holes a second time.
+        let mut holes: Vec<_> = r.holes[marks.0..].iter().map(|h| range(*h)).collect();
+        holes.sort_unstable();
+        holes.dedup();
+        Some(SourceText {
+            text,
+            holes,
+            nodes: r.nodes[marks.1..]
+                .iter()
+                .map(|n| (n.0, range(n.1)))
+                .collect(),
+            stmts: r.stmts[marks.2..]
+                .iter()
+                .map(|s| (s.0, range(s.1)))
+                .collect(),
+        })
     }
 
     /// The `$…` at the cursor, already consumed by `parse_primary`: `$(expr)`, `$(xs...)`, or the
@@ -163,6 +314,7 @@ impl Parser {
                 span,
             });
         }
+        let start = self.toks[self.pos - 1].start;
         let (expr, spread) = if self.check(&Token::LParen) {
             self.advance();
             let expr = self.parse_expr()?;
@@ -171,16 +323,23 @@ impl Parser {
             (expr, spread)
         } else {
             let name_span = self.cur_span();
+            let name_start = self.cur_start();
             let name = self.expect_ident()?;
+            let id = NodeId::fresh();
+            self.note_expr(id, name_start);
             (
                 Expr {
-                    id: crate::ast::NodeId::fresh(),
+                    id,
                     kind: ExprKind::Ident(name),
                     span: name_span,
                 },
                 false,
             )
         };
+        if self.recorded.open > 0 {
+            let range = (start, self.read_end());
+            self.recorded.holes.push(range);
+        }
         Ok(ExprKind::Hole {
             expr: Box::new(expr),
             spread,

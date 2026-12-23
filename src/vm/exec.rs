@@ -150,11 +150,10 @@ impl Vm {
     }
 
     /// Whether this `Vm`'s run has exactly one runner slot. ONE owner of that answer for the JIT's
-    /// budget charge: the process-wide count, plus the test-only `ONE_WORKER_ROOT` hook that
-    /// `run_root` itself uses to size the root sched (`Vm::run_one_worker`).
+    /// budget charge: the process-wide count, plus the `ONE_WORKER_ROOT` flag that `run_root` itself
+    /// uses to size the root sched.
     #[cfg(feature = "jit")]
     fn jit_one_runner() -> bool {
-        #[cfg(test)]
         if super::ONE_WORKER_ROOT.with(std::cell::Cell::get) {
             return true;
         }
@@ -871,11 +870,9 @@ impl Vm {
         let cell = self.heap.alloc(Obj::Cell(RCell::new(Value::nil())));
         self.push(Value::obj(cell));
         let cancel = Arc::new(AtomicBool::new(false));
-        let nworkers = worker_count();
-        #[cfg(test)]
         let nworkers = match super::ONE_WORKER_ROOT.with(std::cell::Cell::get) {
             true => 1,
-            false => nworkers,
+            false => worker_count(),
         };
         let mut inner = MnSched::new(
             1,

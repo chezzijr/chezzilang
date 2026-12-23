@@ -203,7 +203,7 @@ impl Checker {
     /// The variant a bare pattern name spells: the variant an `import V from Enum` binds it to,
     /// else the name itself.
     fn bare_variant_name<'a>(&'a self, bare: bool, name: &'a str) -> &'a str {
-        match self.imported_variants.get(name) {
+        match self.imported_variant(name) {
             Some(iv) if bare => &iv.variant,
             _ => name,
         }
@@ -218,7 +218,7 @@ impl Checker {
             Pattern::Wildcard => vec![Pat::Wild],
             Pattern::Ident(name, _, _) => {
                 if let Dom::Sum(_, members, _) = dom
-                    && let Some(iv) = self.imported_variants.get(name)
+                    && let Some(iv) = self.imported_variant(name)
                     && members
                         .iter()
                         .any(|(n, p)| *n == iv.variant && p.is_empty())

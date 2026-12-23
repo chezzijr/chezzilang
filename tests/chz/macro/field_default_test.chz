@@ -26,7 +26,7 @@ struct Config(Defaulted):
     tags: List[str] = ["x", "y"]
     note: str? = None
 
-# A default that a quotation cannot hold does not stop a macro that never reads it.
+# A default of a kind that `ExprKind` has no variant for: `any_syntax_test.chz` splices these.
 struct Opaque(Defaulted):
     n: int = 1
     squares: List[int] = [x * x for x in 0..3]

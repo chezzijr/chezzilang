@@ -116,7 +116,11 @@ thread_local! {
     /// [`run_file_counting_runners`]. The third is TICKET-230's.
     pub(crate) static RUN_PEAK_RUNNERS: std::cell::Cell<(usize, usize, usize)> =
         const { std::cell::Cell::new((0, 0, 0)) };
-    /// Set by [`Vm::run_one_worker`] for its run: the root sched has one worker, this thread.
+}
+
+thread_local! {
+    /// Set for a run whose root sched has one worker, this thread: [`run_built_entries_with_fuel`], and
+    /// [`Vm::run_one_worker`] in a test.
     pub(crate) static ONE_WORKER_ROOT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
@@ -524,6 +528,8 @@ pub fn run_built_entries_with_fuel(
         }
     };
     let mut runs = Vec::with_capacity(entry_fns.len());
+    // An entry is short, and one worker thread per core costs more to start than the entry takes.
+    ONE_WORKER_ROOT.with(|c| c.set(true));
     for name in entry_fns {
         let mut vm = Vm::new(Arc::clone(&program));
         vm.host = cfg.clone();
@@ -551,5 +557,6 @@ pub fn run_built_entries_with_fuel(
             result,
         });
     }
+    ONE_WORKER_ROOT.with(|c| c.set(false));
     Ok(runs)
 }

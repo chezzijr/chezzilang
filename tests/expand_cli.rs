@@ -125,6 +125,26 @@ fn expanding_the_same_file_twice_is_byte_identical() {
 }
 
 #[test]
+fn quoted_code_prints_as_written_and_the_same_twice() {
+    let src = "import std.meta\n\
+               @macro\n\
+               fn m(e: std.meta.Expr) -> std.meta.Expr:\n    \
+                   t := std.meta.gensym(\"t\")\n    \
+                   return @quote: fn() -> int:\n        \
+                       for i in 0..2:\n            \
+                           print(i, \"\\n\", $(t))\n        \
+                       return 0\n\
+               print(@m(1))\n";
+    let (first, err, ok) = expand(src);
+    assert!(ok, "stderr: {err}");
+    assert_eq!(first, expand(src).0);
+    assert_eq!(
+        first,
+        "9:7 @m -> fn() -> int:\n        for i in 0..2:\n            print(i, \"\\n\", t$1)\n        return 0\n"
+    );
+}
+
+#[test]
 fn reports_arrive_in_source_order_across_macro_spellings() {
     // Expansion runs in phases (one batch per macro spelling, generated members first), but the
     // contract is source order: lines 6, 7, 8 must be reported 6, 7, 8.

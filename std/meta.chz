@@ -9,9 +9,9 @@
 # ordinary code. `Span` locates a node in source, `Field` / `Member` expose declarations, and
 # `ident`, `gensym`, `with_span` and `compile_error` help a macro build and report code.
 
-# Internal: kind variants not listed here are not capturable yet; the quote lowering refuses them
-# with a compile error instead of faking them. `Other(text)` is the catch-all a future lowering
-# may emit so a new AST node never breaks a macro's exhaustive match.
+# Internal: code that `ExprKind` has no variant for (a closure, an interpolated string, a loop) is
+# `Other(text)` with a `Code`, which names the tree the compiler kept. So every program text can be
+# quoted, and a new syntax form never breaks a macro's exhaustive match.
 
 import AtomicInt from std.concurrency
 
@@ -39,18 +39,17 @@ struct Span:
             return self.to_source()
         return self.to_source() + ":{self.file}"
 
-# One statement of a generated body. Only statements a quote can capture are represented; any
-# other statement is refused with a compile error. `Ret(None)` is a bare `return`.
+# One statement of a generated body. `Ret(None)` is a bare `return`.
 enum Stmt:
     # A local binding: `name := expr`.
     Let(str, Expr)
     # A return of an optional expression; `Ret(None)` is a bare `return`.
     Ret(Expr?)
-    # An expression used as a statement.
+    # An expression used as a statement, or any other statement: its kind is then `ExprKind.Other`.
+    # A `Block` here stands for its statements.
     Plain(Expr)
 
-# The expression kinds a quote can capture. `Other` holds any kind not otherwise represented;
-# it is kept last as the catch-all.
+# The kinds of quoted code a macro can take apart. `Other`, the last, is every other kind.
 enum ExprKind:
     # An integer literal.
     Int(int)
@@ -87,7 +86,9 @@ enum ExprKind:
     # A statement block captured from an indented `@quote:`. Legal only as the body of a
     # `@generated_by` member; a block at an expression call site is a compile error.
     Block(List[Stmt])
-    # An expression kind not otherwise represented, holding its source text.
+    # Any other code, as its source text (a closure, an interpolated string, `xs[a..b]`, a loop). A
+    # macro can return it and print it. It is spliced only when it came from source: an `Other` that
+    # a macro builds itself has no code.
     Other(str)
 
 # An expression node: its source span and kind.
@@ -96,6 +97,11 @@ struct Expr:
     span: Span
     # The expression's kind and children.
     kind: ExprKind
+    # The code of an `ExprKind.Other` that came from source, or None.
+    code: Code? = None
+    # Internal: for a name that a `@quote:` wrote, the id of that quote's module; 0 is the caller's
+    # name, as `ident` gives.
+    home: int = 0
 
     # Render the expression back to Chezzi source text.
     fn to_source(self) -> str:
@@ -103,7 +109,30 @@ struct Expr:
 
     # Encode the expression in wire form.
     fn encode(self) -> str:
-        return "(" + tag(self.kind) + " " + self.span.encode() + payload(self.kind) + ")"
+        match self.code:
+            ?c: return "(code " + self.span.encode() + " {c.id} " + enc_list(c.holes) + ")"
+            None: pass
+        return "(" + tag(self.kind) + " " + self.span.encode() + payload(self.kind, self.home) + ")"
+
+# Quoted code that has no `ExprKind` variant: the tree itself stays in the compiler.
+struct Code:
+    # The compiler's number for the tree.
+    id: int
+    # What stands in each `$` hole of the tree, in source order; a `List` for a `$(xs...)`.
+    holes: List[Expr]
+    # Whether the text needs parentheses as an operand.
+    open: bool = false
+
+    # Internal: a lowered `@quote:` calls this. `parts` is the text around the holes; `forms` says
+    # how each hole's text is written: "whole", "operand" (in parentheses when it needs them) or
+    # "list" (its elements).
+    fn node(
+        span: Span, id: int, open: bool, parts: List[str], holes: List[Expr], forms: List[str]
+    ) -> Expr:
+        text := parts[0]
+        for i in 1..parts.len():
+            text += hole_source(holes[i - 1], forms[i - 1]) + parts[i]
+        return Expr(span, ExprKind.Other(text), ?Code(id, holes, open))
 
 # ----- item views (M4): a macro reads a declaration as pure data ----------------------------
 
@@ -134,10 +163,16 @@ struct TypeExpr:
     text: str
     # Source span of the type.
     span: Span
+    # Internal: the id of the module whose quoted `fn` wrote the type; 0 is the caller's.
+    home: int = 0
 
     # Return the type's source text.
     fn to_source(self) -> str:
         return self.text
+
+    # Encode the type in the macro wire format.
+    fn encode(self) -> str:
+        return wire(homed(self.home, self.text)) + " " + self.span.encode()
 
 # One attribute as a macro sees it: `@name` or `@name(args…)`. `args` holds each argument's
 # rendered source text in source order, so `@rename("user_name")` reaches a derive as
@@ -172,9 +207,7 @@ struct Field:
     span: Span
     # The field's doc comment, or empty when absent.
     doc: str = ""
-    # The field's default as syntax, or None when it has none. A default that a quotation cannot
-    # hold (a closure, a comprehension) is `ExprKind.Other(text)`: a macro can report it, not
-    # splice it.
+    # The field's default as syntax, or None when it has none.
     default: Expr? = None
 
     # Render the field as `name: type`.
@@ -189,6 +222,10 @@ struct Param:
     ty: TypeExpr
     # Source span of the parameter name.
     span: Span
+    # The default, or None when the parameter has none.
+    default: Expr? = None
+    # Whether this is a `...name: T` parameter.
+    variadic: bool = false
 
     # Render the parameter as it appears in a signature.
     fn to_source(self) -> str:
@@ -196,11 +233,22 @@ struct Param:
         # annotation (the checker accepts an un-annotated receiver).
         if self.name == "self":
             return "self"
-        return self.name + ": " + self.ty.to_source()
+        text := self.name + ": " + self.ty.to_source()
+        if self.variadic:
+            text = "..." + text
+        match self.default:
+            ?e: return text + " = " + e.to_source()
+            None: return text
 
-    # Encode the parameter in the macro wire format.
+    # Encode the parameter in the macro wire format: `default <expr>` and `variadic` only when it
+    # has them.
     fn encode(self) -> str:
-        return "(param " + wire(self.name) + " " + self.span.encode() + " " + wire(self.ty.text) + " " + self.ty.span.encode() + ")"
+        out := "(param " + wire(self.name) + " " + self.span.encode() + " " + self.ty.encode()
+        if self.variadic:
+            out += " variadic"
+        match self.default:
+            ?e: return out + " default " + e.encode() + ")"
+            None: return out + ")"
 
 # One protocol member signature as a macro sees it: its name, parameters, return
 # type, type parameter names, where bounds, optional body and span.
@@ -232,6 +280,8 @@ struct Member:
 
     # The member's doc comment, or empty when absent.
     doc: str = ""
+    # Internal: the id of the module whose quote wrote `where_bounds`; 0 is the caller's.
+    home: int = 0
 
     # Render the member signature and optional body.
     fn to_source(self) -> str:
@@ -253,9 +303,12 @@ struct Member:
     fn encode(self) -> str:
         out := "(member " + self.span.encode() + " " + wire(self.name) + " " + wire(self.doc)
         out = out + " {self.params.len()}" + enc_params(self.params)
-        out = out + " " + wire(self.ret.text) + " " + self.ret.span.encode()
+        out = out + " " + self.ret.encode()
         out = out + " " + enc_strs(self.type_params)
-        out = out + " " + enc_strs(self.where_bounds)
+        bounds: List[str] = []
+        for b in self.where_bounds:
+            bounds.push(homed(self.home, b))
+        out = out + " " + enc_strs(bounds)
         out = out + " " + enc_body(self.body)
         return out + ")"
 
@@ -361,7 +414,7 @@ fn render(k: ExprKind) -> str:
         ExprKind.NoneLit:
             return "None"
         ExprKind.Ident(n):
-            return n
+            return written_name(n)
         ExprKind.List(xs):
             return "[" + join_exprs(xs) + "]"
         ExprKind.Tuple(xs):
@@ -407,13 +460,23 @@ fn pat_source(p: Pat) -> str:
         Pat.Wild:
             return "_"
 
-# Render an expression, parenthesizing binary and unary children.
+# The text of a hole's value where the hole stood; see `Code.node`.
+fn hole_source(e: Expr, form: str) -> str:
+    if form == "operand":
+        return group(e)
+    match e.kind:
+        ExprKind.List(xs) if form == "list": return join_exprs(xs)
+        _: return render(e.kind)
+
+# Render an operand: one that is itself an operation gets parentheses.
 fn group(e: Expr) -> str:
     match e.kind:
         ExprKind.Binary(_, _, _):
             return "(" + render(e.kind) + ")"
         ExprKind.Unary(_, _):
             return "(" + render(e.kind) + ")"
+        ExprKind.Other(s) if e.code != None and e.code.unwrap().open:
+            return "(" + s + ")"
         _:
             return render(e.kind)
 
@@ -465,7 +528,7 @@ fn join_stmts(stmts: List[Stmt]) -> str:
 fn stmt_source(s: Stmt) -> str:
     match s:
         Stmt.Let(name, e):
-            return name + " := " + render(e.kind)
+            return written_name(name) + " := " + render(e.kind)
         Stmt.Ret(e):
             match e:
                 ?v:
@@ -474,6 +537,16 @@ fn stmt_source(s: Stmt) -> str:
                     return "return"
         Stmt.Plain(e):
             return render(e.kind)
+
+# A name as its author wrote it: a local of a `@quote:` is `t$q41`, which nothing outside it can mean.
+fn written_name(name: str) -> str:
+    return name.split("$q")[0]
+
+# A name, or a type's text, as module `home` means it (0 is the module that receives the code).
+fn homed(home: int, name: str) -> str:
+    if home == 0:
+        return name
+    return "$m{home}$" + name
 
 # Quote a string as a Chezzi string literal.
 fn quote_str(s: str) -> str:
@@ -525,8 +598,8 @@ fn tag(k: ExprKind) -> str:
         ExprKind.Other(_):
             return "other"
 
-# The wire payload text of an expression kind.
-fn payload(k: ExprKind) -> str:
+# The wire payload text of an expression kind; `home` is `Expr.home`.
+fn payload(k: ExprKind, home: int) -> str:
     match k:
         ExprKind.Int(n):
             return " {n}"
@@ -541,7 +614,7 @@ fn payload(k: ExprKind) -> str:
         ExprKind.NoneLit:
             return ""
         ExprKind.Ident(n):
-            return " " + wire(n)
+            return " " + wire(homed(home, n))
         ExprKind.List(xs):
             return " " + enc_list(xs)
         ExprKind.Tuple(xs):
@@ -671,7 +744,7 @@ fn gensym(prefix: str) -> Expr:
 
 # The same expression carrying a different span (diagnostics point at the caller's source).
 fn with_span(e: Expr, s: Span) -> Expr:
-    return Expr(s, e.kind)
+    return Expr(s, e.kind, e.code, e.home)
 
 # Abort compilation with `msg` at `span`. A macro calls this in return position, so `T` is the
 # enclosing function's return type.

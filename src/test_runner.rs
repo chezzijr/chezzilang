@@ -96,7 +96,7 @@ fn tasks_json(tasks: &[crate::vm::deadlock::BlockedTask], files: &[(u32, PathBuf
     let site = |span: crate::ast::Span| {
         let file = files
             .iter()
-            .find(|(f, _)| *f == span.file)
+            .find(|(f, _)| *f == span.source_file())
             .map(|(_, p)| crate::lexer::display_path(p).to_string_lossy().into_owned());
         let mut s = String::new();
         if let Some(file) = file {
@@ -277,7 +277,7 @@ fn traced_fault_site(
     let span = tasks.first().map_or(e.span, |t| t.span);
     let path = files
         .iter()
-        .find(|(f, _)| *f == span.file)
+        .find(|(f, _)| *f == span.source_file())
         .map(|(_, p)| p.as_path())
         .unwrap_or(fallback);
     FaultSite {
@@ -1101,7 +1101,7 @@ fn init_error(
     );
     let path = files
         .iter()
-        .find(|(f, _)| *f == e.span.file)
+        .find(|(f, _)| *f == e.span.source_file())
         .map(|(_, p)| p);
     FileError {
         message: format!("error initializing test module: {}", e.message),

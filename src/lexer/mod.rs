@@ -169,6 +169,11 @@ pub enum Token {
 /// a green `chezzi check` (parity is blind to it). See `docs/contributing/gaps.md`
 /// **W7-49** for the measured repro. Deleting this field re-opens that hole silently.
 ///
+/// A macro can place one quoted fragment many times in one module, and each copy needs its own
+/// key too. So `file` holds two numbers: the module id in the low 16 bits, and in the high 16 which
+/// copy of the source this is (0 for the text as written). Read the module id with
+/// [`Span::source_file`]; compare the whole field only to tell two nodes apart.
+///
 /// `0` = synthesized / standalone single-file lex (`tokenize`, the editor overlay, `chezzi tokens`);
 /// real resolver-loaded modules get `1..n`, assigned once at `resolver::Builder::parse`.
 ///
@@ -182,15 +187,18 @@ pub enum Token {
 /// in practice: a source file cannot realistically reach 4 billion lines or columns. A fourth field
 /// costs 4 more bytes plus padding — measure `benches/run.chz` and re-probe those two constants
 /// before adding one.
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Hash, Default, borsh::BorshSerialize, borsh::BorshDeserialize,
-)]
+///
+/// `BorshDeserialize` is in `ast::codec`, which stamps the copy number.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, borsh::BorshSerialize)]
 pub struct Span {
     pub line: u32,
     pub col: u32,
-    /// Module identity — see the type doc. `0` = synthesized / standalone.
+    /// Module identity and copy number — see the type doc. `0` = synthesized / standalone.
     pub file: u32,
 }
+
+/// The bits of [`Span::file`] that hold the module id.
+pub const SOURCE_FILE_BITS: u32 = 16;
 
 impl Span {
     /// The span every runtime-origin error and every compiler-synthesized opcode carries: "line 1,
@@ -210,6 +218,22 @@ impl Span {
         col: u32::MAX,
         file: 0,
     };
+
+    /// The id of the module whose source holds this position, without the copy number.
+    pub fn source_file(self) -> u32 {
+        self.file & ((1 << SOURCE_FILE_BITS) - 1)
+    }
+
+    /// This position in copy `n` of its source. Past 65,535 copies the last number repeats: two
+    /// sites that then need different decisions get the loud "internal" error of the span-keyed
+    /// tables, never a wrong value.
+    pub fn in_copy(self, n: u32) -> Span {
+        let n = n.min(u32::MAX >> SOURCE_FILE_BITS);
+        Span {
+            file: self.source_file() | n << SOURCE_FILE_BITS,
+            ..self
+        }
+    }
 
     pub fn is_nowhere(self) -> bool {
         self == Span::NOWHERE
@@ -438,23 +462,6 @@ pub const MAX_HOLE_NEST: usize = 149;
 /// The holes [`literal_len`] follows: far below [`MAX_HOLE_NEST`], and beyond what a line holds.
 pub const ONE_LINE_HOLE_NEST: usize = 8;
 
-/// A token paired with where it came from. The lexer emits these; the `Token` payload is the
-/// `kind`. (`tokens` CLI output prints only `kind`, so M1 output is unchanged.)
-#[derive(Debug, Clone, PartialEq)]
-pub struct Tok {
-    pub kind: Token,
-    pub span: Span,
-    /// The count of leading spaces of the physical line, set only on the first token of a line whose
-    /// leading whitespace is spaces only. The parser reads it through [`open_layout`].
-    pub indent: Option<u32>,
-    /// The first token of a line the LEXER joined onto the previous logical line as a method-chain
-    /// continuation (`Lexer::chain_continues`). The parser refuses a `.` / `?.` that carries it as
-    /// a binary operand, so a chain never crosses an operator; a line-opening token inside brackets
-    /// carries `false` (the bracket rule spliced the line, not the chain rule) and keeps its
-    /// ordinary postfix reading.
-    pub chain_continuation: bool,
-}
-
 /// One step of the indent stack for a content line at column `width`: `[Indent]` when deeper,
 /// one `Dedent` per closed level when shallower, `[]` at the same level. `scan_indentation` and
 /// [`open_layout`] share it, so the layout rule has one owner.
@@ -501,12 +508,7 @@ pub fn open_layout(toks: &mut Vec<Tok>, colon: usize) -> Result<bool, LexError> 
     let mut depth = 0usize;
     let mut out: Vec<Tok> = Vec::new();
     let mut j = first;
-    let mk = |kind: Token, at: &Tok| Tok {
-        kind,
-        span: at.span,
-        indent: None,
-        chain_continuation: false,
-    };
+    let mk = |kind: Token, at: &Tok| Tok::layout(kind, at.span, at.start);
     loop {
         let t = &toks[j];
         let closer = matches!(t.kind, Token::RParen | Token::RBracket | Token::RBrace);
@@ -1109,30 +1111,15 @@ impl Lexer {
                 // 1. close the final logical line with a Newline (once)...
                 if !self.at_line_start {
                     self.at_line_start = true;
-                    return Ok(Tok {
-                        kind: Token::Newline,
-                        span,
-                        indent: None,
-                        chain_continuation: false,
-                    });
+                    return Ok(Tok::layout(Token::Newline, span, self.pos as u32));
                 }
                 // 2. ...then emit one Dedent per still-open indent level...
                 if *self.indents.last().unwrap() > 0 {
                     self.indents.pop();
-                    return Ok(Tok {
-                        kind: Token::Dedent,
-                        span,
-                        indent: None,
-                        chain_continuation: false,
-                    });
+                    return Ok(Tok::layout(Token::Dedent, span, self.pos as u32));
                 }
                 // 3. ...and finally Eof.
-                return Ok(Tok {
-                    kind: Token::Eof,
-                    span,
-                    indent: None,
-                    chain_continuation: false,
-                });
+                return Ok(Tok::layout(Token::Eof, span, self.pos as u32));
             }
 
             // === STEP D: newline ===
@@ -1140,6 +1127,7 @@ impl Lexer {
             // so when we see '\n' we're always ending a line that had real content.)
             if self.peek() == '\n' {
                 let span = self.span_at(self.pos);
+                let at = self.pos as u32;
                 // CRITICAL forward-progress: always advance past '\n' so the loop cannot spin.
                 self.advance();
                 self.line += 1;
@@ -1161,12 +1149,7 @@ impl Lexer {
                     continue 'scan;
                 }
                 self.at_line_start = true;
-                return Ok(Tok {
-                    kind: Token::Newline,
-                    span,
-                    indent: None,
-                    chain_continuation: false,
-                });
+                return Ok(Tok::layout(Token::Newline, span, at));
             }
 
             // === STEP E: a real token starts here ===
@@ -1397,6 +1380,8 @@ impl Lexer {
             return Ok(Tok {
                 kind,
                 span,
+                start: start as u32,
+                end: self.pos as u32,
                 indent,
                 chain_continuation,
             });
@@ -1516,12 +1501,7 @@ impl Lexer {
                 Ok(layout) => Ok(Some(
                     layout
                         .into_iter()
-                        .map(|kind| Tok {
-                            kind,
-                            span,
-                            indent: None,
-                            chain_continuation: false,
-                        })
+                        .map(|kind| Tok::layout(kind, span, self.pos as u32))
                         .collect(),
                 )),
                 Err(msg) => Err(self.error(msg)),
@@ -1948,12 +1928,7 @@ impl Lexer {
             let closed_hole = self.bracket_depth < base;
             // The `Eof` that ends the tokens sits where the code ended: on the `}` or the `:`.
             if closed_hole && *kind == Token::RBrace {
-                tokens.push(Tok {
-                    kind: Token::Eof,
-                    span: tok.span,
-                    indent: None,
-                    chain_continuation: false,
-                });
+                tokens.push(Tok::layout(Token::Eof, tok.span, tok.start));
                 return Ok((tokens, false));
             }
             if closed_hole && (*kind == Token::RParen || *kind == Token::RBracket) {
@@ -1964,12 +1939,7 @@ impl Lexer {
             }
             if *kind == Token::Colon && self.bracket_depth == base {
                 self.bracket_depth -= 1;
-                tokens.push(Tok {
-                    kind: Token::Eof,
-                    span: tok.span,
-                    indent: None,
-                    chain_continuation: false,
-                });
+                tokens.push(Tok::layout(Token::Eof, tok.span, tok.start));
                 return Ok((tokens, true));
             }
             tokens.push(tok);
@@ -2474,6 +2444,8 @@ pub struct IdentWords {
 }
 
 mod chain;
+mod tok;
+pub use tok::Tok;
 
 #[cfg(test)]
 mod tests;

@@ -4,6 +4,7 @@
 use super::setup::TypeHeadKind;
 use super::setup::variant_import_binds;
 use super::*;
+use crate::base::provider_name::written_text;
 use crate::resolver::GlobalSource;
 
 impl Checker {
@@ -86,12 +87,18 @@ impl Checker {
         name: &str,
     ) -> Option<usize> {
         let sig = self.module_sigs.get(mid)?;
-        sig.private_names.contains(name).then(|| {
+        sig.hides(name).then(|| {
             self.module_idx_of
                 .get(mid)
                 .copied()
                 .unwrap_or(self.graph_module_idx)
         })
+    }
+
+    /// The export record of slot `name` of the module that this module imports as `mname`.
+    pub(super) fn module_slot(&self, mname: &str, name: &str) -> Option<&MemberSig> {
+        let sig = self.module_sigs.get(self.imported_modules.get(mname)?)?;
+        sig.seen_by(mname, name).member(name)
     }
 
     /// Report `name` as module-private when it is a QUALIFIED spelling (`lib._X`) of a sealed name
@@ -133,7 +140,7 @@ impl Checker {
         if self.after_hole_error() {
             return;
         }
-        let message = self.resolve_var_tokens(self.attribute(message));
+        let message = self.shown(message);
         // A name a macro built has no position: name the statement that holds the macro call.
         let span = match self.written_stmt() {
             Some(at) if span.line == 0 => at,
@@ -148,8 +155,13 @@ impl Checker {
     /// code is unchanged. Shares `error`'s module attribution — a warning raised while checking an
     /// imported module must name it, exactly like an error from the same position.
     pub(super) fn warn(&mut self, span: Span, message: impl Into<String>) {
-        let message = self.resolve_var_tokens(self.attribute(message));
+        let message = self.shown(message);
         self.warnings.push(CheckError::warning(message, span));
+    }
+
+    /// The text of a diagnostic: the one place both kinds go through.
+    fn shown(&self, message: impl Into<String>) -> String {
+        written_text(self.resolve_var_tokens(self.attribute(message)))
     }
 
     /// TICKET-238 -- replace every pending-variable token `Ty`'s formatter printed with
@@ -736,11 +748,12 @@ impl Checker {
                         .get(&imp.target)
                         .and_then(|&home| self.graph_binds.get(home))
                         .is_some_and(|home| crate::resolver::home_holds(home, member));
+                    let sig = sig.seen_by(bind, member);
                     let no_member = |this: &mut Self| {
                         if let Some(owner) = this.private_module_member_of(&imp.target, member) {
                             return this.private_error(*name_span, member, owner);
                         }
-                        let candidates = Self::sig_member_names(&sig);
+                        let candidates = Self::sig_member_names(sig);
                         this.error_help(
                             *name_span,
                             format!(
@@ -752,7 +765,7 @@ impl Checker {
                     };
                     if !holds {
                         if sig.types.contains(member) {
-                            self.bind_imported_type(bind, member, &sig, imp, path, name_span);
+                            self.bind_imported_type(bind, member, sig, imp, path, name_span);
                         } else {
                             no_member(self);
                         }

@@ -5,6 +5,7 @@
 //! module (the constructor helpers and `err` live there).
 
 use super::*;
+use crate::base::provider_name::{module_name, split_module_name};
 
 // ----- generated members: `@generated_by` -----------------------------------------------
 
@@ -81,7 +82,8 @@ fn report_span(at: &GenMember, type_span: Span, entry: usize) -> Span {
 pub(super) fn expand_generated_members(
     graph: &mut ModuleGraph,
     entry: usize,
-    fresh: &mut u32,
+    calls: &mut Calls,
+    fresh: &mut Fresh,
     entries: &mut Vec<(Span, String)>,
     with_source: bool,
 ) -> Result<(), ResolveError> {
@@ -206,7 +208,7 @@ pub(super) fn expand_generated_members(
     // Run every job against the untouched graph first: running borrows the graph, so the item
     // cannot be mutated while its macro runs. Splice after all runs. Jobs that use the SAME derive
     // macro share one runner program (productionization item 4), so a 3-member derive is one compile.
-    let mut generated: Vec<(Target, FnDecl)> = Vec::new();
+    let mut generated: Vec<(Target, FnDecl, Span)> = Vec::new();
     {
         let names = MetaNames {
             stmts: &graph.modules[entry].ast.stmts,
@@ -314,6 +316,7 @@ pub(super) fn expand_generated_members(
                 // A generated member's view is an `std.meta.Item`: bind `Item` under its
                 // unspellable alias for the driver (a call batch never builds one).
                 true,
+                false,
             )?;
             for (&i, value) in idxs.iter().zip(values) {
                 let at = &marked[plans[i].marked];
@@ -339,17 +342,18 @@ pub(super) fn expand_generated_members(
             let (result, sources) = results[i].take().expect("every plan produced a result");
             let at = &marked[p.marked];
             let target = p.target;
+            let from = report_span(at, p.type_span, entry);
             match result {
                 Decoded::Expr(e) => {
                     let decl = generated_method(&p.bound, &p.where_bounds, Decoded::Expr(e));
                     if defined.insert((target, decl.name.clone())) {
-                        generated.push((target, decl));
+                        generated.push((target, decl, from));
                     }
                 }
                 Decoded::Block(stmts) => {
                     let decl = generated_method(&p.bound, &p.where_bounds, Decoded::Block(stmts));
                     if defined.insert((target, decl.name.clone())) {
-                        generated.push((target, decl));
+                        generated.push((target, decl, from));
                     }
                 }
                 Decoded::Member(_) => {
@@ -392,22 +396,32 @@ pub(super) fn expand_generated_members(
                             && let Some(source) = sources.get(k)
                             && !source.is_empty()
                         {
-                            let span = report_span(at, p.type_span, entry);
                             entries.push((
-                                span,
+                                from,
                                 format!(
                                     "{}:{} @generated_by({}) {} -> {}",
-                                    span.line, span.col, at.macro_name, m.name, source
+                                    from.line, from.col, at.macro_name, m.name, source
                                 ),
                             ));
                         }
-                        generated.push((target, spliced_member(m, &p.map, &p.where_bounds)?));
+                        let decl = spliced_member(m, &p.map, &p.where_bounds)?;
+                        generated.push((target, decl, from));
                     }
                 }
             }
         }
     }
-    for (target, decl) in generated {
+    let modules: Vec<usize> = generated.iter().map(|(t, ..)| t.module()).collect();
+    for (target, decl, from) in generated {
+        let mut code = vec![Stmt {
+            span: decl.name_span,
+            kind: StmtKind::Fn(decl),
+        }];
+        let written = calls.written(from);
+        calls.enter(written, &mut code)?;
+        let Some(StmtKind::Fn(decl)) = code.pop().map(|s| s.kind) else {
+            unreachable!("built above")
+        };
         match target {
             Target::Struct { module, stmt } => {
                 if let StmtKind::Struct { methods, .. } =
@@ -425,6 +439,7 @@ pub(super) fn expand_generated_members(
             }
         }
     }
+    names::settle(graph, modules, fresh);
     Ok(())
 }
 
@@ -615,7 +630,7 @@ fn struct_view(
                 attr_list(&f.attrs, f.name_span, names)?,
                 span_value(f.name_span, names)?,
                 doc_str(f.doc.as_deref(), f.name_span),
-                default_value(f.default.as_ref(), f.name_span, names)?,
+                default_value(f),
             ],
             f.name_span,
         ));
@@ -684,37 +699,20 @@ fn enum_view(
     ))
 }
 
-/// A field default's view: `None`, or the default as a `std.meta.Expr`. One that a quotation cannot
-/// hold becomes `ExprKind.Other(text)`, so a macro that never reads it still runs on the type.
-fn default_value(
-    default: Option<&Expr>,
-    span: Span,
-    names: &MetaNames,
-) -> Result<Expr, ResolveError> {
-    let Some(e) = default else {
-        return Ok(Expr::new(ExprKind::NoneLit, span));
+/// A field default's view: `None`, or the default captured as a macro argument is.
+fn default_value(f: &crate::ast::Field) -> Expr {
+    let span = f.name_span;
+    let Some(e) = &f.default else {
+        return Expr::new(ExprKind::NoneLit, span);
     };
-    let (expr, kind) = (names.get("Expr")?, names.get("ExprKind")?);
-    let value = match crate::desugar::capture_expr(
-        e.clone(),
-        expr.clone(),
-        names.get("Span")?,
-        kind.clone(),
-    ) {
-        Ok(value) => value,
-        Err(_) => {
-            let text = str_lit(&crate::docgen::expr_source(e), e.span);
-            let other = ctor(&format!("{kind}.Other"), vec![text], e.span);
-            ctor(&expr, vec![span_value(e.span, names)?, other], e.span)
-        }
-    };
-    Ok(Expr::new(
+    let value = quote_expr(e, f.default_source.clone());
+    Expr::new(
         ExprKind::Unary {
             op: crate::ast::UnaryOp::Wrap,
             expr: Box::new(value),
         },
         span,
-    ))
+    )
 }
 
 /// A doc-comment view value: the doc text, or `""` when the declaration has none.
@@ -737,7 +735,10 @@ fn string_list(items: Vec<String>, span: Span) -> Expr {
 fn attr_list(attrs: &[Attr], span: Span, names: &MetaNames) -> Result<Expr, ResolveError> {
     let mut values = Vec::with_capacity(attrs.len());
     for a in attrs {
-        let args: Vec<Expr> = a.args.iter().map(|arg| to_source_call(arg, span)).collect();
+        let args: Vec<Expr> = quote_args(&a.args, &a.arg_sources)?
+            .into_iter()
+            .map(|arg| to_source_call(arg, span))
+            .collect();
         let list = Expr::new(ExprKind::List(args, None), a.name_span);
         values.push(ctor(
             &names.get("Attr")?,
@@ -748,8 +749,7 @@ fn attr_list(attrs: &[Attr], span: Span, names: &MetaNames) -> Result<Expr, Reso
     Ok(Expr::new(ExprKind::List(values, None), span))
 }
 
-fn to_source_call(arg: &Expr, span: Span) -> Expr {
-    let quoted = quote_args(std::slice::from_ref(arg)).remove(0);
+fn to_source_call(quoted: Expr, span: Span) -> Expr {
     let callee = Expr::new(
         ExprKind::Field {
             obj: Box::new(quoted),
@@ -788,6 +788,8 @@ fn member_view(
                 str_lit(&p.name, p.name_span),
                 type_expr_opt(p.ty.as_ref(), p.name_span, names)?,
                 span_value(p.name_span, names)?,
+                Expr::new(ExprKind::NoneLit, p.name_span),
+                Expr::new(ExprKind::Bool(p.is_variadic), p.name_span),
             ],
             p.name_span,
         ));
@@ -965,8 +967,8 @@ fn generated_method(sig: &MethodSig, where_bounds: &[TypeParam], result: Decoded
         where_bounds: where_bounds.to_vec(),
         params: sig.params.clone(),
         ret: sig.ret.clone(),
+        is_generator: crate::parser::body_contains_yield(&body),
         body,
-        is_generator: false,
         is_test: false,
         inline_expr_body: false,
         // A generated method inherits the marked member's doc, so hover still explains it.
@@ -1025,6 +1027,17 @@ fn spliced_member(
         })
         .collect();
     let ret = m.ret.as_ref().map(|t| bind_type(t, &effective));
+    // A declaration-only member is spliced as an empty (`pass`) body: a void member is then a
+    // no-op, and a member with a return type gets the checker's ordinary "can fall off the end"
+    // error instead of an expander veto. A carried body gets the same trailing-expression
+    // rule as a body-only block (T39): a bare final expression is the return.
+    let body = match &m.body {
+        Some(stmts) => as_returning_body(stmts.clone(), m.ret.is_some()),
+        None => vec![Stmt {
+            kind: StmtKind::Pass,
+            span: m.span,
+        }],
+    };
     Ok(FnDecl {
         name: m.name.clone(),
         attrs: Vec::new(),
@@ -1033,18 +1046,8 @@ fn spliced_member(
         where_bounds,
         params,
         ret,
-        // A declaration-only member is spliced as an empty (`pass`) body: a void member is then a
-        // no-op, and a member with a return type gets the checker's ordinary "can fall off the end"
-        // error instead of an expander veto. A carried body gets the same trailing-expression
-        // rule as a body-only block (T39): a bare final expression is the return.
-        body: match &m.body {
-            Some(stmts) => as_returning_body(stmts.clone(), m.ret.is_some()),
-            None => vec![Stmt {
-                kind: StmtKind::Pass,
-                span: m.span,
-            }],
-        },
-        is_generator: false,
+        is_generator: crate::parser::body_contains_yield(&body),
+        body,
         is_test: false,
         inline_expr_body: false,
         // A macro-returned member keeps its doc when spliced into the declaration.
@@ -1065,7 +1068,7 @@ fn merge_member_type_params(m: &QuotedMember) -> Result<Vec<TypeParam>, ResolveE
         })
         .collect();
     for text in &m.where_bounds {
-        let tp = type_param_from_text(text, m.span)?;
+        let tp = type_param_from_text(text, m.span, &m.type_params)?;
         match out.iter_mut().find(|t| t.name == tp.name) {
             Some(existing) => existing.bounds.extend(tp.bounds),
             None => out.push(tp),
@@ -1077,7 +1080,9 @@ fn merge_member_type_params(m: &QuotedMember) -> Result<Vec<TypeParam>, ResolveE
 /// Parse one `where` text back into a `TypeParam`: split the FIRST `:` (a bare name has no bounds),
 /// split the bounds on ` + `, and parse each bound type with the one type parser
 /// ([`parse_type_text`]) before reading it as a [`Bound`].
-fn type_param_from_text(text: &str, span: Span) -> Result<TypeParam, ResolveError> {
+/// `own` are the member's type parameters.
+fn type_param_from_text(text: &str, span: Span, own: &[String]) -> Result<TypeParam, ResolveError> {
+    let (home, text) = split_module_name(text).unwrap_or((0, text));
     let (name, rest) = match text.split_once(':') {
         Some((name, rest)) => (name.trim(), Some(rest.trim())),
         None => (text.trim(), None),
@@ -1098,7 +1103,8 @@ fn type_param_from_text(text: &str, span: Span) -> Result<TypeParam, ResolveErro
         }
         for part in rest.split(" + ") {
             let part = part.trim();
-            let ty = parse_type_text(part, span).map_err(|message| err(span, message))?;
+            let ty = module_name(home, part);
+            let ty = returned_type(&ty, span, own).map_err(|message| err(span, message))?;
             let bound = bound_from_type(&ty).ok_or_else(|| {
                 err(
                     span,

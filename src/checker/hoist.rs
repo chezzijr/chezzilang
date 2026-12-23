@@ -1736,7 +1736,8 @@ impl Checker {
     /// target, because no cursor can sit there.
     pub(super) fn note_decl_span(&mut self, span: Span) {
         if self.refs_probe && span.line != 0 {
-            self.decl_spans.insert((span.file, span.line, span.col));
+            self.decl_spans
+                .insert((span.source_file(), span.line, span.col));
         }
     }
 }

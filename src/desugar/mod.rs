@@ -19,12 +19,15 @@ use crate::ast::{
     Block, Chunk, ClosureBody, DeferTarget, Expr, ExprKind, MatchExprArm, Module, OptCall, Pattern,
     Span, SpawnTarget, Stmt, StmtKind, Type, TypeParam, WaitArmKind,
 };
-use crate::base::provider_name::{Slot, provider_label, provider_name};
+use crate::base::provider_name::{Slot, provider_label, provider_name, written_name, written_text};
 use crate::resolver::{ModuleGraph, ResolveError};
 use std::collections::HashMap;
 
 mod quote;
-pub use quote::{capture_expr, meta_member_name, meta_member_names, meta_prefix};
+pub use quote::{
+    ArmAt, ArmNames, Template, Templates, as_block, meta_member_name, meta_member_names,
+    meta_prefix, rename_binders,
+};
 
 /// How an omitted argument is materialised at a call site.
 ///
@@ -298,7 +301,7 @@ pub(crate) fn slots_of(
     params
         .iter()
         .map(|p| SlotSpec {
-            name: Some(p.name.clone()),
+            name: Some(written_name(&p.name).to_string()),
             default: p.default.as_ref().map(|d| {
                 dflt_for(
                     d,
@@ -362,18 +365,41 @@ pub(crate) fn field_slots(
 
 /// Desugar every module in place: synthesize default providers, lower carriers, bound fn nesting. Errors carry the offending node's span. Call arguments are bound by
 /// the checker (`Checker::bind_call`), not here; default legality is the checker's too
-/// (`Checker::check_default_scope`, TICKET-201).
-pub fn run(graph: &mut ModuleGraph) -> Result<(), ResolveError> {
+/// (`Checker::check_default_scope`, TICKET-201). Returns the quoted code the graph's `@quote:`s hold,
+/// for the macro runner.
+pub fn run(graph: &mut ModuleGraph) -> Result<Templates, ResolveError> {
+    run_modules(graph, None)
+}
+
+/// [`run`] for `graph`, a reduction of `whole` with the same modules: it may lack a constant that a
+/// `match` arm in a quote names.
+pub fn run_reduced(
+    graph: &mut ModuleGraph,
+    whole: &ModuleGraph,
+) -> Result<Templates, ResolveError> {
+    run_modules(graph, Some(whole))
+}
+
+fn run_modules(
+    graph: &mut ModuleGraph,
+    whole: Option<&ModuleGraph>,
+) -> Result<Templates, ResolveError> {
     // W7-51 — every non-inline default becomes a zero-arg `fn` in the module that DECLARES it.
     synthesize_providers(graph);
+    let mut templates = Templates::new();
     for mi in 0..graph.modules.len() {
-        let meta = quote::meta_access(&graph.modules[mi].ast.stmts);
+        let mut meta = quote::meta_access(&graph.modules[mi].ast.stmts);
+        if let Some(meta) = &mut meta {
+            let whole = whole.unwrap_or(graph);
+            meta.arm_names = ArmNames::of(&whole.modules[mi].ast.stmts, whole, mi);
+        }
         let mut walker = Walker {
             depth: 0,
             fn_depth: 0,
             builds_range: false,
             counting_iterand: false,
             meta,
+            templates: std::mem::take(&mut templates),
             skipped_fns: graph.fn_skips(&graph.modules[mi]),
             skips_native_bodies: graph.skips_prelude_native_bodies(&graph.modules[mi]),
         };
@@ -382,8 +408,9 @@ pub fn run(graph: &mut ModuleGraph) -> Result<(), ResolveError> {
         if walker.builds_range && graph.modules[mi].dotted != ["std", "prelude"] {
             graph.prelude_used.mark(crate::resolver::RANGE_STRUCT);
         }
+        templates = walker.templates;
     }
-    Ok(())
+    Ok(templates)
 }
 
 /// Desugar a single standalone module (no imports) in place. Used by the test/standalone runners,
@@ -402,6 +429,7 @@ pub fn run_standalone(module: &mut Module) -> Result<(), ResolveError> {
         builds_range: false,
         counting_iterand: false,
         meta,
+        templates: Templates::new(),
         skipped_fns: crate::resolver::SkippedFns::default(),
         skips_native_bodies: false,
     };
@@ -447,10 +475,10 @@ fn provider_fn(
     }
 }
 
-/// Append the provider `fn`s for one signature's non-inline defaults.
+/// Append the provider `fn`s for one signature's non-inline defaults. Their names hold the file of
+/// `decl`'s own name, which the checker reads too: a generated method's stands in the macro's file.
 fn push_param_providers(
     out: &mut Vec<Stmt>,
-    file: u32,
     owner: &str,
     decl: &crate::ast::FnDecl,
     extra_tps: &[String],
@@ -466,7 +494,7 @@ fn push_param_providers(
             p.ty.as_ref(),
             &tps,
             self_ty,
-            provider_name(file, Slot::Param, owner, &p.name),
+            provider_name(decl.name_span.file, Slot::Param, owner, &p.name),
             None,
         ) {
             let ty =
@@ -521,7 +549,7 @@ fn synthesize_providers_into(stmts: &mut Vec<Stmt>, file: u32) {
     for stmt in stmts.iter() {
         match &stmt.kind {
             StmtKind::Fn(decl) => {
-                push_param_providers(&mut new_fns, file, &decl.name, decl, &[], None);
+                push_param_providers(&mut new_fns, &decl.name, decl, &[], None);
             }
             StmtKind::Struct {
                 name,
@@ -560,7 +588,6 @@ fn synthesize_providers_into(stmts: &mut Vec<Stmt>, file: u32) {
                     let owner = crate::base::provider_name::method_owner(name, &mth.name, nth);
                     push_param_providers(
                         &mut new_fns,
-                        file,
                         &owner,
                         mth,
                         &stps,
@@ -580,7 +607,6 @@ fn synthesize_providers_into(stmts: &mut Vec<Stmt>, file: u32) {
                     let owner = crate::base::provider_name::method_owner(name, &mth.name, nth);
                     push_param_providers(
                         &mut new_fns,
-                        file,
                         &owner,
                         mth,
                         &stps,
@@ -609,7 +635,6 @@ fn synthesize_providers_into(stmts: &mut Vec<Stmt>, file: u32) {
                     let owner = crate::base::provider_name::method_owner(name, &mth.name, nth);
                     push_param_providers(
                         &mut new_fns,
-                        file,
                         &owner,
                         mth,
                         &stps,
@@ -991,6 +1016,8 @@ struct Walker {
     /// How this module's imports spell `std.meta`'s `Expr`/`Span`/`ExprKind` (`None` = no such
     /// import). Read by the `@quote:` lowering; see [`quote`].
     meta: Option<quote::MetaAccess>,
+    /// The quoted code found so far; see [`Template`].
+    templates: Templates,
     /// TICKET-265 — this module's [`ModuleGraph::fn_skips`]. The checker and the compiler skip those
     /// bodies, so a range literal inside one records no `Range` use.
     skipped_fns: crate::resolver::SkippedFns,
@@ -1262,11 +1289,11 @@ impl Walker {
         // A quote is DATA: lower it to `std.meta` value construction BEFORE the ordinary walk, so
         // the rest of this function (and every later phase) sees plain calls and the holes inside
         // them are normalized like any other expression. After this, no `Quote` node survives.
-        if matches!(expr.kind, ExprKind::Quote(_)) {
+        while matches!(expr.kind, ExprKind::Quote(_)) {
             let ExprKind::Quote(q) = std::mem::replace(&mut expr.kind, ExprKind::Pass) else {
                 unreachable!("checked above")
             };
-            let lowered = quote::lower_quote(*q, self.meta.as_ref())?;
+            let lowered = quote::lower_quote(*q, self.meta.as_ref(), &mut self.templates)?;
             *expr = lowered;
         }
         // Recurse into children first, so nested calls are normalized regardless of this node.
@@ -1429,7 +1456,7 @@ impl Walker {
 
 fn err(span: crate::lexer::Span, message: String) -> ResolveError {
     ResolveError {
-        message,
+        message: written_text(message),
         span,
         module: None,
         // No `Builder`/graph in scope here to attribute a path — `build_graph_impl` fills this in
@@ -1782,6 +1809,33 @@ mod tests {
     use crate::lexer;
     use crate::resolver::LoadedModule;
     use std::path::PathBuf;
+
+    /// A call that leaves a default to the checker has its arguments copied, at each level of a nested
+    /// quote: a sum of 1,000 terms took 2.4 GB.
+    #[test]
+    fn a_quote_passes_every_field_of_expr() {
+        let meta = include_str!("../../std/meta.chz");
+        let meta = crate::parser::parse(lexer::tokenize(meta).unwrap()).expect("parse");
+        let fields = meta.stmts.iter().find_map(|s| match &s.kind {
+            StmtKind::Struct { name, fields, .. } if name == "Expr" => Some(fields.len()),
+            _ => None,
+        });
+        let mut stmts = desugar_ok(
+            "import Expr, Span, ExprKind, Code from std.meta\n\
+             q := @quote: f(a + 1, [x for x in $(e)], $(xs...), $(1), None).b[-1]\n",
+        );
+        let mut calls = 0;
+        crate::ast::visit_exprs_in_block(&mut stmts, &mut |e| {
+            if let ExprKind::Call { callee, args, .. } = &e.kind
+                && matches!(&callee.kind, ExprKind::Ident(n) if n == "Expr")
+            {
+                calls += 1;
+                assert_eq!(Some(args.len()), fields, "{args:?}");
+            }
+            true
+        });
+        assert!(calls > 8, "{calls}");
+    }
 
     /// Parse `src` into a single-module graph (no imports), run desugar, return the module's stmts.
     fn desugar_ok(src: &str) -> Vec<Stmt> {

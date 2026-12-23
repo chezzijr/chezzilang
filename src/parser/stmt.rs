@@ -361,6 +361,7 @@ impl Parser {
             return Err(self.err(format!("{kind} must be a top-level declaration")));
         }
         let span = self.cur_span();
+        let start = self.cur_start();
         let outer_inline = std::mem::replace(&mut self.stmt_inline, inline);
         // Compound statements own a block and end at its `Dedent`; line-oriented statements
         // (let/assign/expr/return) must be followed by a line terminator.
@@ -379,6 +380,7 @@ impl Parser {
             None => self.parse_line_stmt()?,
         };
         self.stmt_inline = outer_inline;
+        self.note_stmt(span, start);
         self.depth -= 1;
         Ok(Stmt { kind, span })
     }
@@ -640,8 +642,10 @@ impl Parser {
                 });
             }
             let target_span = targets[0].span;
+            let id = crate::ast::NodeId::fresh();
+            self.note_expr_from(id, targets[0].id);
             let target = Expr {
-                id: crate::ast::NodeId::fresh(),
+                id,
                 kind: ExprKind::Tuple(targets),
                 span: target_span,
             };
@@ -1092,7 +1096,7 @@ impl Parser {
 /// definition (its yields are its own) nor into closure expressions (a closure is an expression,
 /// so it is never reached by this statement-only walk — a `yield` inside one stays invisible here
 /// and is later flagged by the checker as "yield outside a generator").
-pub(super) fn body_contains_yield(block: &Block) -> bool {
+pub fn body_contains_yield(block: &Block) -> bool {
     block.iter().any(stmt_contains_yield)
 }
 

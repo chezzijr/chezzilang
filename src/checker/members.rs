@@ -230,6 +230,8 @@ impl Checker {
         let mut out: Vec<NameHit> = Vec::new();
         let mut seen = std::collections::HashSet::new();
         let mut push = |name: &str, kind: NameKind, display: String| {
+            // A local that a macro's code would shadow has a hidden spelling.
+            let name = crate::base::provider_name::written_name(name);
             if name.is_empty()
                 || name.starts_with('$')
                 || name == PROBE_BINDER

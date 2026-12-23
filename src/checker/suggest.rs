@@ -55,7 +55,9 @@ pub(super) fn score(lookup: &str, cand: &str, limit: usize) -> Option<usize> {
 /// exact case-insensitive match. Ties break on candidate order — callers that want a
 /// deterministic result over a `HashMap`-backed table must sort `candidates` first.
 pub fn did_you_mean(lookup: &str, candidates: &[String]) -> Option<String> {
-    if let Some(c) = candidates.iter().find(|c| c.eq_ignore_ascii_case(lookup)) {
+    // No source can spell a `$` name.
+    let candidates = candidates.iter().filter(|c| !c.contains('$'));
+    if let Some(c) = candidates.clone().find(|c| c.eq_ignore_ascii_case(lookup)) {
         return Some(format!("did you mean '{c}'?"));
     }
     let mut limit = std::cmp::max(lookup.chars().count(), 3) / 3;

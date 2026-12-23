@@ -437,6 +437,8 @@ pub(crate) struct FreeNames {
     /// Empty unless [`Self::record_members`] is set — only the checker reads this channel, and the
     /// compiler runs the same walk at every capture site.
     pub member_calls: Vec<MemberCall>,
+    /// Which identifier nodes stand for the free names, for [`free_reads`] only.
+    pub reads: Option<HashSet<u32>>,
     /// Opt in to [`Self::member_calls`]. Off by default so the compiler's per-capture-site walks —
     /// which read only `names` / `opaque_calls` / `calls` — allocate nothing for it.
     pub record_members: bool,
@@ -790,6 +792,26 @@ pub fn free_names_of_block(stmts: &[Stmt], bound: &HashSet<String>) -> HashSet<S
     f.names
 }
 
+/// The ids of the identifiers in `stmts` whose name `stmts` does not bind there. A bare name in a `match`
+/// arm counts too, as it can name a constant: its id is here when nothing around the arm binds it.
+pub fn free_reads(stmts: &[Stmt]) -> HashSet<u32> {
+    let mut f = FreeNames {
+        reads: Some(HashSet::new()),
+        ..FreeNames::default()
+    };
+    free_names_block(stmts, &HashSet::new(), &mut f);
+    f.reads.unwrap_or_default()
+}
+
+fn note_arm_names(pattern: &Pattern, bound: &HashSet<String>, out: &mut FreeNames) {
+    if let Some(reads) = &mut out.reads {
+        let free = pattern
+            .bare_ids()
+            .filter(|(name, _)| !bound.contains(*name));
+        reads.extend(free.map(|(_, id)| id.0));
+    }
+}
+
 /// [`free_names_expr`] for callers that want only the free-variable set.
 pub(crate) fn free_names_of_expr(e: &Expr, bound: &HashSet<String>) -> HashSet<String> {
     let mut f = FreeNames::default();
@@ -823,7 +845,13 @@ pub(crate) fn free_names_block(stmts: &[Stmt], bound: &HashSet<String>, out: &mu
             }
             StmtKind::Fn(decl) => {
                 // Over-approximate: a nested fn body may reference an outer name → treat as free
-                // (relative to its params + name), so any capture surfaces (never dropped).
+                // (relative to its params + name), so any capture surfaces (never dropped). A
+                // default runs in module scope: it captures nothing, but it does read names.
+                if out.reads.is_some() {
+                    for default in decl.params.iter().filter_map(|p| p.default.as_ref()) {
+                        free_names_expr(default, &b, out);
+                    }
+                }
                 b.insert(decl.name.clone());
                 let mut inner = b.clone();
                 inner.extend(decl.params.iter().map(|p| p.name.clone()));
@@ -865,6 +893,7 @@ pub(crate) fn free_names_block(stmts: &[Stmt], bound: &HashSet<String>, out: &mu
                 free_names_expr(scrutinee, &b, out);
                 for arm in arms {
                     let mut b2 = b.clone();
+                    note_arm_names(&arm.pattern, &b, out);
                     b2.extend(arm.pattern.binder_names());
                     if let Some(g) = &arm.guard {
                         free_names_expr(g, &b2, out);
@@ -947,6 +976,9 @@ pub(crate) fn free_names_expr(e: &Expr, bound: &HashSet<String>, out: &mut FreeN
         ExprKind::Ident(n) => {
             if !bound.contains(n) {
                 out.names.insert(n.clone());
+                if let Some(reads) = &mut out.reads {
+                    reads.insert(e.id.0);
+                }
             }
         }
         // A `{…}` fragment references names too — collect their free names or a
@@ -969,6 +1001,8 @@ pub(crate) fn free_names_expr(e: &Expr, bound: &HashSet<String>, out: &mut FreeN
         ExprKind::MacroCall { args, .. } => {
             args.iter().for_each(|a| free_names_expr(a, bound, out))
         }
+        // One that the compiler made holds the caller's code (`Quote.written`).
+        ExprKind::Quote(q) if !q.written => free_names_block(&q.body, bound, out),
         ExprKind::Quote(_) => {}
         ExprKind::List(es, _) | ExprKind::Tuple(es) | ExprKind::Set(es) => {
             es.iter().for_each(|x| free_names_expr(x, bound, out))
@@ -1071,6 +1105,7 @@ pub(crate) fn free_names_expr(e: &Expr, bound: &HashSet<String>, out: &mut FreeN
             free_names_expr(scrutinee, bound, out);
             for arm in arms {
                 let mut b = bound.clone();
+                note_arm_names(&arm.pattern, bound, out);
                 b.extend(arm.pattern.binder_names());
                 if let Some(g) = &arm.guard {
                     free_names_expr(g, &b, out);

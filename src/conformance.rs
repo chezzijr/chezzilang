@@ -707,6 +707,8 @@ fn sample_tokens(names: &[String]) -> Vec<crate::lexer::Tok> {
                 col: k as u32 + 1,
                 file: 0,
             },
+            start: 0,
+            end: 0,
             indent: None,
             chain_continuation: false,
         })

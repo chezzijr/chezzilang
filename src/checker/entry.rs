@@ -88,12 +88,14 @@ impl Checker {
     /// THE end of a check: hand out the errors and warnings, each reported once. A position can be
     /// checked twice by design — a field default is typed at its declaration and again where a
     /// constructor call inlines it (DEC-094) — and the same diagnostic at the same span is then one
-    /// finding, not two (W19 S3: `n: int = Self.mk()` printed `unknown name 'Self'` twice).
+    /// finding, not two (W19 S3: `n: int = Self.mk()` printed `unknown name 'Self'` twice). So are two
+    /// copies of one quoted node: a message points at the text, not at a copy (`Span::in_copy`).
     fn finish_diags(&mut self) -> (Result<(), Vec<CheckError>>, Vec<CheckError>) {
         fn once(v: Vec<CheckError>) -> Vec<CheckError> {
             // ponytail: O(n^2) over the diagnostics of one run; a run reports a handful.
             let mut out: Vec<CheckError> = Vec::with_capacity(v.len());
-            for e in v {
+            for mut e in v {
+                e.span = e.span.in_copy(0);
                 if !out.contains(&e) {
                     out.push(e);
                 }
@@ -272,9 +274,9 @@ pub fn definition(graph: &ModuleGraph, line: u32, col: u32) -> Option<Span> {
 }
 
 /// A `Span` a caller can navigate to: a synthesized position (`Span::default()` / `Span::NOWHERE`)
-/// is not a declaration.
+/// is not a declaration. Code that a macro placed points at the text it came from.
 fn real_span(span: Span) -> Option<Span> {
-    (span.line != 0 && span.line != u32::MAX).then_some(span)
+    (span.line != 0 && span.line != u32::MAX).then_some(span.in_copy(0))
 }
 
 /// Map a probe hit to the declaration span it names. `None` when the symbol has no source
@@ -629,7 +631,7 @@ pub fn references(graph: &ModuleGraph, line: u32, col: u32) -> Option<References
             .drain(..)
             .filter_map(|(anchor, hit)| {
                 let d = resolve_definition(graph, hit)?;
-                (d.file == decl.file && d.line == decl.line && d.col == decl.col).then_some(anchor)
+                (d == decl).then_some(anchor.in_copy(0))
             })
             .collect();
         hits.push(decl);
