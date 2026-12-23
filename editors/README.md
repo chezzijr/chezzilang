@@ -27,7 +27,9 @@ comment above the `native fn` in `std/*.chz` (`math.sqrt`, `xs.push`, `s.upper`)
 defaults too), a type's variants and methods (`Shape.`, `List[int].`, `util.Config.`), a module's functions, constants and types
 (`math.`). Each item shows its declared signature and doc. The dot may stand anywhere an expression, a
 type or a pattern may: inside a call or a string hole, in a closure or a `match` arm on one line, or on
-its own line in a chain. The code above the cursor has to parse.
+its own line in a chain. An unfinished statement above the cursor (`b := 1 +`) does not matter. Two
+cases still offer nothing: a string above that is not closed (it may span lines, so the cursor could be
+inside it), and a file with very many unfinished statements.
 
 Completion also covers **imports** and **bare names**, filtered by the typed prefix. `import ` and
 `import x from ` list project modules, dependency aliases and every `std.*` module (`import std.` lists

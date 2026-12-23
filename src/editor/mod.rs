@@ -497,18 +497,30 @@ fn open_closers(text: &str) -> Option<String> {
     if err.is_some() {
         return None;
     }
-    let mut open = Vec::new();
-    for tok in &toks {
+    let close = |tok: &crate::lexer::Tok| match tok.kind.lexeme() {
+        Some("(") => ')',
+        Some("[") => ']',
+        _ => '}',
+    };
+    Some(open_brackets(&toks)?.into_iter().map(close).collect())
+}
+
+/// The brackets of `toks` that nothing closes, innermost first. `None` when a closer has no opener.
+fn open_brackets(toks: &[crate::lexer::Tok]) -> Option<Vec<&crate::lexer::Tok>> {
+    let mut open: Vec<(&crate::lexer::Tok, &str)> = Vec::new();
+    for tok in toks {
         // Match on the punctuation itself, so no wildcard arm is needed on the token enum.
         match tok.kind.lexeme() {
-            Some("(") => open.push(")"),
-            Some("[") => open.push("]"),
-            Some("{") => open.push("}"),
-            Some(closer @ (")" | "]" | "}")) if open.pop() != Some(closer) => return None,
+            Some("(") => open.push((tok, ")")),
+            Some("[") => open.push((tok, "]")),
+            Some("{") => open.push((tok, "}")),
+            Some(closer @ (")" | "]" | "}")) => {
+                open.pop().filter(|(_, wants)| *wants == closer)?;
+            }
             _ => {}
         }
     }
-    Some(open.into_iter().rev().collect())
+    Some(open.into_iter().rev().map(|(tok, _)| tok).collect())
 }
 
 /// Reverse of the `to_utf16` mapping in `span_diag`: given a line and a 0-based UTF-16 column, return
@@ -1716,6 +1728,7 @@ fn json_str_lit(s: &str) -> String {
 mod tests;
 
 mod completion;
+mod repair;
 pub use completion::completion;
 mod completion_names;
 pub use completion_names::{Completion, CompletionKind, ImportEdit, completions};

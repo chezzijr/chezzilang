@@ -3247,3 +3247,161 @@ fn completion_auto_import() {
     std::fs::remove_dir_all(&dir).unwrap();
     assert!(failed.is_empty(), "{}", failed.join("\n"));
 }
+
+/// An unfinished statement above the cursor, in each place it can stand, takes nothing away from the
+/// code after it.
+#[test]
+fn completion_below_an_unfinished_line() {
+    let broken = [
+        "b := 1 +",
+        "b := (",
+        "b := [1,",
+        "b := [1, 2",
+        "b := {\"a\":",
+        "b := f(1,",
+        "b := p.",
+        "b :=",
+        "b: ",
+        "b = = 2",
+        "if a >",
+        "if a",
+        "if a >:\n        q := 1",
+        "for x in",
+        "for x in:\n        q := x",
+        "while true:",
+        "match a:",
+        "match a:\n        1 pass",
+        "fn g(",
+        "fn g(a: int:\n        q := a",
+        "import x from",
+        ")",
+        "a b c",
+        "p.next(",
+        "b := 1 +\n    e := 2 *",
+    ];
+    // `@` is the unfinished statement, `|` the cursor: the same function, one further down, the module.
+    let body = "struct P:\n    x: int\n    fn next(self) -> P:\n        return self\n\n\
+                fn f(a: int, p: P) -> int:\n    c := 2\n    @\n    dd := 3\n    KEEP\n    return c\n\n\
+                fn two(pp: P):\n    ee := 4\n    CURSOR\n\nstruct Later:\n    y: int\n";
+    let same = body.replace("CURSOR", "pass");
+    let other = body.replace("KEEP", "print(c)");
+    let module = format!("{}CURSOR\n", other.replace("CURSOR", "pass"));
+    let top = "@\nstruct P:\n    x: int\nfn two(pp: P):\n    CURSOR\n";
+    let method = "struct P:\n    x: int\n    fn m(self):\n        @\n    fn two(self, pp: P):\n        CURSOR\n";
+    // place, statement under the cursor, a name it offers
+    let cases = [
+        ("same", same.as_str(), "KEEP", "print(d|", "dd"),
+        ("same", &same, "KEEP", "p.|", "next"),
+        ("same", &same, "KEEP", "z: Lat|", "Later"),
+        ("other", &other, "CURSOR", "print(e|", "ee"),
+        ("other", &other, "CURSOR", "pp.|", "next"),
+        ("other", &other, "CURSOR", "for q in pp.next().|", "x"),
+        ("other", &other, "CURSOR", "z: Lat|", "Later"),
+        ("other", &other, "CURSOR", "Shar|", "Shared"),
+        ("module", &module, "CURSOR", "tw|", "two"),
+        ("top", top, "CURSOR", "pp.|", "x"),
+        ("method", method, "CURSOR", "self.|", "two"),
+        ("method", method, "CURSOR", "print(p|", "pp"),
+    ];
+    let mut failed = Vec::new();
+    for line in broken {
+        for (place, text, mark, stmt, want) in cases {
+            let indent = |by: usize| line.replace("\n    ", &format!("\n{}", " ".repeat(by)));
+            let line = match place {
+                "top" => indent(0),
+                "method" => indent(8),
+                _ => indent(4),
+            };
+            let src = text.replace('@', &line).replace(mark, stmt);
+            let at = src.find('|').expect("a cursor");
+            let row = src[..at].matches('\n').count() as u32;
+            let ch = (at - src[..at].rfind('\n').map_or(0, |n| n + 1)) as u32;
+            let items = comp_all(&src.replacen('|', "", 1), row, ch);
+            if !comp_labels(&items).contains(&want) {
+                failed.push(format!(
+                    "{line:?}, {place}, {stmt}: {:?}",
+                    comp_labels(&items)
+                ));
+            }
+        }
+    }
+    assert!(
+        failed.is_empty(),
+        "{} cells failed:\n{}",
+        failed.len(),
+        failed.join("\n")
+    );
+    // An unfinished declaration or an indent too deep takes nothing else away, and keeps its own name.
+    let cases: [(&str, &[&str]); 16] = [
+        (
+            "struct Q:\n    ww: int\n    yy:\nfn f(q: Q):\n    q.|\n",
+            &["ww", "yy"],
+        ),
+        (
+            "enum Q:\n    Aa\n    Bb\n    Cc(int,\n    Dd\nfn f():\n    Q.|\n",
+            &["Aa", "Bb", "Cc"],
+        ),
+        (
+            "struct Q:\n    yy:\n    fn m(self, dd: int):\n        |\n",
+            &["dd", "self"],
+        ),
+        ("fn f(aa: int):\n    if aa:\n    |\n", &["aa", "f"]),
+        ("fn f(aa: int):\n    fn g():\n    |\n", &["aa", "g"]),
+        ("import\nfn f(aa: int):\n    |\n", &["aa"]),
+        ("@\nfn f(aa: int):\n    |\n", &["aa"]),
+        (
+            "struct P:\n    aa: int\n    bb:\n    cc: int\nfn f(p: P):\n    p.|\n",
+            &["aa", "bb", "cc"],
+        ),
+        (
+            "struct P:\n    aa: int\n    bb: \nfn f(p: P):\n    p.|\n",
+            &["aa", "bb"],
+        ),
+        (
+            "struct P:\n    aa: int\n    bb: List[\nfn f(p: P):\n    p.|\n",
+            &["aa", "bb"],
+        ),
+        (
+            "struct P:\n    aa: int\n    fn m(\n    fn n(self):\n        pass\nfn f(p: P):\n    p.|\n",
+            &["aa", "n"],
+        ),
+        (
+            "enum E:\n    A\n    B(\n    C\nfn f():\n    E.|\n",
+            &["A", "B"],
+        ),
+        (
+            "fn f():\n    loc := 1\n        yy := 2\n    zz := 3\n    |\n",
+            &["loc", "yy", "zz"],
+        ),
+        (
+            "fn f():\n    loc := 1\n        yy := 2\n    |\n",
+            &["loc", "yy"],
+        ),
+        ("fn g(aa: int, bb:\n    pass\nfn f():\n    |\n", &["f", "g"]),
+        (
+            "fn f(aa: int:\n    bb := aa\n    for cc in\n        |\n",
+            &["aa", "bb", "cc"],
+        ),
+    ];
+    for (src, want) in cases {
+        let at = src.find('|').unwrap();
+        let row = src[..at].matches('\n').count() as u32;
+        let ch = (at - src[..at].rfind('\n').unwrap() - 1) as u32;
+        let items = comp_all(&src.replace('|', ""), row, ch);
+        let labels = comp_labels(&items);
+        assert!(
+            want.iter().all(|w| labels.contains(w)),
+            "{src:?}: {labels:?}"
+        );
+    }
+    // The name an unfinished `:=` binds stays known; prose after it still offers nothing.
+    let src = "fn f():\n    total := 1 +\n    c := 2\n    tot\n";
+    assert!(comp_labels(&comp_all(src, 3, 7)).contains(&"total"));
+    for (src, row, ch) in [
+        ("b := 1 +\nc := 2\n# pri\n", 2, 5),
+        ("b := 1 +\nc := 2\nd := \"pri\"\n", 2, 9),
+        ("b := 1 +\nc := 2\nd := \"\"\"\npri\n", 3, 3),
+    ] {
+        assert!(comp_all(src, row, ch).is_empty(), "{src:?}");
+    }
+}

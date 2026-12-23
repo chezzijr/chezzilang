@@ -66,8 +66,8 @@ pub(super) fn members(
 }
 
 /// What `read` finds at the placeholder that replaces the whole name at char `start` of the 0-based
-/// `line` (`p.ma|g()` probes `p.<placeholder>()`). `None` when the code up to the cursor does not
-/// parse or the checker never reaches the placeholder.
+/// `line` (`p.ma|g()` probes `p.<placeholder>()`). `None` when the checker never reaches
+/// the placeholder, or the line cannot be completed.
 pub(super) fn probe<T: Send + 'static>(
     path: &Path,
     source: &str,
@@ -80,9 +80,8 @@ pub(super) fn probe<T: Send + 'static>(
     crate::on_frontend_stack(move || probe_inner(&path, &source, line as usize, start, read))
 }
 
-/// [`probe`] on the front-end stack. When the buffer does not parse, the line is completed each way
-/// of [`LINE_ENDS`]: first with the lines below it, whose declarations the line may name, then
-/// without them, when they are broken too.
+/// [`probe`] on the front-end stack. When no end of the cursor's line helps, the unfinished
+/// statements above it are replaced ([`super::repair`]).
 fn probe_inner<T>(
     path: &Path,
     source: &str,
@@ -103,18 +102,51 @@ fn probe_inner<T>(
     let tail: String = chars[start + name_len..].iter().collect();
     let above: String = lines[..line0].iter().map(|l| format!("{l}\n")).collect();
     let below = lines.get(line0 + 1..).unwrap_or_default().join("\n");
-    if !is_code(&format!("{above}{head}{PROBE_BINDER}")) {
+    let in_text = |above: &str| is_text(&format!("{above}{head}{PROBE_BINDER}"));
+    if in_text(&above) {
         return None;
     }
-    let ask = |text: &str| read(&super::editor_graph(path, text).ok()?);
     let indent: String = head.chars().take_while(|c| c.is_whitespace()).collect();
+    // With everything closed, an error above the line is one that no end of the line helps.
+    let upto = format!("{above}{head}{PROBE_BINDER}");
+    let closers = open_ends(&upto).unwrap_or_default();
+    let broken_above = parses(&format!("{upto}{closers}")).is_err_and(|at| at < line0);
+    if !broken_above && let Some(text) = complete_line(&above, head, &tail, &below, &indent) {
+        return read(&super::editor_graph(path, &text).ok()?);
+    }
+    let mut fixed = above;
+    // Most errors show above the cursor's line. One that shows on it is told from the unfinished line
+    // under the cursor only when no end of that line helps.
+    for up_to_cursor in [false, true] {
+        let repaired = super::repair::repair_above(&fixed, &indent, up_to_cursor)?;
+        if repaired == fixed {
+            continue;
+        }
+        fixed = repaired;
+        if in_text(&fixed) {
+            return None;
+        }
+        if let Some(text) = complete_line(&fixed, head, &tail, &below, &indent) {
+            return read(&super::editor_graph(path, &text).ok()?);
+        }
+    }
+    None
+}
+
+/// The buffer with the placeholder between `head` and `tail`, and that line completed so that it all
+/// parses. Each way of [`LINE_ENDS`] is tried first with the lines `below`, whose declarations the
+/// line may name, then without them, when they are broken too.
+///
+/// The first text that parses is final, also when the checker then finds nothing: a name being
+/// declared (`fn g(al|`) is never reached, and each try would check the whole buffer.
+fn complete_line(above: &str, head: &str, tail: &str, below: &str, indent: &str) -> Option<String> {
     // `f(a=1, <placeholder>)`: only a named argument may follow one. The rest of the line goes last:
     // an editor closes a quote (`"got {xs.|"`) before the hole is closed.
     let names = [PROBE_BINDER.to_string(), format!("{PROBE_BINDER}=0")];
     let tails: &[&str] = if tail.trim().is_empty() {
         &[""]
     } else {
-        &[&tail, ""]
+        &[tail, ""]
     };
     for tail in tails {
         for name in &names {
@@ -124,8 +156,6 @@ fn probe_inner<T>(
             // The brackets and strings opened on the lines above, too.
             let all_closers = open_ends(&format!("{above}{probed}")).unwrap_or_default();
             let ends = LINE_ENDS.map(|end| end.replace('\n', &format!("\n{indent}    ")));
-            // The answer on the first text that parses is final, also when it is "nothing fits here":
-            // a name being declared (`fn g(al|`) is never reached, and each try checks the whole buffer.
             let mut texts = std::iter::once(whole)
                 .chain(
                     ends.iter()
@@ -141,29 +171,33 @@ fn probe_inner<T>(
                     let rest = open_ends(&kept).unwrap_or_default();
                     format!("{kept}\n{rest}")
                 }));
-            if let Some(text) = texts.find(|t| parses(t)) {
-                return ask(&text);
+            if let Some(text) = texts.find(|t| parses(t).is_ok()) {
+                return Some(text);
             }
         }
     }
     None
 }
 
-/// Is the placeholder that ends `text` a name, not part of a comment or of a string? Also `false`
-/// when the text is broken before it.
-fn is_code(text: &str) -> bool {
+/// Is the placeholder that ends `text` part of a comment or of a string? `false` when the text is
+/// broken before it.
+fn is_text(text: &str) -> bool {
     let Some(ends) = open_ends(text) else {
         return false;
     };
     let mut found = false;
     let (toks, _) = crate::lexer::tokenize_lossy(&format!("{text}{ends}"));
     crate::lexer::ident_words(&toks, &mut |_, word| found |= word == PROBE_BINDER);
-    found
+    !found
 }
 
-/// Does `text` parse as a module? Much cheaper than the graph, which expands the macros.
-fn parses(text: &str) -> bool {
-    crate::lexer::tokenize(text).is_ok_and(|toks| crate::parser::parse(toks).is_ok())
+/// Does `text` parse as a module? The error is its 0-based line. Much cheaper than the graph, which
+/// expands the macros.
+pub(super) fn parses(text: &str) -> Result<(), usize> {
+    let toks = crate::lexer::tokenize(text).map_err(|e| e.line.saturating_sub(1))?;
+    let parsed = crate::parser::parse(toks);
+    parsed.map_err(|e| (e.span.line as usize).saturating_sub(1))?;
+    Ok(())
 }
 
 /// What closes the brackets, string holes and strings still open at the end of `text`, innermost

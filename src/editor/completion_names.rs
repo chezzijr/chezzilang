@@ -109,7 +109,7 @@ impl Completion {
 }
 
 /// The completion items for the cursor at a **0-based** LSP position: import path, then a member
-/// context, else bare names. Empty when the line cannot be read or the buffer does not parse.
+/// context, else bare names. Empty when the line cannot be read or completed.
 pub fn completions(path: &Path, source: &str, line: u32, character: u32) -> Vec<Completion> {
     let source = crate::lexer::strip_bom(source);
     let Some(line_str) = super::line_at(source, line) else {
@@ -321,13 +321,6 @@ pub(super) fn module_index(entry: &Path) -> Vec<ModuleEntry> {
     out.into_iter().collect()
 }
 
-/// Can `word` be a segment of an import path?
-fn is_name(word: &str) -> bool {
-    use crate::lexer::Token;
-    let toks = crate::lexer::tokenize(word).unwrap_or_default();
-    matches!(toks.first().map(|t| &t.kind), Some(Token::Ident(w)) if w == word)
-}
-
 /// Add every `.chz` file under `dir` to `out`, dotted and prefixed, until `budget` runs out. Skips
 /// hidden and generated directories (`target`, `.worktrees`, `vendor`, `node_modules`).
 fn collect_modules(
@@ -349,7 +342,7 @@ fn collect_modules(
         let name = name.to_string_lossy();
         let stem = name.strip_suffix(".chz").unwrap_or(&name);
         // `import my-tool` is no import, and `std` names the standard library, never a project file.
-        if !is_name(stem) || (prefix.is_empty() && stem == "std") {
+        if !crate::lexer::is_name(stem) || (prefix.is_empty() && stem == "std") {
             continue;
         }
         if path.is_dir() {

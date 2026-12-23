@@ -2194,6 +2194,12 @@ pub fn tokenize_lossy(source: &str) -> (Vec<Tok>, Option<LexError>) {
     Lexer::new(source).tokenize_lossy()
 }
 
+/// Is `word` one identifier, and not a keyword?
+pub fn is_name(word: &str) -> bool {
+    let toks = tokenize(word).unwrap_or_default();
+    matches!(toks.first().map(|t| &t.kind), Some(Token::Ident(w)) if w == word)
+}
+
 /// TICKET-265 — call `each` with the line and the text of each identifier of `toks`, in token
 /// order. The tokens of a string hole and of a spec field count; a keyword, a comment and string
 /// text do not. The module graph reads it to find the std fns a program names.
