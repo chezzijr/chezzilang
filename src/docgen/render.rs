@@ -299,12 +299,32 @@ fn collect_stmt(stmt: &Stmt, sections: &mut Sections) {
             protocols,
             variants,
             methods,
+            bodied_methods,
             doc,
             ..
         } => {
-            // The prelude's two native enums are the hidden carriers behind `T?` / `T!E` (explained
-            // in the module header); their bare names and variants are not user syntax.
-            if is_module_private(name) || crate::ast::is_carrier_enum(name) {
+            if is_module_private(name) {
+                return;
+            }
+            let mut all_methods = decl_methods(bodied_methods);
+            // The prelude's two native enums are the hidden carriers behind `T?` / `T!E`: their bare
+            // names and variants are not user syntax, so the page shows the type a user writes.
+            if crate::ast::is_carrier_enum(name) {
+                let args = type_params
+                    .iter()
+                    .map(|p| crate::ast::Type::named(p.name.clone()))
+                    .collect();
+                sections.types.push(TypeDoc {
+                    header: crate::ast::type_source(&crate::ast::Type::Generic(
+                        name.clone(),
+                        args,
+                        Default::default(),
+                    )),
+                    doc: doc_of(doc),
+                    members_label: None,
+                    members: Vec::new(),
+                    methods: all_methods,
+                });
                 return;
             }
             let header = format!(
@@ -317,17 +337,18 @@ fn collect_stmt(stmt: &Stmt, sections: &mut Sections) {
                 .filter(|v| !is_module_private(&v.name))
                 .map(|v| (sig::variant_sig(&v.name, &v.payload), doc_of(&v.doc)))
                 .collect();
-            let methods = methods
-                .iter()
-                .filter(|m| !is_module_private(&m.name))
-                .map(|m| (sig::native_sig(m), doc_of(&m.doc)))
-                .collect();
+            all_methods.extend(
+                methods
+                    .iter()
+                    .filter(|m| !is_module_private(&m.name))
+                    .map(|m| (sig::native_sig(m), doc_of(&m.doc))),
+            );
             sections.types.push(TypeDoc {
                 header,
                 doc: doc_of(doc),
                 members_label: Some("Variants"),
                 members,
-                methods,
+                methods: all_methods,
             });
         }
         StmtKind::Protocol {

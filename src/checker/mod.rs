@@ -62,6 +62,8 @@ pub(super) struct NativeEnumSeed {
     type_params: Vec<TyParam>,
     /// `(variant, payload)` in declaration order.
     variants: Vec<(String, Vec<Ty>)>,
+    /// Its bodied methods (`Option.unwrap`), filled by [`Checker::harvest_carrier_methods`].
+    methods: HashMap<String, FnSig>,
 }
 
 /// What the prelude gives every module (`Checker::harvest_native_enums`): its carrier enums and

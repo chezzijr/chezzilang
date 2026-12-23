@@ -1175,9 +1175,13 @@ fn overlay_stmt(stmt: &crate::ast::Stmt, map: &mut std::collections::HashMap<(us
             protocols,
             variants,
             methods,
+            bodied_methods,
             ..
         } => {
             overlay_listed(protocols, map);
+            for m in bodied_methods {
+                overlay_fndecl(m, map);
+            }
             // A `native enum` decl (Option/Result shape mirror, prelude/std-only) carries body-less
             // variant payload types + body-less `native fn` method sigs. Role them like a real enum's
             // variants + methods; the overlay is a total function over `StmtKind`.

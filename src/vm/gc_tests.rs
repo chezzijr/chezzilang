@@ -1551,9 +1551,7 @@ main()";
             let mut vm = Vm::new(Arc::new(test_program(&owned).expect("compiles")));
             let result = vm.run();
             vm.finish_run(result).expect("runs");
-            // The entry module (the one that binds `K`): its block holds its 3 declared slots plus
-            // the 2 universe force forms every module's implicit prelude import binds (`unwrap`,
-            // `expect`), in slot order imports → fns → lets.
+            // The entry module (the one that binds `K`): its block holds exactly its slots.
             let caps = vm
                 .module_objs
                 .iter()
@@ -1576,8 +1574,8 @@ main()";
     assert_eq!(out, "['7'] 190 2\n");
     assert_eq!(
         caps,
-        (5, 5, "K,N,expect,main,unwrap".to_string()),
-        "the entry module's block holds its 3 slots plus the 2 universe names"
+        (3, 3, "K,N,main".to_string()),
+        "the entry module's block holds exactly its 3 slots"
     );
     assert_eq!(retired, 0, "a global write retires nothing");
     assert_eq!(run_capture_stress(src), "['7'] 190 2\n");

@@ -17,7 +17,10 @@ impl Checker {
                 .struct_shape(name)
                 .map(|info| struct_param_map(info, targs))
                 .unwrap_or_default(),
-            Ty::Enum(name, targs) => self.enum_param_map(name, targs),
+            Ty::Enum(..) | Ty::Option(_) | Ty::Result(..) => ty
+                .as_enum()
+                .map(|(name, targs)| self.enum_param_map(name, &targs))
+                .unwrap_or_default(),
             // Built-in containers (TICKET-024, W8-32): binds a harvested native sig's `Ty::Param`
             // (e.g. `List[T]`'s `T`) to this instantiation's element type, from the SAME harvested
             // `StructInfo` `native_handle_method` reads — never a hardcoded "T"/"K"/"V" — so a
@@ -35,8 +38,6 @@ impl Checker {
             | Ty::Func { .. }
             | Ty::Tuple(_)
             | Ty::Param(_)
-            | Ty::Result(..)
-            | Ty::Option(_)
             | Ty::Channel(_)
             | Ty::Shared(_)
             | Ty::Atomic(_)
@@ -436,7 +437,7 @@ impl Checker {
     pub(super) fn nominal_method_table(&self, ty: &Ty) -> Option<&HashMap<String, FnSig>> {
         match ty {
             Ty::Struct(k, _) => self.struct_shape(k).map(|i| &i.methods),
-            Ty::Enum(k, _) => self.enum_methods_of(k),
+            Ty::Enum(..) | Ty::Option(_) | Ty::Result(..) => self.enum_methods_of(ty.as_enum()?.0),
             Ty::Int
             | Ty::Float
             | Ty::Bool
@@ -450,8 +451,6 @@ impl Checker {
             | Ty::Func { .. }
             | Ty::Tuple(_)
             | Ty::Param(_)
-            | Ty::Result(..)
-            | Ty::Option(_)
             | Ty::Channel(_)
             | Ty::Shared(_)
             | Ty::Atomic(_)

@@ -1303,15 +1303,39 @@ fn native_enum_method_requires_self() {
 }
 
 #[test]
-fn native_enum_plain_method_rejected() {
-    // A PLAIN (non-native) method sig inside a native-enum body is a parse error; only bodyless
-    // `native fn` methods are admitted (harvested into the enum's method table).
-    let e = parse_err("native enum E[T]:\n    A(T)\n    fn m(self) -> int\n");
-    assert!(
-        e.message.contains("native enum methods"),
-        "unexpected error: {}",
-        e.message
-    );
+fn native_enum_takes_bodied_methods() {
+    // A bodied `fn` is a Chezzi method (`Option.unwrap`); it takes `self`, and a `test fn` or a
+    // bodyless plain `fn` is still a parse error.
+    let StmtKind::NativeEnum {
+        methods,
+        bodied_methods,
+        ..
+    } = only(
+        "native enum E[T]:\n    A(T)\n    native fn n(self) -> int\n    fn m(self) -> int:\n        return 1\n",
+    )
+    else {
+        panic!("expected StmtKind::NativeEnum");
+    };
+    assert_eq!((methods.len(), bodied_methods.len()), (1, 1));
+    assert_eq!(bodied_methods[0].name, "m");
+    for (src, want) in [
+        (
+            "native enum E:\n    A\n    fn m() -> int:\n        return 1\n",
+            "a native enum method must declare `self` as its first parameter",
+        ),
+        (
+            "native enum E:\n    A\n    test fn m(self):\n        pass\n",
+            "a native enum cannot carry a `test fn`",
+        ),
+        (
+            "native enum E:\n    A\n    fn m(self) -> int:\n        return 1\n    B\n",
+            "variants must be declared before methods",
+        ),
+        ("native enum E:\n    A\n    fn m(self) -> int\n", "expected"),
+    ] {
+        let e = parse_err(src);
+        assert!(e.message.contains(want), "{src:?}: {}", e.message);
+    }
 }
 
 #[test]

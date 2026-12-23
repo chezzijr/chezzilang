@@ -1092,7 +1092,11 @@ impl Checker {
     ) -> Option<Vec<crate::desugar::SlotSpec>> {
         match recv {
             Ty::Struct(k, _) => self.struct_shape(k)?.methods.get(method)?.slots.clone(),
-            Ty::Enum(k, _) => self.enum_methods_of(k)?.get(method)?.slots.clone(),
+            Ty::Enum(..) | Ty::Option(_) | Ty::Result(..) => self
+                .enum_methods_of(recv.as_enum()?.0)?
+                .get(method)?
+                .slots
+                .clone(),
             Ty::Int
             | Ty::Float
             | Ty::Bool
@@ -1106,8 +1110,6 @@ impl Checker {
             | Ty::Func { .. }
             | Ty::Tuple(_)
             | Ty::Param(_)
-            | Ty::Result(..)
-            | Ty::Option(_)
             | Ty::Channel(_)
             | Ty::Shared(_)
             | Ty::Atomic(_)

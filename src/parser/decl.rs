@@ -588,8 +588,8 @@ impl Parser {
     /// only (the checker's hoist rejects it in a user module); a nested one is already rejected in
     /// [`parse_stmt`], which refuses every [`Self::item_keyword`] (`native` included) in a block. Reuses [`parse_enum`]'s variant loop (an IDENT
     /// with an optional `(typeList)` payload) and [`parse_native`]`(true)` for the self-declaring
-    /// methods; like `parse_enum`, variants must precede methods, and a plain `fn`/`test` (with a body)
-    /// is a parse error. Phase 5b: file-backs the reserved `Option`/`Result` variant shape.
+    /// methods; like `parse_enum`, variants must precede methods. A bodied `fn` is a Chezzi method
+    /// (`bodied_methods`); a `test fn` is a parse error. Phase 5b: file-backs the reserved `Option`/`Result` variant shape.
     ///
     /// `#[inline(never)]` — like a cold decl-parsing helper, this must NOT be inlined into the mutually
     /// recursive [`parse_stmt`] (its several `Vec` locals would enlarge every `parse_stmt` frame on the
@@ -608,38 +608,37 @@ impl Parser {
         self.open_block()?;
         let mut variants = Vec::new();
         let mut methods = Vec::new();
+        let mut bodied_methods = Vec::new();
         self.skip_newlines();
         while !self.check(&Token::Dedent) && !self.check(&Token::Eof) {
-            // A body-less `native fn` inside the enum body is a METHOD sig, harvested into the enum's
-            // method table (leading bare `self`, which harvest strips). A PLAIN `fn`/`test` (with a
-            // body) is rejected: the runtime construction/dispatch stay native, so a native enum never
-            // carries a compiled method.
+            // A body-less `native fn` inside the enum body is a METHOD sig (leading bare `self`).
             if self.check(&Token::Native) {
                 let StmtKind::Native(decl) = self.parse_native(true)? else {
                     return Err(self
                         .err("native enum methods must be `native fn` declarations".to_string()));
                 };
-                if !decl.params.first().is_some_and(Param::is_self) {
-                    return Err(ParseError {
-                        message: "a native enum method must declare `self` as its first parameter \
-                                  (a native enum has no static methods)"
-                            .to_string(),
-                        span: decl.name_span,
-                    });
-                }
+                self.require_native_enum_self(&decl.params, decl.name_span)?;
                 self.expect_member_end("native method", &decl.name)?;
                 methods.push(decl);
                 self.skip_newlines();
                 continue;
             }
-            if self.check(&Token::Fn) || self.check(&Token::Test) {
+            // A bodied `fn name(self, …)` is a Chezzi method, compiled as a user enum's method is.
+            if self.check(&Token::Fn) {
+                let decl = self.parse_fn(true, true)?;
+                self.require_native_enum_self(&decl.params, decl.name_span)?;
+                bodied_methods.push(decl);
+                self.skip_newlines();
+                continue;
+            }
+            if self.check(&Token::Test) {
                 return Err(self.err(
-                    "native enum methods are not supported (declare variants or `native fn` sigs only)"
+                    "a native enum cannot carry a `test fn` (declare variants, `native fn` sigs, or bodied `fn` methods)"
                         .to_string(),
                 ));
             }
             // A variant after a method is a structuring error (mirror `parse_enum`).
-            if !methods.is_empty() {
+            if !methods.is_empty() || !bodied_methods.is_empty() {
                 return Err(self.err("enum variants must be declared before methods".to_string()));
             }
             let vname_span = self.cur_span();
@@ -676,8 +675,22 @@ impl Parser {
             protocols,
             variants,
             methods,
+            bodied_methods,
             span,
             doc,
+        })
+    }
+
+    /// A native enum method, bodied or not, is reached through a value: it takes `self`.
+    fn require_native_enum_self(&self, params: &[Param], name_span: Span) -> PResult<()> {
+        if params.first().is_some_and(Param::is_self) {
+            return Ok(());
+        }
+        Err(ParseError {
+            message: "a native enum method must declare `self` as its first parameter \
+                      (a native enum has no static methods)"
+                .to_string(),
+            span: name_span,
         })
     }
 

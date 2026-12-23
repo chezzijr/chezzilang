@@ -539,8 +539,8 @@ native fn find(pat: str, s: str) -> Match?!   # a native MODULE MEMBER
   methods with Chezzi methods (`std.io`'s `Reader.lines()`, a generator over `read_line()`). A std
   module's top level may mix bodyless `native fn`s and bodied `fn`s too (`std.math`'s `divmod` beside
   native `gcd`/`lcm`), and may `import` other modules.
-- A `test` method or a field `= default` in the body is a parse error. A `native enum` rejects a bodied
-  method (`native enum methods are not supported`). A native struct with no members uses a sole
+- A `test` method or a field `= default` in the body is a parse error. A `native enum` takes a bodied
+  `fn` method with `self` too. A native struct with no members uses a sole
   `pass` line, exactly like an empty user struct; `bool` is the prelude's intrinsic-only example.
 - **Generic native structs** (`native struct Shared[T]:`) may use their type params in method sigs
   (`native fn get(self) -> T`); each call site substitutes the element type (`Shared[int].set` expects
@@ -581,8 +581,8 @@ native enum Carrier[T]:    # the shape of a declaration; the prelude's two are t
 ```
 
 - The body is its variants (ordinary `enum` variant grammar), then optional bodyless `native fn`
-  methods with `self` first (variants come first; a self-less or plain `fn` method is a parse error).
-  The carrier enums have no methods. Type params work as in an ordinary enum.
+  or bodied `fn` methods with `self` first (variants come first; a self-less method is a parse error).
+  The carrier enums have two, `unwrap` and `expect`. Type params work as in an ordinary enum.
 - A protocol list after the name and type parameters parses as on `native struct`
   (`native enum Carrier[T](P):`); the carrier enums list none.
 - Only the shape is file-backed. `?`, exhaustive `match`, top-level error propagation and

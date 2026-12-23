@@ -33,11 +33,11 @@ impl Checker {
         }
     }
 
-    /// Check the bodies of the bodied methods of every `native struct` in `stmts` (`Reader.lines`,
-    /// `int.from`). Each uses a FRESH `fn_sig` (which keeps the leading `self`), NOT the
+    /// Check the bodies of the bodied methods of every `native struct` and `native enum` in `stmts`
+    /// (`Reader.lines`, `int.from`, `Option.unwrap`). Each uses a FRESH `fn_sig` (which keeps the leading `self`), NOT the
     /// leading-`self`-STRIPPED method-table sig — else `check_fn_body`'s positional decl↔sig param
     /// map (self at decl index 0) shifts every real param to `Unknown`.
-    fn check_native_struct_bodies(&mut self, stmts: &[Stmt]) {
+    fn check_native_type_bodies(&mut self, stmts: &[Stmt]) {
         for s in stmts {
             if let StmtKind::NativeStruct {
                 name,
@@ -62,12 +62,27 @@ impl Checker {
                 let self_ty = self
                     .qualified_builtin_ty(name, &args)
                     .unwrap_or_else(|| self.struct_self_ty(name));
-                for m in bodied_methods {
-                    let msig = self.fn_sig(m, m.name_span, Some(&self_ty));
-                    self.check_fn_body(m, Some(self_ty.clone()), msig);
-                }
+                self.check_native_method_bodies(&self_ty, bodied_methods);
+                self.exit_type_params(saved);
+            } else if let StmtKind::NativeEnum {
+                name,
+                type_params,
+                bodied_methods,
+                ..
+            } = &s.kind
+            {
+                let saved = self.enter_type_params(type_params);
+                let self_ty = super::harvest::carrier_self_ty(name, type_params);
+                self.check_native_method_bodies(&self_ty, bodied_methods);
                 self.exit_type_params(saved);
             }
+        }
+    }
+
+    fn check_native_method_bodies(&mut self, self_ty: &Ty, methods: &[FnDecl]) {
+        for m in methods {
+            let msig = self.fn_sig(m, m.name_span, Some(self_ty));
+            self.check_fn_body(m, Some(self_ty.clone()), msig);
         }
     }
 
@@ -75,7 +90,7 @@ impl Checker {
     /// bound by the protocol (so `self.required()` and another default are callable, and `Self` in a
     /// return type is the eventual witness), the protocol's own type params are in scope, and there
     /// are no fields. `decl` is a synthetic [`FnDecl`] over the signature the protocol already
-    /// resolved; only the body is new. Mirrors `check_native_struct_bodies`.
+    /// resolved; only the body is new. Mirrors `check_native_type_bodies`.
     pub(super) fn check_protocol_default_bodies(&mut self, stmts: &[Stmt]) {
         for s in stmts {
             let StmtKind::Protocol {
@@ -145,7 +160,7 @@ impl Checker {
                 (name, prev)
             })
             .collect();
-        self.check_native_struct_bodies(stmts);
+        self.check_native_type_bodies(stmts);
         for (name, prev) in lent {
             let info = match prev {
                 Some(p) => self.structs.insert(name.clone(), p),
@@ -360,7 +375,7 @@ impl Checker {
                             c.check_fn_body(decl, None, fsig);
                         }
                     }
-                    c.check_native_struct_bodies(&lm.ast.stmts);
+                    c.check_native_type_bodies(&lm.ast.stmts);
                     // A plain `struct` of the module (TICKET-289: `Task[T]`) has Chezzi methods whose
                     // bodies the harvest only hoisted. Without this check the compiler faults on every
                     // program that imports the module (`no name resolution recorded`).
@@ -435,6 +450,7 @@ impl Checker {
                     .harvest_native_struct_tables(&lm.ast)
                     .into_iter()
                     .collect();
+                c.harvest_carrier_methods(&lm.ast);
                 if !graph.skips_prelude_native_bodies(lm) {
                     c.check_prelude_native_bodies(&lm.ast.stmts);
                 }

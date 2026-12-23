@@ -98,7 +98,7 @@ pub(super) fn builtin_container_sig(name: &str) -> Option<FnSig> {
 /// from the `native fn` decls in `std/`, so every advertised method provably exists). Returns `None`
 /// for any non-builtin name (a user type's own docstring already flows via `name_docs`). Built only
 /// under the hover probe (the call sites are `hover_probe.is_some()`-gated), never on the hot check
-/// path. The method-bearing types are listed first; the no-method types (range/tuple/Result/…) only
+/// path. The method-bearing types are listed first; the no-method types (range/tuple/…) only
 /// get a usage line.
 pub(super) fn builtin_type_doc(name: &str) -> Option<String> {
     let usage: &str = match name {
@@ -141,17 +141,18 @@ pub(super) fn builtin_type_doc(name: &str) -> Option<String> {
         "Child" => {
             "live child process handle from std.process spawn_child() — drive/stream it, then wait_child()"
         }
-        // Types without a built-in method table (usage line only) --------------------------------
-        "Range" => {
-            "a range of ints as a value — a..b, a..=b, ..b, a.., with `.by(step)` for a step; iterable, `in`, slices"
-        }
-        "tuple" => "fixed-size heterogeneous group — (a, b); destructure with `x, y := t`",
+        // The carriers: their methods are the bodied ones of the prelude's `native enum`s --------
         "Result" => {
             "success-or-error — T!E / T!; build with a plain value or !e, handle with ?, ??, else or match"
         }
         "Option" => {
             "a value or nothing — T?; a plain value or None, handle with ?, ??, else or match"
         }
+        // Types without a built-in method table (usage line only) --------------------------------
+        "Range" => {
+            "a range of ints as a value — a..b, a..=b, ..b, a.., with `.by(step)` for a step; iterable, `in`, slices"
+        }
+        "tuple" => "fixed-size heterogeneous group — (a, b); destructure with `x, y := t`",
         "Iterator" => {
             "lazy element cursor — Iterator[T] from a generator or `.iter()`; drive with `for x in it:`"
         }

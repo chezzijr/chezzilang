@@ -308,14 +308,17 @@ fn a_range_in_a_skipped_std_body_records_no_range_use() {
     compile_graph(&reached).expect("compile");
 }
 
-/// The prelude's bodied native-struct methods (`int.from`, `int.try_from`) are checked and compiled
+/// The prelude's bodied native methods (`int.from`, `Option.unwrap`) are checked and compiled
 /// only for a graph whose sources name one ([`crate::resolver::PreludeUse::uses_native_bodies`]):
 /// `print(1)` skips them, a member path (`int.from`, `T.from`) keeps them, and the kept program runs
 /// them (`tests/chz/spec/builtin_from_test.chz`).
 #[test]
 fn prelude_native_bodies_are_kept_only_when_named() {
-    let rows: [(&str, bool); 9] = [
+    let rows: [(&str, bool); 11] = [
         ("print(1)\n", false),
+        // A carrier's force methods are bodied prelude methods too.
+        ("x: int? = ?1\nprint(x.unwrap())\n", true),
+        ("x: int? = ?1\nprint(x ?? 0)\n", false),
         // `from` the import keyword and `bytes.from_iter` name no bodied method.
         (
             "import is_empty from std.string\nprint(is_empty(\"\"))\n",

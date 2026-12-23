@@ -284,8 +284,13 @@ fn main() {
                     methods,
                     bodied_methods,
                     ..
+                }
+                | StmtKind::NativeEnum {
+                    name,
+                    methods,
+                    bodied_methods,
+                    ..
                 } => row(name, methods, bodied_methods),
-                StmtKind::NativeEnum { name, methods, .. } => row(name, methods, &[]),
                 StmtKind::Let { .. }
                 | StmtKind::Assign { .. }
                 | StmtKind::Fn(..)

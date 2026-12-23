@@ -1501,7 +1501,7 @@ fn native_type_is_std_only() {
 
 /// The prelude's `native enum Option[T]` / `native enum Result[T, E]` decls ARE the registered
 /// carrier enums (TICKET-229): harvested and seeded, `variants_of` answers the declared shape for
-/// the carrier types from the ordinary enum tables, with no method.
+/// the carrier types from the ordinary enum tables, and each has the two force methods.
 #[test]
 fn native_enum_option_result_register_as_ordinary_enums() {
     let path = crate::resolver::std_root().join("prelude.chz");
@@ -1511,6 +1511,7 @@ fn native_enum_option_result_register_as_ordinary_enums() {
     let mut c = Checker::new();
     c.current_module_is_stdlib = true;
     c.carrier_seeds = c.harvest_native_enums(&module);
+    c.harvest_carrier_methods(&module);
     c.seed_carrier_enums();
     let t = || Ty::Param("T".to_string());
     let e = || Ty::Param("E".to_string());
@@ -1519,7 +1520,11 @@ fn native_enum_option_result_register_as_ordinary_enums() {
         vec!["Some".to_string(), "None".to_string()]
     );
     assert_eq!(c.enums["Result"], vec!["Ok".to_string(), "Err".to_string()]);
-    assert!(c.enum_methods["Option"].is_empty() && c.enum_methods["Result"].is_empty());
+    for carrier in ["Option", "Result"] {
+        let mut methods: Vec<&str> = c.enum_methods[carrier].keys().map(|k| &**k).collect();
+        methods.sort();
+        assert_eq!(methods, ["expect", "unwrap"], "{carrier}");
+    }
     let opt = c.variants_of(&Ty::option(t())).expect("Option variants");
     assert_eq!(
         opt,
@@ -1743,6 +1748,10 @@ fn builtin_method_grid_declared_checked_and_hovered() {
     let harvested = |ty: &str| -> Option<BTreeSet<String>> {
         if let Some(s) = cc.structs.get(ty) {
             return Some(s.methods.keys().cloned().collect());
+        }
+        // A carrier (`Option`, `Result`) is an enum: its methods are in the enum table.
+        if let Some(ms) = cc.enum_methods.get(ty) {
+            return Some(ms.keys().cloned().collect());
         }
         sigs.iter()
             .find_map(|sig| sig.struct_defs.get(ty))

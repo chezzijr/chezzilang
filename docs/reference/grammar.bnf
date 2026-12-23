@@ -410,10 +410,9 @@
 # the `?` operator / exhaustive `match` / top-level error propagation / `?x`/`!e`/`None`
 # construction all stay Rust-wired (the decl is a drift-guarded shape MIRROR). PRELUDE/STD-ONLY (the
 # checker rejects it in a user module) and TOP-LEVEL-only. The body is its variants (`<variant>` — an
-# IDENT with an optional `(typeList)` payload), optionally followed by body-less `native fn` methods
-# (variants must precede methods, mirroring `<enumDecl>`); a plain `fn`/`test` method is a parse error.
-# A `native fn` method MUST declare a leading bare `self` as its first parameter (harvest strips it) — a
-# self-less body `native fn` is a parse error. The only native enums are `std/prelude.chz`'s `Option[T]`
+# IDENT with an optional `(typeList)` payload), optionally followed by body-less `native fn` or
+# bodied `fn` methods (variants must precede methods, mirroring `<enumDecl>`); a `test fn` is a parse error.
+# A method MUST declare a leading bare `self` as its first parameter — a self-less one is a parse error. The only native enums are `std/prelude.chz`'s `Option[T]`
 # (`Some(T)`/`None`) and `Result[T, E]` (`Ok(T)`/`Err(E)`). A type param may carry a bound via
 # `<typeParams>`.
 <nativeEnumDecl> ::= "NATIVE" "ENUM" "IDENT" "COLON" "NEWLINE" "INDENT" <nativeEnumMembers> "DEDENT"
@@ -424,7 +423,8 @@
 <nativeVariants> ::= <nativeVariant> | <nativeVariant> <nativeVariants>
 <nativeVariant> ::= <variant> | "NONEKW" "NEWLINE"
 # A native enum method must take `self` (parser rule): a native enum has no static methods.
-<nativeEnumMethods> ::= <nativeMethodDecl> | <nativeMethodDecl> <nativeEnumMethods>
+<nativeEnumMethods> ::= <nativeEnumMethod> | <nativeEnumMethod> <nativeEnumMethods>
+<nativeEnumMethod> ::= <nativeMethodDecl> | <methodDecl>
 
 # A `native type` decl (TICKET-218) — a bodyless type export of a std module. PRELUDE/STD-ONLY (the
 # checker rejects it in a user module) and TOP-LEVEL-only. With no `= <type>` it is an opaque handle

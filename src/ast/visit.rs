@@ -156,7 +156,8 @@ fn visit_stmt(stmt: &mut Stmt, f: &mut Visit<'_>, quotes: bool) -> bool {
                     None => true,
                 }
         }
-        StmtKind::NativeStruct { bodied_methods, .. } => {
+        StmtKind::NativeStruct { bodied_methods, .. }
+        | StmtKind::NativeEnum { bodied_methods, .. } => {
             bodied_methods.iter_mut().all(|m| visit_fn(m, f, quotes))
         }
         // No expression children.
@@ -167,7 +168,6 @@ fn visit_stmt(stmt: &mut Stmt, f: &mut Visit<'_>, quotes: bool) -> bool {
         | StmtKind::Import(_)
         | StmtKind::Extern { .. }
         | StmtKind::Native(_)
-        | StmtKind::NativeEnum { .. }
         | StmtKind::NativeType { .. }
         | StmtKind::TypeAlias { .. } => true,
     }

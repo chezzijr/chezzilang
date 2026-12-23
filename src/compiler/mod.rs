@@ -316,7 +316,7 @@ struct Compiler {
     /// emits one.
     unused_prelude_structs: Vec<&'static str>,
     /// Set per module from [`ModuleGraph::skips_prelude_native_bodies`]: the prelude's bodied
-    /// native-struct methods (`int.from`) are compiled only for a graph that names one.
+    /// native methods (`int.from`, `Option.unwrap`) are compiled only for a graph that names one.
     skip_native_bodies: bool,
     /// TICKET-265 — set per module from [`ModuleGraph::fn_skips`]: the top-level fns of a std module
     /// that the program does not reach. They get no proto and their global slot stays unset.
@@ -1109,6 +1109,28 @@ impl Compiler {
                         listed,
                     });
                 }
+            }
+        }
+        // A `native enum`'s bodied methods (`Option.unwrap`) join the ordinary enum-method table under
+        // the enum's bare name, the key its variants are registered with.
+        for stmt in &module.stmts {
+            if let StmtKind::NativeEnum {
+                name,
+                bodied_methods,
+                ..
+            } = &stmt.kind
+                && !bodied_methods.is_empty()
+                && !self.skip_native_bodies
+            {
+                for m in bodied_methods {
+                    let pid = self.compile_fn(m, false)?;
+                    self.program
+                        .enum_methods
+                        .entry(name.clone())
+                        .or_default()
+                        .insert(m.name.clone(), pid);
+                }
+                self.program.enum_home.insert(name.clone(), module_idx);
             }
         }
         // The synthetic toplevel function: top-level `fn`s are hoisted as globals before the body.

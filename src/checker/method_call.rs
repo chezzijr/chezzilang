@@ -556,9 +556,11 @@ impl Checker {
                 );
                 Ty::Unknown
             }
-            // Enum methods (name-resolved exactly like struct methods). Substitute the enum's type
+            // Enum methods (name-resolved exactly like struct methods), a carrier's (`T?`, `T!E`)
+            // included: its enum is the prelude's. Substitute the enum's type
             // arguments into the method signature, so `Box[int].get()` returns `int`, not `T`.
-            Ty::Enum(ename, targs) => {
+            Ty::Enum(..) | Ty::Option(_) | Ty::Result(..) => {
+                let (ename, targs) = obj_ty.as_enum().expect("an enum type");
                 if let Some(owner) = self.hidden_enum_member_owner(ename, method) {
                     self.infer_all(args);
                     self.private_error(name_span, method, owner);
@@ -1342,8 +1344,6 @@ impl Checker {
             other @ Ty::Nil
             | other @ Ty::Func { .. }
             | other @ Ty::Tuple(_)
-            | other @ Ty::Result(..)
-            | other @ Ty::Option(_)
             | other @ Ty::Ptr
             | other @ Ty::Width(_)
             | other @ Ty::Var(_) => {

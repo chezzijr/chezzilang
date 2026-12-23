@@ -249,10 +249,9 @@ fn worker_reads_last_of_many_globals() {
 
 #[test]
 fn globals_compile_to_stable_slots() {
-    // M19 Phase 2b: top-level bindings get compile-time slots. Collection order is imports, then
-    // fns, then lets — the entry's implicit prelude import contributes the two universe force
-    // forms first, so `unwrap`=0, `expect`=1, `read_b`=2, `a`=3, `b`=4 — and a fn body reads a
-    // global by its slot (`GetGlobalSlot`), never by name.
+    // M19 Phase 2b: top-level bindings get compile-time slots. Collection order is fns first,
+    // then lets — so `read_b`=0, `a`=1, `b`=2 — and a fn body reads a global by its slot
+    // (`GetGlobalSlot`), never by name.
     let tokens =
         lexer::tokenize("a := 1\nb := 2\nfn read_b() -> int:\n    return b\n").expect("tok");
     let module = parser::parse(tokens).expect("parse");
@@ -261,13 +260,7 @@ fn globals_compile_to_stable_slots() {
     let entry = program.modules.last().expect("the entry module");
     assert_eq!(
         entry.global_slots,
-        vec![
-            "unwrap".to_string(),
-            "expect".to_string(),
-            "read_b".to_string(),
-            "a".to_string(),
-            "b".to_string()
-        ]
+        vec!["read_b".to_string(), "a".to_string(), "b".to_string()]
     );
     let b_slot = entry
         .global_slots
@@ -299,8 +292,7 @@ fn globals_compile_to_stable_slots() {
             }
         })
         .collect();
-    // toplevel defines the fn (hoisted) and both lets; the two universe import slots are bound by
-    // the runtime, not here.
+    // toplevel defines the fn (hoisted) and both lets.
     let own: Vec<u32> = ["read_b", "a", "b"]
         .iter()
         .map(|n| {

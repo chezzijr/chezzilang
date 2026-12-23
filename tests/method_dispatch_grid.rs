@@ -456,7 +456,11 @@ fn every_granted_method_has_a_table_entry() {
     let dir = std::env::temp_dir().join(format!("chezzi-method-table-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let entry = dir.join("main.chz");
-    std::fs::write(&entry, format!("{CONC}import std.io\n{DECLS}print(1)\n")).unwrap();
+    std::fs::write(
+        &entry,
+        format!("{CONC}import std.io\n{DECLS}w: int? = ?1\nprint(w.unwrap())\n"),
+    )
+    .unwrap();
     let program = chezzi::compiler::compile_entry_file(&entry, None).expect("the probe compiles");
     let _ = std::fs::remove_dir_all(&dir);
     let t = &program.methods;
@@ -478,6 +482,20 @@ fn every_granted_method_has_a_table_entry() {
     );
     let mut fails = Vec::new();
     for (ty, bodyless, bodied) in DECLARED_METHODS {
+        // A carrier (`Option`, `Result`) is an enum: its row is its variants' one, and every method
+        // is a bodied one the probe compiles.
+        if let Some(vid) = program
+            .variants_by_id
+            .iter()
+            .position(|v| v.enum_name == *ty)
+        {
+            for m in bodyless.iter().chain(bodied.iter()) {
+                if t.of_enum(vid as u32, id(m)) == MethodEntry::Miss {
+                    fails.push(format!("{ty}.{m}: declared, no entry"));
+                }
+            }
+            continue;
+        }
         let row = MethodRow::of_type(ty).unwrap_or_else(|| panic!("{ty} has no row"));
         // A bodyless static is a `NativeStatic`, called through the type, not a receiver.
         let instance = bodyless

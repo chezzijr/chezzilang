@@ -593,6 +593,12 @@ fn synthesize_providers_into(stmts: &mut Vec<Stmt>, file: u32) {
                 type_params,
                 bodied_methods,
                 ..
+            }
+            | StmtKind::NativeEnum {
+                name,
+                type_params,
+                bodied_methods,
+                ..
             } => {
                 let stps: Vec<String> = type_params.iter().map(|t| t.name.clone()).collect();
                 for (i, mth) in bodied_methods.iter().enumerate() {
@@ -631,7 +637,6 @@ fn synthesize_providers_into(stmts: &mut Vec<Stmt>, file: u32) {
             | StmtKind::Import(_)
             | StmtKind::Extern { .. }
             | StmtKind::Native(_)
-            | StmtKind::NativeEnum { .. }
             | StmtKind::NativeType { .. }
             | StmtKind::Assert { .. }
             | StmtKind::Expr(_) => {}
@@ -1180,10 +1185,11 @@ impl Walker {
                     self.fn_depth -= 1;
                 }
             }
-            // A `native struct`'s BODIED Chezzi methods ARE compiled to bytecode, so their bodies +
+            // A `native struct`'s or `native enum`'s BODIED Chezzi methods ARE compiled to bytecode, so their bodies +
             // param defaults must be desugared exactly like an enum/struct method (default/named-arg
             // normalization, `ref` lowering). The bodyless `native fn` sigs alongside them have nothing.
-            StmtKind::NativeStruct { bodied_methods, .. } => {
+            StmtKind::NativeStruct { bodied_methods, .. }
+            | StmtKind::NativeEnum { bodied_methods, .. } => {
                 let skip = self.skips_native_bodies;
                 for m in bodied_methods.iter_mut().filter(|_| !skip) {
                     for p in m.params.iter_mut() {
@@ -1217,8 +1223,6 @@ impl Walker {
             | StmtKind::Extern { .. }
             // A `native fn`/`native ctor` decl is a body-less signature — no nested exprs/bindings.
             | StmtKind::Native(_)
-            // A `native enum` decl carries only body-less variants/method sigs — nothing to desugar.
-            | StmtKind::NativeEnum { .. }
             | StmtKind::NativeType { .. }
             | StmtKind::TypeAlias { .. } => {}
         }

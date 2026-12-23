@@ -205,7 +205,8 @@ impl Scan {
                     self.fn_decl(m);
                 }
             }
-            StmtKind::NativeStruct { bodied_methods, .. } => {
+            StmtKind::NativeStruct { bodied_methods, .. }
+            | StmtKind::NativeEnum { bodied_methods, .. } => {
                 for m in bodied_methods {
                     self.fn_decl(m);
                 }
@@ -295,7 +296,6 @@ impl Scan {
             | StmtKind::Import(_)
             | StmtKind::Extern { .. }
             | StmtKind::Native(_)
-            | StmtKind::NativeEnum { .. }
             | StmtKind::NativeType { .. } => {}
         }
     }

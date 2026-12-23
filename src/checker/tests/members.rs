@@ -93,7 +93,7 @@ fn members_of_a_builtin_receiver_come_from_the_seeded_table() {
 #[test]
 fn members_of_a_type_with_no_member_table_are_empty() {
     let c = prelude_container_checker();
-    for ty in [Ty::option(Ty::Int), Ty::Nil, Ty::Unknown] {
+    for ty in [Ty::Tuple(vec![Ty::Int]), Ty::Nil, Ty::Unknown] {
         assert!(c.members_of_ty(&ty).is_empty(), "{ty:?} should have none");
     }
 }
@@ -118,4 +118,22 @@ fn members_of_an_enum_are_its_variants_and_methods() {
         names(&c, &Ty::Enum("main::Col".to_string(), Vec::new())),
         ["Blue", "Red", "label"]
     );
+}
+
+#[test]
+fn members_of_a_carrier_are_its_force_methods() {
+    let c = checker_for("x: int? = ?1\n");
+    for ty in [
+        Ty::option(Ty::Int),
+        Ty::result(Ty::Int),
+        Ty::result_e(Ty::Int, Ty::Str),
+    ] {
+        let members = c.members_of_ty(&ty);
+        let shown: Vec<(&str, &str)> = members.iter().map(|m| (&*m.name, &*m.display)).collect();
+        assert_eq!(
+            shown,
+            [("expect", "fn(msg: str) -> int"), ("unwrap", "fn() -> int")],
+            "{ty}"
+        );
+    }
 }

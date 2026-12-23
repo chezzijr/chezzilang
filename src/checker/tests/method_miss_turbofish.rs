@@ -49,3 +49,36 @@ fn an_existing_non_generic_method_still_rejects_a_turbofish_as_an_arity_error() 
 fn an_existing_generic_method_still_accepts_its_turbofish() {
     ok("fn main():\n    print([1].map[int](fn(x): x))\nmain()\n");
 }
+
+/// The force methods belong to the carriers (`T?`, `T!E`): the method miss, the argument count and the
+/// turbofish answers come from the ordinary enum-method path, and the old prelude functions are gone.
+#[test]
+fn carrier_force_methods_use_the_enum_method_diagnostics() {
+    for recv in ["x: int? = ?1\n", "x := \"1\".to_int()\n"] {
+        ok(&format!(
+            "{recv}print(x.unwrap())\nprint(x.expect(\"m\"))\nprint(x.expect(msg=\"m\"))\n"
+        ));
+        rejects(
+            &format!("{recv}print(x.unwrp())\n"),
+            "has no method 'unwrp'",
+        );
+        rejects(
+            &format!("{recv}print(x.nope[int]())\n"),
+            "has no method 'nope'",
+        );
+        rejects(
+            &format!("{recv}print(x.unwrap[int]())\n"),
+            "takes no type argument(s)",
+        );
+        rejects(&format!("{recv}print(x.expect())\n"), "expect");
+        rejects(
+            &format!("{recv}print(x.expect(1))\n"),
+            "expected str, found int",
+        );
+    }
+    rejects("x: int? = ?1\nprint(unwrap(x))\n", "unknown name 'unwrap'");
+    rejects(
+        "print(expect(\"1\".to_int(), \"m\"))\n",
+        "unknown name 'expect'",
+    );
+}

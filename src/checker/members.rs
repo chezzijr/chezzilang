@@ -114,7 +114,7 @@ impl Checker {
     /// `HashMap`s, so the order would otherwise be random and completion would shuffle per keystroke).
     ///
     /// `_`-prefixed names are omitted (module-private, [`is_module_private`]). An empty result is the
-    /// honest answer for a type with no members (a scalar without a table, `T?`, a closure) — a
+    /// honest answer for a type with no members (a scalar without a table, a closure) — a
     /// caller must not read it as an error.
     ///
     /// Known limit: display is the DECLARED signature, so a generic receiver's element type reads as
@@ -197,13 +197,16 @@ impl Checker {
                     push_methods(&info.methods, &HashMap::new(), false, &mut out);
                 }
             }
-            // No member table: a carrier's surface is its operators/patterns, a tuple has no names,
-            // and a closure/protocol/type variable has no declared members to offer.
+            // A carrier's methods (`unwrap`, `expect`); its variants are not user syntax.
+            Ty::Option(_) | Ty::Result(..) => {
+                if let Some(methods) = self.nominal_method_table(ty) {
+                    push_methods(methods, &self.nominal_param_map(ty), true, &mut out);
+                }
+            }
+            // No member table: a tuple has no names, and a closure/protocol/type variable has no declared members to offer.
             Ty::Func { .. }
             | Ty::Tuple(_)
             | Ty::Param(_)
-            | Ty::Result(..)
-            | Ty::Option(_)
             | Ty::Protocol(..)
             | Ty::Nil
             | Ty::Unknown

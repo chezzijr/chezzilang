@@ -195,10 +195,10 @@ impl Checker {
                     .map(|sig| !sig.type_params.is_empty());
                 own.or_else(|| exists_intrinsic().then_some(false))
             }
-            Ty::Enum(ename, _) => {
-                let own = self
-                    .enum_methods
-                    .get(ename)
+            Ty::Enum(..) | Ty::Option(_) | Ty::Result(..) => {
+                let own = recv_ty
+                    .as_enum()
+                    .and_then(|(ename, _)| self.enum_methods.get(ename))
                     .and_then(|ms| ms.get(method))
                     .map(|sig| !sig.type_params.is_empty());
                 own.or_else(|| exists_intrinsic().then_some(false))
@@ -260,8 +260,6 @@ impl Checker {
             Ty::Func { .. }
             | Ty::Tuple(_)
             | Ty::Param(_)
-            | Ty::Result(..)
-            | Ty::Option(_)
             | Ty::Channel(_)
             | Ty::Ptr
             | Ty::Width(_)

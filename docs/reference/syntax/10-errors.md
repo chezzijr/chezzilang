@@ -466,29 +466,29 @@ fn span(path: str) -> int!str:
   loop, or use `?`. `os.exit` ends the program but does not count as leaving for the checker. Inside a nested fn or a generator `return` leaves that fn.
 - A `spawn:` block and a `defer:` block reject it, as they reject `?`.
 
-### Force helpers: `unwrap` and `expect` (prelude)
+### Force methods: `x.unwrap()` and `x.expect(msg)`
 
-There is no `expr!` force-unwrap operator. When a failure is a bug in the program, the two Rust-style
-helpers are prelude functions, so every module sees them with no import line:
+There is no `expr!` force-unwrap operator. When a failure is a bug in the program, call one of the two
+methods every `T?` and `T!E` has, as in Rust:
 
 ```chezzi
-n := unwrap(?5)                       # 5
-m := expect("42".to_int(), "day 1")   # 42
-expect("x".to_int(), "day 1")         # panics: day 1: to_int: cannot parse 'x' as int
+x: int? = ?5
+n := x.unwrap()                       # 5
+m := "42".to_int().expect("day 1")    # 42
+"x".to_int().expect("day 1")          # panics: day 1: to_int: cannot parse 'x' as int
 ```
 
-| Helper | Carrier | On failure |
+| Method | On `None` | On an error |
 |---|---|---|
-| `unwrap[T](x: T?) -> T` | `T?` | `panic("unwrap: None")` |
-| `expect[T, E: Error](x: T!E, msg: str = "unexpected error") -> T` | `T!E` | `panic("<msg>: <error>")` |
+| `x.unwrap() -> T` | `panic("unwrap: None")` | `panic("unwrap: <error>")` |
+| `x.expect(msg: str) -> T` | `panic("<msg>")` | `panic("<msg>: <error>")` |
 
-Both panic (a recoverable fault, catchable by `recover:`) rather than returning a carrier. They bind
-like a builtin: a module's own `fn unwrap` shadows the prelude one. Prefer `?`, `??`, `else:` or
-`match` for an expected failure. `else:` is a statement form, so a one-line closure body cannot hold
-it; `expect` is the expression-shaped force form there:
+Both panic (a recoverable fault, catchable by `recover:`) rather than returning a carrier. `x.m()`
+calls the carrier's method and `x?.m()` the payload's. Prefer `?`, `??`, `else:` or `match` for an
+expected failure. `else:` is a statement form, so a one-line closure body cannot hold it; `expect` is the expression-shaped force form there:
 
 ```chezzi
-nums := text.split_lines().map(fn(s): expect(s.to_int(), "day 1"))
+nums := text.split_lines().map(fn(s): s.to_int().expect("day 1"))
 ```
 
 The split with `assert` follows what each needs: a FUNCTION when a value suffices, a STATEMENT

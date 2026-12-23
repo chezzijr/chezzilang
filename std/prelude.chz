@@ -9,9 +9,9 @@
 # `?` / `else:` forms read them like any other value.
 #
 # These names are in scope everywhere and form no namespace: write `print(x)`, not `prelude.print(x)`.
-# A declaration of your own with the same name shadows the builtin in that module. `unwrap` and
-# `expect` are the force forms: they panic instead of giving a carrier, so reach for them only when a
-# failure is a bug. When a failure is expected, use `?`, `??`, `else:` or `match`.
+# A declaration of your own with the same name shadows the builtin in that module. `x.unwrap()`
+# and `x.expect(msg)` take the value out of a `T?` or a `T!E` and panic when there is none, so reach for
+# them only when a failure is a bug. When a failure is expected, use `?`, `??`, `else:` or `match`.
 #
 # ```chezzi
 # xs := [3, 1, 2]
@@ -49,27 +49,6 @@ native fn ord(c: str) -> int
 native fn chr(n: int) -> str
 # fault with `msg` (recoverable with `recover:`)
 native fn panic(msg: str)
-
-# ---- the force forms: a carrier's value, or a panic ----
-#
-# A force form PANICS (a recoverable fault, catchable by `recover:`) instead of returning a
-# carrier. Prefer `?`, `??`, `else:` or `match`; reach for these only when a failure is a bug in
-# the program, as in a script's `expect(s.to_int(), "day 1 input")`. They are ordinary prelude
-# functions, so every module sees them with no import line (a module's own declaration of the name
-# shadows them, as for any builtin).
-
-# the present value, or `panic("unwrap: None")` on the absent one
-fn unwrap[T](x: T?) -> T:
-    v := x else:
-        panic("unwrap: None")
-    return v
-
-# the success value, or `panic("<msg>: <error>")`; with the default message it is the error-form
-# `unwrap`
-fn expect[T, E: Error](x: T!E, msg: str = "unexpected error") -> T:
-    v := x else e:
-        panic("{msg}: {e.error()}")
-    return v
 
 # A call on a scalar type's name sets no field, so it gives the zero value: `int()` is 0, `float()`
 # is 0.0, `bool()` is false, `str()` is "", and the byte types are empty. A conversion is a method on
@@ -445,7 +424,7 @@ native struct bytearray(Comparable, Eq, Stringable, PathLike, Contains[int], Con
 # The two carrier ENUMS. These decls ARE the enums behind `T?` and `T!E`: the checker harvests them
 # (`harvest_native_enums`) into its ordinary enum tables, so variants, patterns and exhaustiveness
 # read them like any user enum. The checker's two carrier `Ty` variants are only their type spelling.
-# The error carrier has two slots; the surface `T!` means `T!Error` in type position only. Neither declares a method. The `?` operator, error propagation and native
+# The error carrier has two slots; the surface `T!` means `T!Error` in type position only. The `?` operator, error propagation and native
 # construction stay runtime-wired on the fixed variant ids.
 
 # `T?` — a value that may be absent. `?v` makes a present value; `None` is the absent case. Read it
@@ -456,6 +435,18 @@ native enum Option[T]:
     # the absent case
     None
 
+    # the present value; panics with `unwrap: None` when it is absent
+    fn unwrap(self) -> T:
+        v := self else:
+            panic("unwrap: None")
+        return v
+
+    # the present value; panics with `msg` when it is absent
+    fn expect(self, msg: str) -> T:
+        v := self else:
+            panic(msg)
+        return v
+
 # `T!E` — a value or an error of type `E`. `!e` makes an error, and a plain `return` inside a
 # function declared `-> T!E` carries the value as a success. Read it with `match`, `?`, `else:` or
 # `recover:`, which turns a caught fault into the error.
@@ -464,6 +455,18 @@ native enum Result[T, E]:
     Ok(T)
     # the error
     Err(E)
+
+    # the value; panics with `unwrap: <error>` on an error
+    fn unwrap(self) -> T where E: Error:
+        v := self else e:
+            panic("unwrap: {e.error()}")
+        return v
+
+    # the value; panics with `<msg>: <error>` on an error
+    fn expect(self, msg: str) -> T where E: Error:
+        v := self else e:
+            panic("{msg}: {e.error()}")
+        return v
 
 # The four bare variant names every module reads are ordinary variant imports of the two enums
 # above. A declaration, a global or a local of the same name shadows them; an explicit

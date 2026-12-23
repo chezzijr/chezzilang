@@ -309,9 +309,10 @@ pub enum StmtKind {
     /// reserved `Option`/`Result` variant shape ADDITIVELY — the checker maps it onto the EXISTING
     /// reserved `Ty::Option`/`Ty::Result` (never a fresh nominal enum), while `?`/match exhaustiveness/
     /// `Ok`/`Err`/`Some`/`None` construction stay Rust-wired (the `.chz` decl is a drift-guarded shape
-    /// MIRROR). The backends compile NOTHING for it (never a user enum). Variants are body-less;
+    /// MIRROR). The backends compile only its `bodied_methods` (never a user enum). Variants are body-less;
     /// `methods` (if any) are body-less `native fn` sigs with a leading bare `self` (harvest strips it),
     /// harvested into the enum's method table exactly like native-struct methods.
+    /// `bodied_methods` (`Option.unwrap`) are Chezzi methods, compiled as a user enum's methods.
     NativeEnum {
         name: String,
         name_span: Span,
@@ -319,6 +320,7 @@ pub enum StmtKind {
         protocols: Vec<ListedProtocol>,
         variants: Vec<Variant>,
         methods: Vec<NativeDecl>,
+        bodied_methods: Vec<FnDecl>,
         span: Span,
         /// Doc-comment (see `Let::doc`): the contiguous `#` comment run immediately above the
         /// `native enum`. Surfaced by generated docs; runtime-inert.
@@ -1851,9 +1853,16 @@ fn ids_in_stmt(s: &mut Stmt, f: &mut dyn FnMut(&mut NodeId, Span, u32)) {
                 ids_in_fn(m, f);
             }
         }
-        StmtKind::NativeEnum { methods, .. } => {
+        StmtKind::NativeEnum {
+            methods,
+            bodied_methods,
+            ..
+        } => {
             for m in methods {
                 ids_in_params(&mut m.params, f);
+            }
+            for m in bodied_methods {
+                ids_in_fn(m, f);
             }
         }
         StmtKind::Native(d) => ids_in_params(&mut d.params, f),

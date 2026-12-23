@@ -529,6 +529,7 @@ impl Checker {
                     name: name.clone(),
                     type_params,
                     variants,
+                    methods: HashMap::new(),
                 });
             }
         }
@@ -541,9 +542,43 @@ impl Checker {
         }
     }
 
+    /// Harvest the bodied methods of the prelude's `native enum`s into the seeds, each sig with its
+    /// receiver as a user enum's table has it, and into this module's own table. Apart from
+    /// [`Checker::harvest_native_enums`], because a bound (`where E: Error`) names a protocol of the
+    /// prelude, and the enums are seeded before the prelude's protocols exist.
+    pub(super) fn harvest_carrier_methods(&mut self, ast: &crate::ast::Module) {
+        for s in &ast.stmts {
+            let StmtKind::NativeEnum {
+                name,
+                type_params,
+                bodied_methods,
+                ..
+            } = &s.kind
+            else {
+                continue;
+            };
+            let saved = self.enter_type_params(type_params);
+            let owner = carrier_self_ty(name, type_params);
+            let methods: HashMap<String, FnSig> = bodied_methods
+                .iter()
+                .map(|m| (m.name.clone(), self.fn_sig(m, m.name_span, Some(&owner))))
+                .collect();
+            self.exit_type_params(saved);
+            self.enum_methods.insert(name.clone(), methods.clone());
+            if let Some(seed) = self
+                .carrier_seeds
+                .enums
+                .iter_mut()
+                .find(|e| e.name == *name)
+            {
+                seed.methods = methods;
+            }
+        }
+    }
+
     /// Register the prelude's carrier enums (`carrier_seeds`) in the ordinary enum tables of the
     /// current module, under their bare names, and bind the variant names the prelude imports
-    /// from them. A carrier declares no method, so its method table is empty.
+    /// from them, with the methods it declares (`unwrap`, `expect`).
     pub(super) fn seed_carrier_enums(&mut self) {
         let seeds = std::mem::take(&mut self.carrier_seeds);
         self.seed_carrier_enums_from(&seeds);
@@ -580,7 +615,7 @@ impl Checker {
             self.enums.insert(key.clone(), names);
             self.enum_type_params
                 .insert(key.clone(), seed.type_params.clone());
-            self.enum_methods.insert(key.clone(), HashMap::new());
+            self.enum_methods.insert(key.clone(), seed.methods.clone());
             if public {
                 self.enum_names.insert(key);
             } else {
@@ -829,4 +864,14 @@ impl Checker {
             ..instantiate_method(sig, &map)
         })
     }
+}
+
+/// The type of `self` in a method of the `native enum` `name`: the carrier type over the enum's own
+/// type parameters (`T?` for `Option[T]`).
+pub(super) fn carrier_self_ty(name: &str, type_params: &[crate::ast::TypeParam]) -> Ty {
+    let args = type_params
+        .iter()
+        .map(|tp| Ty::Param(tp.name.clone()))
+        .collect();
+    Ty::enum_ty(name.to_string(), args)
 }

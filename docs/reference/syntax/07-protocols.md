@@ -67,10 +67,6 @@ type names it after an import (`import Add from std.ops`). Without the import th
 | `std.path` | `PathLike` |
 | `std.convert` | `From`, `TryFrom`, `Into`, `TryInto` |
 
-`std.prelude` also ships the universe force helpers `unwrap(x: T?) -> T` and
-`expect(x: T!E, msg: str = …) -> T`, visible with no import; both panic on failure. See
-[errors](../syntax/10-errors.md#force-helpers-unwrap-and-expect-prelude).
-
 `Iterator[T]` as a value type (a generator's return type) needs `import Iterator from std.iter`, or
 the qualified `iter.Iterator[T]` after `import std.iter as iter`. The `protocol` declarations in
 `std/*.chz` are the only source of these shapes. The examples below omit the import lines.

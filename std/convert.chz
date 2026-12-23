@@ -26,6 +26,3 @@ protocol Into[T]:
 protocol TryInto[T]:
     # Convert `self` into `T`, or return an error.
     fn try_into(self) -> T!
-
-# The carrier force forms (`unwrap`, `expect`) are prelude functions, so every module sees them
-# with no import line. See `std/prelude.chz`.

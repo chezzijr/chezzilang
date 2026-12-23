@@ -146,9 +146,9 @@ pub const PRELUDE_STRUCTS: [PreludeStruct; 3] = [
 ];
 
 /// TICKET-255 — which [`PRELUDE_STRUCTS`] a graph can build, by position in that list, and whether
-/// it names a bodied method of a prelude `native struct` (`int.from`). The checker and the compiler
-/// skip the method bodies of every prelude struct the graph does not use, and the bodied
-/// native-struct methods when it names none of them.
+/// it names a bodied method of a prelude `native struct` or `native enum` (`int.from`,
+/// `Option.unwrap`). The checker and the compiler skip the method bodies of every prelude struct the
+/// graph does not use, and the bodied native methods when it names none of them.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct PreludeUse([bool; PRELUDE_STRUCTS.len()], bool);
 
@@ -157,7 +157,7 @@ impl PreludeUse {
     pub const ALL: Self = Self([true; PRELUDE_STRUCTS.len()], true);
 
     /// The prelude structs whose [`PreludeStruct::words`] `source` holds, and whether its tokens
-    /// read a bodied prelude native-struct method ([`prelude_native_body_names`]) as a member
+    /// read a bodied prelude native method ([`prelude_native_body_names`]) as a member
     /// (`words.members`): such a method is reached only through a member path (`int.from(x)`,
     /// `T.from(x)`, `?.from`), and `from` alone is the import keyword.
     fn named_in(source: &str, words: &Words) -> Self {
@@ -169,7 +169,7 @@ impl PreludeUse {
         )
     }
 
-    /// True when the graph names a bodied method of a prelude `native struct`.
+    /// True when the graph names a bodied method of a prelude `native struct` or `native enum`.
     pub fn uses_native_bodies(&self) -> bool {
         self.1
     }
@@ -271,7 +271,7 @@ impl ModuleGraph {
         }
     }
 
-    /// True when `lm` is the prelude and the graph names none of its bodied native-struct methods
+    /// True when `lm` is the prelude and the graph names none of its bodied native methods
     /// ([`PreludeUse::uses_native_bodies`]): desugar, the checker and the compiler skip those bodies.
     pub fn skips_prelude_native_bodies(&self, lm: &LoadedModule) -> bool {
         lm.dotted == ["std", "prelude"] && !self.prelude_used.uses_native_bodies()
@@ -533,41 +533,16 @@ pub fn graph_global_binds(graph: &ModuleGraph) -> Vec<Vec<(String, GlobalSource)
     out
 }
 
-/// The import no one wrote that gives every module but the prelude the prelude's universe names:
-/// the [`PRELUDE_STRUCTS`] and its ordinary top-level `fn`s (`unwrap`, `expect`). Every module
-/// resolves it as `import Range, RecvError, Location, unwrap, expect from std.prelude`, so the
-/// checker, compiler and VM carry the names through the ordinary from-import path — a prelude fn is
-/// a universe function exactly as a prelude struct is a universe type. `taken` holds the names the
-/// module already binds itself (its own declaration or an explicit import): those are left out, so
-/// the module shadows the prelude name without binding one slot twice. `Span::NOWHERE` marks the
-/// import as written by no one (no unused-import or duplicate diagnostic).
-pub fn prelude_import(prelude: ModuleId, taken: &HashSet<String>) -> ResolvedImport {
-    let fns = std_module_ast("prelude.chz")
-        .into_iter()
-        .flat_map(|m| m.stmts.iter())
-        .filter_map(|s| {
-            // A native decl is already universe through its `Builtin` id, and a `_` name is private
-            // to its module; neither may ride this import.
-            if let crate::ast::StmtKind::Fn(d) = &s.kind
-                && !d.name.starts_with('_')
-                && !taken.contains(&d.name)
-            {
-                Some((d.name.clone(), None))
-            } else {
-                None
-            }
-        });
-    let names: Vec<(String, Option<String>)> = PRELUDE_STRUCTS
-        .map(|p| (p.name.to_string(), None))
-        .into_iter()
-        .chain(fns)
-        .collect();
+/// The import no one wrote that gives every module but the prelude the [`PRELUDE_STRUCTS`]:
+/// `import Range, RecvError, Location from std.prelude`, with `prelude` the prelude's id.
+/// `Span::NOWHERE` marks it as written by no one (no unused-import or duplicate diagnostic).
+pub fn prelude_import(prelude: ModuleId) -> ResolvedImport {
     ResolvedImport {
         target: prelude,
         import: Import::From {
             path: vec!["std".to_string(), "prelude".to_string()],
-            name_spans: vec![Span::NOWHERE; names.len()],
-            names,
+            names: PRELUDE_STRUCTS.map(|p| (p.name.to_string(), None)).to_vec(),
+            name_spans: vec![Span::NOWHERE; PRELUDE_STRUCTS.len()],
         },
         span: Span::NOWHERE,
     }
@@ -576,8 +551,7 @@ pub fn prelude_import(prelude: ModuleId, taken: &HashSet<String>) -> ResolvedImp
 /// The one-module graph of the test entry points that take a parsed module (`checker::check`,
 /// `compiler::compile_module_standalone`): `stmts` as the entry `<main>` (file 0), after the
 /// always-linked prelude as [`build_graph`] loads it (read once per process). The entry imports
-/// what a real entry imports implicitly ([`prelude_import`], with the entry's own binds
-/// left out of it). With no source text to read
+/// what a real entry imports implicitly ([`prelude_import`]). With no source text to read
 /// names from, every prelude body is kept ([`PreludeUse::ALL`], no skipped fn).
 #[cfg(any(test, feature = "test-api"))]
 pub fn standalone_graph(stmts: &[crate::ast::Stmt]) -> ModuleGraph {
@@ -607,13 +581,7 @@ pub fn standalone_graph(stmts: &[crate::ast::Stmt]) -> ModuleGraph {
                     doc: None,
                 },
                 file: 0,
-                imports: vec![prelude_import(
-                    prelude.id.clone(),
-                    &module_global_binds(&[], stmts, None, &|_, _| true)
-                        .into_iter()
-                        .map(|(name, _)| name)
-                        .collect(),
-                )],
+                imports: vec![prelude_import(prelude.id.clone())],
                 native: None,
             },
         ],
@@ -1407,25 +1375,15 @@ impl Builder {
                 });
             }
         }
-        // TICKET-253 / universe fns: the [`PRELUDE_STRUCTS`] and the prelude's ordinary fns
-        // (`unwrap`, `expect`) are names of `std.prelude` that every module sees with no `import`
-        // line. The one seam that makes it so: each module but the prelude itself resolves
-        // `import Range, RecvError, Location, unwrap, expect from std.prelude`, so the checker,
-        // compiler and VM carry them through the ordinary from-import path. A name the module binds
-        // itself is left out of that import, so a declaration or an explicit import shadows the
-        // prelude name (as a builtin) without binding one slot twice. `Span::NOWHERE` marks the
-        // import as written by no one.
+        // TICKET-253: the [`PRELUDE_STRUCTS`] (`Range`, `RecvError`, `Location`) are structs of
+        // `std.prelude` that every module sees with no `import` line. The one seam that makes it so:
+        // each module but the prelude itself resolves the import `import Range, RecvError, Location
+        // from std.prelude`, so the checker, compiler and VM carry the types through the ordinary
+        // from-import path. `Span::NOWHERE` marks it as written by no one.
         if dotted != ["std".to_string(), "prelude".to_string()] {
             let prelude_path = ["std".to_string(), "prelude".to_string()];
             let file = module_file(&prelude_path, &self.project_root, &self.std_root);
-            // Over-approximate the module's own binds (`holds_slot` true): a name an import *might*
-            // bind must not also come from the prelude, or the two would share one slot.
-            let taken: HashSet<String> =
-                module_global_binds(&resolved, &ast.stmts, None, &|_, _| true)
-                    .into_iter()
-                    .map(|(name, _)| name)
-                    .collect();
-            resolved.push(prelude_import(ModuleId(canonical_or_abs(&file)), &taken));
+            resolved.push(prelude_import(ModuleId(canonical_or_abs(&file))));
         }
         self.on_stack.pop();
         Ok(resolved)
@@ -1685,13 +1643,16 @@ fn shared_std_parse_at(index: usize, dotted: &[String]) -> Option<&'static Share
         .as_ref()
 }
 
-/// The names of the bodied methods of the `native struct` decls of `module`, sorted and deduped.
+/// The names of the bodied methods of the `native struct` and `native enum` decls of `module`, sorted
+/// and deduped.
 fn native_body_names(module: &Module) -> Vec<String> {
     let mut names: Vec<String> = module
         .stmts
         .iter()
         .filter_map(|s| {
-            if let StmtKind::NativeStruct { bodied_methods, .. } = &s.kind {
+            if let StmtKind::NativeStruct { bodied_methods, .. }
+            | StmtKind::NativeEnum { bodied_methods, .. } = &s.kind
+            {
                 Some(bodied_methods)
             } else {
                 None
@@ -1705,7 +1666,8 @@ fn native_body_names(module: &Module) -> Vec<String> {
     names
 }
 
-/// The bodied methods of the embedded prelude's `native struct` decls (`int.from`, `int.try_from`):
+/// The bodied methods of the embedded prelude's `native struct` and `native enum` decls (`int.from`,
+/// `Option.unwrap`):
 /// a graph whose non-prelude sources name none of them skips their bodies ([`PreludeUse`]). Read
 /// from the decls, once per process.
 fn prelude_native_body_names() -> &'static [String] {
