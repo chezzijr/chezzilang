@@ -399,6 +399,37 @@ fn completion_outside_a_member_context_lists_bare_names() {
     assert!(saw, "never received a completion response for id 2");
 }
 
+/// A name that is not in scope sorts last, names its module and carries the edit that imports it.
+#[test]
+fn completion_of_an_unimported_name_carries_the_import() {
+    let (mut stdin, rx, _guard, _init_resp) = start_server();
+    send(
+        &mut stdin,
+        r#"{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file:///nonexistent/chezzi_lsp_auto_import.chz","languageId":"chezzi","version":1,"text":"a := Shar\n"}}}"#,
+    );
+    send(
+        &mut stdin,
+        r#"{"jsonrpc":"2.0","id":2,"method":"textDocument/completion","params":{"textDocument":{"uri":"file:///nonexistent/chezzi_lsp_auto_import.chz"},"position":{"line":0,"character":9}}}"#,
+    );
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    let mut reply = None;
+    while reply.is_none() && std::time::Instant::now() < deadline {
+        match rx.recv_timeout(Duration::from_secs(5)) {
+            Ok(msg) if msg.contains("\"id\":2") => reply = Some(msg),
+            Ok(_) => {}
+            Err(_) => break,
+        }
+    }
+    let reply = reply.expect("a completion response for id 2");
+    for part in [
+        r#""newText":"import Shared from std.concurrency\n""#,
+        r#""sortText":"~Shared""#,
+        r#""description":"std.concurrency""#,
+    ] {
+        assert!(reply.contains(part), "no {part} in {reply}");
+    }
+}
+
 /// Extract the flat `u32` array following `"data":[` in a `semanticTokens/full` JSON-RPC response
 /// body (hand-parsed rather than pulling in a JSON dep just for this one field — `tower-lsp` never
 /// emits nested brackets inside this particular array).

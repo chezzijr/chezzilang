@@ -35,17 +35,12 @@ pub fn signature_help(path: &Path, source: &str, line: u32, character: u32) -> O
     let line_str = super::line_at(source, line)?;
     let char_col = super::utf16_to_char_col(line_str, character);
 
-    // The line's content tokens, in order. Layout tokens carry the position of a content token and
-    // would confuse the bracket walk.
+    // The line's content tokens, in order.
     let toks = lexer::tokenize_lossy(source).0;
     let mut line_toks: Vec<&lexer::Tok> = toks
         .iter()
         .filter(|t| {
-            t.span.line as usize == line as usize + 1
-                && !matches!(
-                    t.kind,
-                    Token::Newline | Token::Indent | Token::Dedent | Token::Eof
-                )
+            t.span.line as usize == line as usize + 1 && super::completion_names::is_content(t)
         })
         .collect();
     line_toks.sort_by_key(|t| t.span.col);

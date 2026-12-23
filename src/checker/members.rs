@@ -348,10 +348,7 @@ impl Checker {
 
     /// The same for a name in the list of an import: what the module exports.
     pub(super) fn record_exports(&self, sig: &ModuleSig) {
-        let mut members = Vec::new();
-        module_members(sig, &mut members);
-        members.sort_by(|a, b| a.name.cmp(&b.name));
-        self.record_members(members);
+        self.record_members(exports_of(sig));
     }
 
     /// The same for a match pattern, `Enum.<placeholder>` or `module.Enum.<placeholder>`.
@@ -377,8 +374,16 @@ impl Checker {
     pub(super) fn record_names(&self, place: NamePlace) {
         let names = self.names_for(place);
         let mut result = self.names_result.borrow_mut();
-        if result.as_ref().is_none_or(|old| old.len() <= names.len()) {
-            *result = Some(names);
+        if result
+            .as_ref()
+            .is_none_or(|old| old.names.len() <= names.len())
+        {
+            let bound = self.names_for(NamePlace::Value);
+            *result = Some(NameList {
+                names,
+                place: Some(place),
+                bound: bound.into_iter().map(|n| n.name).collect(),
+            });
         }
     }
 
@@ -502,7 +507,7 @@ impl Checker {
 
 /// Where the placeholder of a bare-name probe stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum NamePlace {
+pub enum NamePlace {
     /// An expression: every visible name.
     Value,
     /// An annotation or a type argument: types, and modules that hold types.
@@ -511,6 +516,14 @@ pub(super) enum NamePlace {
     Protocol,
     /// The head of a `match` pattern: types, modules and imported variants.
     Pattern,
+}
+
+/// [`module_members`], sorted.
+pub(super) fn exports_of(sig: &ModuleSig) -> Vec<Member> {
+    let mut members = Vec::new();
+    module_members(sig, &mut members);
+    members.sort_by(|a, b| a.name.cmp(&b.name));
+    members
 }
 
 /// A module's published surface: every exported slot (fn / value / const) and type.

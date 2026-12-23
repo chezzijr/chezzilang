@@ -43,6 +43,11 @@ module exports. Bare names fit the place:
 | a `match` pattern | types, modules, imported variants |
 | a comment, string text, a name being declared | nothing |
 
+**Auto-import.** From three letters on, the list also has names that are not in scope, below the ones
+that are, each with its module. Accepting `Shared` adds `import Shared from std.concurrency`, or extends an
+import of that module above the cursor. `import sq|` offers `sqrt` and completes the whole statement. The
+names are those of every `std.*` module and of up to 300 project and dependency modules, as saved on disk.
+
 **Go to definition** (`textDocument/definition`, Neovim's `gd`) jumps to the declaration of the
 symbol under the cursor: a local, parameter, loop/pattern binding, top-level `let`/`const`, free
 function, struct, enum, variant, module member or import binding, across modules (the target module

@@ -1584,7 +1584,7 @@ struct Checker {
     members_result: std::cell::RefCell<Option<Vec<Member>>>,
     /// The names that may replace a placeholder with no dot before it, sorted; a cell like
     /// `members_result`.
-    names_result: std::cell::RefCell<Option<Vec<NameHit>>>,
+    names_result: std::cell::RefCell<Option<NameList>>,
     /// The parameters the call around the placeholder can still take by name (`port=`).
     labels_result: std::cell::RefCell<Option<Vec<NameHit>>>,
     /// EDITOR INLAY HINTS (LSP): collect each call argument's declared parameter name (`false` for an
@@ -1676,7 +1676,7 @@ mod infer_access;
 mod infer_ops;
 pub mod json_decode;
 mod members;
-use members::NamePlace;
+pub use members::NamePlace;
 mod method_call;
 mod pattern;
 mod resolve;

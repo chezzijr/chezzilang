@@ -33,10 +33,6 @@ const LINE_ENDS: [&str; 11] = [
     "(): pass",
 ];
 
-/// How many ends may parse and still not reach the placeholder before the probe gives up. A name being
-/// declared (`fn g(al|`) is never reached, and each try is a whole check of the buffer.
-const MAX_MISSES: usize = 2;
-
 /// The members of the expression before the `.` under the cursor, filtered by the identifier prefix
 /// already typed and sorted by name (the checker's list is already sorted). Empty when the cursor is
 /// not in a member context, the code up to the cursor does not parse, or the receiver has no members.
@@ -51,22 +47,34 @@ pub fn completion(path: &Path, source: &str, line: u32, character: u32) -> Vec<M
         return Vec::new();
     };
     let prefix: String = chars[start..char_col].iter().collect();
+    members(path, source, line, start, &prefix)
+}
+
+/// The members that start with `prefix` and may replace the name at char `start` of `line`.
+pub(super) fn members(
+    path: &Path,
+    source: &str,
+    line: u32,
+    start: usize,
+    prefix: &str,
+) -> Vec<Member> {
     probe(path, source, line, start, crate::checker::members_at)
+        .unwrap_or_default()
         .into_iter()
-        .filter(|m| m.name.starts_with(&prefix))
+        .filter(|m| m.name.starts_with(prefix))
         .collect()
 }
 
 /// What `read` finds at the placeholder that replaces the whole name at char `start` of the 0-based
-/// `line` (`p.ma|g()` probes `p.<placeholder>()`). Empty when the code up to the cursor does not
+/// `line` (`p.ma|g()` probes `p.<placeholder>()`). `None` when the code up to the cursor does not
 /// parse or the checker never reaches the placeholder.
 pub(super) fn probe<T: Send + 'static>(
     path: &Path,
     source: &str,
     line: u32,
     start: usize,
-    read: fn(&ModuleGraph) -> Option<Vec<T>>,
-) -> Vec<T> {
+    read: fn(&ModuleGraph) -> Option<T>,
+) -> Option<T> {
     let path = path.to_path_buf();
     let source = source.to_string();
     crate::on_frontend_stack(move || probe_inner(&path, &source, line as usize, start, read))
@@ -80,8 +88,8 @@ fn probe_inner<T>(
     source: &str,
     line0: usize,
     start: usize,
-    read: fn(&ModuleGraph) -> Option<Vec<T>>,
-) -> Vec<T> {
+    read: fn(&ModuleGraph) -> Option<T>,
+) -> Option<T> {
     let lines: Vec<&str> = source.lines().collect();
     // `lines()` has no entry for the empty line after a trailing newline.
     let chars: Vec<char> = lines.get(line0).unwrap_or(&"").chars().collect();
@@ -96,10 +104,9 @@ fn probe_inner<T>(
     let above: String = lines[..line0].iter().map(|l| format!("{l}\n")).collect();
     let below = lines.get(line0 + 1..).unwrap_or_default().join("\n");
     if !is_code(&format!("{above}{head}{PROBE_BINDER}")) {
-        return Vec::new();
+        return None;
     }
     let ask = |text: &str| read(&super::editor_graph(path, text).ok()?);
-    let mut misses = 0;
     let indent: String = head.chars().take_while(|c| c.is_whitespace()).collect();
     // `f(a=1, <placeholder>)`: only a named argument may follow one. The rest of the line goes last:
     // an editor closes a quote (`"got {xs.|"`) before the hole is closed.
@@ -112,18 +119,18 @@ fn probe_inner<T>(
     for tail in tails {
         for name in &names {
             let probed = format!("{head}{name}{tail}");
-            // The line needs no end: the checker's answer is final, also when it is "nothing here".
             let whole = format!("{above}{probed}\n{below}");
-            if parses(&whole) {
-                return ask(&whole).unwrap_or_default();
-            }
             let closers = open_ends(&probed).unwrap_or_default();
             // The brackets and strings opened on the lines above, too.
             let all_closers = open_ends(&format!("{above}{probed}")).unwrap_or_default();
             let ends = LINE_ENDS.map(|end| end.replace('\n', &format!("\n{indent}    ")));
-            let texts = ends
-                .iter()
-                .map(|end| format!("{above}{probed}{closers}{end}\n{below}"))
+            // The answer on the first text that parses is final, also when it is "nothing fits here":
+            // a name being declared (`fn g(al|`) is never reached, and each try checks the whole buffer.
+            let mut texts = std::iter::once(whole)
+                .chain(
+                    ends.iter()
+                        .map(|end| format!("{above}{probed}{closers}{end}\n{below}")),
+                )
                 .chain(
                     ends.iter()
                         .filter(|_| all_closers != closers)
@@ -134,21 +141,12 @@ fn probe_inner<T>(
                     let rest = open_ends(&kept).unwrap_or_default();
                     format!("{kept}\n{rest}")
                 }));
-            for text in texts {
-                if !parses(&text) {
-                    continue;
-                }
-                match ask(&text) {
-                    Some(found) => return found,
-                    None => misses += 1,
-                }
-                if misses == MAX_MISSES {
-                    return Vec::new();
-                }
+            if let Some(text) = texts.find(|t| parses(t)) {
+                return ask(&text);
             }
         }
     }
-    Vec::new()
+    None
 }
 
 /// Is the placeholder that ends `text` a name, not part of a comment or of a string? Also `false`

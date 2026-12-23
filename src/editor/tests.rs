@@ -3028,3 +3028,222 @@ fn completion_import_names() {
     std::fs::remove_dir_all(&dir).unwrap();
     assert!(failed.is_empty(), "{}", failed.join("\n"));
 }
+
+/// `src` with the item `label` (from `module`) accepted at its `|`: the whole name under the cursor is
+/// replaced, and the import edit is applied. `None` when it is not offered.
+fn accept(path: &Path, src: &str, label: &str, module: Option<&str>) -> Option<String> {
+    let at = src.find('|').expect("a cursor");
+    let src = src.replacen('|', "", 1);
+    let line = src[..at].matches('\n').count();
+    let line_start = src[..at].rfind('\n').map_or(0, |n| n + 1);
+    let item = completions(path, &src, line as u32, (at - line_start) as u32)
+        .into_iter()
+        .find(|c| c.label == label && c.module.as_deref() == module)?;
+    let (start, end) = match item.replace {
+        Some((s, e)) => (line_start + s as usize, line_start + e as usize),
+        None => {
+            let word = |c: char| crate::lexer::is_word(c);
+            let before = src[..at].trim_end_matches(word).len();
+            (before, src.len() - src[at..].trim_start_matches(word).len())
+        }
+    };
+    let new = item.insert_text.unwrap_or(item.label);
+    let mut out = format!("{}{new}{}", &src[..start], &src[end..]);
+    if let Some(edit) = item.import {
+        let line_at: usize = out
+            .split_inclusive('\n')
+            .take(edit.line as usize)
+            .map(str::len)
+            .sum();
+        out.insert_str(line_at + edit.col as usize, &edit.text);
+    }
+    Some(out)
+}
+
+/// Accepting a name that is not in scope gives a buffer where the name resolves.
+#[test]
+fn completion_auto_import() {
+    let conc = Some("std.concurrency");
+    let cases = [
+        // No import yet.
+        (
+            "a := Shar|(1)\n",
+            "Shared",
+            conc,
+            "import Shared from std.concurrency\na := Shared(1)\n",
+        ),
+        // An import of the module is extended, with an alias too.
+        (
+            "import Atomic from std.concurrency\na := Shar|(1)\nb := Atomic(1)\n",
+            "Shared",
+            conc,
+            "import Atomic, Shared from std.concurrency\na := Shared(1)\nb := Atomic(1)\n",
+        ),
+        (
+            "import Atomic as At from std.concurrency\nimport util\na := Shar|(1)\n",
+            "Shared",
+            conc,
+            "import Atomic as At, Shared from std.concurrency\nimport util\na := Shared(1)\n",
+        ),
+        // After the last import above.
+        (
+            "import util\n\nfn f():\n    print(Shar|(1))\n",
+            "Shared",
+            conc,
+            "import util\nimport Shared from std.concurrency\n\nfn f():\n    print(Shared(1))\n",
+        ),
+        // A header comment stays first; the comment of the first function stays on it.
+        (
+            "#!/usr/bin/env chezzi\n# header\n\n# doc\nfn f():\n    print(Shar|(1))\n",
+            "Shared",
+            conc,
+            "#!/usr/bin/env chezzi\n# header\n\nimport Shared from std.concurrency\n# doc\nfn f():\n    print(Shared(1))\n",
+        ),
+        // A project module, and one name in two modules.
+        (
+            "a := help|()\n",
+            "helper",
+            Some("util"),
+            "import helper from util\na := helper()\n",
+        ),
+        (
+            "a := help|()\n",
+            "helper",
+            Some("sub.other"),
+            "import helper from sub.other\na := helper()\n",
+        ),
+        // A type, a bound.
+        (
+            "fn f(a: Conf|):\n    pass\n",
+            "Config",
+            Some("util"),
+            "import Config from util\nfn f(a: Config):\n    pass\n",
+        ),
+        (
+            "fn f[T: Show|](a: T):\n    pass\n",
+            "Shown",
+            Some("util"),
+            "import Shown from util\nfn f[T: Shown](a: T):\n    pass\n",
+        ),
+        // The whole import statement.
+        (
+            "import sq|\n",
+            "sqrt",
+            Some("std.math"),
+            "import sqrt from std.math\n",
+        ),
+        (
+            "import h|\n",
+            "helper",
+            Some("util"),
+            "import helper from util\n",
+        ),
+    ];
+    let dir = member_grid_dir("auto_import");
+    std::fs::create_dir_all(dir.join("sub")).unwrap();
+    std::fs::write(
+        dir.join("sub/other.chz"),
+        "fn helper() -> int:\n    return 2\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("broken.chz"), "fn half(:\n").unwrap();
+    let back = "import own from main\nfn back_to_main():\n    pass\n";
+    std::fs::write(dir.join("back.chz"), back).unwrap();
+    // It parses, but it does not load.
+    std::fs::write(dir.join("lost.chz"), "import x from nowhere\n").unwrap();
+    let main = dir.join("main.chz");
+    std::fs::write(&main, "fn own():\n    pass\n").unwrap();
+    let mut failed = Vec::new();
+    for (src, label, module, want) in cases {
+        match accept(&main, src, label, module) {
+            Some(got) if got == want => {
+                let errors: Vec<String> = diagnostics(&main, &got)
+                    .into_iter()
+                    .filter(|d| d.severity == Severity::Error)
+                    .map(|d| d.message)
+                    .collect();
+                if !errors.is_empty() {
+                    failed.push(format!("{src:?}: {errors:?}"));
+                }
+            }
+            got => failed.push(format!("{src:?}: {got:?}")),
+        }
+    }
+    // Not offered: too few letters, a name in scope, a value in a type, a type in a bound, a private
+    // name, a name being declared, a string.
+    for (src, label) in [
+        ("a := Sh|\n", "Shared"),
+        ("import Shared from std.concurrency\na := Shar|\n", "Shared"),
+        ("fn helper():\n    pass\nhelp|\n", "helper"),
+        ("a: help|\n", "helper"),
+        ("fn f[T: Conf|](a: T):\n    pass\n", "Config"),
+        ("a := _ToJ|\n", "_ToJson"),
+        ("fn help|():\n    pass\n", "helper"),
+        ("a := \"help|\"\n", "helper"),
+        ("import |\n", "helper"),
+        // A protocol is no value, a name is bound once, and a module that imports this file cannot be
+        // imported here.
+        ("a := Show|\n", "Shown"),
+        (
+            "fn Config():\n    pass\nfn f(a: Conf|):\n    pass\n",
+            "Config",
+        ),
+        ("import help| as h\n", "helper"),
+        ("a := back|\n", "back_to_main"),
+    ] {
+        for module in ["util", "back", "std.concurrency", "std.json"] {
+            if let Some(got) = accept(&main, src, label, Some(module)) {
+                failed.push(format!("{src:?} offers {label} from {module}: {got:?}"));
+            }
+        }
+    }
+    // A saved change of a project module is seen, also in one that only imports it.
+    let offered = |name: &str, module: &str| {
+        accept(&main, &format!("a := {name}|\n"), name, Some(module)).is_some()
+    };
+    let mut at = std::time::SystemTime::now();
+    let mut save = |file: &str, text: &str| {
+        at += std::time::Duration::from_secs(5);
+        std::fs::write(dir.join(file), text).unwrap();
+        let file = std::fs::File::options()
+            .append(true)
+            .open(dir.join(file))
+            .unwrap();
+        file.set_modified(at).unwrap();
+    };
+    save("user.chz", "import util\nfn uses_util():\n    pass\n");
+    assert!(offered("uses_util", "user") && !offered("fresh_name", "util"));
+    save("util.chz", "fn fresh_name(:\n");
+    assert!(!offered("uses_util", "user"), "its import does not parse");
+    save("util.chz", "fn fresh_name():\n    pass\n");
+    assert!(offered("uses_util", "user") && offered("fresh_name", "util"));
+    // A module that cannot be imported hides no other one, and a cause outside the project neither.
+    std::fs::create_dir_all(dir.join("std")).unwrap();
+    for file in [
+        "my-tool.chz",
+        "01_intro.chz",
+        "match.chz",
+        "std.chz",
+        "std/math.chz",
+    ] {
+        save(file, "fn odd_one():\n    pass\n");
+    }
+    for i in 0..9 {
+        save(
+            &format!("lost{i}.chz"),
+            "import x from nowhere\nfn odd_one():\n    pass\n",
+        );
+    }
+    save("late.chz", "fn late_name():\n    pass\n");
+    assert!(offered("late_name", "late") && offered("fresh_name", "util"));
+    let odd = completions(&main, "a := odd_one\n", 0, 12);
+    assert!(odd.is_empty(), "{odd:?}");
+    let paths = completions(&main, "import \n", 0, 7);
+    let paths = comp_labels(&paths);
+    for bad in ["my-tool", "01_intro", "match", "std"] {
+        assert!(!paths.contains(&bad), "{bad} is no import path");
+    }
+    assert_eq!(paths.iter().filter(|p| **p == "std.math").count(), 1);
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+}

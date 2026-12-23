@@ -570,19 +570,65 @@ pub enum NameKind {
 /// placeholder (a comment, a string, or a name being declared). Runs the same deps-first pass as
 /// [`hover_type`], on the dedicated front-end stack.
 #[allow(dead_code)]
-pub fn names_at(graph: &ModuleGraph) -> Option<Vec<NameHit>> {
+pub fn names_at(graph: &ModuleGraph) -> Option<NameList> {
     crate::on_frontend_stack_scoped(move || {
         let mut c = Checker::new();
         c.placeholder_probe = true;
         c.run_graph_pass(graph, false);
         let labels = c.labels_result.into_inner();
-        let names = c.names_result.into_inner();
-        if labels.is_none() && names.is_none() {
+        let list = c.names_result.into_inner();
+        if labels.is_none() && list.is_none() {
             return None;
         }
-        let mut out = labels.unwrap_or_default();
-        out.extend(names.unwrap_or_default());
-        Some(out)
+        let mut list = list.unwrap_or_default();
+        list.names.splice(0..0, labels.unwrap_or_default());
+        Some(list)
+    })
+}
+
+/// The answer of [`names_at`].
+#[derive(Default)]
+pub struct NameList {
+    pub names: Vec<NameHit>,
+    /// What the place takes; `None` where only a parameter name may stand (`f(a=1, |`).
+    pub place: Option<NamePlace>,
+    /// Every name bound at the place, also the ones that do not fit it (a function in a type).
+    pub bound: std::collections::HashSet<String>,
+}
+
+/// One name a module exports, for auto-import.
+#[derive(Debug, Clone)]
+pub struct Export {
+    /// The module's dotted path, as the entry's import spells it.
+    pub module: String,
+    pub member: Member,
+    /// Whether the name is a protocol, the only type a bound takes.
+    pub protocol: bool,
+}
+
+/// Editor-tooling introspection (LSP auto-import): what every module that the entry imports exports.
+#[allow(dead_code)]
+pub fn exports_at(graph: &ModuleGraph) -> Vec<Export> {
+    crate::on_frontend_stack_scoped(move || {
+        let mut c = Checker::new();
+        c.run_graph_pass(graph, false);
+        let entry = graph.modules.iter().find(|m| m.id == graph.entry);
+        entry
+            .iter()
+            .flat_map(|m| &m.imports)
+            // The prelude's import is one nobody wrote.
+            .filter(|i| !i.span.is_nowhere())
+            .filter_map(|i| Some((module_label(&i.import), c.module_sigs.get(&i.target)?)))
+            .flat_map(|(module, sig)| {
+                members::exports_of(sig)
+                    .into_iter()
+                    .map(move |member| Export {
+                        module: module.clone(),
+                        protocol: sig.protocol_defs.contains_key(&member.name),
+                        member,
+                    })
+            })
+            .collect()
     })
 }
 

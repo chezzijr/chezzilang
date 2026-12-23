@@ -5,10 +5,12 @@
 //! 1. **Import** — a line that starts with `import`. A module path lists the ONE module index: every
 //!    embedded `std/**/*.chz`, the native std module names, and the project/dependency `.chz` files
 //!    under the package roots; the item carries a `textEdit` range so a dotted path replaces what was
-//!    typed, not just its last segment. A name before `from` lists what that module exports.
+//!    typed, not just its last segment. A name before `from` lists what that module exports, and one
+//!    with no `from` yet lists every export ([`super::completion_imports`]).
 //! 2. **Member** — a `.` or `?.` before the typed prefix ([`super::completion`]).
 //! 3. **Bare name** — what [`crate::checker::names_at`] records at the placeholder: every visible name
 //!    in an expression, types in a type, protocols in a bound, and the labels of a call's parameters.
+//!    From three letters on, the names that need an import follow.
 
 use std::path::Path;
 
@@ -39,10 +41,22 @@ pub struct Completion {
     pub insert_text: Option<String>,
     /// 0-based UTF-16 range on the cursor line this item replaces (the typed import path).
     pub replace: Option<(u32, u32)>,
+    /// The module a name that is not in scope comes from.
+    pub module: Option<String>,
+    /// The edit above the cursor's line that imports the name.
+    pub import: Option<ImportEdit>,
+}
+
+/// Text to insert at a 0-based line and UTF-16 column.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImportEdit {
+    pub line: u32,
+    pub col: u32,
+    pub text: String,
 }
 
 impl Completion {
-    fn from_member(m: Member) -> Self {
+    pub(super) fn from_member(m: Member) -> Self {
         let kind = match m.kind {
             MemberKind::Field => CompletionKind::Field,
             MemberKind::Method => CompletionKind::Method,
@@ -59,6 +73,8 @@ impl Completion {
             doc: m.doc,
             insert_text: None,
             replace: None,
+            module: None,
+            import: None,
         }
     }
 
@@ -86,6 +102,8 @@ impl Completion {
             doc: None,
             insert_text: None,
             replace: None,
+            module: None,
+            import: None,
         }
     }
 }
@@ -126,13 +144,9 @@ fn import_completions(
 ) -> Option<Vec<Completion>> {
     use crate::lexer::{self, Token};
     let toks = lexer::tokenize_lossy(source).0;
-    let mut line_toks = toks.iter().filter(|t| {
-        t.span.line as usize == line0 + 1
-            && !matches!(
-                t.kind,
-                Token::Newline | Token::Indent | Token::Dedent | Token::Eof
-            )
-    });
+    let mut line_toks = toks
+        .iter()
+        .filter(|t| t.span.line as usize == line0 + 1 && is_content(t));
     let kw_tok = line_toks.next()?;
     if kw_tok.kind != Token::Import {
         return None;
@@ -155,19 +169,9 @@ fn import_completions(
             match last.map(|t| &t.kind) {
                 // A name of the list, whose module is known.
                 None | Some(Token::Comma) if from.is_some() => {
-                    let hits = super::completion::probe(
-                        entry,
-                        source,
-                        line0 as u32,
-                        start,
-                        crate::checker::members_at,
-                    );
-                    return Some(
-                        hits.into_iter()
-                            .filter(|m| m.name.starts_with(&prefix))
-                            .map(Completion::from_member)
-                            .collect(),
-                    );
+                    let members =
+                        super::completion::members(entry, source, line0 as u32, start, &prefix);
+                    return Some(members.into_iter().map(Completion::from_member).collect());
                 }
                 None | Some(Token::Dot) => import_end,
                 Some(Token::Ident(_)) => {
@@ -195,18 +199,29 @@ fn import_completions(
     }
     let prefix: String = chars[start..char_col].iter().collect();
     let replace = (utf16_at(&chars, start), utf16_at(&chars, end));
-    let items = module_index(entry)
-        .into_iter()
+    let modules = module_index(entry);
+    let mut items: Vec<Completion> = modules
+        .iter()
+        .map(|m| &m.path)
         .filter(|m| m.starts_with(&prefix))
         .map(|m| Completion {
             label: m.clone(),
             kind: CompletionKind::Module,
             detail: None,
             doc: None,
-            insert_text: Some(m),
+            insert_text: Some(m.clone()),
             replace: Some(replace),
+            module: None,
+            import: None,
         })
         .collect();
+    // A whole statement fits only where nothing follows the name (`import sq| as s`).
+    let alone = toks.iter().all(|t| col(t) < end);
+    if from.is_none() && alone && !prefix.contains('.') {
+        items.extend(super::completion_imports::import_statements(
+            entry, modules, &prefix, replace,
+        ));
+    }
     Some(items)
 }
 
@@ -220,11 +235,27 @@ fn name_completions(
 ) -> Vec<Completion> {
     let chars: Vec<char> = line_str.chars().collect();
     let (prefix, start) = name_prefix(&chars, char_col);
-    super::completion::probe(entry, source, line, start, crate::checker::names_at)
+    let Some(list) = super::completion::probe(entry, source, line, start, crate::checker::names_at)
+    else {
+        return Vec::new();
+    };
+    let unimported =
+        super::completion_imports::unimported_names(entry, source, line as usize, &prefix, &list);
+    list.names
         .into_iter()
         .filter(|h| h.name.starts_with(&prefix))
         .map(Completion::from_name)
+        .chain(unimported)
         .collect()
+}
+
+/// Is `tok` written in the source? A layout token carries the position of a content token.
+pub(super) fn is_content(tok: &crate::lexer::Tok) -> bool {
+    use crate::lexer::Token;
+    !matches!(
+        tok.kind,
+        Token::Newline | Token::Indent | Token::Dedent | Token::Eof
+    )
 }
 
 /// The identifier characters immediately before the cursor and the index where they start.
@@ -241,7 +272,7 @@ fn name_prefix(chars: &[char], char_col: usize) -> (String, usize) {
 }
 
 /// The UTF-16 code-unit offset of char index `idx` on this line.
-fn utf16_at(chars: &[char], idx: usize) -> u32 {
+pub(super) fn utf16_at(chars: &[char], idx: usize) -> u32 {
     chars.iter().take(idx).map(|c| c.len_utf16() as u32).sum()
 }
 
@@ -250,20 +281,30 @@ fn utf16_at(chars: &[char], idx: usize) -> u32 {
 /// stall the server for seconds; past the cap the list is partial but the request stays bounded.
 const MAX_INDEX_ENTRIES: usize = 20_000;
 
+/// One importable module.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct ModuleEntry {
+    /// The dotted path an import writes.
+    pub path: String,
+    /// The file of a project or dependency module; `None` for std.
+    pub file: Option<std::path::PathBuf>,
+}
+
 /// Every importable module path: embedded `std.*`, native std names, the ENTRY package's `.chz`
 /// files, and each of its DIRECT dependencies' modules under the dependency's alias. A dependency's
 /// own modules and a transitive dependency are not importable by this package, so listing them
 /// (as walking every package did) offered paths `chezzi check` rejects.
-fn module_index(entry: &Path) -> Vec<String> {
+pub(super) fn module_index(entry: &Path) -> Vec<ModuleEntry> {
     let mut out = std::collections::BTreeSet::new();
     let mut budget = MAX_INDEX_ENTRIES;
+    let std_module = |path| ModuleEntry { path, file: None };
     for (rel, _) in crate::native::std_embed::STD_FILES {
         if let Some(stem) = rel.strip_suffix(".chz") {
-            out.insert(format!("std.{}", stem.replace('/', ".")));
+            out.insert(std_module(format!("std.{}", stem.replace('/', "."))));
         }
     }
     for (name, _) in crate::native::MODULES {
-        out.insert((*name).to_string());
+        out.insert(std_module((*name).to_string()));
     }
     let root = crate::resolver::find_root(entry);
     match crate::packages::load_project(&root) {
@@ -280,12 +321,19 @@ fn module_index(entry: &Path) -> Vec<String> {
     out.into_iter().collect()
 }
 
+/// Can `word` be a segment of an import path?
+fn is_name(word: &str) -> bool {
+    use crate::lexer::Token;
+    let toks = crate::lexer::tokenize(word).unwrap_or_default();
+    matches!(toks.first().map(|t| &t.kind), Some(Token::Ident(w)) if w == word)
+}
+
 /// Add every `.chz` file under `dir` to `out`, dotted and prefixed, until `budget` runs out. Skips
 /// hidden and generated directories (`target`, `.worktrees`, `vendor`, `node_modules`).
 fn collect_modules(
     dir: &Path,
     prefix: &str,
-    out: &mut std::collections::BTreeSet<String>,
+    out: &mut std::collections::BTreeSet<ModuleEntry>,
     budget: &mut usize,
 ) {
     let Ok(entries) = std::fs::read_dir(dir) else {
@@ -299,6 +347,11 @@ fn collect_modules(
         let path = entry.path();
         let name = entry.file_name();
         let name = name.to_string_lossy();
+        let stem = name.strip_suffix(".chz").unwrap_or(&name);
+        // `import my-tool` is no import, and `std` names the standard library, never a project file.
+        if !is_name(stem) || (prefix.is_empty() && stem == "std") {
+            continue;
+        }
         if path.is_dir() {
             if name.starts_with('.')
                 || matches!(name.as_ref(), "target" | "vendor" | "node_modules")
@@ -312,12 +365,15 @@ fn collect_modules(
             };
             collect_modules(&path, &next, out, budget);
         } else if let Some(stem) = name.strip_suffix(".chz") {
-            let dotted = if prefix.is_empty() {
+            let module = if prefix.is_empty() {
                 stem.to_string()
             } else {
                 format!("{prefix}.{stem}")
             };
-            out.insert(dotted);
+            out.insert(ModuleEntry {
+                path: module,
+                file: Some(path),
+            });
         }
     }
 }

@@ -366,7 +366,8 @@ impl LanguageServer for Backend {
     /// members of an expression before a `.`, or the bare names visible at the cursor. All real
     /// work is `chezzi::editor::completions`; this maps its rows to protocol items, including the
     /// same Markdown rendering hover uses (a std doc may carry a fence or a bare `Heap[T]`) and a
-    /// `textEdit` for an import path (so the whole dotted path is replaced, not its last segment).
+    /// `textEdit` for an import path (so the whole dotted path is replaced, not its last segment). A
+    /// name that is not in scope sorts last and carries the edit that imports it.
     async fn completion(&self, params: CompletionParams) -> Result<Option<CompletionResponse>> {
         let uri = params.text_document_position.text_document.uri;
         let pos = params.text_document_position.position;
@@ -404,7 +405,18 @@ impl LanguageServer for Backend {
                             new_text: c.insert_text.unwrap_or_default(),
                         })
                     });
+                    let import = c.import.map(|e| {
+                        let at = Position::new(e.line, e.col);
+                        vec![TextEdit::new(Range::new(at, at), e.text)]
+                    });
                     CompletionItem {
+                        // `~` sorts after every letter: a name in scope comes first.
+                        sort_text: c.module.as_ref().map(|_| format!("~{}", c.label)),
+                        label_details: c.module.map(|m| CompletionItemLabelDetails {
+                            detail: None,
+                            description: Some(m),
+                        }),
+                        additional_text_edits: import,
                         label: c.label,
                         kind: Some(kind),
                         detail: c.detail,
