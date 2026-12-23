@@ -279,6 +279,7 @@ pub(super) fn expand_generated_members(
                 .iter()
                 .map(|&i| Job {
                     span: marked[plans[i].marked].sig.name_span,
+                    module: entry,
                     args: vec![plans[i].sig.clone(), plans[i].item.clone()],
                 })
                 .collect();

@@ -1792,6 +1792,7 @@ mod tests {
             prelude_used: crate::resolver::PreludeUse::ALL,
             skipped_fns: std::collections::HashMap::new(),
             spelled_members: None,
+            words: std::collections::HashMap::new(),
             modules: vec![LoadedModule {
                 id,
                 dotted: vec![],
@@ -1813,6 +1814,7 @@ mod tests {
             prelude_used: crate::resolver::PreludeUse::ALL,
             skipped_fns: std::collections::HashMap::new(),
             spelled_members: None,
+            words: std::collections::HashMap::new(),
             modules: vec![LoadedModule {
                 id,
                 dotted: vec![],

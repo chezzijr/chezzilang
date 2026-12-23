@@ -228,6 +228,9 @@ pub struct ModuleGraph {
     /// it, so no call can reach it. `None` for a graph built without source text (the test entry
     /// points and [`standalone_graph`]), where every default is kept.
     pub spelled_members: Option<HashSet<String>>,
+    /// The identifier words of each module's source, keyed by file id: [`unreached_std_fns`] reads
+    /// them again when a macro's output names a skipped fn ([`ModuleGraph::note_words`]).
+    pub(crate) words: HashMap<u32, Words>,
 }
 
 /// TICKET-265 — the top-level fns of one std module that the program does not reach. The one owner
@@ -282,15 +285,44 @@ impl ModuleGraph {
         lm.dotted == ["std", "prelude"] && !self.prelude_used.uses_native_bodies()
     }
 
-    /// Record member names the source text does not spell, as [`build_graph_impl`] records the
-    /// spelled ones: a macro can build a member access from a string, after the sources were read.
-    /// Without this the checker accepts the call and the body it runs is never compiled.
-    pub fn note_members(&mut self, names: impl IntoIterator<Item = String>) {
-        for name in names {
-            self.prelude_used.1 |= prelude_native_body_names().contains(&name);
-            if let Some(spelled) = &mut self.spelled_members {
-                spelled.insert(name);
+    /// Record that `modules[module]` receives code whose names are all in `text` (a macro's output),
+    /// as [`resolve_graph`] records the names in the sources: a macro can build a name that no source
+    /// spells, and the body it reaches must be compiled. Every run of identifier characters counts as
+    /// a name and as a member, so this can keep a body the program never reaches.
+    pub fn note_words(&mut self, module: usize, text: &str) {
+        let mut names: Vec<String> = text
+            .split(|c| !crate::lexer::is_word(c))
+            .filter(|w| !w.is_empty())
+            .map(str::to_string)
+            .collect();
+        names.sort();
+        names.dedup();
+        let noted = Words {
+            members: names,
+            ..Words::default()
+        };
+        self.prelude_used.add(PreludeUse::named_in(text, &noted));
+        // Only a word that names a skipped fn can change the reach set.
+        let words = self.words.entry(self.modules[module].file).or_default();
+        let known = words.at.len();
+        for name in &noted.members {
+            if self.skipped_fns.values().any(|s| s.skips(name))
+                && !words
+                    .at
+                    .iter()
+                    .any(|(_, r)| words.text[r.clone()] == **name)
+            {
+                let start = words.text.len();
+                words.text.push_str(name);
+                // Line 0 is before every statement, so the word is a root of its module.
+                words.at.push((0, start..words.text.len()));
             }
+        }
+        if words.at.len() > known {
+            self.skipped_fns = unreached_std_fns(&self.modules, &self.entry, &self.words);
+        }
+        if let Some(spelled) = &mut self.spelled_members {
+            spelled.extend(noted.members);
         }
     }
 
@@ -592,6 +624,7 @@ pub fn standalone_graph(stmts: &[crate::ast::Stmt]) -> ModuleGraph {
         prelude_used: PreludeUse::ALL,
         skipped_fns: HashMap::new(),
         spelled_members: None,
+        words: HashMap::new(),
         modules: vec![
             prelude.clone(),
             LoadedModule {
@@ -1000,6 +1033,7 @@ pub(super) fn resolve_graph(
         prelude_used,
         skipped_fns,
         spelled_members: Some(spelled_members),
+        words,
     };
     // ENTRY-LAST BACKSTOP: every positional-entry consumer (compiler `entry_idx = modules.len()-1`,
     // the VM's `entry_home() = modules.last()`) derives the entry as the FINAL module, so the

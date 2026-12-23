@@ -128,7 +128,6 @@ fn expand_impl(
             for (_, line) in &entries {
                 report(line);
             }
-            note_spliced_members(graph, entry);
             return Ok(());
         };
         let calls = calls_named(&mut graph.modules[entry].ast.stmts, &name);
@@ -144,6 +143,7 @@ fn expand_impl(
             .iter()
             .map(|c| Job {
                 span: c.span,
+                module: entry,
                 args: quote_args(&c.args),
             })
             .collect();
@@ -284,18 +284,6 @@ fn refuse_nested_macros(stmts: &mut [Stmt]) -> Result<(), ResolveError> {
         }
     }
     Ok(())
-}
-
-/// Tell the graph every member name of the expanded entry: a spliced one may be in no source text.
-fn note_spliced_members(graph: &mut ModuleGraph, entry: usize) {
-    let mut names = Vec::new();
-    visit_exprs_in_block_all(&mut graph.modules[entry].ast.stmts, &mut |e| {
-        if let ExprKind::Field { name, .. } | ExprKind::OptChain { name, .. } = &e.kind {
-            names.push(name.clone());
-        }
-        true
-    });
-    graph.note_members(names);
 }
 
 /// The first `MacroCall` in source order, cloned out of the tree.
@@ -495,6 +483,8 @@ fn declares_fn(stmts: &[Stmt], name: &str) -> bool {
 /// `std.meta` values. `span` is where a decode or run fault is reported.
 struct Job {
     span: Span,
+    /// The module that receives the result.
+    module: usize,
     args: Vec<Expr>,
 }
 
@@ -521,10 +511,11 @@ fn quote_args(args: &[Expr]) -> Vec<Expr> {
 ///
 /// Compiling the reduced graph and starting a VM is ~12 ms of a ~16 ms call site, so N call sites of
 /// one macro share one compile (productionization item 4). Each job's arguments are embedded in the
-/// driver, so jobs must belong to the same macro spelling.
+/// driver, so jobs must belong to the same macro spelling. Every name in a job's output is noted in
+/// `graph` here, so the program of the next macro has the bodies that output reaches.
 #[allow(clippy::too_many_arguments)]
 fn run_batch(
-    graph: &ModuleGraph,
+    graph: &mut ModuleGraph,
     entry: usize,
     m: &MacroRef,
     call_name: &str,
@@ -672,6 +663,9 @@ fn run_batch(
             .lines()
             .filter(|l| !l.trim().is_empty())
             .collect();
+        for line in &lines {
+            graph.note_words(job.module, line);
+        }
         let (mut decoded, sources) = decode_lines(&lines, with_source, shape, job.span, call_name)
             .map_err(|m| err(job.span, m))?;
         // Macro-built binders are freshened before splicing, so they cannot capture call-site
@@ -880,6 +874,7 @@ fn expand_attribute_macros(
             .iter()
             .map(|&i| Job {
                 span: sites[i].span,
+                module: sites[i].module,
                 args: quote_args(&sites[i].args),
             })
             .collect();
