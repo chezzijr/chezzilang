@@ -277,6 +277,18 @@ impl ModuleGraph {
         lm.dotted == ["std", "prelude"] && !self.prelude_used.uses_native_bodies()
     }
 
+    /// Record member names the source text does not spell, as [`build_graph_impl`] records the
+    /// spelled ones: a macro can build a member access from a string, after the sources were read.
+    /// Without this the checker accepts the call and the body it runs is never compiled.
+    pub fn note_members(&mut self, names: impl IntoIterator<Item = String>) {
+        for name in names {
+            self.prelude_used.1 |= prelude_native_body_names().contains(&name);
+            if let Some(spelled) = &mut self.spelled_members {
+                spelled.insert(name);
+            }
+        }
+    }
+
     /// TICKET-265 — the top-level fns of `lm` whose bodies are skipped; empty for a module the reach
     /// set does not gate.
     pub fn fn_skips(&self, lm: &LoadedModule) -> SkippedFns {

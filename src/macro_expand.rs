@@ -128,6 +128,7 @@ fn expand_impl(
             for (_, line) in &entries {
                 report(line);
             }
+            note_spliced_members(graph, entry);
             return Ok(());
         };
         let calls = calls_named(&mut graph.modules[entry].ast.stmts, &name);
@@ -283,6 +284,18 @@ fn refuse_nested_macros(stmts: &mut [Stmt]) -> Result<(), ResolveError> {
         }
     }
     Ok(())
+}
+
+/// Tell the graph every member name of the expanded entry: a spliced one may be in no source text.
+fn note_spliced_members(graph: &mut ModuleGraph, entry: usize) {
+    let mut names = Vec::new();
+    visit_exprs_in_block_all(&mut graph.modules[entry].ast.stmts, &mut |e| {
+        if let ExprKind::Field { name, .. } | ExprKind::OptChain { name, .. } = &e.kind {
+            names.push(name.clone());
+        }
+        true
+    });
+    graph.note_members(names);
 }
 
 /// The first `MacroCall` in source order, cloned out of the tree.

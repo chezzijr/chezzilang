@@ -1,0 +1,37 @@
+# A macro may BUILD a member access whose name no source file spells after a `.`. The method must
+# still be compiled: a carrier's force method, and a std protocol default. Keep both names out of
+# this file's own member paths, or the test proves nothing.
+
+import std.meta
+import Eq from std.cmp
+import Item from std.meta
+
+protocol Built:
+    @generated_by(derive_forced)
+    fn forced(self) -> int
+    @generated_by(derive_differs)
+    fn differs(self, other: int) -> bool
+
+struct Row(Built):
+    id: int?
+    n: int
+
+fn member(o: std.meta.Expr, name: str) -> std.meta.Expr:
+    return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Field(o, name))
+
+@macro
+fn derive_forced(sig: std.meta.Member, item: Item) -> std.meta.Expr:
+    f := member(member(std.meta.ident("self"), "id"), "unwrap")
+    return @quote: $(f)()
+
+@macro
+fn derive_differs(sig: std.meta.Member, item: Item) -> std.meta.Expr:
+    f := member(member(std.meta.ident("self"), "n"), "ne")
+    return @quote: $(f)(other)
+
+test fn a_built_force_method_runs():
+    assert Row(?3, 1).forced() == 3
+
+test fn a_built_protocol_default_runs():
+    assert Row(?3, 1).differs(2)
+    assert not Row(?3, 1).differs(1)
