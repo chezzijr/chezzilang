@@ -2016,7 +2016,7 @@ impl GridCoverage {
                         QualifiedArm::Enum { .. } => 1,
                         QualifiedArm::Alias { .. } => 2,
                         QualifiedArm::Protocol { .. } => 3,
-                        QualifiedArm::Builtin => 4,
+                        QualifiedArm::Builtin(_) => 4,
                         QualifiedArm::Missing => 5,
                     }] = true;
                 }
@@ -2227,7 +2227,7 @@ fn resolve_type_and_resolve_ty_ro_map_every_annotation_to_the_same_ty() {
             .get_mut(&mid)
             .expect("m")
             .builtins
-            .insert("int32".to_string());
+            .insert("int32".to_string(), "int32".to_string());
     });
     // Scenario B: a module that shadows builtins by a user type and a type parameter.
     let (diffs_b, seen_b) = resolver_diffs(

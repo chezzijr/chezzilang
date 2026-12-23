@@ -309,7 +309,7 @@ fn resolve_macro(
 /// What module `scope` binds `name` to.
 ///
 /// A same-module top-level fn wins, because a module's own declaration shadows an import. Otherwise
-/// the name must be bound by a `from`-import whose target module declares it.
+/// the name must be bound by a `from`-import, followed to the module that declares it.
 fn bound_macro(graph: &ModuleGraph, scope: usize, name: &str) -> Option<MacroRef> {
     if declares_fn(&graph.modules[scope].ast.stmts, name) {
         return Some(MacroRef {
@@ -330,10 +330,8 @@ fn bound_macro(graph: &ModuleGraph, scope: usize, name: &str) -> Option<MacroRef
         let Some(home) = graph.modules.iter().position(|m| m.id == ri.target) else {
             continue;
         };
-        return Some(MacroRef {
-            home,
-            decl_name: member.clone(),
-        });
+        let (home, decl_name) = crate::resolver::declaring(graph, home, member);
+        return Some(MacroRef { home, decl_name });
     }
     None
 }
@@ -444,7 +442,7 @@ fn run_batch(
     let table = protocols(&runner);
     let mut stmts = std::mem::take(&mut runner.modules[home].ast.stmts);
     let mut kept = reachable(&stmts, &m.decl_name);
-    sandbox_check(&stmts, &kept)?;
+    sandbox_check(&runner, home, &stmts, &kept)?;
     let spots: Vec<(Span, Vec<Expr>)> = jobs.iter().map(|j| (j.span, j.args.clone())).collect();
     // The driver always lives in the ENTRY, so it must be able to NAME the macro. Same-module: the
     // macro is a sibling fn under `call_name`. Another module (a dep or std protocol's marking): the
@@ -1091,6 +1089,11 @@ fn resolve_listed_protocol(
         return None;
     }
     let module = &graph.modules[listing_module];
+    let declared = |target: &ModuleId, member: &str| {
+        let at = graph.modules.iter().position(|m| m.id == *target)?;
+        let (home, name) = crate::resolver::declaring(graph, at, member);
+        Some((graph.modules[home].id.clone(), name))
+    };
     let mut found: Vec<(ModuleId, String)> = Vec::new();
     if let Some((prefix, member)) = spelling.rsplit_once('.') {
         for ri in &module.imports {
@@ -1100,11 +1103,11 @@ fn resolve_listed_protocol(
             let bound = alias
                 .as_deref()
                 .unwrap_or_else(|| path.last().map(String::as_str).unwrap_or_default());
-            if bound == prefix {
-                let cand = (ri.target.clone(), member.to_string());
-                if !found.contains(&cand) {
-                    found.push(cand);
-                }
+            if bound == prefix
+                && let Some(cand) = declared(&ri.target, member)
+                && !found.contains(&cand)
+            {
+                found.push(cand);
             }
         }
     } else {
@@ -1117,11 +1120,11 @@ fn resolve_listed_protocol(
                 continue;
             };
             for (member, alias) in names {
-                if alias.as_deref().unwrap_or(member.as_str()) == spelling {
-                    let cand = (ri.target.clone(), member.clone());
-                    if !found.contains(&cand) {
-                        found.push(cand);
-                    }
+                if alias.as_deref().unwrap_or(member.as_str()) == spelling
+                    && let Some(cand) = declared(&ri.target, member)
+                    && !found.contains(&cand)
+                {
+                    found.push(cand);
                 }
             }
         }
@@ -1316,34 +1319,44 @@ fn refuse_foreign_reads(
 ) -> Result<(), ResolveError> {
     // The spelling in `home` (`S`, `cfg.S`) -> the name a message shows.
     let mut foreign: HashMap<String, String> = HashMap::new();
-    for ri in &source.modules[home].imports {
-        let Some(from) = source.modules.iter().find(|m| m.id == ri.target) else {
-            continue;
-        };
-        if from.is_std() {
-            continue;
-        }
+    let values = |at: usize| {
         let mut values: Vec<&str> = Vec::new();
-        for s in &from.ast.stmts {
+        for s in &source.modules[at].ast.stmts {
             if let StmtKind::Let { target, .. } = &s.kind {
                 values.extend(target.binders().iter().map(|(n, _)| *n));
             } else if let StmtKind::Extern { fns, .. } = &s.kind {
                 values.extend(fns.iter().map(|f| f.name.as_str()));
             }
         }
-        let shown = |name: &str| format!("{}.{name}", from.label());
+        values
+    };
+    // The value that `name` is in module `at`, as a message shows it.
+    let shown = |at: usize, name: &str| {
+        let (at, name) = crate::resolver::declaring(source, at, name);
+        let from = &source.modules[at];
+        (!from.is_std() && values(at).contains(&name.as_str()))
+            .then(|| format!("{}.{name}", from.label()))
+    };
+    for ri in &source.modules[home].imports {
+        let Some(from) = source.modules.iter().position(|m| m.id == ri.target) else {
+            continue;
+        };
         match &ri.import {
             Import::From { names, .. } => {
                 for (name, alias) in names {
-                    if values.contains(&name.as_str()) {
-                        foreign.insert(alias.as_ref().unwrap_or(name).clone(), shown(name));
+                    if let Some(shown) = shown(from, name) {
+                        foreign.insert(alias.as_ref().unwrap_or(name).clone(), shown);
                     }
                 }
             }
             Import::Module { path, alias, .. } => {
                 let bound = alias.as_ref().or(path.last()).map_or("", String::as_str);
-                for name in values {
-                    foreign.insert(format!("{bound}.{name}"), shown(name));
+                let imported = crate::resolver::from_binds(&source.modules[from].imports);
+                let members = values(from).into_iter().chain(imported.map(|(_, b, _)| b));
+                for name in members {
+                    if let Some(shown) = shown(from, name) {
+                        foreign.insert(format!("{bound}.{name}"), shown);
+                    }
                 }
             }
             Import::Variants { .. } => {}
@@ -1762,39 +1775,42 @@ fn collect_refs(
     }
 }
 
-/// Refuse any reachable macro code that names a sandboxed std module, or calls `print`.
-fn sandbox_check(stmts: &[Stmt], kept: &Kept) -> Result<(), ResolveError> {
-    // (bound name, module name, why the module is sandboxed)
-    let mut banned: Vec<(String, &'static str, &'static str)> = Vec::new();
-    for stmt in stmts {
-        let StmtKind::Import(import) = &stmt.kind else {
+/// Refuse any reachable macro code that names a sandboxed std module or a member of one, or calls
+/// `print`. A name is judged by the module that declares it, so neither a full path nor a project
+/// module that imports the member hides it. `stmts` are those of module `home`.
+fn sandbox_check(
+    graph: &ModuleGraph,
+    home: usize,
+    stmts: &[Stmt],
+    kept: &Kept,
+) -> Result<(), ResolveError> {
+    // The spelling in `home` (`process`, `std.process`, `run`, `front.run`) -> the module's row.
+    let mut banned: HashMap<String, (&'static str, &'static str)> = HashMap::new();
+    for ri in &graph.modules[home].imports {
+        let Some(from) = graph.modules.iter().position(|m| m.id == ri.target) else {
             continue;
         };
-        match import {
-            Import::Module { path, alias, .. } => {
-                let Some((module, why)) = sandboxed(path) else {
-                    continue;
-                };
-                banned.push((
-                    alias.clone().unwrap_or_else(|| module.to_string()),
-                    module,
-                    why,
-                ));
-            }
-            Import::From { path, names, .. } if path == &["std".to_string()] => {
-                for (m, a) in names {
-                    let Some((module, why)) = sandboxed_name(m) else {
-                        continue;
-                    };
-                    banned.push((a.clone().unwrap_or_else(|| m.clone()), module, why));
+        let declared = |name: &str| {
+            let (at, _) = crate::resolver::declaring(graph, from, name);
+            sandboxed(&graph.modules[at].dotted)
+        };
+        match &ri.import {
+            Import::From { names, .. } => {
+                for (name, alias) in names {
+                    if let Some(row) = declared(name) {
+                        banned.insert(alias.as_ref().unwrap_or(name).clone(), row);
+                    }
                 }
             }
-            Import::From { path, names, .. } => {
-                let Some((module, why)) = sandboxed(path) else {
-                    continue;
-                };
-                for (n, a) in names {
-                    banned.push((a.clone().unwrap_or_else(|| n.clone()), module, why));
+            Import::Module { path, alias, .. } => {
+                let bound = alias.as_ref().or(path.last()).map_or("", String::as_str);
+                if let Some(row) = sandboxed(&graph.modules[from].dotted) {
+                    banned.insert(bound.to_string(), row);
+                }
+                for (_, name, _) in crate::resolver::from_binds(&graph.modules[from].imports) {
+                    if let Some(row) = declared(name) {
+                        banned.insert(format!("{bound}.{name}"), row);
+                    }
                 }
             }
             Import::Variants { .. } => {}
@@ -1810,23 +1826,6 @@ fn sandbox_check(stmts: &[Stmt], kept: &Kept) -> Result<(), ResolveError> {
             if offender.is_some() {
                 return false;
             }
-            let head = if let ExprKind::Ident(n) = &e.kind {
-                Some(n.as_str())
-            } else if let ExprKind::Field { obj, .. } = &e.kind {
-                if let ExprKind::Ident(n) = &obj.kind {
-                    Some(n.as_str())
-                } else {
-                    None
-                }
-            } else if let ExprKind::Call { callee, .. } = &e.kind {
-                if let ExprKind::Ident(n) = &callee.kind {
-                    Some(n.as_str())
-                } else {
-                    None
-                }
-            } else {
-                None
-            };
             if let ExprKind::Ident(n) = &e.kind
                 && n == "print"
             {
@@ -1837,9 +1836,12 @@ fn sandbox_check(stmts: &[Stmt], kept: &Kept) -> Result<(), ResolveError> {
                 ));
                 return false;
             }
-            if let Some(head) = head
-                && let Some((_, module, why)) = banned.iter().find(|(b, _, _)| b == head)
-            {
+            let path = if let ExprKind::Ident(n) = &e.kind {
+                Some(n.clone())
+            } else {
+                crate::ast::dotted_path(e)
+            };
+            if let Some((module, why)) = path.and_then(|p| banned.get(&p)) {
                 offender = Some((
                     e.span,
                     format!(
@@ -1858,21 +1860,15 @@ fn sandbox_check(stmts: &[Stmt], kept: &Kept) -> Result<(), ResolveError> {
     Ok(())
 }
 
-/// The [`SANDBOXED_MODULES`] row for a `std.<module>` PATH. A single-segment path is a project
-/// module (`import os` is the user's `os.chz`), never `std.os`, so it is not sandboxed; a `from std`
-/// member is matched by [`sandboxed_name`] instead.
+/// The [`SANDBOXED_MODULES`] row of the module whose dotted path is `path`. A project module of the same
+/// name (`os.chz`) has the path `os`, so it is not sandboxed.
 fn sandboxed(path: &[String]) -> Option<(&'static str, &'static str)> {
-    match path {
-        [root, module] if root == "std" => sandboxed_name(module),
-        _ => None,
-    }
-}
-
-/// The [`SANDBOXED_MODULES`] row for one std module name (`io`, `fs`, …).
-fn sandboxed_name(module: &str) -> Option<(&'static str, &'static str)> {
+    let [root, module] = path else {
+        return None;
+    };
     SANDBOXED_MODULES
         .iter()
-        .find(|(m, _)| *m == module)
+        .find(|(m, _)| root == "std" && m == module)
         .copied()
 }
 
@@ -1933,6 +1929,7 @@ fn inject_import(
             path,
             names: vec![(decl.clone(), alias)],
             name_spans: vec![span],
+            member_spans: vec![span],
         },
         None => Import::Module {
             path,

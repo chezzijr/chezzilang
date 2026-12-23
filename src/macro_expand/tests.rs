@@ -522,6 +522,49 @@ fn every_sandboxed_module_is_refused_with_its_reason() {
     }
 }
 
+/// The ban follows the declaration, whatever the spelling: a full path, or another module's import.
+#[test]
+fn a_sandboxed_member_is_refused_through_every_spelling() {
+    let front = "import run_bytes, run_bytes as go from std.process\n";
+    let outer = "import run_bytes, go from front\n";
+    for (import, call) in [
+        ("import run_bytes from std.process", "run_bytes"),
+        ("import std.process", "process.run_bytes"),
+        ("import std.process", "std.process.run_bytes"),
+        ("import std.process as p", "p.run_bytes"),
+        ("import process from std", "process.run_bytes"),
+        ("import run_bytes from front", "run_bytes"),
+        ("import run_bytes as r from front", "r"),
+        ("import go from front", "go"),
+        ("import front", "front.run_bytes"),
+        ("import front", "front.go"),
+        ("import front as f", "f.go"),
+        ("import pkg.front", "pkg.front.go"),
+        ("import go from outer", "go"),
+        ("import outer", "outer.run_bytes"),
+    ] {
+        for body in [format!("_ := {call}(\"true\")"), format!("_f := {call}")] {
+            let mac = format!(
+                "import std.meta\n{import}\n@macro\nfn m() -> std.meta.Expr:\n    {body}\n    \
+                 return @quote: 1\n"
+            );
+            let e = expand_files_err(&[
+                ("front.chz", front),
+                ("pkg/front.chz", front),
+                ("outer.chz", outer),
+                ("mac.chz", &mac),
+                ("main.chz", "import m from mac\nprint(@m())\n"),
+            ]);
+            assert!(
+                e.message.contains("may not use `std.process`"),
+                "{import} / {body}: {}",
+                e.message
+            );
+            assert_eq!(e.span.line, 5, "{import} / {body}");
+        }
+    }
+}
+
 #[test]
 fn a_project_module_named_like_a_sandboxed_one_is_not_refused() {
     // `import os` is the user's own `os.chz`; only `std.os` is sandboxed. A guard that matched a
@@ -3111,6 +3154,83 @@ fn a_macro_that_reads_a_binding_of_another_module_is_refused_at_the_read() {
             assert_eq!(e.span.line, line, "{body}: {}", e.message);
         }
     }
+}
+
+/// `front.chz` declares nothing: each name is `cfg.chz`'s, and the message says so.
+#[test]
+fn a_binding_reached_through_another_modules_import_is_refused_like_a_direct_one() {
+    let front = "import S, abs from cfg\nimport S as Z from cfg\nimport PI from std.math\n";
+    let outer = "import S, Z from front\n";
+    let expand = |import: &str, body: &str| {
+        let lib = reader(import, "", body);
+        expand_files(&[
+            ("cfg.chz", CFG),
+            ("front.chz", front),
+            ("outer.chz", outer),
+            ("lib.chz", &lib),
+            ("main.chz", "import m from lib\nprint(@m())\n"),
+        ])
+    };
+    for (import, body, name) in [
+        ("import S from front", "n := S", "cfg.S"),
+        ("import Z from front", "n := Z", "cfg.S"),
+        ("import S as Y from front", "n := Y", "cfg.S"),
+        ("import abs from front", "n := abs(-1)", "cfg.abs"),
+        ("import front", "n := front.S", "cfg.S"),
+        ("import front", "n := front.Z", "cfg.S"),
+        ("import front as f", "n := f.abs(-1)", "cfg.abs"),
+        ("import S from outer", "n := S", "cfg.S"),
+        ("import outer", "n := outer.Z", "cfg.S"),
+    ] {
+        let e = match expand(import, body) {
+            Ok(_) => panic!("{import} / {body}: expected a refusal"),
+            Err(e) => e,
+        };
+        let want = format!("a macro may not read `{name}`");
+        assert!(
+            e.message.contains(&want),
+            "{import} / {body}: {}",
+            e.message
+        );
+    }
+    for (import, body) in [
+        ("import PI from front", "n := PI"),
+        ("import front", "n := front.PI"),
+    ] {
+        if let Err(e) = expand(import, body) {
+            panic!("{import} / {body}: {}", e.message);
+        }
+    }
+}
+
+/// A constant is no binder in a quoted arm, so the arm is the error it is in written code, however
+/// many imports lie between.
+#[test]
+fn a_constant_in_a_quoted_arm_is_one_through_another_modules_import() {
+    let check = |import: &str| {
+        let mac = format!(
+            "import std.meta\n{import}\n@macro\nfn m(e: std.meta.Expr) -> std.meta.Expr:\n    \
+             return @quote: (fn() -> int:\n        return match $(e):\n            \
+             LIMIT: 1\n            _: 2)()\n"
+        );
+        let errs = check_files(&[
+            ("cfg.chz", "LIMIT: const int = 7\n"),
+            (
+                "front.chz",
+                "import LIMIT from cfg\nimport LIMIT as MAX from cfg\n",
+            ),
+            ("mac.chz", &mac),
+            ("main.chz", "import m from mac\nprint(@m(7))\n"),
+        ]);
+        errs.into_iter().map(|e| e.message).collect::<Vec<_>>()
+    };
+    let direct = check("import LIMIT from cfg");
+    assert!(
+        direct.iter().any(|m| m.contains("`LIMIT` is a constant")),
+        "{direct:?}"
+    );
+    assert_eq!(check("import LIMIT from front"), direct);
+    assert_eq!(check("import MAX as LIMIT from front"), direct);
 }
 
 #[test]

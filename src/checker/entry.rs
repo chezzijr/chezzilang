@@ -411,9 +411,10 @@ fn method_key_span(graph: &ModuleGraph, type_key: &str, method: &str) -> Option<
     None
 }
 
-/// A top-level declaration (fn, type, `let` binder, import binding) named `name` in graph module
-/// `idx`.
+/// A top-level declaration (fn, type, `let` binder, whole-module import) that `name` is in graph
+/// module `idx`: a name that a `from` import binds is the declaration it names.
 fn module_named_span(graph: &ModuleGraph, idx: usize, name: &str) -> Option<Span> {
+    let (idx, name) = crate::resolver::declaring(graph, idx, name);
     let m = graph.modules.get(idx)?;
     for s in &m.ast.stmts {
         if let StmtKind::Fn(d) = &s.kind
@@ -481,7 +482,7 @@ fn module_named_span(graph: &ModuleGraph, idx: usize, name: &str) -> Option<Span
             return real_span(span);
         }
         if let StmtKind::Import(imp) = &s.kind
-            && let Some(span) = import_bind_span(imp, name)
+            && let Some(span) = import_bind_span(imp, &name)
         {
             return real_span(span);
         }
@@ -489,7 +490,7 @@ fn module_named_span(graph: &ModuleGraph, idx: usize, name: &str) -> Option<Span
     None
 }
 
-/// The span of the name `name` an import binds (module alias, from-import binding, variant binding).
+/// The span of the name `name` an import binds (module alias, variant binding).
 fn import_bind_span(imp: &crate::ast::Import, name: &str) -> Option<Span> {
     match imp {
         crate::ast::Import::Module {
@@ -502,10 +503,9 @@ fn import_bind_span(imp: &crate::ast::Import, name: &str) -> Option<Span> {
                 .or_else(|| path.last().map(String::as_str))?;
             (bound == name).then_some(*name_span)
         }
-        crate::ast::Import::From {
-            names, name_spans, ..
-        }
-        | crate::ast::Import::Variants {
+        // `declaring` has followed it.
+        crate::ast::Import::From { .. } => None,
+        crate::ast::Import::Variants {
             names, name_spans, ..
         } => names
             .iter()
@@ -618,10 +618,20 @@ pub fn exports_at(graph: &ModuleGraph) -> Vec<Export> {
             .flat_map(|m| &m.imports)
             // The prelude's import is one nobody wrote.
             .filter(|i| !i.span.is_nowhere())
-            .filter_map(|i| Some((module_label(&i.import), c.module_sigs.get(&i.target)?)))
-            .flat_map(|(module, sig)| {
+            .filter_map(|i| {
+                let home = c.module_idx_of.get(&i.target)?;
+                Some((
+                    module_label(&i.import),
+                    *home,
+                    c.module_sigs.get(&i.target)?,
+                ))
+            })
+            .flat_map(|(module, home, sig)| {
+                let c = &c;
                 members::exports_of(sig)
                     .into_iter()
+                    // A name that the module only imports is offered from the module that declares it.
+                    .filter(move |member| c.member_home(home, &member.name).0 == home)
                     .map(move |member| Export {
                         module: module.clone(),
                         protocol: sig.protocol_defs.contains_key(&member.name),

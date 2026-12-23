@@ -581,6 +581,45 @@ pub fn home_holds(home: &[(String, GlobalSource)], member: &str) -> bool {
     home.iter().any(|(n, _)| n == member)
 }
 
+/// The declaration that `name` is in module `module`: the module that declares it, and its name there.
+/// An imported name is a member of the module that imports it, so `import foo from a` may reach
+/// `lib`'s `foo` through `a`'s own import. THE one walk of that chain; it ends, because an import cycle
+/// is a resolver error. A name that no `from` import of `module` binds is `module`'s own.
+pub fn declaring(graph: &ModuleGraph, module: usize, name: &str) -> (usize, String) {
+    let (mut at, mut name) = (module, name.to_string());
+    'hop: loop {
+        for (member, bind, target) in from_binds(&graph.modules[at].imports) {
+            if bind == name
+                && let Some(home) = graph.modules.iter().position(|m| m.id == *target)
+            {
+                (at, name) = (home, member.to_string());
+                continue 'hop;
+            }
+        }
+        return (at, name);
+    }
+}
+
+/// Every name that the `from` imports of a module bind, as `(member, bound name, target)`: the names
+/// it re-exports, the `_` ones included. Not the import no one wrote ([`prelude_import`]), nor one that
+/// a macro's splice added, whose `$` name no source can spell.
+pub fn from_binds(imports: &[ResolvedImport]) -> impl Iterator<Item = (&str, &str, &ModuleId)> {
+    imports
+        .iter()
+        .filter(|imp| !imp.span.is_nowhere())
+        .flat_map(|imp| {
+            let names = match &imp.import {
+                Import::From { names, .. } => names.as_slice(),
+                Import::Module { .. } | Import::Variants { .. } => &[],
+            };
+            names.iter().map(|(member, alias)| {
+                let bind = alias.as_deref().unwrap_or(member);
+                (member.as_str(), bind, &imp.target)
+            })
+        })
+        .filter(|(_, bind, _)| !bind.starts_with('$'))
+}
+
 /// The slot list of every module of `graph`, in `graph.modules` order (dependencies first, the entry
 /// last; an import cycle is a resolver error). A `from` member holds a slot exactly when its home
 /// module's list holds it, so a type-only import holds none.
@@ -616,6 +655,7 @@ pub fn prelude_import(prelude: ModuleId) -> ResolvedImport {
             path: vec!["std".to_string(), "prelude".to_string()],
             names: PRELUDE_STRUCTS.map(|p| (p.name.to_string(), None)).to_vec(),
             name_spans: vec![Span::NOWHERE; PRELUDE_STRUCTS.len()],
+            member_spans: vec![Span::NOWHERE; PRELUDE_STRUCTS.len()],
         },
         span: Span::NOWHERE,
     }
@@ -664,8 +704,10 @@ pub fn standalone_graph(stmts: &[crate::ast::Stmt]) -> ModuleGraph {
 
 /// One user type's identity key (see [`user_type_keys`]).
 pub struct UserTypeKey {
-    /// The declaring module's index in `graph.modules`.
+    /// The index in `graph.modules` of a module that has the type as a member: the declaring one, or
+    /// one that imports it.
     pub module: usize,
+    /// The type's name in that module.
     pub name: String,
     /// `<module-key>::Name`.
     pub key: String,
@@ -676,7 +718,8 @@ pub struct UserTypeKey {
 /// THE one derivation of a user type's identity key, `<module-key>::Name` over [`module_keys`]: every
 /// struct, enum, alias and protocol declared in a user module. Std and native modules declare none
 /// here (their types keep their bare names). The checker keys all of them; the compiler keys the
-/// three kinds with a runtime layout.
+/// three kinds with a runtime layout. A module that imports a type has a row with the SAME key under
+/// the name it binds, so `a.P` and `lib.P` are one type.
 pub fn user_type_keys(graph: &ModuleGraph) -> Vec<UserTypeKey> {
     let mkeys = module_keys(graph);
     let mut out = Vec::new();
@@ -703,6 +746,30 @@ pub fn user_type_keys(graph: &ModuleGraph) -> Vec<UserTypeKey> {
             });
         }
     }
+    let own: HashMap<(usize, &str), usize> = out
+        .iter()
+        .enumerate()
+        .map(|(row, k)| ((k.module, k.name.as_str()), row))
+        .collect();
+    let mut imported = Vec::new();
+    for (idx, lm) in graph.modules.iter().enumerate() {
+        for (_, bind, _) in from_binds(&lm.imports) {
+            let (home, name) = declaring(graph, idx, bind);
+            let (key, is_protocol) = match own.get(&(home, name.as_str())) {
+                Some(&row) => (out[row].key.clone(), out[row].is_protocol),
+                // A std type's key is its bare name, which a rename hides.
+                None if bind != name && graph.modules[home].is_std() => (name, false),
+                None => continue,
+            };
+            imported.push(UserTypeKey {
+                module: idx,
+                name: bind.to_string(),
+                key,
+                is_protocol,
+            });
+        }
+    }
+    out.extend(imported);
     out
 }
 
@@ -1835,6 +1902,7 @@ fn expand_std_namespace(imports: Vec<(Import, Span)>) -> Vec<(Import, Span)> {
                 path,
                 names,
                 name_spans,
+                ..
             } if is_std_namespace_from(&path) => {
                 for (i, (member, alias)) in names.into_iter().enumerate() {
                     let bound = alias.unwrap_or_else(|| member.clone());

@@ -486,7 +486,7 @@ impl Checker {
                         .imported_modules
                         .get(&*mname)
                         .and_then(|mid| self.module_sigs.get(mid))
-                        .is_some_and(|sig| sig.builtins.contains(name))
+                        .is_some_and(|sig| sig.builtins.contains_key(name))
                 {
                     self.infer_all(args);
                     self.error(

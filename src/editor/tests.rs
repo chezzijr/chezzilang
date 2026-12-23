@@ -3405,3 +3405,147 @@ fn completion_below_an_unfinished_line() {
         assert!(comp_all(src, row, ch).is_empty(), "{src:?}");
     }
 }
+
+/// `front.chz` declares nothing: each name it holds is `lib.chz`'s, under the same name or another.
+const REEXPORT_LIB: &str = "fn foo() -> int:\n    return 1\nstruct Box:\n    n: int\nK := 3\n";
+const REEXPORT_FRONT: &str =
+    "import foo, Box, K from lib\nimport foo as other from lib\nimport foo as _foo from lib\n";
+
+fn reexport_dir(name: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("chezzi_{name}_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("lib.chz"), REEXPORT_LIB).unwrap();
+    std::fs::write(dir.join("front.chz"), REEXPORT_FRONT).unwrap();
+    dir
+}
+
+#[test]
+fn definition_through_another_modules_import_is_the_declaration() {
+    let dir = reexport_dir("reexport_def");
+    let main = dir.join("main.chz");
+    let mut failed = Vec::new();
+    // `|` is the cursor; the answer is a line and a column of `lib.chz`.
+    for (src, want) in [
+        ("import front\nprint(front.f|oo())\n", (0, 3)),
+        ("import front\nprint(front.o|ther())\n", (0, 3)),
+        ("import front\nprint(front.B|ox(1))\n", (2, 7)),
+        ("import front\nprint(front.|K)\n", (4, 0)),
+        ("import f|oo from front\n", (0, 3)),
+        ("import foo from front\nprint(f|oo())\n", (0, 3)),
+        ("import foo as g from front\nprint(|g())\n", (0, 3)),
+        ("import other from front\nprint(o|ther())\n", (0, 3)),
+        ("import Box from front\nprint(B|ox(1))\n", (2, 7)),
+        ("import K from front\nprint(|K)\n", (4, 0)),
+    ] {
+        let at = src.find('|').unwrap();
+        let line = src[..at].matches('\n').count();
+        let col = at - src[..at].rfind('\n').map_or(0, |i| i + 1);
+        let text = src.replace('|', "");
+        let got = definition(&main, &text, line as u32, col as u32);
+        let got = got.map(|l| (l.path.ends_with("lib.chz"), l.line, l.col));
+        // What a direct import answers.
+        let direct = text.replace("front", "lib").replace("other", "foo");
+        let twin = definition(
+            &main,
+            &direct,
+            line as u32,
+            (col - at_shift(src, at)) as u32,
+        );
+        let twin = twin.map(|l| (l.path.ends_with("lib.chz"), l.line, l.col));
+        if got != twin || got != Some((true, want.0, want.1)) {
+            failed.push(format!("{src:?}: {got:?}, direct {twin:?}"));
+        }
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
+
+/// How far `lib` for `front` moves the cursor at byte `at` of `src` to the left.
+fn at_shift(src: &str, at: usize) -> usize {
+    let start = src[..at].rfind('\n').map_or(0, |i| i + 1);
+    2 * src[start..at].matches("front").count()
+}
+
+/// The edits of a rename leave a program that checks, however the symbol is reached.
+#[test]
+fn rename_through_another_modules_import_keeps_the_program() {
+    let mut failed = Vec::new();
+    for (i, (name, src)) in [
+        ("K", "import K from front\nprint(K)\n"),
+        ("K", "import front\nprint(front.K)\n"),
+        ("Box", "import Box from front\nprint(Box(1).n)\n"),
+        ("Box", "import front\nprint(front.Box(1).n)\n"),
+        ("foo", "import front\nprint(front.foo())\n"),
+        ("foo", "import foo from front\nprint(foo())\n"),
+        (
+            "foo",
+            "import foo from front\nimport other from front\nprint(foo(), other())\n",
+        ),
+        (
+            "foo",
+            "import foo from front\nimport front\nprint(foo(), front.other(), front.foo())\n",
+        ),
+        (
+            "foo",
+            "import foo from front\nimport foo as g from front\nprint(foo(), g())\n",
+        ),
+        (
+            "foo",
+            "import foo from lib\nimport foo as g from lib\nprint(foo(), g())\n",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let dir = reexport_dir(&format!("reexport_rename{i}"));
+        let main = dir.join("main.chz");
+        std::fs::write(&main, src).unwrap();
+        let line = src.lines().count() - 1;
+        let col = src.lines().last().unwrap().find(name).unwrap();
+        match rename(&main, src, line as u32, col as u32, "fresh") {
+            Ok(files) => {
+                for f in files {
+                    let mut lines: Vec<String> = std::fs::read_to_string(&f.path)
+                        .unwrap()
+                        .lines()
+                        .map(str::to_string)
+                        .collect();
+                    for (l, c, _, end) in f.edits.iter().rev() {
+                        lines[*l as usize].replace_range(*c as usize..*end as usize, "fresh");
+                    }
+                    std::fs::write(&f.path, lines.join("\n") + "\n").unwrap();
+                }
+                let now = std::fs::read_to_string(&main).unwrap();
+                let errors: Vec<String> = diagnostics(&main, &now)
+                    .into_iter()
+                    .filter(|d| d.severity == Severity::Error)
+                    .map(|d| d.message)
+                    .collect();
+                let front = std::fs::read_to_string(dir.join("front.chz")).unwrap();
+                if !errors.is_empty() || !now.contains("fresh") {
+                    failed.push(format!("{src:?}:\n{now}{front}{errors:?}"));
+                }
+            }
+            Err(e) => failed.push(format!("{src:?}: {e}")),
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
+
+#[test]
+fn completion_through_another_modules_import() {
+    let dir = reexport_dir("reexport_complete");
+    let main = dir.join("main.chz");
+    let hits = completions(&main, "import front\nfront.\n", 1, 6);
+    let mut labels = comp_labels(&hits);
+    labels.sort_unstable();
+    assert_eq!(labels, ["Box", "K", "foo", "other"]);
+    // Auto-import names the module that declares the name, and no other one.
+    let from = |name: &str, module: &str| {
+        accept(&main, &format!("a := {name}|\n"), name, Some(module)).is_some()
+    };
+    assert!(from("foo", "lib") && from("Box", "lib"));
+    assert!(!from("foo", "front") && !from("Box", "front") && !from("other", "front"));
+    std::fs::remove_dir_all(&dir).unwrap();
+}

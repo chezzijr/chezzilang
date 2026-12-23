@@ -29,7 +29,8 @@ The core language is implemented through M24 and still evolves:
   module globals and closure parameters still need a written type;
 - exhaustive `match` with guards, closures and higher-order functions; a closure body is one
   expression or an indented statement block (the block requires `-> T` and has no implicit return);
-- modules, including Python full paths (`a.b.X`) and `_` names private to their module;
+- modules, including Python full paths (`a.b.X`), `_` names private to their module, and imported
+  names as members of the importing module (2026-12-24);
 - attribute macros: every `@name` is a macro call (the import is the gate), a declaration-position
   macro returns `std.meta.Attr`, and `std.codec`'s `rename`/`rename_all` set Schema wire names;
   derives and macro calls work in every user module (2026-12-23), not only in the entry; a `@quote:`

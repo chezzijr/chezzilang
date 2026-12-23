@@ -265,11 +265,8 @@ impl Checker {
                             self.type_not_value(&read, name_span);
                         } else {
                             let names = self.module_member_names(mname);
-                            self.error_help(
-                                name_span,
-                                format!("module '{mname}' has no member '{name}'"),
-                                suggest::did_you_mean(name, &names),
-                            );
+                            let imported = self.imported_by(mname, name);
+                            self.no_member_error(name_span, mname, imported, name, &names);
                         }
                         Ty::Unknown
                     }

@@ -1264,6 +1264,7 @@ fn all_import_forms() {
             path: vec!["std".into(), "io".into()],
             names: vec![("read".into(), None), ("write".into(), None)],
             name_spans: vec![Span::default(), Span::default()],
+            member_spans: vec![Span::default(), Span::default()],
         })
     );
     assert_eq!(
@@ -1272,6 +1273,7 @@ fn all_import_forms() {
             path: vec!["std".into(), "io".into()],
             names: vec![("read".into(), Some("r".into()))],
             name_spans: vec![Span::default()],
+            member_spans: vec![Span::default()],
         })
     );
 }

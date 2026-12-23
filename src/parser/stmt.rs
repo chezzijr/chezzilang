@@ -1019,6 +1019,7 @@ impl Parser {
             // BOUND-NAME spans, parallel to `names`: the `as` alias token when present, else the
             // member token. Diagnostic-only (decl-site hover); equality-neutral on `Import`.
             let mut name_spans = Vec::new();
+            let mut member_spans = Vec::new();
             loop {
                 let member_span = self.cur_span();
                 let name = if self.native_enums.is_empty() {
@@ -1034,6 +1035,7 @@ impl Parser {
                 };
                 names.push((name, alias));
                 name_spans.push(bound_span);
+                member_spans.push(member_span);
                 if !self.eat(&Token::Comma) {
                     break;
                 }
@@ -1044,6 +1046,7 @@ impl Parser {
                 path,
                 names,
                 name_spans,
+                member_spans,
             })
         } else {
             // `import a.b.c [as alias]`

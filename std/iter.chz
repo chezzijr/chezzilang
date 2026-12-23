@@ -15,7 +15,7 @@
 # `push` of a tuple type-checks against it; an unannotated local accumulator could also take its
 # element type from a later `push` in the same scope.
 
-import Eq, Hashable from std.cmp
+import std.cmp
 import std.rand
 
 # `Iterator[Elem]` -- `next` yields the element, or `None` when the cursor is spent. The value type
@@ -196,7 +196,7 @@ fn pairwise[T](xs: List[T]) -> Iterator[(T, T)]:
 # Group the WHOLE list by `key`, in first-seen key order, into `(key, members)` pairs (more-itertools
 # `groupby`/`bucket`). `K` must be `Hashable`, like any map key. This is not the consecutive-run
 # grouping; that is `chunk_by`. `[]` → `[]`.
-fn group_by[T, K: Hashable](xs: List[T], key: fn(T) -> K) -> List[(K, List[T])]:
+fn group_by[T, K: cmp.Hashable](xs: List[T], key: fn(T) -> K) -> List[(K, List[T])]:
     index: Map[K, int] = {}
     keys: List[K] = []
     vals: List[List[T]] = []
@@ -217,7 +217,7 @@ fn group_by[T, K: Hashable](xs: List[T], key: fn(T) -> K) -> List[(K, List[T])]:
 # (Python `itertools.groupby`, Rust `slice::chunk_by`). A key that repeats after a different key
 # starts a new group: `chunk_by([1, 1, 2, 1], fn(x): x)` → `[(1, [1, 1]), (2, [2]), (1, [1])]`.
 # Use `group_by` when equal keys anywhere in the list belong together. `K` only needs `Eq`.
-fn chunk_by[T, K: Eq](xs: List[T], key: fn(T) -> K) -> List[(K, List[T])]:
+fn chunk_by[T, K: cmp.Eq](xs: List[T], key: fn(T) -> K) -> List[(K, List[T])]:
     out: List[(K, List[T])] = []
     for x in xs:
         k := key(x)

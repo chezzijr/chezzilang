@@ -77,7 +77,8 @@ a nested marker. When you vendor code, a subtree is a sub-package only for runs 
 module file that imports it.
 
 **Types are module-scoped (Python-style).** A `struct` / `enum` / `type` alias belongs to its declaring
-module. Every top-level type is exported by default (like functions; no `pub`), and other modules reach
+module. Every top-level type is exported by default (like functions; no `pub`), a name the module
+imports included ([details](../syntax/14-imports.md#what-an-import-binds)), and other modules reach
 it **only via import**, by the same bound last-segment name a function uses:
 
 ```chezzi

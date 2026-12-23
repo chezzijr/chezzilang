@@ -1,0 +1,20 @@
+# The declarations of `reexport_test.chz`: that file reaches them only through `reexport_front.chz`.
+
+import std.meta
+
+fn str_expr(s: str, span: std.meta.Span) -> std.meta.Expr:
+    return std.meta.Expr(span, std.meta.ExprKind.Str(s))
+
+@macro
+fn twice(e: std.meta.Expr) -> std.meta.Expr:
+    return @quote: $(e) + $(e)
+
+@macro
+fn derive_label(sig: std.meta.Member, item: std.meta.Item) -> std.meta.Expr:
+    return match item:
+        std.meta.Item.Struct(s): str_expr(s.name, sig.span)
+        std.meta.Item.Enum(e): str_expr(e.name, sig.span)
+
+protocol Label:
+    @generated_by(derive_label)
+    fn label(self) -> str

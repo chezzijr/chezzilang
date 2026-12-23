@@ -134,10 +134,12 @@ impl ArmNames {
         }
         for ri in &graph.modules[at].imports {
             if let Import::From { names, .. } = &ri.import
-                && let Some(home) = graph.modules.iter().find(|m| m.id == ri.target)
+                && let Some(from) = graph.modules.iter().position(|m| m.id == ri.target)
             {
-                let theirs: HashSet<String> = consts(&home.ast.stmts).collect();
-                let bound = names.iter().filter(|(n, _)| theirs.contains(n));
+                let bound = names.iter().filter(|(n, _)| {
+                    let (home, name) = crate::resolver::declaring(graph, from, n);
+                    consts(&graph.modules[home].ast.stmts).any(|c| c == name)
+                });
                 out.consts
                     .extend(bound.map(|(n, alias)| alias.as_ref().unwrap_or(n).clone()));
             }

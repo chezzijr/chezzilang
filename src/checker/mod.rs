@@ -788,7 +788,11 @@ struct ModuleSig {
     /// The builtin types this module owns (`builtin_type::module_builtins`: `std.ffi`'s `ptr` and
     /// widths, `std.concurrency`'s `Shared`, …). A qualified `m.X` names a builtin type only when `X`
     /// is here; another module's own `struct ptr` is that module's struct.
-    builtins: std::collections::HashSet<String>,
+    /// The value is the type's own name: `a.S` is `Shared` where `a` holds `import Shared as S`.
+    builtins: HashMap<String, String>,
+    /// The modules this module imports whole, by bound name, with their dotted paths. A module is
+    /// no member yet, so only the message for a miss reads it.
+    modules: HashMap<String, String>,
     /// Resolved struct definitions this module declares (module-scoped types — D? feature). An
     /// importer injects these into its own per-module `structs`/`struct_names` so a `from`-imported
     /// or qualified-access struct resolves with the right field layout.
@@ -863,6 +867,7 @@ impl ModuleSig {
             enum_defs: split(&mut self.enum_defs),
             type_aliases: split(&mut self.type_aliases),
             protocol_defs: split(&mut self.protocol_defs),
+            builtins: split(&mut self.builtins),
             ..ModuleSig::default()
         };
         self.seal_methods();
@@ -1353,6 +1358,8 @@ struct Checker {
     graph_binds: std::rc::Rc<Vec<Vec<(String, crate::resolver::GlobalSource)>>>,
     /// The current module's from-imported fns: bound name -> (declaring module, declared name).
     fn_homes: HashMap<String, (usize, String)>,
+    /// [`crate::resolver::declaring`] for each name a module imports. [`Checker::member_home`] reads it.
+    member_homes: HashMap<(usize, String), (usize, String)>,
     /// M24 — the witness slots whose `$w:` binding is reachable at the statement
     /// currently being checked: the witness params of the enclosing MODULE-LEVEL free fn or of the
     /// enclosing MEMBER (Task 5 — a method/static method declares its own `[T]`, and the hidden
@@ -1423,7 +1430,7 @@ struct Checker {
     /// the qualified form (`st.COUNT = 5`). Mutating THROUGH the binding (`LST.push(7)`) is untouched:
     /// a container is the same heap object. Per-module: cleared in `begin_module`.
     imported_values: HashMap<String, String>,
-    /// The module-owned builtin types (`builtin_type::builtin_owner`: `Shared`, `Socket`, `ptr`,
+    /// The module-owned builtin types (`builtin_type::module_builtins`: `Shared`, `Socket`, `ptr`,
     /// `int32`, …) a bare name denotes in the *current* module: bind name → the member's own name.
     /// An import fills it like any other import (`import Shared as S from std.concurrency` binds
     /// `S`), and a std module binds the builtins it owns. A name outside it is not a builtin here.

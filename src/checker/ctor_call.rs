@@ -481,6 +481,13 @@ impl Checker {
         Resolution::Fn { module, name }
     }
 
+    /// The module that declares member `name` of `module`, and its name there: every table that a
+    /// [`Resolution`] keys is keyed by the declaration.
+    pub(super) fn member_home(&self, module: usize, name: &str) -> (usize, String) {
+        let at = (module, name.to_string());
+        self.member_homes.get(&at).cloned().unwrap_or(at)
+    }
+
     /// Record `Resolution::Variant` for a variant pattern head `Enum.V`.
     pub(super) fn record_variant(
         &mut self,
@@ -530,10 +537,8 @@ impl Checker {
             && let Some(mid) = self.imported_modules.get(&*m)
             && let Some(&module) = self.module_idx_of.get(mid)
         {
-            return Resolution::ModuleMember {
-                module,
-                name: name.to_string(),
-            };
+            let (module, name) = self.member_home(module, name);
+            return Resolution::ModuleMember { module, name };
         }
         Resolution::Member
     }

@@ -376,7 +376,8 @@ Resolution: the macro's **definition** may live anywhere in the module graph (a 
 nested dependency path such as `vendor.derive`, or a `std` module such as `std.codec`). A call, an
 attribute, a type that lists a marked protocol and a `@generated_by` marking work in every module of
 the program, not only in the file it starts from: a `struct User(Schema)` in `models.chz` decodes
-wherever it is imported. A name resolves in the module that writes it. A macro reaches the
+wherever it is imported. A macro, an attribute and a marked protocol also work through a module that
+only imports them (`import Schema from models`). A name resolves in the module that writes it. A macro reaches the
 helper functions (with their parameter defaults) and the top-level bindings of its own module,
 transitively. It may not call a function, or read a binding or an `extern` fn, of another user
 module, and it may not use a user method or a field default (the sandbox refuses user code): move a

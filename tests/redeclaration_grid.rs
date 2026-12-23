@@ -10,8 +10,8 @@
 //!   matter.
 //! - A top-level `:=` is a declaration, so a name is bound once whatever the types; `=` reassigns.
 //! - A builtin is shadowed, and an inner scope (a fn body) shadows everything (all three ancestors).
-//! - A re-export is no member: `import abs from lib.hrs` where `hrs` only imports `abs` (Go has no
-//!   re-export; Rust E0603).
+//! - An imported name is a member of the module that imports it (owner decision 2026-12-23; Python):
+//!   `import abs from lib.hrs`, where `hrs` imports `abs`, is an import as any other.
 //!
 //! Every cell names `abs`, so an `extern "libc"` binder resolves a real symbol and the run is real.
 //! An import row with a `use_line` reads the prior inside a fn called before the binder: the
@@ -29,15 +29,12 @@ enum Origin {
     Own,
 }
 
-/// A binding of `name` before the binder: how to write it, whether `import abs from lib.<home>`
-/// reaches a member, and, for a value, an expression of its type.
+/// A binding of `name` before the binder: how to write it and, for a value, an expression of its type.
 struct Prior {
     tag: &'static str,
     name: &'static str,
     origin: Origin,
     header: &'static str,
-    /// `false` for a re-export: the home module only imports the name, so it is no member.
-    member: bool,
     /// A statement that reads the prior, and the text it prints.
     use_line: Option<(&'static str, &'static str)>,
     same_type: Option<&'static str>,
@@ -66,7 +63,6 @@ const PRIORS: &[Prior] = &[
         name: "abs",
         origin: Origin::Import,
         header: "import abs from lib.f\n",
-        member: true,
         use_line: Some(("print(abs(2))", "2")),
         same_type: Some("fn(x: int) -> int: x"),
     },
@@ -75,7 +71,6 @@ const PRIORS: &[Prior] = &[
         name: "abs",
         origin: Origin::Import,
         header: "import abs from lib.v\n",
-        member: true,
         use_line: Some(("print(abs)", "5")),
         same_type: Some("7"),
     },
@@ -84,7 +79,6 @@ const PRIORS: &[Prior] = &[
         name: "abs",
         origin: Origin::Import,
         header: "import abs from lib.hc\n",
-        member: true,
         use_line: Some(("print(abs)", "5")),
         same_type: Some("7"),
     },
@@ -93,7 +87,6 @@ const PRIORS: &[Prior] = &[
         name: "abs",
         origin: Origin::Import,
         header: "import abs from lib.hx\n",
-        member: true,
         use_line: Some(("print(abs(-2))", "2")),
         same_type: Some("fn(x: int) -> int: x"),
     },
@@ -102,7 +95,6 @@ const PRIORS: &[Prior] = &[
         name: "abs",
         origin: Origin::Import,
         header: "import abs from lib.t\n",
-        member: true,
         use_line: Some(("print(abs(a=1))", "abs(a=1)")),
         same_type: None,
     },
@@ -111,7 +103,6 @@ const PRIORS: &[Prior] = &[
         name: "abs",
         origin: Origin::Import,
         header: "import abs from lib.he\n",
-        member: true,
         use_line: Some(("print(abs.Z)", "Z")),
         same_type: None,
     },
@@ -120,7 +111,6 @@ const PRIORS: &[Prior] = &[
         name: "abs",
         origin: Origin::Import,
         header: "import abs from lib.ha\n",
-        member: true,
         use_line: Some(("x: abs = 3\n    print(x)", "3")),
         same_type: None,
     },
@@ -129,7 +119,6 @@ const PRIORS: &[Prior] = &[
         name: "abs",
         origin: Origin::Import,
         header: "import abs from lib.hp\n",
-        member: true,
         use_line: Some(("print(1)", "1")),
         same_type: None,
     },
@@ -138,7 +127,6 @@ const PRIORS: &[Prior] = &[
         name: "abs",
         origin: Origin::Import,
         header: "import lib.abs\n",
-        member: true,
         use_line: None,
         same_type: None,
     },
@@ -147,7 +135,6 @@ const PRIORS: &[Prior] = &[
         name: "abs",
         origin: Origin::Import,
         header: "import abs from Color\nenum Color:\n    abs\n    B\n",
-        member: true,
         use_line: None,
         same_type: Some("Color.B"),
     },
@@ -156,8 +143,7 @@ const PRIORS: &[Prior] = &[
         name: "abs",
         origin: Origin::Import,
         header: "import abs from lib.hrs\n",
-        member: false,
-        use_line: None,
+        use_line: Some(("print(abs(a=1))", "abs(a=1)")),
         same_type: None,
     },
     Prior {
@@ -165,16 +151,14 @@ const PRIORS: &[Prior] = &[
         name: "abs",
         origin: Origin::Import,
         header: "import abs from lib.hrf\n",
-        member: false,
-        use_line: None,
-        same_type: None,
+        use_line: Some(("print(abs(2))", "2")),
+        same_type: Some("fn(x: int) -> int: x"),
     },
     Prior {
         tag: "own-fn",
         name: "abs",
         origin: Origin::Own,
         header: "fn abs(x: int) -> int:\n    return x\n",
-        member: true,
         use_line: None,
         same_type: Some("fn(x: int) -> int: x"),
     },
@@ -183,7 +167,6 @@ const PRIORS: &[Prior] = &[
         name: "abs",
         origin: Origin::Own,
         header: "extern \"libc\":\n    fn abs(x: int) -> int\n",
-        member: true,
         use_line: None,
         same_type: Some("fn(x: int) -> int: x"),
     },
@@ -192,7 +175,6 @@ const PRIORS: &[Prior] = &[
         name: "abs",
         origin: Origin::Own,
         header: "abs := 5\n",
-        member: true,
         use_line: None,
         same_type: Some("7"),
     },
@@ -201,7 +183,6 @@ const PRIORS: &[Prior] = &[
         name: "abs",
         origin: Origin::Own,
         header: "struct abs:\n    a: int\n",
-        member: true,
         use_line: None,
         same_type: None,
     },
@@ -210,7 +191,6 @@ const PRIORS: &[Prior] = &[
         name: "abs",
         origin: Origin::Own,
         header: "enum abs:\n    A\n",
-        member: true,
         use_line: None,
         same_type: None,
     },
@@ -219,7 +199,6 @@ const PRIORS: &[Prior] = &[
         name: "abs",
         origin: Origin::Own,
         header: "type abs = int\n",
-        member: true,
         use_line: None,
         same_type: None,
     },
@@ -228,7 +207,6 @@ const PRIORS: &[Prior] = &[
         name: "abs",
         origin: Origin::Own,
         header: "protocol abs:\n    fn a(self) -> int\n",
-        member: true,
         use_line: None,
         same_type: None,
     },
@@ -239,7 +217,6 @@ const PRIORS: &[Prior] = &[
         name: "ord",
         origin: Origin::Builtin,
         header: "",
-        member: true,
         use_line: None,
         same_type: None,
     },
@@ -248,7 +225,6 @@ const PRIORS: &[Prior] = &[
         name: "str",
         origin: Origin::Builtin,
         header: "",
-        member: true,
         use_line: None,
         same_type: None,
     },
@@ -313,9 +289,7 @@ impl Binder {
 
 /// `None`: the program runs. `Some(needle)`: the check rejects it with that text.
 fn expected(p: &Prior, b: Binder) -> Option<&'static str> {
-    if !p.member {
-        Some("has no member 'abs'")
-    } else if p.origin == Origin::Builtin || !b.binds_module_name() {
+    if p.origin == Origin::Builtin || !b.binds_module_name() {
         None
     } else if p.origin == Origin::Import {
         Some("is already imported")

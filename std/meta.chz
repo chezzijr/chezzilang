@@ -13,7 +13,7 @@
 # `Other(text)` with a `Code`, which names the tree the compiler kept. So every program text can be
 # quoted, and a new syntax form never breaks a macro's exhaustive match.
 
-import AtomicInt from std.concurrency
+import std.concurrency
 
 # Internal: `file` is the span's owning module (0 = synthesized), so `compile_error` reports a
 # span in the file that owns it: a field handed to a derive is the listing type's file, a protocol
@@ -734,7 +734,7 @@ fn wire(s: str) -> str:
 fn ident(name: str) -> Expr:
     return Expr(Span(0, 0), ExprKind.Ident(name))
 
-_GENSYM_COUNTER := AtomicInt(0)
+_GENSYM_COUNTER := concurrency.AtomicInt(0)
 
 # A fresh identifier per call: `prefix$<n>`. The `$` makes it unspellable in Chezzi
 # source, so a generated local can never capture a name the user wrote.

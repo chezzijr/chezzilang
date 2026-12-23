@@ -227,6 +227,27 @@ print(lib._helper())         # error: '_helper' is private to module 'lib'
 
 Everything else stays exported by default; there is no `pub`.
 
+**An imported name is a member too** (as in Python), so a module can pass on what it imports. It is
+the same declaration: its type, defaults, keyword names and type parameters are those of a direct
+import. Rename it to a `_` name to keep it private:
+
+```chezzi
+# shapes.chz, the front file of the directory shapes/
+import area, Circle from shapes.circle
+import helper as _helper from util
+
+# main.chz
+import shapes                        # or: import area, Circle from shapes
+print(shapes.area(2.0))              # ok
+c: shapes.Circle = shapes.Circle(1.0)
+shapes._helper()                     # error: '_helper' is private to module 'shapes'
+```
+
+- A global is a snapshot at each hop: `shapes.COUNT` is the value `shapes` copied when it imported it.
+- A whole-module import is not a member. After `import util` in `shapes.chz`, `shapes.util` is an
+  error that says to write `import util`.
+- Neither is a variant import: `import Red from Color` stays in its file.
+
 A module-qualified generic fn takes the member turbofish and the expected-type hint, so a return-only
 type param is reachable through `M.f`:
 

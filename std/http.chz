@@ -27,7 +27,7 @@
 import std.net
 import std.binary as bin
 import std.time as time
-import Json, stringify from std.json
+import std.json as std_json
 
 # The largest request head (request line + headers) this server ACCEPTS; past it the answer is 400.
 # A head is still DRAINED to its `\r\n\r\n` up to HARD_HEAD so the 400 reaches a client that is
@@ -72,8 +72,8 @@ fn bytes(status: int, body: bytes) -> Response:
     return Response(status, {}, body)
 
 # a `Response` with status `status`, a JSON body, and `content-type: application/json`
-fn json(status: int, value: Json) -> Response:
-    return Response(status, {"content-type": "application/json"}, stringify(value).encode())
+fn json(status: int, value: std_json.Json) -> Response:
+    return Response(status, {"content-type": "application/json"}, std_json.stringify(value).encode())
 
 fn _reason(status: int) -> str:
     return match status:

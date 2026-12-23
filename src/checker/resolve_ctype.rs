@@ -127,7 +127,7 @@ impl Checker {
             QualifiedArm::Enum { key, .. } => Ty::enum_ty(key, args.to_vec()),
             QualifiedArm::Alias { body, .. } => body,
             QualifiedArm::Protocol { key, .. } => Ty::Protocol(key, args.to_vec()),
-            QualifiedArm::Builtin => self.qualified_builtin_ty(name, args).unwrap_or(Ty::Unknown),
+            QualifiedArm::Builtin(b) => self.qualified_builtin_ty(&b, args).unwrap_or(Ty::Unknown),
             QualifiedArm::Missing => Ty::Unknown,
         }
     }
@@ -229,8 +229,8 @@ impl Checker {
             Type::Qualified { module, name, .. } => {
                 let mid = self.imported_modules.get(module)?;
                 match self.qualified_arm(mid, name) {
-                    QualifiedArm::Builtin => BuiltinType::from_name(name)
-                        .map_or_else(|| crate::native::cffi::width_ctype(name), builtin_ctype),
+                    QualifiedArm::Builtin(b) => BuiltinType::from_name(&b)
+                        .map_or_else(|| crate::native::cffi::width_ctype(&b), builtin_ctype),
                     // CROSS-MODULE: read the struct's CType from the cache VERBATIM (computed in ITS
                     // defining module's scope). NEVER field-walk here.
                     QualifiedArm::Struct { key, .. } => self.resolve_struct_ctype(&key),

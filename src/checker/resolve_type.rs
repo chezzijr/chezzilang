@@ -82,17 +82,9 @@ impl Checker {
             self.hover_record_at(at, resolved, HoverKind::Type, doc);
         }
         // The definition probe shares this declaration-name site: a type name in an annotation is
-        // the same token a hover lands on. Probe-gated, first hit wins, entry module only. The
-        // references probe records it for every module (one occurrence per annotation name).
-        if self.refs_probe {
-            self.refs_result
-                .push((at, DefinitionHit::Type(resolved.clone())));
-        }
-        if self.definition_probe == Some((at.line, at.col))
-            && self.definition_result.is_none()
-            && self.current_module_id == self.definition_entry
-        {
-            self.definition_result = Some(DefinitionHit::Type(resolved.clone()));
+        // the same token a hover lands on.
+        if self.refs_probe || self.definition_probe.is_some() {
+            self.note_definition(at, DefinitionHit::Type(resolved.clone()));
         }
     }
 
@@ -209,9 +201,9 @@ impl Checker {
         let Some(sig) = self.module_sigs.get(mid) else {
             return QualifiedArm::Missing;
         };
-        let builtin = sig.builtins.contains(name);
+        let builtin = sig.builtins.get(name);
         if let Some(info) = sig.struct_defs.get(name)
-            && !builtin
+            && builtin.is_none()
         {
             QualifiedArm::Struct {
                 key: self.type_key(mid, name),
@@ -228,14 +220,14 @@ impl Checker {
                 ctype: asig.ctype.clone(),
             }
         } else if let Some(pdef) = sig.protocol_defs.get(name)
-            && !builtin
+            && builtin.is_none()
         {
             QualifiedArm::Protocol {
                 key: self.type_key(mid, name),
                 nparams: pdef.info.type_params.len(),
             }
-        } else if builtin {
-            QualifiedArm::Builtin
+        } else if let Some(builtin) = builtin {
+            QualifiedArm::Builtin(builtin.clone())
         } else {
             QualifiedArm::Missing
         }
@@ -659,13 +651,14 @@ impl Checker {
                             Ty::Protocol(key, resolved)
                         }
                     }
-                    QualifiedArm::Builtin => {
+                    QualifiedArm::Builtin(builtin) => {
+                        let builtin = builtin.as_str();
                         // A module-owned builtin type reached by qualified path (`concurrency.Shared[int]`,
                         // `net.Socket`, `ffi.int32`, `ffi.ptr`): the same type the bare name bound by an
                         // import denotes.
-                        if let Some(ty) = self.qualified_builtin_ty(name, &resolved) {
+                        if let Some(ty) = self.qualified_builtin_ty(builtin, &resolved) {
                             let expected =
-                                BuiltinType::from_name(name).map_or(0, BuiltinType::arity);
+                                BuiltinType::from_name(builtin).map_or(0, BuiltinType::arity);
                             if resolved.len() != expected {
                                 self.error(
                                 span,
@@ -675,9 +668,9 @@ impl Checker {
                                 ),
                             );
                             }
-                            match BuiltinType::from_name(name) {
-                                _ if crate::native::ffi::is_width(name) => {
-                                    self.width_at(name, span, pos)
+                            match BuiltinType::from_name(builtin) {
+                                _ if crate::native::ffi::is_width(builtin) => {
+                                    self.width_at(builtin, span, pos)
                                 }
                                 Some(BuiltinType::Atomic) => {
                                     if let Ty::Atomic(elem) = &ty {
@@ -772,11 +765,24 @@ pub(super) fn alias_head_ty(th: TypeHead, targs: Vec<Ty>) -> Ty {
 
 /// TICKET-281 — the arm a module-qualified type takes ([`Checker::qualified_arm`]).
 pub(super) enum QualifiedArm {
-    Struct { key: String, nparams: usize },
-    Enum { key: String, nparams: usize },
-    Alias { body: Ty, ctype: Option<CType> },
-    Protocol { key: String, nparams: usize },
-    Builtin,
+    Struct {
+        key: String,
+        nparams: usize,
+    },
+    Enum {
+        key: String,
+        nparams: usize,
+    },
+    Alias {
+        body: Ty,
+        ctype: Option<CType>,
+    },
+    Protocol {
+        key: String,
+        nparams: usize,
+    },
+    /// A module-owned builtin type, by its own name (the module may have renamed it).
+    Builtin(String),
     Missing,
 }
 

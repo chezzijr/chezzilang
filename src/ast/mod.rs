@@ -940,6 +940,9 @@ pub enum Import {
         /// alias token when present, else the member token. Diagnostic-only (decl-site hover);
         /// equality-neutral, runtime-inert.
         name_spans: Vec<Span>,
+        /// Source span of each MEMBER token (`foo` in `foo as f`), parallel to `names`: what a rename
+        /// of the declaration edits. Equality-neutral, as `name_spans`.
+        member_spans: Vec<Span>,
     },
     /// `import V1, V2 as a, … from Enum` — enum variants bound as bare names (TICKET-229, R3b).
     /// Never produced by the parser: [`classify_variant_imports`] rewrites a one-segment
@@ -1002,6 +1005,7 @@ pub fn classify_variant_imports(m: &mut Module, module_exists: &dyn Fn(&str) -> 
             path,
             names,
             name_spans,
+            ..
         } = imp
         else {
             continue;

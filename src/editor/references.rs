@@ -7,8 +7,9 @@
 //!
 //! Rename is the same occurrence set turned into `textEdit` ranges per file. It refuses what it
 //! cannot edit correctly: a new name that is not a free identifier, a symbol with no source
-//! declaration (a builtin), a symbol whose uses are an import ALIAS (renaming the uses alone would
-//! detach them from the binding), and a declaration in the embedded stdlib (no writable file).
+//! declaration (a builtin), a cursor on an import ALIAS (a name of its own), and a declaration in the
+//! embedded stdlib (no writable file). An occurrence that spells an alias keeps its name; the member
+//! token of each import (`helper` in `import helper as h`) is an occurrence too.
 
 use std::path::{Path, PathBuf};
 
@@ -101,8 +102,7 @@ fn rename_inner(
         .ok_or_else(|| "nothing to rename at the cursor".to_string())?;
     let (_, decl_text) = super::span_owner(&graph, path, source, refs.decl)
         .ok_or_else(|| "cannot rename a builtin or an embedded stdlib declaration".to_string())?;
-    // An alias spells the symbol differently at its uses than at its declaration; editing the uses
-    // alone would detach them from the import binding.
+    // An alias names a binding of its own, so its new name is not the declaration's.
     let decl_line = super::line_at(&decl_text, refs.decl.line - 1)
         .ok_or_else(|| "nothing to rename at the cursor".to_string())?;
     let decl_name = word_at(decl_line, refs.decl.col as usize - 1)
@@ -119,6 +119,11 @@ fn rename_inner(
             super::span_owner(&graph, path, source, hit).ok_or_else(|| {
                 "cannot rename a builtin or an embedded stdlib declaration".to_string()
             })?;
+        // A use of an alias (`h` after `import helper as h`) keeps its name.
+        let text = super::line_at(&owner_text, hit.line - 1).unwrap_or_default();
+        if word_at(text, hit.col as usize - 1).as_deref() != Some(old_name) {
+            continue;
+        }
         let (line, col, end_line, end_col) = super::span_range(&owner_text, hit.line, hit.col);
         let slot = *index.entry(owner_path.clone()).or_insert_with(|| {
             files.push(FileRename {

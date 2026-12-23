@@ -286,15 +286,6 @@ impl BuiltinType {
     }
 }
 
-/// The std module that owns the builtin type named `name`: a module-owned [`BuiltinType`] or a
-/// C width `std.ffi` declares. `None` for a global builtin and for every other name.
-pub(crate) fn builtin_owner(name: &str) -> Option<&'static str> {
-    match BuiltinType::from_name(name) {
-        Some(b) => b.owner(),
-        None => crate::native::ffi::is_declared_type(name).then_some("std.ffi"),
-    }
-}
-
 /// Every module-owned builtin type name `module` owns (its own scope binds them).
 pub(crate) fn module_builtins(module: &str) -> Vec<String> {
     let mut out: Vec<String> = BuiltinType::ALL

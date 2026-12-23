@@ -95,9 +95,19 @@ impl Checker {
         })
     }
 
+    /// The export record of the module that this module imports as `mname`.
+    pub(super) fn imported_sig(&self, mname: &str) -> Option<&ModuleSig> {
+        self.module_sigs.get(self.imported_modules.get(mname)?)
+    }
+
+    /// The path of the module that module `mname` imports as `name`, if `name` is one.
+    pub(super) fn imported_by(&self, mname: &str, name: &str) -> Option<String> {
+        self.imported_sig(mname)?.modules.get(name).cloned()
+    }
+
     /// The export record of slot `name` of the module that this module imports as `mname`.
     pub(super) fn module_slot(&self, mname: &str, name: &str) -> Option<&MemberSig> {
-        let sig = self.module_sigs.get(self.imported_modules.get(mname)?)?;
+        let sig = self.imported_sig(mname)?;
         sig.seen_by(mname, name).member(name)
     }
 
@@ -116,6 +126,28 @@ impl Checker {
         };
         self.private_error(span, member, owner);
         true
+    }
+
+    /// Report that `module`, whose export record is `sig`, has no member `name`.
+    pub(super) fn no_member_error(
+        &mut self,
+        span: Span,
+        module: &str,
+        imported: Option<String>,
+        name: &str,
+        candidates: &[String],
+    ) {
+        if let Some(path) = imported {
+            let message = format!(
+                "'{name}' is a module that '{module}' imports, not a member of it; write `import {path}`"
+            );
+            return self.error(span, message);
+        }
+        self.error_help(
+            span,
+            format!("module '{module}' has no member '{name}'"),
+            suggest::did_you_mean(name, candidates),
+        );
     }
 
     pub(super) fn error(&mut self, span: Span, message: impl Into<String>) {
@@ -484,10 +516,10 @@ impl Checker {
         name_span: &Span,
     ) {
         // A module-owned builtin type (`Shared`, `Socket`, `ptr`, `int32`, …) imported from its
-        // owning module: bind it under the bind name, an alias included.
-        if super::builtin_type::builtin_owner(member) == Some(path.join(".").as_str()) {
-            self.builtin_binds.insert(bind.clone(), member.clone());
-            self.record_native_type_import_hover(member, *name_span, path);
+        // owning module, or through a module that imports it: bind it under the bind name.
+        if let Some(builtin) = sig.builtins.get(member) {
+            self.builtin_binds.insert(bind.clone(), builtin.clone());
+            self.record_native_type_import_hover(builtin, *name_span, path);
         } else if let Some(info) = sig.struct_defs.get(member) {
             // A user struct imported by name: inject its resolved shape under the
             // DECLARING module's runtime key (so it unifies with that module's
@@ -694,7 +726,7 @@ impl Checker {
                         // `seed_stdlib_structs`). Skip it entirely here so a whole-module `import std.net`
                         // does NOT make bare `Socket(...)` a constructor or `Socket` a nominal-struct
                         // annotation (both must stay gated by the reserved arm / rejected as a ctor).
-                        if sig.builtins.contains(sname) {
+                        if sig.builtins.contains_key(sname) {
                             continue;
                         }
                         // Register the LAYOUT under the DECLARING module's runtime key (bare unless a
@@ -732,12 +764,24 @@ impl Checker {
                 path,
                 names,
                 name_spans,
+                member_spans,
             } => {
                 let sig = self
                     .module_sigs
                     .get(&imp.target)
                     .cloned()
                     .unwrap_or_default();
+                let target = self.module_idx_of.get(&imp.target).copied();
+                if let Some(target) = target
+                    && (self.refs_probe || self.definition_probe.is_some())
+                {
+                    for ((member, _), at) in names.iter().zip(member_spans) {
+                        let (module, name) = self.member_home(target, member);
+                        let resolution = Resolution::ModuleMember { module, name };
+                        let local = None;
+                        self.note_definition(*at, DefinitionHit::Path { resolution, local });
+                    }
+                }
                 // `name_spans` is parallel to `names`; zip truncates safely if they ever diverge (a
                 // bound name's hover is dropped, never a panic). Diagnostic-only — the per-name span
                 // anchors the decl-site hover at the bound import name.
@@ -760,14 +804,9 @@ impl Checker {
                             return this.private_error(*name_span, member, owner);
                         }
                         let candidates = Self::sig_member_names(sig);
-                        this.error_help(
-                            *name_span,
-                            format!(
-                                "module '{}' has no member '{member}'",
-                                module_label(&imp.import)
-                            ),
-                            suggest::did_you_mean(member, &candidates),
-                        );
+                        let module = module_label(&imp.import);
+                        let imported = sig.modules.get(member).cloned();
+                        this.no_member_error(*name_span, &module, imported, member, &candidates);
                     };
                     if !holds {
                         if sig.types.contains(member) {
@@ -778,7 +817,8 @@ impl Checker {
                     } else if let Some(fsig) = sig.certain_fn(member) {
                         self.functions.insert(bind.clone(), fsig.clone());
                         if let Some(&home) = self.module_idx_of.get(&imp.target) {
-                            self.fn_homes.insert(bind.clone(), (home, member.clone()));
+                            let home = self.member_home(home, member);
+                            self.fn_homes.insert(bind.clone(), home);
                         }
                         // Editor hover (decl-site): record the imported function's signature at the
                         // bound-name token (probe-gated no-op off the probe / outside the entry module).

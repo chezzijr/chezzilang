@@ -1,0 +1,31 @@
+# A macro, a marked protocol and an attribute keep their meaning through a module that imports them.
+
+import std.json
+import reexport_front
+import twice, double, Label, Schema, Decoder, Encoder, rename from reexport_front
+import Label as Named from reexport_front
+
+struct Point(Label):
+    x: int
+
+struct Line(Named):
+    y: int
+
+struct Plane(reexport_front.Label):
+    z: int
+
+struct User(Schema):
+    @rename("userId")
+    id: int
+
+test fn an_expression_macro_reached_through_a_module():
+    assert @twice(21) == 42
+    assert @double(4) == 8
+
+test fn a_marked_protocol_generates_its_member():
+    assert Point(1).label() == "Point"
+    assert Line(1).label() == "Line"
+    assert Plane(1).label() == "Plane"
+
+test fn an_attribute_macro_and_its_schema():
+    assert json.encode(User(3)) == r"""{"userId":3}"""

@@ -47,7 +47,8 @@ module exports. Bare names fit the place:
 
 **Auto-import.** From three letters on, the list also has names that are not in scope, below the ones
 that are, each with its module. Accepting `Shared` adds `import Shared from std.concurrency`, or extends an
-import of that module above the cursor. `import sq|` offers `sqrt` and completes the whole statement. The
+import of that module above the cursor. The module is the one that declares the name, not one that
+imports it. `import sq|` offers `sqrt` and completes the whole statement. The
 names are those of every `std.*` module and of up to 300 project and dependency modules, as saved on disk.
 
 **Go to definition** (`textDocument/definition`, Neovim's `gd`) jumps to the declaration of the
@@ -82,7 +83,8 @@ method, type name in an annotation).
 **Rename** (`textDocument/rename`) rewrites exactly those occurrences in every file. It refuses
 what it cannot edit correctly: a name that is not a free identifier or is a keyword, a builtin or
 embedded-stdlib declaration, a field/method reached through a value (no declaration span yet), and
-an import alias (renaming the uses alone would detach them from the binding).
+an import alias (a name of its own). The names in `import` lines change with the declaration;
+`import foo as f` becomes `import bar as f`, and each use of `f` stays.
 
 Not yet: document symbols, folding, code actions, definition/references/rename for a field or
 method reached through a value receiver.

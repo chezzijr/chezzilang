@@ -85,8 +85,10 @@ impl Checker {
             return;
         };
         // Off every probe this is one branch; only a probe pays for the binder lookup.
-        let probing = self.refs_probe || self.definition_probe.is_some();
-        let local = if probing && matches!(r, Resolution::Local) {
+        if !self.refs_probe && self.definition_probe.is_none() {
+            return;
+        }
+        let local = if matches!(r, Resolution::Local) {
             self.owning_scope(name).and_then(|scope| {
                 self.local_decls
                     .get(&(self.graph_module_idx, scope, name.to_string()))
@@ -95,31 +97,28 @@ impl Checker {
         } else {
             None
         };
+        self.note_definition(
+            anchor,
+            DefinitionHit::Path {
+                resolution: r.clone(),
+                local,
+            },
+        );
+    }
+
+    /// Record that the name token at `at` means `hit`: an occurrence for the references probe, in every
+    /// module, and the answer of the definition probe when the cursor is on it (entry module only,
+    /// first hit wins).
+    pub(super) fn note_definition(&mut self, at: Span, hit: DefinitionHit) {
+        if self.definition_probe == Some((at.line, at.col))
+            && self.definition_result.is_none()
+            && self.current_module_id == self.definition_entry
+        {
+            self.definition_result = Some(hit.clone());
+        }
         if self.refs_probe {
-            self.refs_result.push((
-                anchor,
-                DefinitionHit::Path {
-                    resolution: r.clone(),
-                    local,
-                },
-            ));
+            self.refs_result.push((at, hit));
         }
-        if self.definition_probe.is_none() {
-            return;
-        }
-        if self.definition_result.is_some() || self.current_module_id != self.definition_entry {
-            return;
-        }
-        let Some(probe) = self.definition_probe else {
-            return;
-        };
-        if (anchor.line, anchor.col) != probe {
-            return;
-        }
-        self.definition_result = Some(DefinitionHit::Path {
-            resolution: r.clone(),
-            local,
-        });
     }
 
     /// THE rule table: what the path `e` names. Only an `Ident` or a non-tuple `Field` is a path;
@@ -329,12 +328,12 @@ impl Checker {
             && let Some(mid) = self.imported_modules.get(m)
             && let Some(sig) = self.module_sigs.get(mid)
         {
-            if !sig.builtins.contains(name) && sig.struct_defs.contains_key(name) {
+            if !sig.builtins.contains_key(name) && sig.struct_defs.contains_key(name) {
                 return Some(Resolution::StructCtor(self.type_key(mid, name)));
             }
-            if sig.builtins.contains(name)
+            if let Some(builtin) = sig.builtins.get(name)
                 && let Some(b) =
-                    Builtin::from_name(name).filter(|b| b.lowering() == Lowering::Opcode)
+                    Builtin::from_name(builtin).filter(|b| b.lowering() == Lowering::Opcode)
             {
                 return Some(Resolution::Builtin(b));
             }

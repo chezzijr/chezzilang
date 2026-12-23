@@ -27,9 +27,7 @@
 
 import std.meta
 import std.json
-import capitalize, is_alnum from std.string
-import Attr from std.meta
-import Item from std.meta
+import std.string
 
 # ----- what a format implements ----------------------------------------------------------------
 
@@ -491,7 +489,7 @@ struct Shape:
 # validates its argument, so `@rename(42)` is refused at the annotation, not in the derive.
 @macro
 # Macro for `@rename("wire")` on a field, giving its document key.
-fn rename(wire: std.meta.Expr) -> Attr:
+fn rename(wire: std.meta.Expr) -> std.meta.Attr:
     match wire.kind:
         std.meta.ExprKind.Str(_):
             pass
@@ -499,14 +497,14 @@ fn rename(wire: std.meta.Expr) -> Attr:
             return std.meta.compile_error(
                 "`@rename` takes one string literal: `@rename(\"wire\")`", wire.span
             )
-    return Attr("rename", [wire.to_source()])
+    return std.meta.Attr("rename", [wire.to_source()])
 
 # `@rename_all("style")` on the type header: the default key for every field. The style itself is
 # checked by the derive, which reads it at the type's name span.
 @macro
 # Macro for `@rename_all("style")` on a type header.
-fn rename_all(style: std.meta.Expr) -> Attr:
-    return Attr("rename_all", [style.to_source()])
+fn rename_all(style: std.meta.Expr) -> std.meta.Attr:
+    return std.meta.Attr("rename_all", [style.to_source()])
 
 # A type that reads itself from a document and writes itself to one, in any format.
 protocol Schema:
@@ -594,7 +592,7 @@ fn styled(words: List[str], style: str) -> str:
         if i == 0 and style == "camelCase":
             out = out + lowered[0]
         else:
-            out = out + capitalize(lowered[i])
+            out = out + string.capitalize(lowered[i])
     return out
 
 # The value of an attribute argument that is a string literal, or None for any other source text:
@@ -733,7 +731,7 @@ fn split_args(text: str) -> List[str]:
 # True when `text` is a plain or dotted name whose last part starts with a capital letter.
 fn is_type_name(text: str) -> bool:
     for c in text:
-        if not is_alnum(c) and c != "_" and c != ".":
+        if not string.is_alnum(c) and c != "_" and c != ".":
             return false
     parts := text.split(".")
     last := parts[parts.len() - 1]
@@ -918,16 +916,16 @@ fn enum_write(en: std.meta.Enum, e: std.meta.Expr, style: str) -> std.meta.Expr:
 # The wire-name style of a declaration, after the check that every derive makes: two members may not
 # share a wire name, or a document could not tell them apart. The check runs on the POST-policy
 # names, and the SECOND member owns the error.
-fn checked_style(item: Item) -> str:
+fn checked_style(item: std.meta.Item) -> str:
     style := ""
     what := "fields"
     wires: List[(str, std.meta.Span)] = []
     match item:
-        Item.Struct(s):
+        meta.Item.Struct(s):
             style = wire_style(s.attrs, s.span)
             for f in s.fields:
                 wires.push((wire_name(f.name, f.attrs, style, f.span), f.span))
-        Item.Enum(e):
+        meta.Item.Enum(e):
             style = wire_style(e.attrs, e.span)
             what = "variants"
             for v in e.variants:
@@ -942,7 +940,7 @@ fn checked_style(item: Item) -> str:
 @macro
 # Derive `read` and `write` for a struct or enum that lists Schema. A struct's `read` comes with one
 # method for each field default.
-fn derive_schema(sig: std.meta.Member, item: Item) -> List[std.meta.Member]:
+fn derive_schema(sig: std.meta.Member, item: std.meta.Item) -> List[std.meta.Member]:
     if sig.name != "read" and sig.name != "write":
         return std.meta.compile_error("no generated member '" + sig.name + "'", sig.span)
     # `read` takes the decoder and `write` takes `self` and the encoder: the last parameter of each.
@@ -951,7 +949,7 @@ fn derive_schema(sig: std.meta.Member, item: Item) -> List[std.meta.Member]:
     place := std.meta.ident(sig.params[sig.params.len() - 1].name)
     style := checked_style(item)
     match item:
-        Item.Struct(s):
+        meta.Item.Struct(s):
             if sig.name == "write":
                 return [with_body(sig, struct_write(s, place, style))]
             members := [with_body(sig, struct_read(s, place, style))]
@@ -960,19 +958,19 @@ fn derive_schema(sig: std.meta.Member, item: Item) -> List[std.meta.Member]:
                     ?value: members.push(default_member(f, value))
                     None: pass
             return members
-        Item.Enum(e):
+        meta.Item.Enum(e):
             if sig.name == "read":
                 return [with_body(sig, enum_read(e, place, style))]
             return [with_body(sig, enum_write(e, place, style))]
 
 @macro
 # Derive `shape` for a struct or enum that lists Shaped.
-fn derive_shape(sig: std.meta.Member, item: Item) -> std.meta.Expr:
+fn derive_shape(sig: std.meta.Member, item: std.meta.Item) -> std.meta.Expr:
     if sig.name != "shape":
         return std.meta.compile_error("no generated member '" + sig.name + "'", sig.span)
     style := checked_style(item)
     match item:
-        Item.Struct(s):
+        meta.Item.Struct(s):
             return struct_shape(s, style)
-        Item.Enum(e):
+        meta.Item.Enum(e):
             return enum_shape(e, style)

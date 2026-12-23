@@ -210,6 +210,14 @@ impl Checker {
             c.type_keys
                 .insert((graph.modules[k.module].id.clone(), k.name), k.key);
         }
+        for (idx, lm) in graph.modules.iter().enumerate() {
+            for (_, bind, _) in crate::resolver::from_binds(&lm.imports) {
+                c.member_homes.insert(
+                    (idx, bind.to_string()),
+                    crate::resolver::declaring(graph, idx, bind),
+                );
+            }
+        }
         // FFI ROOT FIX (fix4): when harvesting extern signatures, gather every user struct's AST field
         // types up front, keyed by IDENTITY KEY (`<module-key>::Name`, the SAME derivation), so
         // `resolve_ctype` can build a by-value extern struct's `CType::Struct` with each field's real C
@@ -310,9 +318,7 @@ impl Checker {
                     c.builtin_binds.clear();
                 }
                 c.bind_own_builtins(name);
-                sig.builtins = super::builtin_type::module_builtins(name)
-                    .into_iter()
-                    .collect();
+                sig.builtins = own_builtins(name);
                 c.harvest_native_module(&lm.ast, &mut sig);
                 // Re-attach the checker-side metadata that native decls can't express (hover docs,
                 // module constants like math.PI/math.E, std.concurrency's
@@ -407,6 +413,7 @@ impl Checker {
                 if !lm.imports.is_empty() {
                     c.begin_module(None);
                 }
+                c.publish_imports(&mut sig, &lm.imports);
                 sig.seal_private();
                 c.module_sigs.insert(lm.id.clone(), sig);
                 continue;
@@ -436,9 +443,7 @@ impl Checker {
             // The builtin types this std module owns (`std.iter`'s `Iterator`): a qualified
             // `iter.Iterator[int]` resolves to the builtin type, as the bare name does.
             if lm.is_std() {
-                sig.builtins = super::builtin_type::module_builtins(&lm.label())
-                    .into_iter()
-                    .collect();
+                sig.builtins = own_builtins(&lm.label());
             }
             // Capture the always-linked prelude's native struct METHOD tables (every `native struct`
             // it declares) so `seed_stdlib_structs` can re-seed them (bare, method-table only) into
@@ -537,10 +542,52 @@ impl Checker {
                     );
                 }
             }
+            c.publish_imports(&mut sig, &lm.imports);
             sig.seal_private();
             c.module_sigs.insert(lm.id.clone(), sig);
         }
         c.check_provider_cycles();
+    }
+
+    /// Make every name that `imports` binds a member of the module that `sig` describes: the target's
+    /// own export record, under the bound name. A `_` name is sealed with the module's own.
+    fn publish_imports(&self, sig: &mut ModuleSig, imports: &[ResolvedImport]) {
+        fn copy<V: Clone>(
+            to: &mut HashMap<String, V>,
+            from: &HashMap<String, V>,
+            bind: &str,
+            member: &str,
+        ) {
+            if let Some(v) = from.get(member) {
+                to.insert(bind.to_string(), v.clone());
+            }
+        }
+        for (member, bind, target) in crate::resolver::from_binds(imports) {
+            let Some(from) = self.module_sigs.get(target) else {
+                continue;
+            };
+            // A second binding of a name is an error already; the declaration stays.
+            if sig.members.contains_key(bind) || sig.types.contains(bind) {
+                continue;
+            }
+            copy(&mut sig.members, &from.members, bind, member);
+            copy(&mut sig.struct_defs, &from.struct_defs, bind, member);
+            copy(&mut sig.enum_defs, &from.enum_defs, bind, member);
+            copy(&mut sig.type_aliases, &from.type_aliases, bind, member);
+            copy(&mut sig.protocol_defs, &from.protocol_defs, bind, member);
+            copy(&mut sig.builtins, &from.builtins, bind, member);
+            if from.types.contains(member) {
+                sig.types.insert(bind.to_string());
+            }
+        }
+        for imp in imports {
+            if let Import::Module { path, alias, .. } = &imp.import {
+                let bind = alias.as_ref().or(path.last()).cloned().unwrap_or_default();
+                if !is_module_private(&bind) && !crate::ast::is_full_path_bind(&bind) {
+                    sig.modules.insert(bind, path.join("."));
+                }
+            }
+        }
     }
 
     /// A default whose provider, directly or through other providers, fills its own slot again is
@@ -551,6 +598,14 @@ impl Checker {
             self.error(e.span, e.message);
         }
     }
+}
+
+/// The builtin types the std module `module` owns, as its export record holds them.
+fn own_builtins(module: &str) -> HashMap<String, String> {
+    super::builtin_type::module_builtins(module)
+        .into_iter()
+        .map(|n| (n.clone(), n))
+        .collect()
 }
 
 /// The type or protocol name a top-level declaration declares, if any.

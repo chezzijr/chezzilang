@@ -293,11 +293,8 @@ impl Checker {
                     return Ty::Unknown;
                 }
                 let names = self.module_member_names(mname);
-                self.error_help(
-                    name_span,
-                    format!("module '{mname}' has no member '{method}'"),
-                    suggest::did_you_mean(method, &names),
-                );
+                let imported = self.imported_by(mname, method);
+                self.no_member_error(name_span, mname, imported, method, &names);
                 Ty::Unknown
             }
             // A protocol existential (e.g. `Error`, or a parameterized `Container[int]`): the

@@ -690,7 +690,7 @@ impl Checker {
         }
         // A builtin type the module owns (`std.ffi`'s `ptr` and widths).
         sig.builtins
-            .contains(name)
+            .contains_key(name)
             .then(|| TypeRead::Builtin(format!("{module}.{name}")))
     }
     /// The `module.Name` half of [`Checker::type_head`]: a type the whole-module import `module`
@@ -718,7 +718,7 @@ impl Checker {
             spelled,
             pinned: None,
             // The same test the import loop uses to skip a handle.
-            native_handle: kind == TypeHeadKind::Struct && sig.builtins.contains(name),
+            native_handle: kind == TypeHeadKind::Struct && sig.builtins.contains_key(name),
         })
     }
     /// The type `value` has with no expected type, read as a pinning use, or `None` when it errs
