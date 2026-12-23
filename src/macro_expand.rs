@@ -8,7 +8,7 @@
 //! from its own wire line and spliced as a whole method on the type.
 //!
 //! The throwaway program is a REDUCED copy of the module graph: every user module keeps only its
-//! imports and type declarations (no methods, no field/param defaults, no top-level bindings), the
+//! imports and type declarations (no methods, no field defaults, no top-level bindings), the
 //! entry module additionally keeps the fns reachable from the macro by a same-module call, and one
 //! synthesized driver `fn` calls the macro and prints the wire form of its result
 //! ([`std.meta` `Expr.encode`](std/meta.chz)). Std modules are kept whole (trusted library code).
@@ -29,7 +29,7 @@
 
 use crate::ast::{
     Attr, Bound, Expr, ExprKind, FnDecl, Import, MacroCallInfo, MethodSig, NodeId, Param, Pattern,
-    Quote, Span, Stmt, StmtKind, Type, TypeParam, type_param_text, type_source, visit_expr_all,
+    Quote, Span, Stmt, StmtKind, Type, TypeParam, type_param_text, type_source, visit_exprs,
     visit_exprs_in_block, visit_exprs_in_block_all,
 };
 use crate::base::module_id::{ModuleId, ResolvedImport};
@@ -1301,7 +1301,7 @@ fn keep_listings(
 
 /// Build the CHECK graph's entry module: imports, type declarations as written (methods no protocol
 /// requires are dropped, so a helper calling a user method still fails), the reachable fns/lets, and
-/// the driver. Field and parameter defaults are cleared to match the run graph.
+/// the driver. Field defaults are cleared to match the run graph.
 fn check_reduce(
     stmts: Vec<Stmt>,
     kept: &Kept,
@@ -1325,21 +1325,7 @@ fn check_reduce(
             if let StmtKind::TypeAlias { .. } = &stmt.kind {
                 return Some(stmt);
             }
-            if let StmtKind::Fn(decl) = &mut stmt.kind
-                && kept.fns.contains(&decl.name)
-            {
-                for p in decl.params.iter_mut() {
-                    p.default = None;
-                }
-                return Some(stmt);
-            }
-            if let StmtKind::Let { target, .. } = &stmt.kind
-                && let Pattern::Ident(n, _, _) = target
-                && kept.lets.contains(n)
-            {
-                return Some(stmt);
-            }
-            None
+            kept.keeps(&stmt).then_some(stmt)
         })
         .collect()
 }
@@ -1382,24 +1368,17 @@ fn check_reduce_home(
                     .any(|f| imported.contains(&f.name))
                     .then_some(stmt);
             }
+            if kept.keeps(&stmt) {
+                return Some(stmt);
+            }
             if let StmtKind::Fn(decl) = &mut stmt.kind {
-                for p in decl.params.iter_mut() {
-                    p.default = None;
-                }
-                if !kept.fns.contains(&decl.name) {
-                    stub_body(
-                        decl,
-                        "a macro runner does not call a fn outside the macro's reach".to_string(),
-                    );
-                }
+                stub_body(
+                    decl,
+                    "a macro runner does not call a fn outside the macro's reach".to_string(),
+                );
                 return Some(stmt);
             }
             if let StmtKind::Let { target, .. } = &stmt.kind {
-                if let Pattern::Ident(n, _, _) = target
-                    && kept.lets.contains(n)
-                {
-                    return Some(stmt);
-                }
                 // An unreached binding is never executed by the runner. Only its NAME stays, for the
                 // module that imports it: its initializer may need what the reduction took away (a
                 // field default, a method).
@@ -1465,14 +1444,7 @@ fn refuse_foreign_reads(
         return Ok(());
     }
     for stmt in stmts {
-        let reached = if let StmtKind::Fn(decl) = &stmt.kind {
-            kept.fns.contains(&decl.name)
-        } else if let StmtKind::Let { target, .. } = &stmt.kind {
-            matches!(target, Pattern::Ident(n, _, _) if kept.lets.contains(n))
-        } else {
-            false
-        };
-        if !reached {
+        if !kept.keeps(stmt) {
             continue;
         }
         let mut body = vec![stmt.clone()];
@@ -1653,22 +1625,7 @@ fn keep_reached(stmts: Vec<Stmt>, kept: &Kept) -> Vec<Stmt> {
                 strip_bodies(&mut stmt);
                 return Some(stmt);
             }
-            if let StmtKind::Fn(decl) = &mut stmt.kind {
-                if !kept.fns.contains(&decl.name) {
-                    return None;
-                }
-                for p in decl.params.iter_mut() {
-                    p.default = None;
-                }
-                return Some(stmt);
-            }
-            if let StmtKind::Let { target, .. } = &stmt.kind
-                && let Pattern::Ident(n, _, _) = target
-                && kept.lets.contains(n)
-            {
-                return Some(stmt);
-            }
-            None
+            kept.keeps(&stmt).then_some(stmt)
         })
         .collect()
 }
@@ -1717,9 +1674,6 @@ fn reduce_non_entry(stmts: Vec<Stmt>, dotted: &str, keep: &[String]) -> Vec<Stmt
                 return Some(stmt);
             }
             if let StmtKind::Fn(decl) = &mut stmt.kind {
-                for p in decl.params.iter_mut() {
-                    p.default = None;
-                }
                 if keep.contains(&decl.name) {
                     return Some(stmt);
                 }
@@ -1772,8 +1726,12 @@ fn stub_binding(name: &str, span: Span) -> Stmt {
 }
 
 /// Replace a fn body with one that names why the runner refuses to run it. A stub cannot execute
-/// user code; a method stub only supplies a signature for the check graph.
+/// user code; a method stub only supplies a signature for the check graph. Its parameter defaults go
+/// too: one may name what the reduction took away.
 fn stub_body(decl: &mut FnDecl, message: String) {
+    for p in decl.params.iter_mut() {
+        p.default = None;
+    }
     decl.is_generator = false;
     decl.is_test = false;
     decl.body = refusing_body(&message, decl.name_span);
@@ -1823,7 +1781,25 @@ struct Kept {
     lets: HashSet<String>,
 }
 
-/// The macro's own body, its quote holes, and every kept helper/binding it reaches, by name.
+impl Kept {
+    /// Does the runner keep this top-level fn or binding? A destructuring is kept whole when the
+    /// macro reaches one of its names. The hidden fn that `desugar` makes for a computed parameter
+    /// default stays: [`stub_body`] cleared the defaults of every fn the macro does not reach.
+    fn keeps(&self, stmt: &Stmt) -> bool {
+        if let StmtKind::Fn(decl) = &stmt.kind {
+            self.fns.contains(&decl.name)
+                || decl
+                    .name
+                    .starts_with(crate::base::provider_name::PROVIDER_PREFIX)
+        } else if let StmtKind::Let { target, .. } = &stmt.kind {
+            target.binders().iter().any(|(n, _)| self.lets.contains(*n))
+        } else {
+            false
+        }
+    }
+}
+
+/// The macro's own body, its quotes' holes, and every kept helper/binding it reaches, by name.
 ///
 /// Over-approximating is deliberate and safe: a local that shadows a module-level name keeps one
 /// extra decl (never drops a needed one). Kept bindings are sandbox-scanned too, so a world-touching
@@ -1834,57 +1810,39 @@ fn reachable(stmts: &[Stmt], root: &str) -> Kept {
     for (i, s) in stmts.iter().enumerate() {
         if let StmtKind::Fn(d) = &s.kind {
             top_fns.insert(d.name.clone(), i);
-        } else if let StmtKind::Let { .. } = &s.kind {
-            // A destructuring let binds no single name; only named bindings can be referenced.
-            if let StmtKind::Let { target, .. } = &s.kind
-                && let Pattern::Ident(n, _, _) = target
-            {
-                top_lets.insert(n.clone(), i);
+        } else if let StmtKind::Let { target, .. } = &s.kind {
+            for (n, _) in target.binders() {
+                top_lets.insert(n.to_string(), i);
             }
         }
     }
-    let mut kept = Kept {
-        fns: HashSet::new(),
-        lets: HashSet::new(),
-    };
+    let mut kept = Kept::default();
     // `false` = fn, `true` = module-level binding.
     let mut work: Vec<(bool, String)> = vec![(false, root.to_string())];
     while let Some((is_let, name)) = work.pop() {
-        if is_let {
-            if !kept.lets.insert(name.clone()) {
-                continue;
-            }
-            let Some(&idx) = top_lets.get(&name) else {
-                continue;
-            };
-            let StmtKind::Let { value, .. } = &stmts[idx].kind else {
-                continue;
-            };
-            let mut value = value.clone();
-            collect_refs(&mut value, &top_fns, &top_lets, &mut work);
+        let (names, top) = if is_let {
+            (&mut kept.lets, &top_lets)
         } else {
-            if !kept.fns.insert(name.clone()) {
-                continue;
-            }
-            let Some(&idx) = top_fns.get(&name) else {
-                continue;
-            };
-            let StmtKind::Fn(decl) = &stmts[idx].kind else {
-                continue;
-            };
-            let mut body = decl.body.clone();
-            // Quote bodies and holes are entered: a `$(helper(x))` hole runs at macro time.
-            visit_exprs_in_block_all(&mut body, &mut |e| {
-                collect_ident_refs(e, &top_fns, &top_lets, &mut work);
-                true
-            });
+            (&mut kept.fns, &top_fns)
+        };
+        if !names.insert(name.clone()) {
+            continue;
         }
+        let Some(&idx) = top.get(&name) else {
+            continue;
+        };
+        // The whole statement: a parameter default runs at macro time as the body does.
+        visit_exprs_in_block(&mut [stmts[idx].clone()], &mut |e| {
+            collect_refs(e, &top_fns, &top_lets, &mut work);
+            true
+        });
     }
     kept
 }
 
-/// Queue the top-level fn/binding names `e` mentions.
-fn collect_ident_refs(
+/// Queue the top-level fn/binding names `e` itself mentions. Of a quote, only the `$(…)` holes run at
+/// macro time; its text runs in the user's program, so a name there is not the runner's to keep.
+fn collect_refs(
     e: &mut Expr,
     top_fns: &HashMap<String, usize>,
     top_lets: &HashMap<String, usize>,
@@ -1897,20 +1855,17 @@ fn collect_ident_refs(
         if top_lets.contains_key(n) {
             work.push((true, n.clone()));
         }
+    } else if let ExprKind::Quote(q) = &mut e.kind {
+        visit_exprs_in_block_all(&mut q.body, &mut |x| {
+            if let ExprKind::Hole { expr, .. } = &mut x.kind {
+                visit_exprs(expr, &mut |h| {
+                    collect_refs(h, top_fns, top_lets, work);
+                    true
+                });
+            }
+            true
+        });
     }
-}
-
-/// Queue the names a whole expression subtree mentions, quote content included.
-fn collect_refs(
-    e: &mut Expr,
-    top_fns: &HashMap<String, usize>,
-    top_lets: &HashMap<String, usize>,
-    work: &mut Vec<(bool, String)>,
-) {
-    visit_expr_all(e, &mut |x| {
-        collect_ident_refs(x, top_fns, top_lets, work);
-        true
-    });
 }
 
 /// Refuse any reachable macro code that names a sandboxed std module, or calls `print`.
@@ -1953,14 +1908,7 @@ fn sandbox_check(stmts: &[Stmt], kept: &Kept) -> Result<(), ResolveError> {
     }
     let mut offender: Option<(Span, String)> = None;
     for stmt in stmts {
-        let keep = if let StmtKind::Fn(decl) = &stmt.kind {
-            kept.fns.contains(&decl.name)
-        } else if let StmtKind::Let { target, .. } = &stmt.kind {
-            matches!(target, Pattern::Ident(n, _, _) if kept.lets.contains(n))
-        } else {
-            continue;
-        };
-        if !keep {
+        if !kept.keeps(stmt) {
             continue;
         }
         let mut body: Vec<Stmt> = vec![stmt.clone()];

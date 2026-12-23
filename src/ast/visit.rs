@@ -31,11 +31,6 @@ pub fn visit_exprs(e: &mut Expr, f: &mut Visit<'_>) -> bool {
     visit_expr(e, f, false)
 }
 
-/// Like [`visit_exprs`], but also enters `@quote:` bodies and `$(…)` holes.
-pub fn visit_expr_all(e: &mut Expr, f: &mut Visit<'_>) -> bool {
-    visit_expr(e, f, true)
-}
-
 fn visit_block(stmts: &mut [Stmt], f: &mut Visit<'_>, quotes: bool) -> bool {
     for s in stmts {
         if !visit_stmt(s, f, quotes) {

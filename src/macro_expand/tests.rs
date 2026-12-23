@@ -559,6 +559,21 @@ fn a_pure_std_module_is_allowed_in_a_macro() {
 }
 
 #[test]
+fn a_reached_default_or_destructured_binding_stays_in_the_sandbox() {
+    for decls in [
+        "fn h(a: str? = os.getenv(\"X\")) -> int:\n    return 1\n",
+        "P, _Q := (os.getenv(\"X\"), 1)\nfn h() -> int:\n    _p := P\n    return 1\n",
+    ] {
+        let e = expand_res(&format!(
+            "import std.meta\nimport os from std\n{decls}\
+             @macro\nfn m() -> std.meta.Expr:\n    _n := h()\n    return @quote: 1\nprint(@m())\n"
+        ));
+        assert!(e.message.contains("may not use `std.os`"), "{}", e.message);
+        assert_eq!(e.span.line, 3, "{}", e.message);
+    }
+}
+
+#[test]
 fn a_macro_may_not_use_std_io() {
     let e = expand_err(
         "import std.meta\nimport std.io\n@macro\nfn m() -> std.meta.Expr:\n    io.println(1)\n    return @quote: 1\nprint(@m())\n",
@@ -2836,6 +2851,14 @@ fn a_macro_that_reads_a_binding_of_another_module_is_refused_at_the_read() {
         (s, "", "f := fn() -> str: S", 5, "cfg.S"),
         (s, "", "q := @quote: $(S)", 5, "cfg.S"),
         (s, "T := S\n", "n := T", 3, "cfg.S"),
+        (s, "T, _U := (S, 1)\n", "n := T", 3, "cfg.S"),
+        (
+            s,
+            "fn h(a: str = S) -> str:\n    return a\n",
+            "n := h()",
+            3,
+            "cfg.S",
+        ),
         (s, "fn h() -> str:\n    return S\n", "n := h()", 4, "cfg.S"),
         ("import S as Z from cfg", "", "n := Z", 5, "cfg.S"),
         ("import abs from cfg", "", "n := abs(-1)", 5, "cfg.abs"),
