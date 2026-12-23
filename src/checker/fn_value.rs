@@ -62,15 +62,18 @@ impl Checker {
     /// back to this module the read is that let's, not the import's. For a from-imported FN the
     /// caller passes `is_import = true` and the `import_binds` lookup below is the whole gate — a
     /// same-module top-level `fn` is never in `import_binds`, and must not be: it is legitimately
-    /// position-independent (`compiler/mod.rs:1404`, `desugar/mod.rs:689`). "Above its import" is
-    /// the same directional `import_binds` span comparison, in the opposite direction — total for
+    /// position-independent (`compiler/mod.rs:1404`, `desugar/mod.rs:689`).
+    ///
+    /// "Above" is the order of TOP-LEVEL STATEMENTS, never of the read's own span: an `import` is
+    /// top-level only and no two statements share a line, so the two agree for written code, and a
+    /// name in a macro's output has the span of the quote, or none (`TopStmt::holds`).
+    ///
     /// SHADOWING is the CALLER's job, and each caller already carries it: the value arm passes
     /// `is_import` only when no scope above 0 holds the name (see `infer_ident`), while both
     /// `functions`-arm callers are reached only after `lookup(name)` came back `None` — a
     /// parameter/local/loop/block binding of that name would have resolved there first, so a
     /// from-imported fn shadowed by an inner binding never reaches this gate at all.
-    /// the same two reasons (imports are top-level only; no statement separator, so no positional
-    /// tie). Writes need no counterpart: `check_assign` already rejects an assignment to a
+    /// Writes need no counterpart: `check_assign` already rejects an assignment to a
     /// from-imported global at ANY position ("cannot assign to 'x' imported from module …"), and a
     /// whole-module bind is a `Ty::Module` that no value is assignable to.
     pub(super) fn reject_read_above_import(&mut self, name: &str, is_import: bool, span: Span) {
@@ -80,7 +83,15 @@ impl Checker {
         let Some(imp) = self.import_binds.get(name).copied() else {
             return;
         };
-        if (span.line, span.col) < (imp.line, imp.col) {
+        let (Some(top), Some(import)) = (self.top_at, self.import_at.get(&imp)) else {
+            return;
+        };
+        if top.at < *import {
+            let span = if top.holds(span) {
+                span
+            } else {
+                self.written_stmt().unwrap_or(top.span)
+            };
             self.error(
                 span,
                 format!(

@@ -367,12 +367,17 @@ impl Checker {
     /// depth. `diag_rollback` restores `stmt_mark.poison` with `poison_reads`.
     pub(super) fn with_stmt_mark<R>(&mut self, span: Span, f: impl FnOnce(&mut Self) -> R) -> R {
         let start = self.poison_reads;
+        let written = match self.top_at {
+            Some(top) if top.holds(span) => Some(span),
+            Some(_) | None => self.stmt_mark.written,
+        };
         let outer = std::mem::replace(
             &mut self.stmt_mark,
             super::StmtMark {
                 errors: self.errors.len(),
                 poison: self.poison_reads,
                 span,
+                written,
             },
         );
         let r = f(self);

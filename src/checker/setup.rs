@@ -123,6 +123,8 @@ impl Checker {
             ambiguous_binds: HashMap::new(),
             nameless_imports: std::collections::HashSet::new(),
             import_binds: HashMap::new(),
+            import_at: HashMap::new(),
+            top_at: None,
             imported_alias_tys: HashMap::new(),
             imported_alias_ctypes: HashMap::new(),
             extern_sigs: ExternTable::new(),

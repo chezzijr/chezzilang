@@ -784,7 +784,7 @@ pub(crate) fn nested_body_needs_witness(
 }
 
 /// [`free_names_block`] for callers that want only the free-variable set.
-pub(crate) fn free_names_of_block(stmts: &[Stmt], bound: &HashSet<String>) -> HashSet<String> {
+pub fn free_names_of_block(stmts: &[Stmt], bound: &HashSet<String>) -> HashSet<String> {
     let mut f = FreeNames::default();
     free_names_block(stmts, bound, &mut f);
     f.names

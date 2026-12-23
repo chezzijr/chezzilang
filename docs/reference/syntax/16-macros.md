@@ -273,10 +273,12 @@ Resolution: the macro's **definition** may live anywhere in the module graph (a 
 nested dependency path such as `vendor.derive`, or a `std` module such as `std.codec`). A call, an
 attribute, a type that lists a marked protocol and a `@generated_by` marking work in every module of
 the program, not only in the file it starts from: a `struct User(Schema)` in `models.chz` decodes
-wherever it is imported. A name resolves in the module that writes it. A macro in its own module reaches that
-module's helper functions transitively; it may not call a function belonging to a third module, and
-it may not use a user
-method or a field default (the sandbox refuses user code).
+wherever it is imported. A name resolves in the module that writes it. A macro reaches the
+helper functions and the top-level bindings of its own module, transitively, but not a binding from a
+destructuring (`a, b := pair`). It may not call a
+function, or read a binding or an `extern` fn, of another user module, and it may not use a user
+method or a field default (the sandbox refuses user code): move a constant the macro needs into the
+macro's module.
 
 ### Seeing an expansion
 

@@ -730,6 +730,55 @@ fn value_read_above_its_own_import_rejected() {
     );
 }
 
+/// Every position that can hold a read, each above the import (one error) and below it (none).
+#[test]
+fn each_read_position_above_an_import_is_refused_once() {
+    let reads = [
+        ("let", "x := K\nprint(x)\n"),
+        ("fn body", "fn f() -> int:\n    return K\nprint(f())\n"),
+        (
+            "method",
+            "struct S:\n    fn f(self) -> int:\n        return K\nprint(S().f())\n",
+        ),
+        ("field default", "struct S:\n    a: int = K\nprint(S())\n"),
+        (
+            "parameter default",
+            "fn f(a: int = K) -> int:\n    return a\nprint(f())\n",
+        ),
+        (
+            "protocol default",
+            "protocol P:\n    fn f(self) -> int:\n        return K\n",
+        ),
+        (
+            "enum method",
+            "enum E:\n    A\n    fn f(self) -> int:\n        return K\nprint(E.A.f())\n",
+        ),
+        ("closure", "g := fn() -> int: K\nprint(g())\n"),
+        (
+            "direct call",
+            "fn f() -> int:\n    return seven()\nprint(f())\n",
+        ),
+        ("fn value", "g := seven\nprint(g())\n"),
+        ("interpolation", "print(\"{K}\")\n"),
+        ("module", "print(util.K)\n"),
+    ];
+    let util = "K := 7\nfn seven() -> int:\n    return 7\n";
+    for (position, read) in reads {
+        let import = if position == "module" {
+            "import util\n"
+        } else {
+            "import K, seven from util\n"
+        };
+        let above = check_files(&[("util.chz", util), ("main.chz", &format!("{read}{import}"))]);
+        let refusals = above
+            .iter()
+            .filter(|e| e.message.contains("is used before its `import`"))
+            .count();
+        assert_eq!(refusals, 1, "{position}: {above:?}");
+        files_ok(&[("util.chz", util), ("main.chz", &format!("{import}{read}"))]);
+    }
+}
+
 #[test]
 fn value_read_above_its_own_import_boundaries_ok() {
     // The overwhelmingly normal case: every read BELOW its import.

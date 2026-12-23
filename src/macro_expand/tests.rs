@@ -2796,16 +2796,197 @@ fn a_module_that_declares_its_own_panic_still_expands() {
     }
 }
 
+/// `cfg.chz` for the two tests below: a binding, and an `extern` fn.
+const CFG: &str = "S := \"abc\"\nextern \"libc\":\n    fn abs(n: int) -> int\n";
+
+/// A module whose macro `m` runs `decls` and `body`, both reading `cfg.chz`. The body is on line
+/// `4 + decls.lines()`.
+fn reader(import: &str, decls: &str, body: &str) -> String {
+    format!(
+        "import std.meta\n{import}\n{decls}@macro\nfn m() -> std.meta.Expr:\n    {body}\n    \
+         return @quote: 1\n"
+    )
+}
+
+/// Expand `reader` as the entry, then as an imported module.
+fn expand_reader(reader: &str) -> [Result<ModuleGraph, crate::resolver::ResolveError>; 2] {
+    let entry = format!("{reader}print(@m())\n");
+    let importer = "import m from lib\nprint(@m())\n";
+    [
+        expand_files(&[("cfg.chz", CFG), ("pkg/cfg.chz", CFG), ("main.chz", &entry)]),
+        expand_files(&[
+            ("cfg.chz", CFG),
+            ("pkg/cfg.chz", CFG),
+            ("lib.chz", reader),
+            ("main.chz", importer),
+        ]),
+    ]
+}
+
 #[test]
-fn a_macro_that_reads_an_imported_binding_is_refused_at_the_read() {
-    let e = expand_files_err(&[
-        ("cfg.chz", "SUFFIX := \"abc\"\n"),
+fn a_macro_that_reads_a_binding_of_another_module_is_refused_at_the_read() {
+    let s = "import S from cfg";
+    let id = "fn id[T](x: T) -> T:\n    return x\n";
+    for (import, decls, body, line, name) in [
+        (s, "", "n := S", 5, "cfg.S"),
+        (s, "", "n := \"{S}\"", 5, "cfg.S"),
+        (s, "", "n := [S]", 5, "cfg.S"),
+        (s, "", "n := S.len()", 5, "cfg.S"),
+        (s, id, "n := id(S)", 7, "cfg.S"),
+        (s, "", "f := fn() -> str: S", 5, "cfg.S"),
+        (s, "", "q := @quote: $(S)", 5, "cfg.S"),
+        (s, "T := S\n", "n := T", 3, "cfg.S"),
+        (s, "fn h() -> str:\n    return S\n", "n := h()", 4, "cfg.S"),
+        ("import S as Z from cfg", "", "n := Z", 5, "cfg.S"),
+        ("import abs from cfg", "", "n := abs(-1)", 5, "cfg.abs"),
+        ("import cfg", "", "n := cfg.S", 5, "cfg.S"),
+        ("import cfg", "", "n := cfg.S.len()", 5, "cfg.S"),
+        ("import cfg", "", "n := cfg.abs(-1)", 5, "cfg.abs"),
+        ("import cfg as c", "", "n := \"{c.S}\"", 5, "cfg.S"),
+        ("import pkg.cfg", "", "n := pkg.cfg.S", 5, "pkg.cfg.S"),
+        // A local of the same name, earlier in the body, is not the read.
+        (s, "", "k := fn(S: int) -> int: S\n    n := S", 6, "cfg.S"),
         (
-            "main.chz",
-            "import std.meta\nimport SUFFIX from cfg\n@macro\nfn m() -> std.meta.Expr:\n    \
-             n := SUFFIX.len()\n    return @quote: 1\nprint(@m())\n",
+            s,
+            "",
+            "if true:\n        S := 1\n        _x := S\n    n := S",
+            8,
+            "cfg.S",
         ),
-    ]);
-    assert_eq!(e.span.line, 5, "{}", e.message);
-    assert!(e.message.contains("a macro may not read"), "{}", e.message);
+    ] {
+        for result in expand_reader(&reader(import, decls, body)) {
+            let e = match result {
+                Ok(_) => panic!("{body}: expected a refusal"),
+                Err(e) => e,
+            };
+            let want = format!("a macro may not read `{name}`");
+            assert!(e.message.contains(&want), "{body}: {}", e.message);
+            assert_eq!(e.span.line, line, "{body}: {}", e.message);
+        }
+    }
+}
+
+#[test]
+fn a_name_that_is_not_the_other_modules_binding_is_not_refused() {
+    let s = "import S from cfg";
+    for (import, decls, body) in [
+        (s, "", "S := 4"),
+        (s, "fn h(S: int) -> int:\n    return S + 1\n", "n := h(1)"),
+        (s, "", "for S in 0..2: pass"),
+        (s, "", "f := fn(S: int) -> int: S"),
+        (s, "", "q := @quote: S"),
+        (s, "fn unreached() -> str:\n    return S\n", "pass"),
+        ("import PI from std.math", "", "n := PI"),
+        (
+            "import cfg",
+            "fn h(cfg: List[int]) -> int:\n    return cfg.len()\n",
+            "n := h([1])",
+        ),
+    ] {
+        for result in expand_reader(&reader(import, decls, body)) {
+            if let Err(e) = result {
+                panic!("{decls}{body}: {}", e.message);
+            }
+        }
+    }
+}
+
+/// The type errors of a program whose macros expand.
+fn check_files(files: &[(&str, &str)]) -> Vec<crate::checker::CheckError> {
+    let graph = expand_files(files).expect("the macros expand");
+    crate::checker::check_graph(&graph)
+        .err()
+        .unwrap_or_default()
+}
+
+#[test]
+fn a_name_in_a_macros_output_is_judged_where_the_macro_is_called() {
+    // A built name has no position and a quoted one has the quote's, in another file: neither says
+    // where the caller's `import` is.
+    let util = "K := 7\nfn seven() -> int:\n    return 7\n";
+    for (form, body, import) in [
+        (
+            "built value",
+            "std.meta.ident(\"K\")",
+            "import K from util\n",
+        ),
+        (
+            "built callee",
+            "std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Call(std.meta.ident(\"seven\"), []))",
+            "import seven from util\n",
+        ),
+        (
+            "built module",
+            "std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Field(std.meta.ident(\"util\"), \"K\"))",
+            "import util\n",
+        ),
+        ("quoted value", "@quote: K", "import K from util\n"),
+        (
+            "quoted callee",
+            "@quote: seven()",
+            "import seven from util\n",
+        ),
+        ("quoted module", "@quote: util.K", "import util\n"),
+    ] {
+        let mac = format!("import std.meta\n@macro\nfn m() -> std.meta.Expr:\n    return {body}\n");
+        for pad in [0, 12] {
+            let head = format!("import m from mac\n{}", "\n".repeat(pad));
+            for (call, lines) in [("print(@m())\n", 1), ("fn f():\n    print(@m())\n", 2)] {
+                let below = format!("{head}{import}{call}");
+                let errs =
+                    check_files(&[("util.chz", util), ("mac.chz", &mac), ("main.chz", &below)]);
+                assert!(errs.is_empty(), "{form}, pad {pad}, below: {errs:?}");
+                let above = format!("{head}{call}{import}");
+                let errs =
+                    check_files(&[("util.chz", util), ("mac.chz", &mac), ("main.chz", &above)]);
+                assert_eq!(errs.len(), 1, "{form}, pad {pad}, above: {errs:?}");
+                assert!(
+                    errs[0].message.contains("is used before its `import`"),
+                    "{form}: {errs:?}"
+                );
+                let line = u32::try_from(1 + pad + lines).expect("a line");
+                assert_eq!(errs[0].span.line, line, "{form}, pad {pad}: {errs:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_quote_in_the_callers_own_file_is_judged_where_the_macro_is_called() {
+    let util = "K := 7\n";
+    let mac = "@macro\nfn m() -> std.meta.Expr:\n    return @quote: K\n";
+    let head = "import std.meta\n";
+    let (call, import) = ("print(@m())\n", "import K from util\n");
+    // The quote stands above the call, between the call and the import, then below the import.
+    for (main, call_line) in [
+        (format!("{head}{mac}{call}{import}"), 5),
+        (format!("{head}{call}{mac}{import}"), 2),
+        (format!("{head}{call}{import}{mac}"), 2),
+    ] {
+        let errs = check_files(&[("util.chz", util), ("main.chz", &main)]);
+        assert_eq!(errs.len(), 1, "{main}{errs:?}");
+        assert!(
+            errs[0].message.contains("is used before its `import`"),
+            "{errs:?}"
+        );
+        assert_eq!(errs[0].span.line, call_line, "{main}{errs:?}");
+    }
+    for main in [
+        format!("{head}{mac}{import}{call}"),
+        format!("{head}{import}{call}{mac}"),
+    ] {
+        let errs = check_files(&[("util.chz", util), ("main.chz", &main)]);
+        assert!(errs.is_empty(), "{main}{errs:?}");
+    }
+}
+
+#[test]
+fn an_unknown_built_name_is_reported_at_the_macro_call() {
+    let mac =
+        "import std.meta\n@macro\nfn m() -> std.meta.Expr:\n    return std.meta.ident(\"nope\")\n";
+    let main = "import m from mac\nfn f():\n    x := 1\n    print(x, @m())\n";
+    let errs = check_files(&[("mac.chz", mac), ("main.chz", main)]);
+    assert_eq!(errs.len(), 1, "{errs:?}");
+    assert!(errs[0].message.contains("unknown name 'nope'"), "{errs:?}");
+    assert_eq!(errs[0].span.line, 4, "{errs:?}");
 }

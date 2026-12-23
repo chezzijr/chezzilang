@@ -991,6 +991,36 @@ pub(super) struct StmtMark {
     pub(super) errors: usize,
     pub(super) poison: usize,
     pub(super) span: Span,
+    /// The innermost statement around this one that [`TopStmt::holds`]. `None` outside a top-level
+    /// statement.
+    pub(super) written: Option<Span>,
+}
+
+/// A top-level statement of the current module: its index, its span, and where the next one starts.
+#[derive(Clone, Copy)]
+pub(super) struct TopStmt {
+    pub(super) at: usize,
+    pub(super) span: Span,
+    next: Option<Span>,
+}
+
+impl TopStmt {
+    pub(super) fn of(stmts: &[Stmt], at: usize) -> Self {
+        TopStmt {
+            at,
+            span: stmts[at].span,
+            next: stmts.get(at + 1).map(|s| s.span),
+        }
+    }
+
+    /// Is `span` a place inside this statement's source? A macro's output has spans of the quote,
+    /// which stands in another file or another statement, or none.
+    pub(super) fn holds(&self, span: Span) -> bool {
+        let at = (span.line, span.col);
+        span.file == self.span.file
+            && at >= (self.span.line, self.span.col)
+            && self.next.is_none_or(|n| at < (n.line, n.col))
+    }
 }
 
 struct Checker {
@@ -1184,6 +1214,11 @@ struct Checker {
     /// import. The registry keeps the first import's span for messages; `GlobalBinding::clashes`
     /// reports a second import. Per-module: cleared in `begin_module`.
     import_binds: HashMap<String, Span>,
+    /// The index of each `import` among the *current* module's top-level statements, by its span.
+    import_at: HashMap<Span, usize>,
+    /// The top-level statement whose code is being checked. `None` in the passes that walk no
+    /// statement in order (hoisting, return inference).
+    top_at: Option<TopStmt>,
     /// Type names `from`-imported into the *current* module that resolve to an aliased `Ty`
     /// (`import Len from m` where `m` declares `type Len = int32`). Resolved in the DEFINING module's
     /// scope and injected here so `resolve_type` returns the right underlying type. Per-module.

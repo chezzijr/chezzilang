@@ -115,6 +115,11 @@ impl Checker {
         self.error_help(span, message, None);
     }
 
+    /// The innermost statement being checked that the module's own source holds, if any.
+    pub(super) fn written_stmt(&self) -> Option<Span> {
+        self.stmt_mark.written.or(self.top_at.map(|top| top.span))
+    }
+
     /// Like `error`, plus a near-miss suggestion for a "did you mean" `help` line. `help` is never
     /// module-attributed — only `message` passes through `attribute`.
     pub(super) fn error_help(
@@ -129,6 +134,11 @@ impl Checker {
             return;
         }
         let message = self.resolve_var_tokens(self.attribute(message));
+        // A name a macro built has no position: name the statement that holds the macro call.
+        let span = match self.written_stmt() {
+            Some(at) if span.line == 0 => at,
+            Some(_) | None => span,
+        };
         let mut e = CheckError::error(message, span);
         e.help = help;
         self.errors.push(e);
@@ -247,6 +257,7 @@ impl Checker {
         self.import_paths.clear();
         self.package_heads.clear();
         self.import_binds.clear();
+        self.import_at.clear();
         self.imported_alias_tys.clear();
         self.imported_alias_ctypes.clear();
         self.imported_values.clear();
@@ -320,6 +331,11 @@ impl Checker {
                 }
             }
         }
+        for (at, s) in stmts.iter().enumerate() {
+            if let StmtKind::Import(_) = &s.kind {
+                self.import_at.insert(s.span, at);
+            }
+        }
         for imp in imports {
             self.bind_import(imp);
         }
@@ -346,9 +362,11 @@ impl Checker {
         self.infer_returns(stmts);
         self.check_protocol_default_bodies(stmts);
         self.record_hook_table(stmts);
-        for stmt in stmts {
+        for (at, stmt) in stmts.iter().enumerate() {
+            self.top_at = Some(TopStmt::of(stmts, at));
             self.check_stmt(stmt);
         }
+        self.top_at = None;
         if !self.current_module_is_stdlib {
             for (span, msg) in super::unused::unused_locals(stmts) {
                 self.warn(span, msg);

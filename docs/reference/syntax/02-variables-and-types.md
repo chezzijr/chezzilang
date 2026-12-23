@@ -232,7 +232,8 @@ A separately declared fn may read a later global; a read before that global's le
   a match pattern `(a, a)`); `fn g(a: int, a: int)` and `fn(a: int, a: int)` are
   `identifier 'a' is bound more than once in this parameter list`. Go and Rust reject these too. `_` may repeat.
 - **Reading an imported name above its own `import` is an error:** *"'x' is used before its `import`
-  on line 3"*. Move the `import` above the line that uses it.
+  on line 3"*. Move the `import` above the line that uses it. A name in a macro's output counts as
+  used where the macro is called.
   - Imports are hoisted, so `print(COUNT)` above `import COUNT from lib` would work; Chezzi rejects
     it because CPython (`NameError`) and Go both refuse it.
   - A from-imported **fn** follows the same rule in both spellings (`g := h` and `h()`). A same-module

@@ -92,7 +92,7 @@ impl Checker {
     /// are no fields. `decl` is a synthetic [`FnDecl`] over the signature the protocol already
     /// resolved; only the body is new. Mirrors `check_native_type_bodies`.
     pub(super) fn check_protocol_default_bodies(&mut self, stmts: &[Stmt]) {
-        for s in stmts {
+        for (at, s) in stmts.iter().enumerate() {
             let StmtKind::Protocol {
                 name,
                 type_params,
@@ -105,6 +105,7 @@ impl Checker {
             if !methods.iter().any(|m| m.body.is_some()) {
                 continue;
             }
+            self.top_at = Some(TopStmt::of(stmts, at));
             let saved = self.enter_type_params(type_params);
             // `Self` is the protocol being checked, spelled as a bound type param so a default body
             // can call its own protocol's methods (a protocol VALUE would refuse a `Self` operand).
@@ -147,6 +148,7 @@ impl Checker {
             }
             self.exit_type_params(saved);
         }
+        self.top_at = None;
     }
 
     /// Check the prelude's bodied native-struct methods (`int.try_from` calls `x.to_int()`), which

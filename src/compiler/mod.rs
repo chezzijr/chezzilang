@@ -38,6 +38,7 @@ mod pattern;
 mod peephole;
 mod stmt;
 mod witness;
+pub use capture::free_names_of_block;
 pub(crate) use capture::*;
 mod fncomp;
 use fncomp::*;

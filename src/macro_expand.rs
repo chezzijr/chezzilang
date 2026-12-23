@@ -571,7 +571,6 @@ fn run_batch(
     // The CHECK graph keeps declarations as written: only methods a protocol requires are retained
     // (so the method-less sandbox still refuses a helper calling a user method) and their bodies are
     // stubbed. The RUN graph, built after the check, clears every method.
-    let mut kept_home = None;
     // Every other user module gives only its declarations: a type in it may still wait for its own
     // derive, and no macro reaches its bodies.
     for idx in 0..runner.modules.len() {
@@ -624,7 +623,6 @@ fn run_batch(
             inject_item_alias(&mut runner, entry);
         }
         inject_macro_alias(&mut runner, entry, home, &exported, &callee);
-        kept_home = Some(kept);
     }
     bind_meta_alias(&mut runner, entry);
     let call_span = jobs.first().map(|j| j.span).unwrap_or(name_span);
@@ -643,6 +641,8 @@ fn run_batch(
         }
         d
     })?;
+    // After desugar, a `$(…)` hole is a plain expression, so the walk sees what it reads.
+    refuse_foreign_reads(graph, home, &runner.modules[home].ast.stmts, &kept)?;
     // `compile_graph` assumes a checked graph: an undefined name or a type error in a helper used to
     // panic the compiler or carry a bad value into the wire decode. Errors in the macro's own module
     // win, so a diagnostic points at the user's helper, not at synthesized runner code.
@@ -660,7 +660,8 @@ fn run_batch(
         }
         return Err(e);
     }
-    run_reduce(&mut runner, entry, home, &drivers, kept_home.as_ref());
+    let kept_home = (home != entry).then_some(&kept);
+    run_reduce(&mut runner, entry, home, &drivers, kept_home);
     // One compile, one fresh VM per driver: each site keeps the 10M-step budget and its own module
     // state, exactly as the pre-batch runner did.
     let runs = run_runners(&runner, &drivers, MACRO_FUEL).map_err(|message| {
@@ -1412,11 +1413,123 @@ fn check_reduce_home(
             None
         })
         .collect();
-    if !stubs.is_empty() {
-        out.push(unread_type());
-    }
     out.extend(stubs);
     out
+}
+
+/// Refuse kept code that reads a binding or an `extern` fn of another user module: the runner has the
+/// value of neither. `source` is the graph before the reduction, `stmts` the reduced home module. An
+/// imported fn is refused when it is called ([`reduce_non_entry`]).
+fn refuse_foreign_reads(
+    source: &ModuleGraph,
+    home: usize,
+    stmts: &[Stmt],
+    kept: &Kept,
+) -> Result<(), ResolveError> {
+    // The spelling in `home` (`S`, `cfg.S`) -> the name a message shows.
+    let mut foreign: HashMap<String, String> = HashMap::new();
+    for ri in &source.modules[home].imports {
+        let Some(from) = source.modules.iter().find(|m| m.id == ri.target) else {
+            continue;
+        };
+        if from.is_std() {
+            continue;
+        }
+        let mut values: Vec<&str> = Vec::new();
+        for s in &from.ast.stmts {
+            if let StmtKind::Let { target, .. } = &s.kind {
+                values.extend(target.binders().iter().map(|(n, _)| *n));
+            } else if let StmtKind::Extern { fns, .. } = &s.kind {
+                values.extend(fns.iter().map(|f| f.name.as_str()));
+            }
+        }
+        let shown = |name: &str| format!("{}.{name}", from.label());
+        match &ri.import {
+            Import::From { names, .. } => {
+                for (name, alias) in names {
+                    if values.contains(&name.as_str()) {
+                        foreign.insert(alias.as_ref().unwrap_or(name).clone(), shown(name));
+                    }
+                }
+            }
+            Import::Module { path, alias, .. } => {
+                let bound = alias.as_ref().or(path.last()).map_or("", String::as_str);
+                for name in values {
+                    foreign.insert(format!("{bound}.{name}"), shown(name));
+                }
+            }
+            Import::Variants { .. } => {}
+        }
+    }
+    if foreign.is_empty() {
+        return Ok(());
+    }
+    for stmt in stmts {
+        let reached = if let StmtKind::Fn(decl) = &stmt.kind {
+            kept.fns.contains(&decl.name)
+        } else if let StmtKind::Let { target, .. } = &stmt.kind {
+            matches!(target, Pattern::Ident(n, _, _) if kept.lets.contains(n))
+        } else {
+            false
+        };
+        if !reached {
+            continue;
+        }
+        let mut body = vec![stmt.clone()];
+        let mut reads: Vec<(NodeId, String, Span, &String)> = Vec::new();
+        visit_exprs_in_block(&mut body, &mut |e| {
+            let path = if let ExprKind::Ident(n) = &e.kind {
+                Some(n.clone())
+            } else {
+                crate::ast::dotted_path(e)
+            };
+            if let Some(shown) = path.and_then(|p| foreign.get(&p))
+                && let Some((head, name)) = path_head(e)
+            {
+                reads.push((head, name.to_string(), e.span, shown));
+            }
+            true
+        });
+        for (head, name, span, shown) in reads {
+            if is_free_read(&body, head, &name) {
+                return Err(err(
+                    span,
+                    format!(
+                        "a macro may not read `{shown}`: the runner keeps only the macro's own \
+                         module's bindings (and std)"
+                    ),
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The identifier a dotted path starts with: its node and its name.
+fn path_head(e: &Expr) -> Option<(NodeId, &str)> {
+    if let ExprKind::Field { obj, .. } = &e.kind {
+        path_head(obj)
+    } else if let ExprKind::Ident(n) = &e.kind {
+        Some((e.id, n))
+    } else {
+        None
+    }
+}
+
+/// Is this use of `name`, the identifier `head`, a use of a name that `body` does not bind? The
+/// compiler's own free-name walk answers, on a copy where every other use of `name` is blanked.
+fn is_free_read(body: &[Stmt], head: NodeId, name: &str) -> bool {
+    let mut only = body.to_vec();
+    visit_exprs_in_block(&mut only, &mut |e| {
+        if e.id.0 != head.0
+            && let ExprKind::Ident(n) = &e.kind
+            && n == name
+        {
+            e.kind = ExprKind::NoneLit;
+        }
+        true
+    });
+    crate::compiler::free_names_of_block(&only, &HashSet::new()).contains(name)
 }
 
 /// The DECLARED names any module `from`-imports out of `home`. An unreached top-level binding of that
@@ -1643,36 +1756,14 @@ fn refusing_body(message: &str, span: Span) -> Vec<Stmt> {
     }]
 }
 
-/// The type of a [`stub_binding`]. The name is not an identifier, so nothing can shadow it, and it is
-/// what a type error at a read shows.
-const UNREAD_TYPE: &str = "binding of another module (a macro may not read it)";
-
-/// `struct UNREAD_TYPE`, declared once in a module that holds a [`stub_binding`].
-fn unread_type() -> Stmt {
-    let span = Span::default();
-    Stmt {
-        kind: StmtKind::Struct {
-            name: UNREAD_TYPE.to_string(),
-            name_span: span,
-            type_params: Vec::new(),
-            protocols: Vec::new(),
-            fields: Vec::new(),
-            methods: Vec::new(),
-            doc: None,
-            attrs: Vec::new(),
-        },
-        span,
-    }
-}
-
-/// `name := UNREAD_TYPE()`: a binding whose value the runner does not have, kept so an import of
-/// `name` resolves.
+/// `name := 0`: a binding whose value the runner does not have, kept so an import of `name` resolves.
+/// No kept code reads it ([`refuse_foreign_reads`]).
 fn stub_binding(name: &str, span: Span) -> Stmt {
     Stmt {
         kind: StmtKind::Let {
             target: Pattern::Ident(name.to_string(), span, NodeId::fresh()),
             ty: None,
-            value: ctor(UNREAD_TYPE, Vec::new(), span),
+            value: int_lit(0, span),
             is_const: false,
             doc: None,
         },
