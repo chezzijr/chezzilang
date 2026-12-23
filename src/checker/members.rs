@@ -13,9 +13,7 @@ pub enum MemberKind {
     Field,
     /// An instance method (a `self` receiver).
     Method,
-    /// A static method, reached through the TYPE (`List.from_iter`, `bytes.zeroed`). Also listed on a
-    /// value: the two are the same `Ty` for a non-generic type, and the checker's own call rule is
-    /// what rejects `value.static_method(...)` with a pointer at the right form.
+    /// A static method, reached through the TYPE only (`List.from_iter`, `bytes.zeroed`).
     Static,
     /// An enum variant.
     Variant,
@@ -205,12 +203,13 @@ impl Checker {
                     .unwrap_or_default();
                 let map = params.into_iter().zip(args.iter().cloned()).collect();
                 push_methods(&self.protocol_methods(key), &map, true, &mut out);
-                out.retain(|m| m.kind != MemberKind::Static);
             }
             Ty::Param(tname) => return self.members_of_type_param(tname, true),
             // No member table: a tuple has no names, and a closure has no declared members to offer.
             Ty::Func { .. } | Ty::Tuple(_) | Ty::Nil | Ty::Unknown | Ty::Var(_) => {}
         }
+        // `value.static_method()` is a type error.
+        out.retain(|m| m.kind != MemberKind::Static);
         out.sort_by(|a, b| a.name.cmp(&b.name));
         out.dedup_by(|a, b| a.name == b.name);
         out

@@ -82,8 +82,10 @@ fn members_of_a_builtin_receiver_come_from_the_seeded_table() {
     assert_eq!(push.doc.as_deref(), Some("append `v` to the end"));
     // The builtin table is harvested with the receiver stripped, so nothing is dropped twice.
     assert_eq!(push.display, "fn(v: T) -> None");
-    let from_iter = members.iter().find(|m| m.name == "from_iter").unwrap();
-    assert_eq!(from_iter.kind, MemberKind::Static);
+    assert!(
+        !members.iter().any(|m| m.name == "from_iter"),
+        "a static method belongs to the type"
+    );
     assert!(
         !members.iter().any(|m| m.name.starts_with('_')),
         "a std-internal name must not be offered"

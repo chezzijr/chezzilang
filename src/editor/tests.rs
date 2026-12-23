@@ -754,27 +754,40 @@ fn completion_includes_the_method_doc_and_detail() {
 }
 
 #[test]
-fn completion_static_methods_are_listed_as_static() {
-    // `from_iter` is reached through the TYPE, but a non-generic value and a type head are the same
-    // `Ty`, so it is listed (marked Static) and the checker's call rule rejects a value call.
-    let src = "xs := [1]\nxs.\n";
-    let items = completion(Path::new("/nonexistent/chezzi_editor/buf.chz"), src, 1, 3);
-    let from_iter = items
-        .iter()
-        .find(|m| m.name == "from_iter")
-        .expect("from_iter listed");
-    assert_eq!(from_iter.kind, crate::checker::MemberKind::Static);
+fn completion_static_methods_are_listed_on_the_type_only() {
+    // `value.static_method()` is a type error, so only the type offers one.
+    let statics = |src: &str, line: u32, name: &str| {
+        let col = src.lines().nth(line as usize).unwrap().len() as u32;
+        let path = Path::new("/nonexistent/chezzi_editor/buf.chz");
+        completion(path, src, line, col)
+            .into_iter()
+            .find(|m| m.name == name)
+            .map(|m| m.kind)
+    };
+    let made = Some(crate::checker::MemberKind::Static);
+    let user = "struct P:\n    x: int\n    fn make() -> P:\n        return P(1)\n";
+    let shape = "enum E:\n    A\n    fn make() -> E:\n        return E.A\n";
+    assert_eq!(statics("xs := [1]\nxs.\n", 1, "from_iter"), None);
+    assert_eq!(statics("a := List[int].\n", 0, "from_iter"), made);
+    assert_eq!(statics(&format!("{user}p := P(1)\np.\n"), 5, "make"), None);
+    assert_eq!(statics(&format!("{user}a := P.\n"), 4, "make"), made);
+    assert_eq!(statics(&format!("{shape}e := E.A\ne.\n"), 5, "make"), None);
+    assert_eq!(statics(&format!("{shape}a := E.\n"), 4, "make"), made);
 }
 
 #[test]
 fn completion_hides_the_methods_that_hold_schema_defaults() {
-    let src = "import Schema, Decoder, Encoder from std.codec\n\
-               struct User(Schema):\n    id: int = 1\n\
-               u := User(1)\nu.\n";
-    let items = completion(Path::new("/nonexistent/chezzi_editor/buf.chz"), src, 4, 2);
-    let names: Vec<&str> = items.iter().map(|m| m.name.as_str()).collect();
-    assert!(names.contains(&"read"), "{names:?}");
-    assert!(!names.iter().any(|n| n.contains('$')), "{names:?}");
+    for (receiver, offered) in [("User(1)", "write"), ("User", "read")] {
+        let src = format!(
+            "import Schema, Decoder, Encoder from std.codec\n\
+             struct User(Schema):\n    id: int = 1\na := {receiver}.\n"
+        );
+        let ch = format!("a := {receiver}.").len() as u32;
+        let items = completion(Path::new("/nonexistent/chezzi_editor/buf.chz"), &src, 3, ch);
+        let names: Vec<&str> = items.iter().map(|m| m.name.as_str()).collect();
+        assert!(names.contains(&offered), "{receiver}: {names:?}");
+        assert!(!names.iter().any(|n| n.contains('$')), "{names:?}");
+    }
 }
 
 #[test]
