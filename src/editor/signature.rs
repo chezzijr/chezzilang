@@ -28,7 +28,7 @@ pub struct Signature {
 ///
 /// Same repair discipline as [`super::hover`]: a breakage BELOW the cursor line is repaired away, so
 /// a half-typed argument does not blank the signature. A call opened on an EARLIER line answers
-/// `None` (the token scan is per line, like member completion).
+/// `None` (the token scan is per line).
 pub fn signature_help(path: &Path, source: &str, line: u32, character: u32) -> Option<Signature> {
     use crate::lexer::{self, Token};
     let source = lexer::strip_bom(source);

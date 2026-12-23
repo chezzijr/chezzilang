@@ -30,6 +30,10 @@ impl Checker {
     }
 
     pub(super) fn infer_field(&mut self, e: &Expr, obj: &Expr, name: &str, name_span: Span) -> Ty {
+        if self.is_member_probe(name) {
+            self.record_members_of(obj);
+            return Ty::Unknown;
+        }
         // A full module path (`a.b` of `import a.b`) that no binding hides names the module.
         if let Some(p) = self.full_module_path(e) {
             return self.infer_ident(e, &p, e.span);

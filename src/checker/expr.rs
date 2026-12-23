@@ -357,6 +357,10 @@ impl Checker {
         span: Span,
         expected: Option<&Ty>,
     ) -> Ty {
+        if self.is_member_probe(name) {
+            self.record_members_of(obj);
+            return Ty::Unknown;
+        }
         // A module-member call of a compile-time macro (`lib.f()`): a Field callee takes this route
         // and never reaches `infer_item_call`'s bare-name arm, so the refusal is repeated here.
         if let ExprKind::Field { obj, .. } = &callee.kind
@@ -859,6 +863,12 @@ impl Checker {
                 self.consume_named();
                 for a in args {
                     self.infer(a);
+                }
+                // An editor probe may stand in a keyword argument of a callee not declared yet.
+                if self.members_probe {
+                    for (_, a) in named {
+                        self.infer(a);
+                    }
                 }
                 Ty::Unknown
             }

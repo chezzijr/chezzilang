@@ -217,8 +217,7 @@ pub enum HoverKind {
 /// Behavior-preserving: the probe only records a type already computed by the normal pass; it
 /// changes no checker decision.
 ///
-/// Consumed by the lib's `editor::hover`/`editor::completion` (and through them the `chezzi-lsp`
-/// server); the default `chezzi` bin compiles `checker` privately without reaching it, so allow that
+/// Consumed by the lib's `editor::hover` (and through it the `chezzi-lsp` server); the default `chezzi` bin compiles `checker` privately without reaching it, so allow that
 /// target's dead-code lint.
 ///
 /// Runs on [`crate::on_frontend_stack_scoped`]'s dedicated stack, like every other fn here that drives
@@ -527,6 +526,19 @@ fn module_file_span(graph: &ModuleGraph, idx: usize) -> Option<Span> {
         line: 1,
         col: 1,
         file: m.file,
+    })
+}
+
+/// Editor-tooling introspection (LSP member completion): what may follow the dot before the
+/// placeholder member name [`PROBE_BINDER`] in the entry buffer (`xs.<placeholder>`), sorted. `None`
+/// when the checker never reaches the placeholder (it sits in a comment or a string). Runs the same deps-first pass as [`hover_type`], on the front-end stack.
+#[allow(dead_code)]
+pub fn members_at(graph: &ModuleGraph) -> Option<Vec<Member>> {
+    crate::on_frontend_stack_scoped(move || {
+        let mut c = Checker::new();
+        c.members_probe = true;
+        c.run_graph_pass(graph, false);
+        c.members_result.into_inner()
     })
 }
 

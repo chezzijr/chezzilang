@@ -270,7 +270,7 @@ use crate::lexer::{measure_number, measure_string};
 // ---------------------------------------------------------------------------
 
 /// The result of a hover query: the checker-inferred type rendered for display, plus the symbol's
-/// classification (local/param/fn/field/struct/literal) and the type's members.
+/// classification (local/param/fn/field/struct/literal).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HoverInfo {
     /// The inferred type, ready to drop into a ```` ```chezzi ```` code block (e.g. `int`,
@@ -283,10 +283,6 @@ pub struct HoverInfo {
     /// declaration (blank line detaches; stacked lines join with `\n`, one leading `# ` stripped).
     /// `None` when the declaration has no adjacent comment. Rendered ABOVE the type code-fence.
     pub doc: Option<String>,
-    /// What may follow a `.` on this symbol (a struct's fields/methods, a module's members, a
-    /// builtin's method table). Sorted by name. Empty when the type has no members. This is what
-    /// [`completion`] filters by the typed prefix — ONE enumerator, shared with hover.
-    pub members: Vec<crate::checker::Member>,
 }
 
 /// Hover at a **0-based** LSP position (UTF-16 code units, the encoding the server emits — see
@@ -324,7 +320,6 @@ fn hover_inner(path: &Path, source: &str, l1: u32, c1: u32) -> Option<HoverInfo>
         display: hit.display,
         kind: hit.kind,
         doc: hit.doc,
-        members: hit.members,
     })
 }
 
@@ -483,35 +478,37 @@ fn probe_graph(
 /// unclosed, and the caller's `.ok()` fails it. An unterminated literal needs no closer here: its
 /// error span points at the opener, which lies on or before the probe line, so the gate refuses it.
 fn repair_through(source: &str, probe_line0: usize) -> String {
-    let mut repaired: String = source
-        .lines()
-        .take(probe_line0 + 1)
-        .collect::<Vec<_>>()
-        .join("\n");
-    let (toks, err) = crate::lexer::tokenize_lossy(&repaired);
-    // Only a prefix that lexes cleanly can be trusted to report its own open brackets.
-    let mut open: Vec<&'static str> = Vec::new();
-    if err.is_none() {
-        for tok in &toks {
-            // Match on the punctuation itself, so no wildcard arm is needed on the token enum.
-            match tok.kind.lexeme() {
-                Some("(") => open.push(")"),
-                Some("[") => open.push("]"),
-                Some("{") => open.push("}"),
-                Some(")") if open.pop() != Some(")") => return repaired,
-                Some("]") if open.pop() != Some("]") => return repaired,
-                Some("}") if open.pop() != Some("}") => return repaired,
-                _ => {}
-            }
+    let kept: Vec<&str> = source.lines().take(probe_line0 + 1).collect();
+    close_brackets(kept.join("\n"))
+}
+
+/// `text` with the closers of its open brackets appended on a line of their own.
+fn close_brackets(text: String) -> String {
+    match open_closers(&text) {
+        Some(closers) if !closers.is_empty() => format!("{text}\n{closers}"),
+        _ => text,
+    }
+}
+
+/// The closers of the brackets still open at the end of `text`, innermost first. `None` when `text`
+/// does not lex or closes a bracket it did not open: it cannot be trusted to report its own.
+fn open_closers(text: &str) -> Option<String> {
+    let (toks, err) = crate::lexer::tokenize_lossy(text);
+    if err.is_some() {
+        return None;
+    }
+    let mut open = Vec::new();
+    for tok in &toks {
+        // Match on the punctuation itself, so no wildcard arm is needed on the token enum.
+        match tok.kind.lexeme() {
+            Some("(") => open.push(")"),
+            Some("[") => open.push("]"),
+            Some("{") => open.push("}"),
+            Some(closer @ (")" | "]" | "}")) if open.pop() != Some(closer) => return None,
+            _ => {}
         }
     }
-    if !open.is_empty() {
-        repaired.push('\n');
-        for closer in open.iter().rev() {
-            repaired.push_str(closer);
-        }
-    }
-    repaired
+    Some(open.into_iter().rev().collect())
 }
 
 /// Reverse of the `to_utf16` mapping in `span_diag`: given a line and a 0-based UTF-16 column, return

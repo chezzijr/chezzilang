@@ -317,6 +317,10 @@ impl Checker {
                 name_span,
                 ..
             } => {
+                if self.is_member_probe(name) {
+                    self.record_members_of(obj);
+                    return;
+                }
                 let obj_ty = self.infer(obj);
                 match &obj_ty {
                     Ty::Struct(sname, targs) => {

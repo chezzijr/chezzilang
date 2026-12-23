@@ -6,8 +6,7 @@
 //!    module paths are the ONE module index: every embedded `std/**/*.chz`, the native std module
 //!    names, and the project/dependency `.chz` files under the package roots. The item carries a
 //!    `textEdit` range so a dotted path replaces what was typed, not just its last segment.
-//! 2. **Member** — a real `.` token before the typed prefix (the existing checker member
-//!    completion, unchanged).
+//! 2. **Member** — a `.` or `?.` before the typed prefix ([`super::completion`]).
 //! 3. **Bare name** — the checker's own visible-name probe. The cursor line is rewritten at the
 //!    same indent into `chezzi_completion := 0`, so the enclosing block's scope is preserved, and
 //!    the probe records every name visible at that binder: locals, params, module fns, types,
@@ -96,7 +95,8 @@ pub fn completions(path: &Path, source: &str, line: u32, character: u32) -> Vec<
     if let Some(items) = import_completions(path, source, line as usize, line_str, char_col) {
         return items;
     }
-    if super::completion::in_member_context(source, line as usize, char_col) {
+    let chars: Vec<char> = line_str.chars().collect();
+    if super::completion::member_start(&chars, char_col).is_some() {
         return super::completion(path, source, line, character)
             .into_iter()
             .map(Completion::from_member)

@@ -195,6 +195,9 @@ impl Checker {
     /// `resolve_type_at`, `resolve_qualified_ro` and `resolve_ctype_d`. A RESERVED native type
     /// (`Shared`, `Socket`, ...) has a harvested METHOD-table entry but is not nominal: `Builtin`.
     pub(super) fn qualified_arm(&self, mid: &ModuleId, name: &str) -> QualifiedArm {
+        if self.is_member_probe(name) {
+            self.record_module_types(mid, false);
+        }
         let Some(sig) = self.module_sigs.get(mid) else {
             return QualifiedArm::Missing;
         };

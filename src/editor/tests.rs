@@ -705,8 +705,9 @@ fn completion_struct_members() {
 #[test]
 fn completion_enum_variants_and_methods() {
     let src = "enum Col:\n    Red\n    Blue\n    fn label(self) -> str:\n        return \"c\"\nc := Col.Red\nc.\n";
-    let names = comp(src, 6, 2);
-    assert_eq!(names, ["Blue", "Red", "label"]);
+    assert_eq!(comp(src, 6, 2), ["label"], "a value has no variants");
+    let src = src.replace("\nc.\n", "\nCol.\n");
+    assert_eq!(comp(&src, 6, 4), ["Blue", "Red", "label"]);
 }
 
 #[test]
@@ -784,8 +785,7 @@ fn completion_none_outside_member_context() {
 
 #[test]
 fn completion_after_call_and_index_receivers() {
-    // A call receiver: the binder probe asks for the call's RESULT type (`List[int]`), not the
-    // method-name token's signature.
+    // A call receiver: the members of the call's RESULT type (`List[int]`).
     let src = "fn f() -> List[int]:\n    return [1]\nf().\n";
     let names = comp(src, 2, 4);
     assert!(names.contains(&"push".to_string()), "got: {names:?}");
@@ -806,7 +806,7 @@ fn completion_after_call_and_index_receivers() {
     let names = comp(src, 0, 4);
     assert!(names.contains(&"upper".to_string()), "got: {names:?}");
 
-    // A `)` inside a string argument is not a closer: the receiver is read from lexer tokens.
+    // A `)` inside a string argument is not a closer.
     let src = "fn f(s: str) -> List[int]:\n    return [1]\nf(\")\").\n";
     let names = comp(src, 2, 7);
     assert!(names.contains(&"push".to_string()), "got: {names:?}");
@@ -817,6 +817,283 @@ fn completion_self_members_inside_a_method() {
     let src = "struct Cfg:\n    name: str\nstruct App:\n    cfg: Cfg\n    fn go(self) -> str:\n        return self.cfg.\n";
     let names = comp(src, 5, 24);
     assert_eq!(names, ["name"]);
+}
+
+/// The program every grid cell is written into: `@` is the statement under test.
+const MEMBER_GRID: &str = r#"import std.math
+import util
+
+struct P:
+    x: int
+
+    fn mag(self) -> int:
+        return self.x
+
+    fn next(self) -> P:
+        return self
+
+    fn maybe(self) -> P?:
+        return ?self
+
+    fn load(self) -> P!:
+        return ?self
+
+    fn make() -> P:
+        return P(1)
+
+protocol Draw:
+    fn draw(self) -> int
+    fn blank() -> int
+    fn twice(self) -> int:
+        return self.draw() * 2
+
+struct Dot(Draw):
+    y: int
+
+    fn draw(self) -> int:
+        return 1
+
+    fn blank() -> int:
+        return 0
+
+fn on_param[T: Draw](v: T, d: util.Shown):
+    pass
+@T
+
+enum Shape:
+    Circle(int)
+    Square(int)
+
+    fn area(self) -> int:
+        return 1
+
+fn main() -> int!:
+    p := P(1)
+    opt := ?p
+    s := Shape.Circle(1)
+    xs := [1]
+    m := {"a": [p]}
+@
+    print(p, opt, s, xs, m)
+    return ?0
+
+struct Later:
+    late: int
+"#;
+
+/// Completion labels at the `|` of `stmt`, written into [`MEMBER_GRID`] beside a `util` module in
+/// `dir`.
+fn member_grid(dir: &Path, stmt: &str) -> Vec<String> {
+    // `^` puts the statement into the function with a type parameter, not into `main`.
+    let (in_param, in_main) = match stmt.strip_prefix('^') {
+        Some(s) => (s, "    pass"),
+        None => ("", stmt),
+    };
+    let src = MEMBER_GRID.replace("@T", in_param).replace('@', in_main);
+    // The last `|`: an earlier one is an or-pattern's.
+    let at = src.rfind('|').expect("a cursor");
+    let line = src[..at].matches('\n').count() as u32;
+    let ch = (at - src[..at].rfind('\n').map_or(0, |n| n + 1)) as u32;
+    completions(
+        &dir.join("main.chz"),
+        &format!("{}{}", &src[..at], &src[at + 1..]),
+        line,
+        ch,
+    )
+    .into_iter()
+    .map(|c| c.label)
+    .collect()
+}
+
+/// A fresh directory that holds the `util` module of [`MEMBER_GRID`].
+fn member_grid_dir(name: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("chezzi_{name}_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("util.chz"),
+        "struct Config:\n    port: int\n    fn new() -> Config:\n        return Config(1)\nfn helper() -> int:\n    return 1\nprotocol Shown:\n    fn show(self) -> int\n",
+    )
+    .unwrap();
+    dir
+}
+
+/// Every receiver form in every place an expression can be typed: the receiver's members, whatever
+/// surrounds the dot. `offered` has to be in the list, `hidden` must not be.
+#[test]
+fn completion_member_grid() {
+    let receivers = [
+        ("p", "mag", "Circle"),
+        ("p.next()", "mag", "Circle"),
+        ("p.next().next()", "mag", "Circle"),
+        ("opt?", "mag", "unwrap"),
+        ("p.maybe()?", "mag", "unwrap"),
+        ("p.load()?", "mag", "unwrap"),
+        ("p.maybe()", "unwrap", "mag"),
+        ("m[\"a\"][0]", "mag", "push"),
+        ("P(1)", "mag", "Circle"),
+        ("(p)", "mag", "Circle"),
+        ("[p]", "push", "mag"),
+        ("{\"a\": 1}", "keys", "mag"),
+        ("\"a\"", "upper", "mag"),
+        ("s", "area", "Circle"),
+        ("Shape", "Circle", "x"),
+        ("P", "make", "x"),
+        ("List[int]", "from_iter", "len"),
+        ("int", "from", "to_float"),
+        ("Draw", "twice", "blank"),
+        ("Dot(1)", "twice", "mag"),
+        ("Dot", "blank", "y"),
+        ("math", "sqrt", "mag"),
+        ("util", "helper", "mag"),
+        ("util.Config", "new", "port"),
+        ("Later(1)", "late", "mag"),
+    ];
+    let contexts = [
+        "    @",
+        "    a := @",
+        "    return @",
+        "    print(@)",
+        "    print(@",
+        "    print(1, @)",
+        "    a := [@]",
+        "    a := [@",
+        "    a := 1 + @",
+        "    if @:\n        pass",
+        "    if @",
+        "    while @",
+        "    match @",
+        "    for q in @:\n        pass",
+        "    for q in @",
+        "    for q in xs: print(@)",
+        "    for q in xs: print(@",
+        "    match s:\n        Shape.Circle(r): print(@)\n        Shape.Square(n): print(n)",
+        "    a := xs.map(fn(q: int) -> int: @)",
+        "    a := xs.map(fn(q: int) -> int: @",
+        "    print(\n        1,\n        @\n    )",
+        "    print(\n        @,\n        1)",
+        "    print(\"{@}\")",
+        "    f := fn(): @",
+        "    spawn @",
+        "    spawn print(@",
+        "    defer @",
+        "    assert @",
+        "    a, b := 1, @",
+        "    a := 1\n    a += @",
+        "    if true:\n        pass\n    elif @",
+        "    if true: @",
+        "    a := ?@",
+        "    a := if @",
+        "    a := if true: @",
+        "    a := opt ?? @",
+        "    a := opt else: @",
+        "    a := xs[@",
+        "    a := {\"k\": @",
+        "    a := match @",
+    ];
+    let dir = member_grid_dir("member_grid");
+    let mut failed = Vec::new();
+    for (recv, offered, hidden) in receivers {
+        for ctx in contexts {
+            // `{{` in a string is an escaped brace, so a map literal cannot open a hole.
+            if ctx.contains("\"{") && recv.starts_with('{') {
+                continue;
+            }
+            // `spawn` and `defer` take a call, never a `?.` one (grammar.bnf `<taskCall>`).
+            if ["    spawn @", "    defer @"].contains(&ctx) && recv.ends_with('?') {
+                continue;
+            }
+            let names = member_grid(&dir, &ctx.replace('@', &format!("{recv}.|")));
+            let has = |n: &str| names.iter().any(|x| x == n);
+            if !has(offered) || has(hidden) {
+                failed.push(format!("{ctx:?} with {recv}: {names:?}"));
+            }
+        }
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(
+        failed.is_empty(),
+        "{} cells failed:\n{}",
+        failed.len(),
+        failed.join("\n")
+    );
+}
+
+/// Receivers that only a binder on the cursor's own line or a surrounding construct gives a type.
+#[test]
+fn completion_members_by_position() {
+    let cases = [
+        ("    a := [p].map(fn(q): q.|)", "mag"),
+        ("    a := [p].map(fn(q: P) -> int: q.|", "mag"),
+        ("    for q in [p]: print(q.|)", "mag"),
+        ("    a := [q.| for q in [p]]", "mag"),
+        (
+            "    match opt:\n        ?q: print(q.|)\n        None: pass",
+            "mag",
+        ),
+        ("    match s:\n        Shape.|", "Circle"),
+        (
+            "    match s:\n        Shape.Circle(r): pass\n        Shape.S|",
+            "Square",
+        ),
+        ("    match s:\n        Shape.|(r): pass", "Circle"),
+        ("    c: util.|", "Config"),
+        ("    c: util.| = 1", "Config"),
+        ("    c: List[util.|]", "Config"),
+        ("    fn g(c: util.|", "Config"),
+        ("    fn g(c: util.|) -> int:\n        return 1", "Config"),
+        ("    p.|= 3", "x"),
+        ("    p.m|ag()", "mag"),
+        ("    p.|()", "mag"),
+        ("    a := p\n        .|", "mag"),
+        ("    a := p.next()\n        .next()\n        .|", "mag"),
+        ("    a := (p\n        .next()\n        .m|)", "mag"),
+        ("    a := p\n        .|\n        .next()", "mag"),
+        ("    a := p.next(\n    ).|", "mag"),
+        ("    a := p.maybe()\n        ?.|", "mag"),
+        (
+            "    match s:\n        Shape.Circle(_) | Shape.|: pass",
+            "Square",
+        ),
+        ("    match s:\n        Shape.Circle(_) | Shape.|", "Square"),
+        ("    print(\"\"\"\n{p.|}\"\"\")", "mag"),
+        ("    nope(a=p.|)", "mag"),
+        ("    nope(p.|)", "mag"),
+        ("^    print(v.|)", "draw"),
+        ("^    print(v.|)", "twice"),
+        ("^    print(T.|)", "blank"),
+        ("^    print(d.|)", "show"),
+        ("^type Z = util.|", "Config"),
+        // A later line is broken, and the cursor's line is a complete block header.
+        ("    if p.|x > 0:\n        pass\n    zz := )", "mag"),
+        ("    while p.|x > 0:\n        pass\n    zz := )", "mag"),
+        ("    for q in p.|:\n        pass\n    zz := )", "mag"),
+        ("    match p.|x:\n        _: pass\n    zz := )", "mag"),
+        (
+            "    fn g(c: util.|Config):\n        pass\n    zz := )",
+            "Config",
+        ),
+    ];
+    let dir = member_grid_dir("member_position");
+    let mut failed = Vec::new();
+    for (stmt, offered) in cases {
+        let names = member_grid(&dir, stmt);
+        if !names.iter().any(|n| n == offered) {
+            failed.push(format!("{stmt:?}: {names:?}"));
+        }
+    }
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+    // Only a protocol can be a bound or a listed protocol.
+    for stmt in [
+        "^fn g[T: util.|](c: T):\n    pass",
+        "^struct Q(util.|):\n    z: int",
+    ] {
+        assert_eq!(member_grid(&dir, stmt), ["Shown"], "{stmt:?}");
+    }
+    for stmt in ["    # see p.|", "    a := \"p.|\"", "    a := 1..|"] {
+        let names = member_grid(&dir, stmt);
+        assert!(!names.iter().any(|n| n == "mag"), "{stmt:?}: {names:?}");
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 // ===== a half-typed line BELOW the cursor must not take hover/completion down =====
@@ -876,9 +1153,8 @@ fn valid_buffer_probe_is_unchanged() {
 
 #[test]
 fn completion_none_inside_a_string_or_a_comment() {
-    // The dot must be a lexer `Dot` token: prose in a string literal or a comment is not a member
-    // access, so no popup (and no insertion into the literal). `xs` exists so the probe WOULD find
-    // List members if the context test passed.
+    // Prose in a string literal or a comment is not a member access, so no popup (and no insertion
+    // into the literal). `xs` exists so the probe WOULD find List members if it were one.
     assert!(comp("xs := [1]\ns := \"xs.\"\n", 1, 9).is_empty());
     assert!(
         comp("xs := [1]\ns := \"xs.\n", 1, 9).is_empty(),

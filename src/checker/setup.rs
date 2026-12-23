@@ -189,6 +189,8 @@ impl Checker {
             definition_entry: None,
             definition_result: None,
             local_decls: HashMap::new(),
+            members_probe: false,
+            members_result: std::cell::RefCell::new(None),
             names_probe: None,
             names_entry: None,
             names_result: None,
@@ -555,6 +557,9 @@ impl Checker {
         }
         let (module, member) = name.rsplit_once('.')?;
         let mid = self.imported_modules.get(module)?;
+        if self.is_member_probe(member) {
+            self.record_module_types(mid, true);
+        }
         let sig = self.module_sigs.get(mid)?;
         if sig.protocol_defs.contains_key(member) {
             return Some(self.type_key(mid, member));

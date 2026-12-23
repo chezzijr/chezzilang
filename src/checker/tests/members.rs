@@ -110,13 +110,24 @@ fn members_of_a_local_struct_omit_private_names() {
 }
 
 #[test]
-fn members_of_an_enum_are_its_variants_and_methods() {
+fn members_of_an_enum_value_are_its_methods_and_of_its_type_the_variants_too() {
     let c = checker_for(
         "enum Col:\n    Red\n    Blue\n    fn label(self) -> str:\n        return \"c\"\n",
     );
     assert_eq!(
         names(&c, &Ty::Enum("main::Col".to_string(), Vec::new())),
-        ["Blue", "Red", "label"]
+        ["label"]
+    );
+    let head = c.bare_type_head("Col").expect("a type head");
+    let members = c.members_of_type_head(&head);
+    let shown: Vec<(&str, MemberKind)> = members.iter().map(|m| (&*m.name, m.kind)).collect();
+    assert_eq!(
+        shown,
+        [
+            ("Blue", MemberKind::Variant),
+            ("Red", MemberKind::Variant),
+            ("label", MemberKind::Method)
+        ]
     );
 }
 

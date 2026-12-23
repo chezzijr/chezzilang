@@ -1480,6 +1480,11 @@ impl Checker {
         scrut: Option<(&str, &Ty)>,
         span: Span,
     ) -> bool {
+        if self.is_member_probe(name)
+            && let Some(qualifier) = enum_name
+        {
+            self.record_pattern_members(module_name.as_deref(), qualifier);
+        }
         let mark = self.errors.len();
         self.check_pattern_qualifier_inner(module_name, enum_name, name, scrut, span);
         self.errors.len() > mark

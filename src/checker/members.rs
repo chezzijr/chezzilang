@@ -1,8 +1,9 @@
-//! Checker: what may follow a `.` — the ONE member enumerator behind editor completion (and the
-//! member list a hover hit carries). Derived from the tables that already exist: `struct_shape` for
+//! Checker: what may follow a `.`, for editor completion: `members_of_ty` for a value and
+//! `members_of_type_head` for a type. Derived from the tables that already exist: `struct_shape` for
 //! a struct/enum, the seeded native method table for a builtin receiver, and a module's published
 //! `ModuleSig`. No per-type knowledge lives here beyond picking which table answers.
 
+use super::setup::{HeadBinding, TypeHead, TypeHeadKind};
 use super::*;
 
 /// What a [`Member`] is, for the editor to label it. One variant per table a name can come from.
@@ -28,9 +29,10 @@ pub enum MemberKind {
     Type,
 }
 
-/// The synthetic binder the editor's bare-name completion probe inserts (see
-/// [`crate::editor`]'s completion module). It is the ONE name hidden from the probe's own list: a
-/// user binding that merely starts with the same prefix is legal and must be offered.
+/// The placeholder name the editor's completion probes write at the cursor (see
+/// [`crate::editor`]'s completion module): a member name after a dot, or a binder for a bare name. It
+/// is the ONE name hidden from the probe's own list: a user binding that merely starts with the same
+/// prefix is legal and must be offered.
 pub const PROBE_BINDER: &str = "chezzi_completion";
 
 /// One name that may follow `.`, as completion shows it.
@@ -44,11 +46,7 @@ pub struct Member {
     pub doc: Option<String>,
 }
 
-/// The result of a hover probe hit: the type inferred at the cursor, its classification, its doc, and
-/// the members of that type (what completion offers after a `.`).
-///
-/// `members` is computed at the ONE commit site (`Checker::hover_record_at`), so completion costs a
-/// hover plus a prefix match — there is no second inference path and no second member table.
+/// The result of a hover probe hit: the type inferred at the cursor, its classification and its doc.
 #[derive(Clone)]
 pub struct HoverHit {
     /// The inferred type rendered for display (`Ty::hover_display`), computed inside the checker:
@@ -56,7 +54,6 @@ pub struct HoverHit {
     pub display: String,
     pub kind: HoverKind,
     pub doc: Option<String>,
-    pub members: Vec<Member>,
     /// The call structure when the hit is a function value (signature help), `None` otherwise.
     pub call: Option<CallSig>,
 }
@@ -124,7 +121,12 @@ impl Checker {
     pub(super) fn members_of_ty(&self, ty: &Ty) -> Vec<Member> {
         let mut out = Vec::new();
         match ty {
-            Ty::Module(name) => self.module_members(name, &mut out),
+            Ty::Module(name) => {
+                let mid = self.imported_modules.get(name);
+                if let Some(sig) = mid.and_then(|id| self.module_sigs.get(id)) {
+                    module_members(sig, &mut out);
+                }
+            }
             Ty::Struct(key, targs) => {
                 let Some(info) = self.struct_shape(key) else {
                     return Vec::new();
@@ -149,23 +151,16 @@ impl Checker {
                     info.origin == StructOrigin::User,
                     &mut out,
                 );
+                // After the type's own members: the first of a name wins below.
+                push_methods(&self.inherited_methods(ty), &map, true, &mut out);
             }
+            // A variant is reached through the TYPE ([`Checker::members_of_type_head`]).
             Ty::Enum(key, _) => {
-                for v in self.enums.get(key).into_iter().flatten() {
-                    if is_module_private(v) {
-                        continue;
-                    }
-                    out.push(Member {
-                        name: v.clone(),
-                        display: String::new(),
-                        kind: MemberKind::Variant,
-                        doc: None,
-                    });
-                }
                 if let Some(methods) = self.enum_methods_of(key) {
                     // A user enum's methods are ordinary `fn m(self, …)` sigs (receiver present).
                     push_methods(methods, &HashMap::new(), true, &mut out);
                 }
+                push_methods(&self.inherited_methods(ty), &HashMap::new(), true, &mut out);
             }
             // A builtin receiver's method surface is its seeded `native struct` table, the same one
             // the `Ty::List`/`Ty::Map`/… dispatch arms read (`seed_stdlib_structs`). A C width reads
@@ -203,18 +198,169 @@ impl Checker {
                     push_methods(methods, &self.nominal_param_map(ty), true, &mut out);
                 }
             }
-            // No member table: a tuple has no names, and a closure/protocol/type variable has no declared members to offer.
-            Ty::Func { .. }
-            | Ty::Tuple(_)
-            | Ty::Param(_)
-            | Ty::Protocol(..)
-            | Ty::Nil
-            | Ty::Unknown
-            | Ty::Var(_) => {}
+            Ty::Protocol(key, args) => {
+                let params = self
+                    .protocol_shape(key)
+                    .map(|p| p.type_params.clone())
+                    .unwrap_or_default();
+                let map = params.into_iter().zip(args.iter().cloned()).collect();
+                push_methods(&self.protocol_methods(key), &map, true, &mut out);
+                out.retain(|m| m.kind != MemberKind::Static);
+            }
+            Ty::Param(tname) => return self.members_of_type_param(tname, true),
+            // No member table: a tuple has no names, and a closure has no declared members to offer.
+            Ty::Func { .. } | Ty::Tuple(_) | Ty::Nil | Ty::Unknown | Ty::Var(_) => {}
         }
         out.sort_by(|a, b| a.name.cmp(&b.name));
         out.dedup_by(|a, b| a.name == b.name);
         out
+    }
+
+    /// Every name that may follow `.` on the TYPE `head` (`Shape.`, `Bx[int].`, `util.Config.`): an
+    /// enum's variants, and each method, which a type path reads with its receiver first. A native
+    /// type has static methods only, a protocol instance methods only (the checker rejects the other
+    /// kind). Sorted and `_`-free like [`Checker::members_of_ty`].
+    pub(super) fn members_of_type_head(&self, head: &TypeHead) -> Vec<Member> {
+        let mut out = Vec::new();
+        let none = HashMap::new();
+        match head.kind {
+            TypeHeadKind::Struct => {
+                if let Some(info) = self.struct_shape(&head.key) {
+                    push_methods(&info.methods, &none, false, &mut out);
+                    if info.origin == StructOrigin::User {
+                        let ty = Ty::Struct(head.key.clone(), Vec::new());
+                        push_methods(&self.inherited_methods(&ty), &none, false, &mut out);
+                    } else {
+                        out.retain(|m| m.kind == MemberKind::Static);
+                    }
+                }
+            }
+            TypeHeadKind::Enum => {
+                for v in self.enums.get(&head.key).into_iter().flatten() {
+                    if !is_module_private(v) {
+                        out.push(Member {
+                            name: v.clone(),
+                            display: String::new(),
+                            kind: MemberKind::Variant,
+                            doc: None,
+                        });
+                    }
+                }
+                if let Some(methods) = self.enum_methods_of(&head.key) {
+                    push_methods(methods, &none, false, &mut out);
+                }
+                let ty = Ty::enum_ty(head.key.clone(), Vec::new());
+                push_methods(&self.inherited_methods(&ty), &none, false, &mut out);
+            }
+            TypeHeadKind::Protocol => {
+                push_methods(&self.protocol_methods(&head.key), &none, false, &mut out);
+                out.retain(|m| m.kind != MemberKind::Static);
+            }
+        }
+        out.sort_by(|a, b| a.name.cmp(&b.name));
+        out.dedup_by(|a, b| a.name == b.name);
+        out
+    }
+
+    /// The protocol defaults the struct or enum `ty` inherits.
+    fn inherited_methods(&self, ty: &Ty) -> HashMap<String, FnSig> {
+        self.protocols
+            .values()
+            .flat_map(|p| p.defaults.iter())
+            .filter_map(|d| Some((d.name.clone(), self.default_method(ty, &d.name)?)))
+            .collect()
+    }
+
+    /// Every method of the protocol `key`: its own, its defaults, and those of its parents.
+    fn protocol_methods(&self, key: &str) -> HashMap<String, FnSig> {
+        self.protocol_method_names(key)
+            .into_iter()
+            .filter_map(|n| self.protocol_method_sig(key, &n).map(|sig| (n, sig)))
+            .collect()
+    }
+
+    /// The methods the bounds of the type parameter `tname` give it. A value (`x.`) has the instance
+    /// methods; the parameter itself (`T.`) has the static ones too.
+    fn members_of_type_param(&self, tname: &str, on_value: bool) -> Vec<Member> {
+        let mut out = Vec::new();
+        for bound in self.type_params.get(tname).into_iter().flatten() {
+            let methods = self.protocol_methods(&bound.name);
+            push_methods(
+                &methods,
+                &self.bound_subst(tname, bound),
+                on_value,
+                &mut out,
+            );
+        }
+        if on_value {
+            out.retain(|m| m.kind != MemberKind::Static);
+        }
+        out.sort_by(|a, b| a.name.cmp(&b.name));
+        out.dedup_by(|a, b| a.name == b.name);
+        out
+    }
+
+    /// Is `name` the placeholder of an armed member-completion probe ([`members_at`])?
+    pub(super) fn is_member_probe(&self, name: &str) -> bool {
+        self.members_probe && name == PROBE_BINDER
+    }
+
+    /// The placeholder was reached and `members` may stand there. The first non-empty list wins: a
+    /// closure body can be inferred once before its parameter types are known.
+    fn record_members(&self, members: Vec<Member>) {
+        let mut result = self.members_result.borrow_mut();
+        if result.as_ref().is_none_or(Vec::is_empty) {
+            *result = Some(members);
+        }
+    }
+
+    /// Record what may follow the dot of the probe's `obj.<placeholder>`.
+    pub(super) fn record_members_of(&mut self, obj: &Expr) {
+        let members = if let ExprKind::Ident(n) = &obj.kind
+            && matches!(self.head_binding(n), HeadBinding::TypeParam)
+        {
+            self.members_of_type_param(n, false)
+        } else if let Some((head, _)) = self.peel_type_path(obj) {
+            self.members_of_type_head(&head)
+        } else {
+            let ty = self.infer(obj);
+            let ty = self.default_present_var(ty);
+            self.members_of_ty(&ty)
+        };
+        self.record_members(members);
+    }
+
+    /// The same for a path that can only name a type of the module `mid`: `module.<placeholder>` in
+    /// an annotation, or as a bound or a listed protocol (`protocols_only`).
+    pub(super) fn record_module_types(&self, mid: &ModuleId, protocols_only: bool) {
+        let Some(sig) = self.module_sigs.get(mid) else {
+            return;
+        };
+        let mut members = Vec::new();
+        module_members(sig, &mut members);
+        members.retain(|m| {
+            m.kind == MemberKind::Type
+                && (!protocols_only || sig.protocol_defs.contains_key(&m.name))
+        });
+        members.sort_by(|a, b| a.name.cmp(&b.name));
+        self.record_members(members);
+    }
+
+    /// The same for a match pattern, `Enum.<placeholder>` or `module.Enum.<placeholder>`.
+    pub(super) fn record_pattern_members(&self, module: Option<&str>, qualifier: &str) {
+        let head = match module {
+            Some(m) => self.qualified_type_head(m, qualifier),
+            None => self
+                .self_type_head(qualifier)
+                .or_else(|| self.bare_type_head(qualifier)),
+        };
+        if let Some(head) = head {
+            let mut members = self.members_of_type_head(&head);
+            members.retain(|m| m.kind == MemberKind::Variant);
+            self.record_members(members);
+        } else if let Some(mid) = self.imported_modules.get(qualifier) {
+            self.record_module_types(mid, false);
+        }
     }
 
     /// Every name visible at the current point, for bare-name completion: locals and globals from
@@ -302,45 +448,38 @@ impl Checker {
         out.sort_by(|a, b| a.name.cmp(&b.name));
         out
     }
+}
 
-    /// A module's published surface: every exported slot (fn / value / const) and type.
-    fn module_members(&self, name: &str, out: &mut Vec<Member>) {
-        let Some(sig) = self
-            .imported_modules
-            .get(name)
-            .and_then(|id| self.module_sigs.get(id))
-        else {
-            return;
+/// A module's published surface: every exported slot (fn / value / const) and type.
+fn module_members(sig: &ModuleSig, out: &mut Vec<Member>) {
+    for (n, m) in &sig.members {
+        if is_module_private(n) {
+            continue;
+        }
+        let kind = if m.certain_fn.is_some() {
+            MemberKind::Fn
+        } else if m.is_const {
+            MemberKind::Const
+        } else {
+            MemberKind::Value
         };
-        for (n, m) in &sig.members {
-            if is_module_private(n) {
-                continue;
-            }
-            let kind = if m.certain_fn.is_some() {
-                MemberKind::Fn
-            } else if m.is_const {
-                MemberKind::Const
-            } else {
-                MemberKind::Value
-            };
-            out.push(Member {
-                name: n.clone(),
-                display: m.ty.hover_display(),
-                kind,
-                doc: m.doc.clone(),
-            });
+        out.push(Member {
+            name: n.clone(),
+            display: m.ty.hover_display(),
+            kind,
+            doc: m.doc.clone(),
+        });
+    }
+    for n in &sig.types {
+        if is_module_private(n) {
+            continue;
         }
-        for n in &sig.types {
-            if is_module_private(n) {
-                continue;
-            }
-            out.push(Member {
-                name: n.clone(),
-                display: n.clone(),
-                kind: MemberKind::Type,
-                doc: None,
-            });
-        }
+        out.push(Member {
+            name: n.clone(),
+            display: n.clone(),
+            kind: MemberKind::Type,
+            doc: None,
+        });
     }
 }
 

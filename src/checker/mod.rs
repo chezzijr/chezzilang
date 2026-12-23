@@ -1576,6 +1576,12 @@ struct Checker {
     /// scope tables store types only, so this is the one place a local's source location lives; it
     /// drains with its scope (`pop_scope`).
     local_decls: HashMap<(usize, usize, String), Span>,
+    /// EDITOR COMPLETION (LSP): record the members of the receiver before the placeholder member name
+    /// (`false` for an ordinary check — zero overhead). See [`members_at`].
+    members_probe: bool,
+    /// The members the probe recorded, sorted; `None` until the checker reaches the placeholder. A
+    /// cell, because a type name is also resolved by the read-only resolvers.
+    members_result: std::cell::RefCell<Option<Vec<Member>>>,
     /// EDITOR COMPLETION (LSP): a single-position probe at the synthetic binder of a bare-name
     /// completion request (`None` for an ordinary check — zero overhead). See [`names_at`].
     names_probe: Option<(u32, u32)>,
