@@ -94,6 +94,25 @@ fn hold_3(e: std.meta.Expr) -> std.meta.Expr:
     return hold(own, value, body)
 
 @macro
+fn arms(e: std.meta.Expr) -> std.meta.Expr:
+    count := match e.kind:
+        std.meta.ExprKind.Match(_, arms): arms.len()
+        _: 0
+    return @quote: ($(std.meta.Expr(e.span, std.meta.ExprKind.Int(count))), $(text_of(e)), $(e))
+
+# `arms` gets a `match` that no source has: as the whole argument, and inside code of this quote.
+@macro
+fn arms_of_built(e: std.meta.Expr) -> std.meta.Expr:
+    full := std.meta.Arm(std.meta.Pat.Variant("Held", "Full", ["n"]), std.meta.ident("n"))
+    value := @quote: Held.Full($(e))
+    held := std.meta.Expr(e.span, std.meta.ExprKind.Match(value, [full]))
+    named := std.meta.Arm(std.meta.Pat.Str("a"), held)
+    other := std.meta.Arm(std.meta.Pat.Wild, std.meta.Expr(e.span, std.meta.ExprKind.Int(0)))
+    key := std.meta.Expr(e.span, std.meta.ExprKind.Str("a"))
+    built := std.meta.Expr(e.span, std.meta.ExprKind.Match(key, [named, other]))
+    return @quote: (@arms($(built)), @text([x + 1 for x in [$(held)]]))
+
+@macro
 fn hold_as(name: std.meta.Expr, e: std.meta.Expr) -> std.meta.Expr:
     own := std.meta.gensym("v")
     three := @quote: 3

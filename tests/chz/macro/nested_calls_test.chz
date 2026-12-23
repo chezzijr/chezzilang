@@ -2,7 +2,7 @@
 
 import std.meta
 import both, callers_step, count, text, text_around, text_of_option, everywhere, nest from nested_calls_lib
-import hold_3, hold_shared, Held, Described, label from nested_calls_lib
+import arms_of_built, hold_3, hold_shared, Held, Described, label from nested_calls_lib
 
 LIMIT := 7
 
@@ -53,6 +53,12 @@ test fn an_argument_of_a_quoted_call_has_the_text_of_its_holes():
     assert value == 9
     # The hole's code is itself code with a hole, and a parenthesized operand.
     assert @text_around([y for y in ys]).0 == "[_twice(x) for x in [y for y in ys]] + [LIMIT]"
+
+test fn a_match_that_a_macro_built_stays_a_match():
+    whole, part := @arms_of_built(7)
+    inner := "match Held.Full(7): case Held.Full(n): n"
+    assert whole == (2, "match \"a\": case \"a\": " + inner + " case _: 0", 7)
+    assert part == ("[x + 1 for x in [" + inner + "]]", [8])
 
 test fn a_quoted_call_stands_anywhere():
     n := 4

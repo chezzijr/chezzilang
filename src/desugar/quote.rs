@@ -21,8 +21,9 @@
 //! Spans: literal quote nodes carry the quote's own span; a spliced hole keeps its own.
 
 use crate::ast::{
-    Binder, Block, Expr, ExprKind, FnDecl, Import, NodeId, Pattern, Quote, SourceText, Stmt,
-    StmtKind, TextRange, Visitor, type_param_text, type_source, walk_block,
+    Binder, Block, Expr, ExprKind, FnDecl, Import, LitPattern, MatchExprArm, NodeId, Pattern,
+    Quote, SourceText, Stmt, StmtKind, TextRange, Visitor, type_param_text, type_source,
+    walk_block,
 };
 use crate::base::provider_name::{hidden_local, module_name, split_module_name};
 use crate::compiler::free_reads;
@@ -57,9 +58,10 @@ impl std::ops::Deref for Lower<'_> {
     }
 }
 
-/// The spellings that name the `std.meta` types a lowered quote builds. `stmt`, `member`, `param`
-/// `type_expr` and `code` are resolved the same way but only needed by the quote shape that uses them, so
-/// an expression-only module that from-imports `Expr`/`Span`/`ExprKind` keeps working.
+/// The spellings that name the `std.meta` types a lowered quote builds. `stmt`, `member`, `param`,
+/// `type_expr`, `code`, `arm` and `pat` are resolved the same way but only needed by the quote shape
+/// that uses them, so an expression-only module that from-imports `Expr`/`Span`/`ExprKind` keeps
+/// working.
 pub(super) struct MetaAccess {
     expr: String,
     span: String,
@@ -69,6 +71,8 @@ pub(super) struct MetaAccess {
     param: Option<String>,
     type_expr: Option<String>,
     code: Option<String>,
+    arm: Option<String>,
+    pat: Option<String>,
     /// Empty for a module without a graph.
     pub(super) arm_names: ArmNames,
 }
@@ -87,6 +91,8 @@ pub(super) fn meta_access(stmts: &[Stmt]) -> Option<MetaAccess> {
         param: meta_member_name(stmts, "Param"),
         type_expr: meta_member_name(stmts, "TypeExpr"),
         code: meta_member_name(stmts, "Code"),
+        arm: meta_member_name(stmts, "Arm"),
+        pat: meta_member_name(stmts, "Pat"),
         arm_names: ArmNames::default(),
     })
 }
@@ -831,6 +837,18 @@ fn lower(e: Expr, pos: Pos, a: &Lower) -> Result<Expr, ResolveError> {
             spread: false,
         } => return hole(*expr, pos, a),
         ExprKind::Hole { spread: true, .. } => return Err(misplaced_spread(span)),
+        // A `match` that a macro built: it came as this variant, and no text has it.
+        ExprKind::Match { scrutinee, arms }
+            if a.source.is_none() && arms.iter().all(is_meta_arm) =>
+        {
+            let scrutinee = lower(*scrutinee, Pos::Expr, a)?;
+            let mut values = Vec::with_capacity(arms.len());
+            for arm in arms {
+                values.push(lower_arm(arm, a)?);
+            }
+            let arms = Expr::new(ExprKind::List(values, None), span);
+            some(a, span, "Match", vec![scrutinee, arms])
+        }
         // Its code has a source of its own; the walk over the result lowers it.
         ExprKind::Quote(ref q) if !q.written => return Ok(e),
         kind @ (ExprKind::Interp(_)
@@ -862,6 +880,57 @@ fn lower(e: Expr, pos: Pos, a: &Lower) -> Result<Expr, ResolveError> {
         }
     };
     Ok(expr_node(span, kind, a))
+}
+
+/// Can `std.meta.Arm` hold this arm?
+fn is_meta_arm(arm: &MatchExprArm) -> bool {
+    let is_name = |p: &Pattern| matches!(p, Pattern::Ident(..));
+    arm.guard.is_none()
+        && match &arm.pattern {
+            Pattern::Variant {
+                bindings,
+                module_name,
+                ..
+            } => module_name.is_none() && bindings.iter().all(is_name),
+            Pattern::Literal(literal) => matches!(literal, LitPattern::Str(_)),
+            Pattern::Wildcard => true,
+            Pattern::Ident(..)
+            | Pattern::Range { .. }
+            | Pattern::Tuple(_)
+            | Pattern::Or(_)
+            | Pattern::Carrier { .. } => false,
+        }
+}
+
+/// `Arm(pat, body)` for an arm that [`is_meta_arm`] accepts.
+fn lower_arm(arm: MatchExprArm, a: &Lower) -> Result<Expr, ResolveError> {
+    let span = arm.span;
+    let pat = a.need("Pat", &a.pat, span)?;
+    let pattern = if let Pattern::Variant {
+        name,
+        enum_name,
+        bindings,
+        ..
+    } = &arm.pattern
+    {
+        let names = bindings.iter().flat_map(Pattern::binder_names).collect();
+        let args = vec![
+            str_lit(enum_name.clone().unwrap_or_default(), span),
+            str_lit(name.clone(), span),
+            str_list(names, span),
+        ];
+        call(&format!("{pat}.Variant"), args, span)
+    } else if let Pattern::Literal(LitPattern::Str(s)) = &arm.pattern {
+        call(&format!("{pat}.Str"), vec![str_lit(s.clone(), span)], span)
+    } else {
+        dotted(&format!("{pat}.Wild"), span)
+    };
+    let body = lower(arm.body, Pos::Expr, a)?;
+    Ok(call(
+        &a.need("Arm", &a.arm, span)?,
+        vec![pattern, body],
+        span,
+    ))
 }
 
 /// One `$(e)` hole: a literal becomes a literal NODE (so `$(1)` is an `Int` quote and `$(x)` in a
