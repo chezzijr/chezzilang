@@ -73,6 +73,7 @@ cargo install --path . --features lsp --bin chezzi-lsp        # editor LSP serve
 # ^ RE-RUN this after ANY lexer/checker/grammar change: the installed binary is a snapshot, so
 #   editors keep serving stale diagnostics/highlighting until you reinstall (it's the auto-extend seam).
 cargo build --features lsp --bin chezzi-lsp                    # …or build in place → target/debug/chezzi-lsp (off the default build)
+cargo test --test editor_nvim         # the Neovim runtime files in editors/nvim, through a headless `nvim` (skipped with no `nvim` on PATH)
 UPDATE_EDITOR_ASSETS=1 cargo test --test editor_tmlanguage    # regenerate the VSCode TextMate grammar (single-sourced from the lexer)
 
 # Cranelift JIT (DEC-301; the `chezzi` crate's default engine since 2026-12-08).

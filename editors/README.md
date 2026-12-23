@@ -1,11 +1,13 @@
 # Chezzi editor tooling
 
-Two layers, both single-sourced from the compiler so language changes flow through automatically:
+Two layers are single-sourced from the compiler, so language changes flow through automatically. A third,
+`editors/nvim`, is a few hand-written Neovim settings:
 
 | Layer | What it does | Source of truth |
 | --- | --- | --- |
 | `chezzi-lsp` (LSP server) | Diagnostics + semantic-token highlighting + hover types (`K`) + completion (members, imports, bare names) + go-to-definition (`gd`) + document highlight + signature help + parameter-name inlay hints + find references + rename in any LSP editor (neovim, VSCode, …) | The compiler front-end (lexer / parser / checker). A new keyword in the lexer highlights with **no** extra config. |
 | `vscode/syntaxes/chezzi.tmLanguage.json` (TextMate grammar) | Static syntax highlighting in VSCode (works with no server) | Generated from the lexer's `KEYWORDS` / `PUNCTUATION` tables — **never hand-edit it.** |
+| `nvim/` (Neovim runtime files) | The `.chz` filetype, comments (`gc`), and indentation (after `:` and an open bracket, `else`/`elif`, 4 spaces) | Hand-written; tested by `cargo test --test editor_nvim`. |
 
 The LSP is the primary, auto-extending path; the TextMate grammar is a static fallback for VSCode.
 
@@ -80,12 +82,40 @@ cargo build --release --features lsp --bin chezzi-lsp
 The `lsp` feature keeps the async deps (tower-lsp + tokio) out of the default `cargo build`, so the
 server is built on demand only.
 
-### 2. Register the filetype + server (lspconfig, Neovim 0.10+)
+### 2. Add the runtime files (filetype, comments, indentation)
 
 ```lua
--- ~/.config/nvim/after/ftdetect or your init.lua
-vim.filetype.add({ extension = { chz = "chezzi" } })
+-- init.lua (LunarVim: ~/.config/lvim/config.lua)
+vim.opt.rtp:append("/absolute/path/to/chezzilang/editors/nvim") -- adjust to your checkout
+```
 
+With lazy.nvim, add the folder as a plugin instead, because lazy.nvim resets the runtimepath (LunarVim
+does not):
+
+```lua
+{ dir = "/absolute/path/to/chezzilang/editors/nvim", lazy = false }
+```
+
+With them, `gc` comments a selection, and a `#` typed on a new line keeps its indent (Neovim's
+`smartindent` moves it to column 0 in a file whose type it does not know). `=` leaves every line that
+has text as it is, because a guessed indent could change the program.
+
+LunarVim comments with the Comment.nvim plugin, which fails with `[Comment.nvim] nil` on Neovim 0.12
+for a filetype that has no treesitter parser. Give it the comment string:
+
+```lua
+local comment_hook = lvim.builtin.comment.pre_hook
+lvim.builtin.comment.pre_hook = function(ctx)
+  if vim.bo.filetype == "chezzi" then
+    return vim.bo.commentstring
+  end
+  return comment_hook(ctx)
+end
+```
+
+### 3. Register the server (lspconfig, Neovim 0.10+)
+
+```lua
 local lspconfig = require("lspconfig")
 local configs = require("lspconfig.configs")
 
