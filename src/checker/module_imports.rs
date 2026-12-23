@@ -754,7 +754,7 @@ impl Checker {
                     let sig = sig.seen_by(bind, member);
                     let no_member = |this: &mut Self| {
                         if this.is_placeholder(member) {
-                            this.record_exports(&sig);
+                            this.record_exports(sig);
                         }
                         if let Some(owner) = this.private_module_member_of(&imp.target, member) {
                             return this.private_error(*name_span, member, owner);
