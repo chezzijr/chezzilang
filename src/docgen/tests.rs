@@ -19,6 +19,12 @@ fn index_lists_every_embedded_module_once() {
     assert!(index.starts_with("# Chezzi standard library\n"));
     assert!(index.contains("## Builtins and runtime types"));
     assert!(index.contains("std.prelude"));
+    assert!(index.contains("- `std.signal` — "));
+    assert!(!index.contains("std._"), "an internal module has no page");
+    assert!(!index.contains("._names"), "an internal module has no page");
+    let signal = page("std.signal");
+    assert!(signal.contains("enum Signal"), "{signal}");
+    assert!(signal.contains("INT: const Signal"), "{signal}");
 }
 
 #[test]

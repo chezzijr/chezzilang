@@ -221,10 +221,7 @@ impl Vm {
                     "a child wait",
                     span,
                     &[],
-                    move |_| {
-                        let mut child = core.child.lock().unwrap_or_else(|e| e.into_inner());
-                        crate::native::process::wait_child(&mut child, timeout)
-                    },
+                    move |_| crate::native::process::wait_child(&core.child, timeout),
                 )?;
                 match outcome {
                     Ok(Some(status)) => {
@@ -244,20 +241,45 @@ impl Vm {
             }
             ChildMethod::Kill => {
                 self.arity_err("kill", args, 0, span)?;
-                let core = self.child_core(h);
-                let outcome =
-                    self.wait_once(Some(WaitSpec::HostFd), "a child kill", span, &[], |_| {
-                        let mut child = core.child.lock().unwrap_or_else(|e| e.into_inner());
-                        match child.try_wait() {
-                            Ok(Some(_)) => Ok(()), // already exited (and possibly reaped)
-                            Ok(None) => child.kill().map_err(|e| e.to_string()),
-                            Err(e) => Err(e.to_string()),
-                        }
-                    })?;
-                match outcome {
-                    Ok(()) => Ok(self.sock_ok(Value::nil())),
-                    Err(e) => Ok(self.sock_err(format!("kill: {e}"))),
+                self.child_signal(h, "kill", libc::SIGKILL, span)
+            }
+            // The seam of the bodied `Child.signal`: the signal by its name in `std.signal`.
+            ChildMethod::StdSignal => {
+                self.arity_err("_signal", args, 1, span)?;
+                let sig = self
+                    .copy_arg(args[0])
+                    .str(0)
+                    .map_err(|e| e.message)
+                    .and_then(|name| crate::native::signal::number(&name))
+                    .map_err(|e| self.err(e, span))?;
+                self.child_signal(h, "signal", sig, span)
+            }
+        }
+    }
+
+    /// Send `sig` to a child that runs. An ended child is fine, and gets nothing: its pid may be
+    /// another process's by now.
+    fn child_signal(
+        &mut self,
+        h: GcRef,
+        name: &str,
+        sig: std::ffi::c_int,
+        span: Span,
+    ) -> Result<Value, RuntimeError> {
+        let core = self.child_core(h);
+        let outcome =
+            self.wait_once(Some(WaitSpec::HostFd), "a child signal", span, &[], |_| {
+                let mut child = core.child.lock().unwrap_or_else(|e| e.into_inner());
+                match child.try_wait()? {
+                    Some(_) => Ok(()),
+                    None => crate::native::signal::kill(child.id() as i32, sig),
                 }
+            })?;
+        match outcome {
+            Ok(()) => Ok(self.sock_ok(Value::nil())),
+            Err(e) => {
+                let e: std::io::Error = e;
+                Ok(self.sock_err(format!("{name}: {e}")))
             }
         }
     }

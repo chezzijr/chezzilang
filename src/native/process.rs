@@ -53,6 +53,7 @@
 use super::{Host, HostError, Kind, NativeFn, NativeRet, expect_args};
 use std::io::{Read, Write};
 use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 /// A `sh -c` command (the shell form: `cmd`/`run`/`run_bytes`).
@@ -233,15 +234,25 @@ fn timeout_deadline(timeout_ms: Option<i64>) -> Option<Instant> {
 
 /// Wait for a spawned child, with an optional deadline. `Ok(None)` means the deadline expired and
 /// the child was killed + reaped. The caller owns the pipes, so a blocked writer cannot deadlock
-/// this wait.
+/// this wait. The lock is free while this waits, so another task can `kill` or `signal` the child.
 pub fn wait_child(
-    child: &mut Child,
+    child: &Mutex<Child>,
     timeout_ms: Option<i64>,
 ) -> std::io::Result<Option<ExitStatus>> {
+    let lock = || child.lock().unwrap_or_else(|e| e.into_inner());
     let Some(deadline) = timeout_deadline(timeout_ms) else {
-        return child.wait().map(Some);
+        let pid = {
+            let mut child = lock();
+            if let Some(status) = child.try_wait()? {
+                return Ok(Some(status));
+            }
+            child.id()
+        };
+        wait_ended(pid)?;
+        return lock().wait().map(Some);
     };
     loop {
+        let mut child = lock();
         if let Some(status) = child.try_wait()? {
             return Ok(Some(status));
         }
@@ -251,7 +262,35 @@ pub fn wait_child(
             let _ = child.wait();
             return Ok(None);
         }
+        drop(child);
         std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+/// Wait until the child `pid` has ended, and leave it to be reaped (Go's `blockUntilWaitable`): its
+/// pid stays its own until a caller that holds the lock reaps it.
+fn wait_ended(pid: u32) -> std::io::Result<()> {
+    loop {
+        // SAFETY: all-zero is a valid `siginfo_t`, and the call writes to nothing else.
+        let rc = unsafe {
+            let mut info: libc::siginfo_t = std::mem::zeroed();
+            libc::waitid(
+                libc::P_PID,
+                pid as libc::id_t,
+                &mut info,
+                libc::WEXITED | libc::WNOWAIT,
+            )
+        };
+        if rc == 0 {
+            return Ok(());
+        }
+        let e = std::io::Error::last_os_error();
+        match e.raw_os_error() {
+            Some(libc::EINTR) => {}
+            // Another waiter reaped it, and the `Child` keeps the status.
+            Some(libc::ECHILD) => return Ok(()),
+            _ => return Err(e),
+        }
     }
 }
 
@@ -297,7 +336,7 @@ pub(super) fn run_controlled(
     // Drain both output pipes while the child runs, so a chatty child never blocks on a full pipe.
     let stdout = drain(child.stdout.take());
     let stderr = drain(child.stderr.take());
-    let status = wait_child(&mut child, timeout_ms);
+    let status = wait_child(&Mutex::new(child), timeout_ms);
     // A timed-out call returns now, without joining the drain threads: a surviving GRANDCHILD can
     // hold the inherited pipes open for minutes (`sh -c 'sleep 3; true'` is killed at the deadline,
     // but its `sleep` child is not), and a bounded call must not wait for that. The threads end at
@@ -364,7 +403,8 @@ fn run_args(h: &mut dyn Host) -> Result<NativeRet, HostError> {
 }
 
 /// `std.process._call(command, args, env, extra_env, cwd)` — run a child on the program's own
-/// stdin, stdout and stderr, and return its exit code.
+/// stdin, stdout and stderr, and return its exit code. Ctrl-C goes to the child
+/// ([`super::signal::follow_child`]).
 fn call(h: &mut dyn Host) -> Result<NativeRet, HostError> {
     expect_args(h, "_call", 5)?;
     let prog = h.arg_str(0)?;
@@ -376,7 +416,10 @@ fn call(h: &mut dyn Host) -> Result<NativeRet, HostError> {
         return Ok(not_started(e));
     }
     h.drain_output();
-    Ok(match cmd.status() {
+    let status = cmd
+        .spawn()
+        .and_then(|mut child| super::signal::follow_child(&mut child, || h.drain_output()));
+    Ok(match status {
         Ok(status) => NativeRet::Ok(Box::new(NativeRet::Int(exit_code(status)))),
         Err(e) => not_started(e),
     })

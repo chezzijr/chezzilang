@@ -1,0 +1,52 @@
+# std.signal._names — the names of the signals, a part of `std.signal`: import them from there.
+#
+# A file apart, so that `std.process`, which names `Signal` in `Child.signal`, does not load `std.net`
+# with the rest of `std.signal` (measured: 1.5 ms of startup, not 7).
+
+# An OS signal. Each value has a short name too: `signal.INT` is `signal.Signal.INT`.
+enum Signal:
+    # the terminal is gone
+    HUP
+    # Ctrl-C
+    INT
+    # Ctrl-\
+    QUIT
+    # a polite request to end, from `kill` or a service manager
+    TERM
+    # end at once; no program can catch or ignore it
+    KILL
+    # free for the program's own use
+    USR1
+    # free for the program's own use
+    USR2
+    # the terminal's size changed
+    WINCH
+    # stop until `CONT`; no program can catch or ignore it
+    STOP
+    # go on after `STOP` or `TSTP`
+    CONT
+    # Ctrl-Z
+    TSTP
+
+# `Signal.HUP`
+HUP: const Signal = Signal.HUP
+# `Signal.INT`
+INT: const Signal = Signal.INT
+# `Signal.QUIT`
+QUIT: const Signal = Signal.QUIT
+# `Signal.TERM`
+TERM: const Signal = Signal.TERM
+# `Signal.KILL`
+KILL: const Signal = Signal.KILL
+# `Signal.USR1`
+USR1: const Signal = Signal.USR1
+# `Signal.USR2`
+USR2: const Signal = Signal.USR2
+# `Signal.WINCH`
+WINCH: const Signal = Signal.WINCH
+# `Signal.STOP`
+STOP: const Signal = Signal.STOP
+# `Signal.CONT`
+CONT: const Signal = Signal.CONT
+# `Signal.TSTP`
+TSTP: const Signal = Signal.TSTP

@@ -11,18 +11,34 @@ mod signature;
 mod tests;
 
 /// The generated stdlib pages, in bundle order: the builtins page first, then every module sorted
-/// by qualified name.
+/// by qualified name. A `_` module (`std._signal`) is internal to std and has no page.
 fn catalog() -> Vec<(String, usize)> {
     let mut out: Vec<(String, usize)> = crate::native::std_embed::STD_FILES
         .iter()
         .enumerate()
         .map(|(index, (rel, _))| (qualified_name(rel), index))
+        .filter(|(name, _)| !crate::native::std_embed::is_internal(name))
         .collect();
     out.sort_by(|a, b| {
         let rank = |name: &str| usize::from(name != "std.prelude");
         rank(&a.0).cmp(&rank(&b.0)).then_with(|| a.0.cmp(&b.0))
     });
     out
+}
+
+/// The module `index` as its page shows it: with the declarations of its internal part
+/// (`std.signal._names`), which it offers as its own.
+fn page_module(index: usize) -> Option<crate::ast::Module> {
+    use crate::native::std_embed::{STD_FILES, decode_ast, is_internal, public_home};
+    let (mut module, _) = decode_ast(index)?;
+    let name = qualified_name(STD_FILES[index].0);
+    for (part, (rel, _)) in STD_FILES.iter().enumerate() {
+        let path = qualified_name(rel);
+        if is_internal(&path) && path != name && public_home(&path) == name {
+            module.stmts.extend(decode_ast(part)?.0.stmts);
+        }
+    }
+    Some(module)
 }
 
 /// `math.chz` → `std.math`, `concurrency/collection.chz` → `std.concurrency.collection`.
@@ -45,7 +61,7 @@ pub fn render_index() -> String {
     let mut prelude = None;
     let mut modules = Vec::new();
     for (name, index) in catalog {
-        let (module, _) = crate::native::std_embed::decode_ast(index)
+        let module = page_module(index)
             .unwrap_or_else(|| panic!("embedded std module {name} does not decode"));
         let summary = render::summary(&module);
         let line = render::first_doc_line(&module);
@@ -84,7 +100,7 @@ pub fn render_topic(topic: &str) -> Option<String> {
         return Some(render_index());
     }
     let (name, index) = catalog().into_iter().find(|(name, _)| name == topic)?;
-    let (module, _) = crate::native::std_embed::decode_ast(index)?;
+    let module = page_module(index)?;
     Some(render::module_page(&name, &module))
 }
 
@@ -95,7 +111,7 @@ pub fn render_bundle() -> String {
          Every module below is rendered from the embedded `std/**/*.chz` declarations.\n\n",
     );
     for (name, index) in catalog() {
-        let (module, _) = crate::native::std_embed::decode_ast(index)
+        let module = page_module(index)
             .unwrap_or_else(|| panic!("embedded std module {name} does not decode"));
         out.push_str(&format!("# ===== {name} =====\n\n"));
         out.push_str(&render::module_page(&name, &module));

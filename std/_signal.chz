@@ -1,0 +1,16 @@
+# std._signal — the native side of std.signal, internal to std: use `std.signal`.
+#
+# Signals go by their variant name in `std.signal.Signal`, so only `src/native/signal.rs` knows the
+# numbers of this OS. A module apart, because a native module cannot declare an enum.
+
+import std.net
+
+# A socket that gets the index in `names` of each signal that arrives. It is at EOF when the last of
+# them was taken away.
+native fn open(names: List[str]) -> net.Socket!
+# Ignore the signals, and take them from every open socket.
+native fn ignore(names: List[str]) -> None!
+# End `open` and `ignore` for the signals.
+native fn reset(names: List[str]) -> None
+# Send one signal to one process.
+native fn send(pid: int, name: str) -> None!

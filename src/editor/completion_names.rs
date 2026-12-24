@@ -306,6 +306,7 @@ pub(super) fn module_index(entry: &Path) -> Vec<ModuleEntry> {
     for (name, _) in crate::native::MODULES {
         out.insert(std_module((*name).to_string()));
     }
+    out.retain(|m| !crate::native::std_embed::is_internal(&m.path));
     let root = crate::resolver::find_root(entry);
     match crate::packages::load_project(&root) {
         Ok(Some(set)) => {

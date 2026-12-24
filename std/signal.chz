@@ -1,0 +1,68 @@
+# std.signal — wait for OS signals such as Ctrl-C, ignore them, and send them.
+#
+# Import with `import std.signal`. `notify` returns a channel that gets each signal you name:
+#
+#     ch := signal.notify([signal.INT, signal.TERM])
+#     _ := ch.recv()
+#     print("stopping")
+#
+# A signal that the program does not name keeps its action: Ctrl-C (`INT`) and `TERM` end the
+# program at once, and `defer` does not run. `SIGCHLD` and `SIGPIPE` are not offered: the standard
+# library uses them itself.
+
+# Implementation notes (internal):
+#
+# The process's signal state is in `src/native/signal.rs`, behind `std/_signal.chz`. `_signal.open`
+# gives a socket that gets one byte per signal, the signal's place in the list. `_pump` is a daemon
+# task that moves them to the channel; it ends when the native side closes the socket.
+
+import std._signal
+import std.net
+import Signal, HUP, INT, QUIT, TERM, KILL, USR1, USR2, WINCH, STOP, CONT, TSTP from std.signal._names
+
+# A channel that gets each of `signals` when it arrives, in place of the signal's own action. Every
+# channel that asked for a signal gets it. The channel holds 16 signals, and a signal that finds it
+# full is lost. It closes when `reset` or `ignore` took its last signal away; do not close it
+# yourself, because its signals would still go to it and be lost. A program that waits on it waits
+# for the outside, so that is never a deadlock.
+#
+# Faults on an empty list, and on `KILL` and `STOP`, which no program can catch.
+fn notify(signals: List[Signal]) -> Channel[Signal]:
+    asked := [s for s in signals]
+    match _signal.open(_names(asked)):
+        ?sock:
+            ch := Channel[Signal](16)
+            spawn _pump(sock, asked, ch)
+            return ch
+        !e: panic("signal.notify: {e.error()}")
+
+# Ignore `signals`, and take them away from every channel. A child process that starts later ignores
+# them too. Faults as `notify` does.
+fn ignore(signals: List[Signal]):
+    match _signal.ignore(_names(signals)):
+        ?_: pass
+        !e: panic("signal.ignore: {e.error()}")
+
+# End `notify` and `ignore` for `signals`: each has the action that it had when the program started.
+# That is the default action, except for a signal that the parent process made the program ignore.
+fn reset(signals: List[Signal]):
+    _signal.reset(_names(signals))
+
+# Send `s` to the process `pid`. An error when there is no such process, when the user may not signal
+# it, or when `pid` is not positive (the OS takes such a number as a group of processes).
+fn send(pid: int, s: Signal) -> None!:
+    return _signal.send(pid, "{s}")
+
+fn _names(signals: List[Signal]) -> List[str]:
+    return ["{s}" for s in signals]
+
+fn _pump(sock: net.Socket, asked: List[Signal], ch: Channel[Signal]):
+    while true:
+        match sock.read_bytes(1):
+            ?b:
+                if b.len() == 0:
+                    break
+                _ := ch.try_send(asked[b[0]])
+            !_: break
+    sock.close()
+    ch.close()

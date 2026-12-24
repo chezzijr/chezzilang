@@ -5,6 +5,7 @@
 
 import std.process
 import std.os
+import std.signal
 import std.time
 
 test fn one_shot_stdin_is_written_then_closed():
@@ -64,6 +65,58 @@ test fn child_kill_is_reaped_not_an_error():
                 ?r: assert r.code != 0, "a killed child has no zero exit"
                 !e: assert false, "wait_child after kill: " + e.error()
         !e: assert false, "spawn_child: " + e.error()
+
+fn must(r: None!):
+    match r:
+        ?_: pass
+        !e: assert false, e.error()
+
+test fn child_signal_ends_a_child_and_is_fine_after_the_end():
+    match process.spawn_child("sleep", ["60"]):
+        ?c:
+            must(c.signal(signal.TERM))
+            match c.wait_child():
+                ?r: assert r.code == -1, "TERM must end the sleep: {r.code}"
+                !e: assert false, "wait_child after signal: " + e.error()
+            must(c.signal(signal.TERM))
+            must(c.kill())
+        !e: assert false, "spawn_child: " + e.error()
+
+test fn child_signal_is_the_signal_the_child_gets():
+    match process.spawn_child("sh", ["-c", "trap 'exit 9' USR1; echo ready; while :; do sleep 0.02; done"]):
+        ?c:
+            assert c.read_stdout(6) == ?b"ready\n"
+            must(c.signal(signal.USR1))
+            match c.wait_child():
+                ?r: assert r.code == 9, "code: {r.code}"
+                !e: assert false, "wait_child: " + e.error()
+        !e: assert false, "spawn_child: " + e.error()
+
+# A task that waits for the child must not hold back the one that ends it.
+fn wait_into(c: process.Child, timeout_ms: int, out: List[int]):
+    match c.wait_child(timeout_ms):
+        ?r: out.push(r.code)
+        !e: out.push(-99)
+
+test fn a_waiting_task_does_not_block_kill_or_signal():
+    for timeout_ms in [0, 20000]:
+        for by_kill in [true, false]:
+            match process.spawn_child("sleep", ["20"]):
+                ?c:
+                    codes := List[int]()
+                    t0 := time.monotonic()
+                    parallel:
+                        spawn: wait_into(c, timeout_ms, codes)
+                        spawn: wait_into(c, timeout_ms, codes)
+                        spawn:
+                            time.sleep_ms(100)
+                            if by_kill:
+                                must(c.kill())
+                            else:
+                                must(c.signal(signal.TERM))
+                    assert codes == [-1, -1], "{codes}"
+                    assert time.monotonic() - t0 < 10.0, "the kill waited for the child's own end"
+                !e: assert false, "spawn_child: " + e.error()
 
 test fn child_wait_timeout_kills():
     match process.spawn_child("sleep", ["60"]):

@@ -29,7 +29,7 @@ The sandbox is a **purity guard**, not a security boundary: a macro's result mus
 its input, so the compile step cannot depend on the host. A macro therefore may not use a module
 whose work reaches outside the program — `std.io`, `std.fs`, `std.net`, `std.request`,
 `std.process`, `std.os`, `std.time`, `std.datetime`, `std.rand`, `std.uuid`, `std.crypto`,
-`std.ffi`, `std.log` — nor `print`. Every refusal names the module and its reason; the same table
+`std.ffi`, `std.log`, `std.signal` — nor `print`. Every refusal names the module and its reason; the same table
 drives the check, the message and the tests. A deterministic in-memory module (`std.json`,
 `std.string`, `std.math`, `std.encoding`, …) is usable.
 

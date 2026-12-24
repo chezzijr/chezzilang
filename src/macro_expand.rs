@@ -16,7 +16,7 @@
 //!
 //! Sandbox (M3, syntactic): a reachable macro fn may not reference `std.io`/`std.net`/`std.os`/
 //! `std.time`/`std.rand`/`std.process`/`std.fs`/`std.ffi`/`std.uuid`/`std.datetime`/`std.crypto`/
-//! `std.log`/`std.request` or the universe `print`. Macros are pure; `compile_error` (a `panic`) is
+//! `std.log`/`std.request`/`std.signal` or the universe `print`. Macros are pure; `compile_error` (a `panic`) is
 //! how one reports failure. A VM fuel budget (`MACRO_FUEL`, M7) bounds a runaway macro's steps; it
 //! is a hard halt, so `recover:` cannot swallow it.
 //!
@@ -60,6 +60,8 @@ const SANDBOXED_MODULES: &[(&str, &str)] = &[
     ("crypto", "can draw entropy"),
     ("ffi", "calls into foreign code"),
     ("log", "writes logs"),
+    ("signal", "changes how the process takes signals"),
+    ("_signal", "changes how the process takes signals"),
 ];
 
 /// VM ops one macro run may spend before the sandbox aborts it (plan M7's fuel limit). Measured:

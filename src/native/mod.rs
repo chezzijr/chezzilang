@@ -34,6 +34,7 @@ pub mod rand;
 pub mod regex;
 pub mod request;
 mod request_head;
+pub mod signal;
 pub mod std_embed;
 pub mod time;
 pub mod uuid;
@@ -696,7 +697,7 @@ pub enum IoOp {
     Open,
 }
 
-/// The `std.net` call a [`Kind::InterceptNet`] member is: the engine's `Vm::net_connect_or_listen`
+/// The `std.net` or `std._signal` call a [`Kind::InterceptNet`] member is: the engine's `Vm::net_connect_or_listen`
 /// matches it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NetOp {
@@ -710,6 +711,8 @@ pub enum NetOp {
     ConnectUnix,
     /// `_listen_unix(path)`: a bound Unix-domain `Listener`.
     ListenUnix,
+    /// `std._signal.open(names)`: a `Socket` that gets one byte per signal.
+    Signals,
 }
 
 /// The `std.process` call a [`Kind::InterceptProcess`] member is: the engine's `Vm::process_spawn`
@@ -792,6 +795,7 @@ pub const MODULES: &[(&str, &[Member])] = &[
     ("std.crypto", crypto::MEMBERS),
     ("std.compression", compression::MEMBERS),
     ("std.uuid", uuid::MEMBERS),
+    ("std._signal", signal::MEMBERS),
     ("std.concurrency", concurrency::MEMBERS),
 ];
 
@@ -1277,6 +1281,7 @@ mod tests {
             "std.regex",
             "std.os",
             "std.ffi",
+            "std._signal",
         ] {
             for (name, kind) in kinds(module) {
                 // S3 — two `std.os` members make an UNBOUNDED syscall: `_which` runs one `metadata`
@@ -1294,6 +1299,11 @@ mod tests {
                         matches!(name, "pin" | "unpin"),
                         "std.ffi.{name} is the only InterceptFfi member"
                     );
+                    continue;
+                }
+                // `open` allocates a `Socket`, so the engine runs it.
+                if module == "std._signal" && name == "open" {
+                    assert_eq!(kind, Kind::InterceptNet(NetOp::Signals));
                     continue;
                 }
                 assert_eq!(kind, Kind::Inline, "{module}.{name} must run inline");
@@ -1382,6 +1392,9 @@ mod tests {
             for (name, kind) in kinds(module) {
                 match kind {
                     Kind::InterceptIo(_) => assert_eq!(*module, "std.io", "{module}.{name}"),
+                    Kind::InterceptNet(NetOp::Signals) => {
+                        assert_eq!(*module, "std._signal", "{module}.{name}")
+                    }
                     Kind::InterceptNet(_) => assert_eq!(*module, "std.net", "{module}.{name}"),
                     Kind::InterceptTimer => assert_eq!(*module, "std.time", "{module}.{name}"),
                     Kind::InterceptFfi(_) => assert_eq!(*module, "std.ffi", "{module}.{name}"),

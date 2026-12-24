@@ -647,9 +647,10 @@ pub(super) struct StdProtocol {
     pub stmt: crate::ast::Stmt,
 }
 
-/// The std module of an embedded file: `std.ops` for `ops.chz`.
+/// The std module that offers the names of an embedded file: `std.ops` for `ops.chz`.
 fn std_module_of(rel: &str) -> String {
-    format!("std.{}", rel.trim_end_matches(".chz").replace('/', "."))
+    let path = format!("std.{}", rel.trim_end_matches(".chz").replace('/', "."));
+    crate::native::std_embed::public_home(&path).to_string()
 }
 
 /// Every public type name a std module declares → its modules (`std.regex` for `Match`), read once

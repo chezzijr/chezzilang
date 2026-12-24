@@ -59,7 +59,9 @@ The core language is implemented through M24 and still evolves:
   `cpu_count`/`which`/`getppid`/`uid`/`gid`/`username`/`unsetenv`;
 - files and processes for scripts (2026-12-24, breaking): `Path` methods, `**` in `fs.glob`, `fs.copy_dir`,
   a `fs.walk` that skips unreadable directories, `process.call` on the user's terminal, `extra_env`, and
-  children that see `os.setenv`. OS signals are the next plan;
+  children that see `os.setenv`;
+- OS signals (2026-12-24, plan `2026-12-24-signals`): `std.signal` (`notify` on a channel, `ignore`, `reset`, `send`),
+  `Child.signal`, and a `process.call` that leaves Ctrl-C to the child, as bash does;
 - the P2 `std.net` breadth (2026-12-12, plan `2026-12-12-stdlib-p2`): `UdpSocket`/`udp_bind` with a
   netpoller-parked `recv_from`, `resolve`, Unix-domain `connect_unix`/`listen_unix` over the same
   `Socket`/`Listener` (TCP or Unix via one stream core), `listen(reuseaddr)`, and

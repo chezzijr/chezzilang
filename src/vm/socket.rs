@@ -217,6 +217,7 @@ impl Vm {
             NetOp::UdpBind => "udp_bind",
             NetOp::ConnectUnix => "connect_unix",
             NetOp::ListenUnix => "listen_unix",
+            NetOp::Signals => "open",
         };
         let str_arg = |vm: &Self| -> Option<String> {
             if let Some(v) = args.first()
@@ -380,6 +381,22 @@ impl Vm {
                 })? {
                     Ok(listener) => Ok(self.alloc_listener_ok(ListenFd::Unix(listener))),
                     Err(e) => Ok(self.sock_err(format!("{shown}: {e}"))),
+                }
+            }
+            // `std._signal.open`: a socket pair, so nothing here waits.
+            NetOp::Signals => {
+                let names = match args.first() {
+                    Some(&v) => self.copy_arg(v).str_list(0),
+                    None => Err(crate::native::HostError::missing_arg(0)),
+                }
+                .map_err(|e| self.err(e.message, span))?;
+                match crate::native::signal::open(&names) {
+                    Ok(stream) => Ok(self.alloc_socket_ok(
+                        StreamFd::Unix(stream),
+                        core::next_poll_key(),
+                        core::new_in_flight(),
+                    )),
+                    Err(e) => Ok(self.sock_err(e)),
                 }
             }
             NetOp::UdpBind => {

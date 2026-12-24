@@ -27,6 +27,21 @@ pub fn checkout_root() -> std::path::PathBuf {
 // `crates/chezzi-native/build.rs` from `std/`.
 include!(concat!(env!("OUT_DIR"), "/std_files.rs"));
 
+/// Is this dotted module path internal to std: `std._signal`, `std.signal._names`? The docs and
+/// completion leave it out.
+pub fn is_internal(path: &str) -> bool {
+    path.starts_with("std.") && path.contains("._")
+}
+
+/// The module a program imports the names of `path` from. An internal module below a public one
+/// (`std.signal._names`) holds a part of it, which the public one imports by name.
+pub fn public_home(path: &str) -> &str {
+    match path.find("._") {
+        Some(at) if path[..at].contains('.') => &path[..at],
+        _ => path,
+    }
+}
+
 /// The decoded AST and identifier words of `STD_FILES[index]`, or `None` when the file did not parse
 /// at build time. Every call decodes anew, with node ids this process has not used.
 pub fn decode_ast(index: usize) -> Option<(crate::ast::Module, crate::lexer::IdentWords)> {

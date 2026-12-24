@@ -46,6 +46,7 @@
 # decodes strictly; `run_bytes`/`run_args_bytes` stay as the "succeed or fail" stdout-only twins.
 
 import std.path
+import Signal from std.signal._names
 
 # The captured outcome of a finished child: raw `stdout` and `stderr` bytes and the exit `code`.
 native struct ProcResult:
@@ -78,6 +79,12 @@ native struct Child(Eq, Stringable):
     native fn wait_child(self, timeout_ms: int = 0) -> ProcResult!
     # send `SIGKILL` (unix) / terminate the child (other targets); `!e` if the signal fails
     native fn kill(self) -> None!
+    # send `s` of `std.signal` to the child, such as `signal.TERM` to ask it to end. A child that has ended is no
+    # error, as for `kill`. `!e` if the signal fails.
+    fn signal(self, s: Signal) -> None!:
+        return self._signal("{s}")
+    # `signal` by the name of the signal
+    native fn _signal(self, name: str) -> None!
 
 # run `command` through the shell and return its stdout, or `!e` on a non-zero exit
 native fn cmd(command: str) -> str!
@@ -96,6 +103,10 @@ fn run_args(command: str, args: List[str], stdin: bytes = b"", env: Map[str, str
 # run `command` with `args` (no shell) on the program's own stdin, stdout and stderr, wait for it,
 # and return its exit code (-1 when a signal ended it). Use it for a program that the user sees or
 # types into, such as an editor. Text printed before the call appears before the child's output.
+#
+# Ctrl-C follows the child, as in a shell: when it ends the child, this program ends of it too; when
+# the child handles it, the program goes on. A program that called `signal.notify` or
+# `signal.ignore` for `INT` always goes on.
 fn call(command: str, args: List[str] = [], env: Map[str, str] = {},
         extra_env: Map[str, str] = {}, cwd: PathLike = "") -> int!:
     return _call(command, args, env, extra_env, cwd.as_path())

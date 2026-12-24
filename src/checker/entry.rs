@@ -630,8 +630,13 @@ pub fn exports_at(graph: &ModuleGraph) -> Vec<Export> {
                 let c = &c;
                 members::exports_of(sig)
                     .into_iter()
-                    // A name that the module only imports is offered from the module that declares it.
-                    .filter(move |member| c.member_home(home, &member.name).0 == home)
+                    // A name that the module only imports is offered from the module that declares it,
+                    // unless that one is a part internal to std.
+                    .filter(move |member| {
+                        let from = c.member_home(home, &member.name).0;
+                        from == home
+                            || crate::native::std_embed::is_internal(&graph.modules[from].label())
+                    })
                     .map(move |member| Export {
                         module: module.clone(),
                         protocol: sig.protocol_defs.contains_key(&member.name),

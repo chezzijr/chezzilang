@@ -84,6 +84,9 @@ Modes:
 | `parallel:` nursery join | P | D | no |
 | `extern` C call (the watcher hands over a long call's permit) | I | I | yes |
 
+A program that waits on a `signal.notify` channel is no deadlock: the daemon that fills the channel
+waits in a socket `read`, which counts as awake.
+
 A fiber's nursery join in the Reentered context hands its runner slot to a replacement worker and
 waits; it runs no other fiber on its stack, because that fiber could wait for something only the
 buried frame can give.
@@ -111,7 +114,8 @@ probe hook): `accept`/`read`/`read_bytes`/`write`/`recv_from` demote the worker 
 worker runs the other fibers), and a `connect` handshake blocks in place and keeps its slot, since the
 kernel completes it and it starves no Chezzi party. Use `spawn`/`parallel:` for socket work.
 
-- **On top-level `main`, an untimed op has NO escape but SIGINT.** The escapes are the op's own
+- **On top-level `main`, an untimed op has NO escape but a signal.** SIGINT ends the program, or a task that waits
+  on `signal.notify([signal.INT])` closes the socket. The other escapes are the op's own
   `timeout_ms`, the run's `--timeout`, and cancellation. Under `chezzi run` two of those three do not
   exist: `--timeout` is a **`chezzi test` flag only** (`chezzi run --timeout=500 f.chz` →
   `chezzi run: unknown flag '--timeout=500'`), and `main` has no scope, so there is no cancel flag to

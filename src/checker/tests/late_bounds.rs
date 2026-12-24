@@ -172,6 +172,7 @@ fn std_internal_names_are_hidden_from_user_modules() {
         ("std.net", "Socket", "_peer_addr_bytes"),
         ("std.net", "Listener", "_local_addr_bytes"),
         ("std.net", "UdpSocket", "_local_addr_bytes"),
+        ("std.process", "Child", "_signal"),
     ]
     .iter()
     .map(|(m, o, n)| (m.to_string(), o.to_string(), n.to_string()))
@@ -292,6 +293,10 @@ fn std_internal_names_are_hidden_from_user_modules() {
         "'_rank' is private to module 'std.log'",
     );
     entry_ok("import std.log\nprint(log.Level.Info < log.Level.Warn)\n");
+    entry_rejects(
+        "import std.process\nmatch process.spawn_child(\"true\"):\n    ?c: _ := c._signal(\"INT\")\n    !_: pass\n",
+        "type Child has no method '_signal'",
+    );
     // TICKET-288: a `Receiver`'s `_` methods are hidden as `Token._mark` is; `recv` stays public.
     for (call, name) in [("rx._accept(1)", "_accept"), ("rx._step(true)", "_step")] {
         entry_rejects(

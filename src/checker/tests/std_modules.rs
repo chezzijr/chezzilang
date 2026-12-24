@@ -1717,6 +1717,31 @@ fn uuid_fn_sigs_exact() {
     }
 }
 
+/// `std.signal` is a plain file over the native module `std._signal`; the types of both.
+#[test]
+fn signal_fn_sigs_exact() {
+    let names = || Ty::list(Ty::Str);
+    let expected: Vec<(&str, Vec<Ty>, Ty)> = vec![
+        ("open", vec![names()], Ty::result(Ty::Socket)),
+        ("ignore", vec![names()], Ty::result(Ty::Nil)),
+        ("reset", vec![names()], Ty::Nil),
+        ("send", vec![Ty::Int, Ty::Str], Ty::result(Ty::Nil)),
+    ];
+    let sig = native_module_sig_via_graph("_signal");
+    assert_eq!(sig.fns().count(), expected.len(), "std._signal fn count");
+    for (name, params, ret) in &expected {
+        let fs = sig
+            .certain_fn(name)
+            .unwrap_or_else(|| panic!("std._signal missing fn '{name}'"));
+        assert_eq!(&fs.params, params, "fn '{name}' params drifted");
+        assert_eq!(&fs.ret, ret, "fn '{name}' return drifted");
+    }
+    entry_ok(
+        "import std.process\nimport std.signal\nch: Channel[signal.Signal] = signal.notify([signal.INT])\nsignal.ignore([signal.HUP])\nsignal.reset([signal.INT, signal.HUP])\nr: None! = signal.send(1, signal.Signal.TERM)\nfn f(c: process.Child) -> None!:\n    return c.signal(signal.TERM)\n",
+    );
+    entry_rejects("import std.signal\nch := signal.notify([2])\n", "Signal");
+}
+
 #[test]
 fn std_time_exports_now_ms_as_int() {
     entry_ok("import std.time\nt: int = time.now_ms()\nprint(t)\n");

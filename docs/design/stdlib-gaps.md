@@ -123,13 +123,12 @@ Only `ConcurrentList`, `ConcurrentMap`, `ConcurrentSet`, `ConcurrentCounter` exi
 
 Do not add a `ConcurrentQueue`: `Channel[T]` already is the concurrent FIFO.
 
-### 2.5 OS signals (separate gap)
+### 2.5 OS signals (shipped 2026-12-24)
 
-There is no `std.signal` module: a program cannot handle `SIGINT`/`SIGTERM`, ignore a signal, or send
-one to another process. This is separate from the sync primitives above. Ancestor: Python `signal`,
-Go `os/signal`. Priority: **next** (owner decision 2026-12-24, after the files and processes unit).
-A handler needs a process-global registration plus a safe wake into the M:N run, so it stays a
-design spike when it is picked up.
+`std.signal`: `notify` gives a channel (Go `signal.Notify`), `ignore`, `reset`, `send(pid, sig)` and
+`Child.signal`. A program that asked for no signal dies at once, and its `defer`s do not run (Go).
+`process.call` leaves Ctrl-C to the child, as bash does. `SIGCHLD` and `SIGPIPE` are not offered: std
+uses them itself. The owner of the process's signal state is `src/native/signal.rs`.
 
 ---
 
@@ -262,8 +261,8 @@ After S1-S3: `std.net` breadth (UDP, Unix sockets, DNS, socket options) shipped 
 Unit 1), then the `std.http` server (Unit 2), the `std.crypto` password/KDF/AEAD surface (Unit 3,
 2026-12-13), the `std.compression` one-shot codecs (Unit 4, 2026-12-13) and the `std.datetime`
 timezones (Unit 5, 2026-12-13); the §4.2 tail is next. Batches A-C landed on 2026-12-05; the old
-D/E/F batches are replaced by the S-slices above. OS signals are next (owner decision
-2026-12-24).
+D/E/F batches are replaced by the S-slices above. OS signals shipped 2026-12-24
+(§2.5). TOML and HTTP headers are next.
 
 ## 6. Adding an item (process)
 
@@ -279,7 +278,7 @@ D/E/F batches are replaced by the S-slices above. OS signals are next (owner dec
 
 - **Answered 2026-12-05:** the breaking P1 change is accepted (no compatibility field); it landed with
   no semver promise.
-- **Answered 2026-12-12:** no OS signals for now (scheduled next on 2026-12-24). P1 ships as
+- **Answered 2026-12-12:** no OS signals for now (shipped 2026-12-24, §2.5). P1 ships as
   one unit with workstreams S1 fs, S2 process, S3 os queries (§5). `which` returns `path.Path?`;
   `setenv` stays virtual with per-child `env` (reversed 2026-12-24: children see the changes).
 - `BytesLike`: a protocol (recommended, mirrors `PathLike`) or per-function overloads?

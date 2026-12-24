@@ -29,6 +29,9 @@ fn completion_import_std_lists_std_modules() {
         names.contains(&"std.concurrency.collection"),
         "got: {names:?}"
     );
+    assert!(names.contains(&"std.signal"), "got: {names:?}");
+    // An internal module is not offered.
+    assert!(!names.contains(&"std._signal"), "got: {names:?}");
 }
 
 #[test]
@@ -602,6 +605,13 @@ fn completion_auto_import() {
             "Shown",
             Some("util"),
             "import Shown from util\nfn f[T: Shown](a: T):\n    pass\n",
+        ),
+        // The enum is declared in a part internal to std, and offered from the public module.
+        (
+            "fn f(a: Signa|):\n    pass\n",
+            "Signal",
+            Some("std.signal"),
+            "import Signal from std.signal\nfn f(a: Signal):\n    pass\n",
         ),
         // The whole import statement.
         (
