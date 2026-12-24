@@ -1123,9 +1123,11 @@ const DOC_TOPICS: &[(&str, &str)] = &[
             "\n",
             include_str!("../docs/reference/syntax/14-imports.md"),
             "\n",
-            include_str!("../docs/reference/syntax/15-ffi-and-native-decls.md"),
+            include_str!("../docs/reference/syntax/15-ffi.md"),
             "\n",
             include_str!("../docs/reference/syntax/16-macros.md"),
+            "\n",
+            include_str!("../docs/reference/syntax/17-native-decls.md"),
             "\n"
         ),
     ),

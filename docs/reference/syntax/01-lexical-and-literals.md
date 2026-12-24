@@ -19,8 +19,9 @@ Chapters (`chezzi docs syntax` prints them in this order):
 11. [Strings and interpolation](12-strings.md) (§10)
 12. [Concurrency](13-concurrency.md) (§11b)
 13. [Imports and modules](14-imports.md) (§12)
-14. [FFI](15-ffi-and-native-decls.md) (§12b)
-15. [Native declarations, stdlib, full example](15-ffi-and-native-decls.md) (§12c to §13)
+14. [FFI](15-ffi.md) (§12b)
+15. [Macros](16-macros.md) (§19)
+16. [Native declarations, stdlib, full example](17-native-decls.md) (§12c to §13)
 
 ---
 

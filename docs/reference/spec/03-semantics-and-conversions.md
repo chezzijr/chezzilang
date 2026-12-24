@@ -151,7 +151,7 @@ seam as any native fn. `extern` fns become ordinary module globals, so normal ca
 checking apply. The checker enforces **C-marshallability** on the resolved type, so a
 non-marshallable param is a compile error. The user surface (marshalling types, `owned_str`, `str?`,
 `ptr`, fixed-width integers, `float32`, structs by value, callbacks, varargs) is in
-[`syntax.md` §12b](../syntax/15-ffi-and-native-decls.md); the `load_*`/`store_*`/`alloc` builtins are in
+[`syntax.md` §12b](../syntax/15-ffi.md); the `load_*`/`store_*`/`alloc` builtins are in
 `chezzi docs std.ffi`.
 
 | Shipped | Notes |
