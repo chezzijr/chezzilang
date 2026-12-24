@@ -348,6 +348,7 @@ fn grid() -> Vec<Cell> {
     cells.extend(head_shape_cells());
     cells.extend(t187_cells());
     cells.extend(full_path_cells());
+    cells.extend(submodule_hides_member_cells());
     cells.extend(self_keyword_cells());
     cells
 }
@@ -1035,6 +1036,84 @@ fn full_path_cells() -> Vec<Cell> {
             "import std.json\nf := std.json.decode[int]\nx := f(\"3\") else: panic(\"bad\")\nprint(x + 1)\n",
         )],
         Expect::Prints("4".into()),
+    ));
+    cells
+}
+
+/// `import pkg.deep` makes `pkg.deep` that module (the longest imported prefix), so no call position
+/// reads the member `deep` of `pkg.chz` in its place. Without that import the member is called.
+fn submodule_hides_member_cells() -> Vec<Cell> {
+    const OWN: &str = "fn deep(a: int = 1) -> int:\n    return a\n";
+    const GENERIC: &str = "fn deep[T](a: T) -> T:\n    return a\n";
+    const CTOR: &str = "struct deep:\n    a: int\n";
+    let mut cells = Vec::new();
+    for (tag, pkg, call, out) in [
+        ("own", OWN, "print(pkg.deep())", "1"),
+        (
+            "reexport",
+            "import deep from lib2\n",
+            "print(pkg.deep())",
+            "1",
+        ),
+        ("keyword", OWN, "print(pkg.deep(a=2))", "2"),
+        ("generic", GENERIC, "print(pkg.deep(3))", "3"),
+        ("turbofish", GENERIC, "print(pkg.deep[int](3))", "3"),
+        ("ctor", CTOR, "print(pkg.deep(4).a)", "4"),
+        (
+            "spawn",
+            OWN,
+            "parallel:\n    spawn pkg.deep()\nprint(1)",
+            "1",
+        ),
+        (
+            "defer",
+            OWN,
+            "fn f():\n    defer pkg.deep()\n    print(1)\nf()",
+            "1",
+        ),
+    ] {
+        for (order, imports, expect) in [
+            ("no_submodule", "import pkg\n", Expect::Prints(out.into())),
+            (
+                "aliased",
+                "import pkg\nimport pkg.deep as d\n",
+                Expect::Prints(out.into()),
+            ),
+            (
+                "after",
+                "import pkg\nimport pkg.deep\n",
+                Expect::Rejects("module pkg.deep is not callable"),
+            ),
+            (
+                "before",
+                "import pkg.deep\nimport pkg\n",
+                Expect::Rejects("module pkg.deep is not callable"),
+            ),
+        ] {
+            cells.push(files(
+                &format!("submodule_hides_member/{tag}/{order}"),
+                &[
+                    ("main.chz", &format!("{imports}{call}\n")),
+                    ("pkg.chz", pkg),
+                    ("pkg/deep.chz", "K := 5\n"),
+                    ("lib2.chz", OWN),
+                ],
+                expect,
+            ));
+        }
+    }
+    // The way out that the help names.
+    cells.push(files(
+        "submodule_hides_member/import_by_name",
+        &[
+            (
+                "main.chz",
+                "import pkg.deep\nimport deep as f from pkg\nprint(f(), pkg.deep.K)\n",
+            ),
+            ("pkg.chz", OWN),
+            ("pkg/deep.chz", "K := 5\n"),
+        ],
+        Expect::Prints("1 5".into()),
     ));
     cells
 }

@@ -462,6 +462,29 @@ impl Checker {
                     obj, &th, head_args, name, variant, name_span, args, targs, span, expected,
                 )
             }
+            // `pkg.deep(…)` after `import pkg.deep`: the full path names the module, also where
+            // `pkg` has a member `deep` (the longest imported prefix wins, as in `pkg.deep.f()`).
+            Some(Resolution::Module(_)) => {
+                self.infer_all(args);
+                for (_, value) in named {
+                    self.infer(value);
+                }
+                self.consume_named();
+                let path = crate::ast::dotted_path(callee).unwrap_or_else(|| name.to_string());
+                let hidden = self.head_name(obj).filter(|pkg| {
+                    self.imported_sig(pkg).is_some_and(|sig| {
+                        sig.members.contains_key(name) || sig.types.contains(name)
+                    })
+                });
+                let help = hidden.map(|pkg| {
+                    format!(
+                        "`import {path}` hides the member '{name}' of module '{pkg}'; to use \
+                         that member, write `import {name} as <name> from {pkg}`"
+                    )
+                });
+                self.error_help(span, format!("module {path} is not callable"), help);
+                Ty::Unknown
+            }
             // A struct or enum type path the table found no member on: the static call reports
             // the miss ("type 'E' has no static method 'm'").
             None => {

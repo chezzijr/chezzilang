@@ -271,7 +271,9 @@ b := std.concurrency.Shared(0)    # Python reading: the full path of the same mo
 ```
 
 - **The longest imported prefix wins.** With `import a.b` and `import a.b.c`, `a.b.c.X` is module
-  `a.b.c`, member `X`.
+  `a.b.c`, member `X`. So after `import pkg` and `import pkg.deep`, `pkg.deep` as a value or a
+  callee is the module even when `pkg.chz` has a member `deep`; to use that member, write
+  `import deep as f from pkg`.
 - **No implicit children or parents.** `import pkg` does not give `pkg.deep.X`, and
   `import std.concurrency.collection` does not give `std.concurrency.X`. A bare `import std` is an
   error (`std` is a namespace): write `import std.math`.
