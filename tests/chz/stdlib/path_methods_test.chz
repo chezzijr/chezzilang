@@ -1,0 +1,26 @@
+# tests/chz/stdlib/path_methods_test.chz — `Path` methods give the answers of the `std.path` functions.
+
+import std.path
+
+test fn join_takes_a_str_or_a_path():
+    p := path.Path.new("a")
+    assert p.join("b.txt") == path.join(["a", "b.txt"])
+    assert p.join(path.Path.new("b")).join("c").str() == "a/b/c"
+    assert p.join("..") == path.join(["a", ".."])
+    assert p.join("/x") == path.join(["a", "/x"])
+    assert p.join("") == path.join(["a", ""])
+
+test fn join_keeps_bytes_that_are_not_utf8():
+    raw := b"\xff.txt"
+    assert path.Path.new("a").join(path.Path.new(raw)).bytes() == b"a/\xff.txt"
+
+test fn each_method_is_its_function():
+    for s in ["/a/b.tar.gz", "a/b", "b.txt", ".hidden", "/", "", "a/../b//c/"]:
+        p := path.Path.new(s)
+        assert p.basename() == path.basename(s), s
+        assert p.dirname() == path.dirname(s), s
+        assert p.stem() == path.stem(s), s
+        assert p.ext() == path.ext(s), s
+        assert p.normalize() == path.normalize(s), s
+        assert p.is_abs() == path.is_abs(s), s
+    assert path.Path.new("a/b.txt").with_ext("md") == path.with_ext("a/b.txt", "md")

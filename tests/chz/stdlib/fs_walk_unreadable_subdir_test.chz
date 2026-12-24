@@ -29,7 +29,7 @@ test fn walk_error_names_the_unreadable_subdir_not_the_root():
         ?_: pass
         !e: assert false, "chmod sub: " + e.error()
 
-    result := fs.walk(d)
+    result := fs.walk(d, strict=true)
     match result:
         ?_: assert false, "walk over an unreadable subdir must fault"
         !e:

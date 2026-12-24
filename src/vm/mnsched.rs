@@ -832,8 +832,9 @@ impl MnSched {
 pub(super) fn run_offload(
     func: crate::native::NativeFn,
     args: Vec<crate::native::NativeArg>,
+    env_changes: crate::native::EnvChanges,
 ) -> Result<crate::native::NativeRet, crate::native::HostError> {
-    let mut host = OffloadHost { args };
+    let mut host = OffloadHost { args, env_changes };
     func(&mut host)
 }
 

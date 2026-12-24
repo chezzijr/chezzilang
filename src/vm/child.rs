@@ -37,7 +37,7 @@ fn read_once<T: Read>(pipe: &Mutex<Option<T>>, take: usize) -> std::io::Result<V
 }
 
 impl Vm {
-    /// S2 — `std.process._spawn(command, args, env, cwd)`: allocate the `Child` handle. Intercepted in
+    /// S2 — `std.process._spawn(command, args, env, extra_env, cwd)`: allocate the `Child` handle. Intercepted in
     /// `invoke_native` because it allocates a heap object over an `Arc`'d core (a pure off-heap
     /// native cannot). A spawn failure is the ordinary `!e`, never a fault.
     pub(super) fn process_spawn(
@@ -64,17 +64,26 @@ impl Vm {
         let env = arg(self, 2)?
             .str_map(2)
             .map_err(|e| self.err(e.message, span))?;
-        let env = (!env.is_empty()).then_some(env);
-        let cwd = arg(self, 3)?
-            .bytes(3)
+        let extra_env = arg(self, 3)?
+            .str_map(3)
             .map_err(|e| self.err(e.message, span))?;
-        let cwd = (!cwd.is_empty()).then_some(cwd);
+        let cwd = arg(self, 4)?
+            .bytes(4)
+            .map_err(|e| self.err(e.message, span))?;
+        let opts = crate::native::process::ChildOpts {
+            changes: crate::vm::host::env_changes(&self.host.env_changes),
+            env,
+            extra_env,
+            cwd,
+        };
         let mut cmd = std::process::Command::new(&command);
         cmd.args(&argv)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        crate::native::process::apply_child_opts(&mut cmd, env.as_deref(), cwd.as_deref());
+        if let Err(e) = opts.apply(&mut cmd) {
+            return Ok(self.sock_err(format!("failed to run command: {e}")));
+        }
         // A fork/exec is a blocking syscall: run it in the door so a worker can take over.
         let spawned = self.wait_once(
             Some(WaitSpec::Offload),

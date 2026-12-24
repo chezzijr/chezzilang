@@ -10,6 +10,7 @@ use super::*;
 /// means a fn was misclassified as off-heap-safe — a bug to surface loudly, not paper over.
 pub(super) struct OffloadHost {
     pub(super) args: Vec<crate::native::NativeArg>,
+    pub(super) env_changes: crate::native::EnvChanges,
 }
 
 impl crate::native::Host for OffloadHost {
@@ -31,6 +32,13 @@ impl crate::native::Host for OffloadHost {
             Some(crate::native::NativeArg::Float(f)) => Ok(*f),
             Some(crate::native::NativeArg::Int(n)) => Ok(*n as f64),
             Some(_) => Err(crate::native::HostError::arg_type(i, "float", "other")),
+            None => Err(crate::native::HostError::missing_arg(i)),
+        }
+    }
+    fn arg_bool(&mut self, i: usize) -> Result<bool, crate::native::HostError> {
+        match self.args.get(i) {
+            Some(crate::native::NativeArg::Bool(b)) => Ok(*b),
+            Some(_) => Err(crate::native::HostError::arg_type(i, "bool", "other")),
             None => Err(crate::native::HostError::missing_arg(i)),
         }
     }
@@ -92,6 +100,12 @@ impl crate::native::Host for OffloadHost {
     }
     fn os_getcwd(&self) -> Result<Vec<u8>, crate::native::HostError> {
         unreachable!("offloaded blocking native must not read cwd (off-heap host)")
+    }
+    fn os_env_changes(&self) -> Vec<(String, Option<String>)> {
+        env_changes(&self.env_changes)
+    }
+    fn drain_output(&mut self) {
+        super::stream::flush_stream();
     }
 }
 
@@ -456,18 +470,36 @@ fn env_all(host: &crate::native::HostConfig) -> Vec<(String, String)> {
 /// shared by Arc across M:N workers — NOT `std::env::set_var` (a third, process-global-racy
 /// source). So a `setenv` from any task is observed by both readers AND by the parent/siblings.
 fn env_set(host: &crate::native::HostConfig, key: String, value: String) {
-    host.env
+    env_change(host, key, Some(value));
+}
+
+/// The one writer of the environment. It records the change while it holds the map's lock, so the
+/// map and the record agree on which of two racing writes came last.
+fn env_change(host: &crate::native::HostConfig, key: String, value: Option<String>) {
+    let mut env = host.env.lock().unwrap_or_else(|e| e.into_inner());
+    match &value {
+        Some(v) => env.insert(key.clone(), v.clone()),
+        None => env.remove(&key),
+    };
+    host.env_changes
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .insert(key, value);
 }
 
-/// `std.os.unsetenv`. Removes from the SAME HostConfig map `os_env`/`os_environ` read.
-fn env_unset(host: &crate::native::HostConfig, key: &str) {
-    host.env
+/// A copy of the recorded changes, for a child process.
+pub(super) fn env_changes(changes: &crate::native::EnvChanges) -> Vec<(String, Option<String>)> {
+    changes
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .remove(key);
+        .iter()
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect()
+}
+
+/// `std.os.unsetenv`. Removes from the SAME HostConfig map `os_env`/`os_environ` read.
+fn env_unset(host: &crate::native::HostConfig, key: String) {
+    env_change(host, key, None);
 }
 
 /// `std.os.getcwd`. W7-8 — RAW bytes, not `display().to_string()`: a non-UTF-8 cwd used to come
@@ -607,7 +639,13 @@ impl crate::native::Host for DoorHost<'_, '_> {
         env_set(self.door.host_ref(), key, value);
     }
     fn os_unsetenv(&mut self, key: String) {
-        env_unset(self.door.host_ref(), &key);
+        env_unset(self.door.host_ref(), key);
+    }
+    fn os_env_changes(&self) -> Vec<(String, Option<String>)> {
+        env_changes(&self.door.host_ref().env_changes)
+    }
+    fn drain_output(&mut self) {
+        super::stream::flush_stream();
     }
     fn os_getcwd(&self) -> Result<Vec<u8>, crate::native::HostError> {
         cwd_bytes()
@@ -717,7 +755,7 @@ impl crate::native::Host for VmHost<'_> {
         env_set(&self.vm.host, key, value);
     }
     fn os_unsetenv(&mut self, key: String) {
-        env_unset(&self.vm.host, &key);
+        env_unset(&self.vm.host, key);
     }
     fn os_getcwd(&self) -> Result<Vec<u8>, crate::native::HostError> {
         cwd_bytes()

@@ -497,7 +497,7 @@ fn harvest_optional_tail_from_trailing_default() {
     assert_eq!(gs.min_params, 2, "no defaults → min_params == len");
 }
 
-/// PROVENANCE + exact sigs — std.process's 6 public fns + the `ProcResult` StructInfo come from the
+/// PROVENANCE + exact sigs — std.process's 7 public fns + the `ProcResult` StructInfo come from the
 /// file-backed `std/process.chz` (harvested), byte-identical to the deleted hand-built arm.
 #[test]
 fn process_fn_sigs_exact() {
@@ -514,6 +514,7 @@ fn process_fn_sigs_exact() {
                 Ty::map(Ty::Str, Ty::Str),
                 Ty::Protocol("PathLike".into(), vec![]),
                 Ty::Int,
+                Ty::map(Ty::Str, Ty::Str),
             ],
             Ty::result(proc()),
             1,
@@ -527,6 +528,7 @@ fn process_fn_sigs_exact() {
                 Ty::map(Ty::Str, Ty::Str),
                 Ty::Protocol("PathLike".into(), vec![]),
                 Ty::Int,
+                Ty::map(Ty::Str, Ty::Str),
             ],
             Ty::result(proc()),
             2,
@@ -539,8 +541,21 @@ fn process_fn_sigs_exact() {
                 Ty::list(Ty::Str),
                 Ty::map(Ty::Str, Ty::Str),
                 Ty::Protocol("PathLike".into(), vec![]),
+                Ty::map(Ty::Str, Ty::Str),
             ],
             Ty::result(Ty::Child),
+            1,
+        ),
+        (
+            "call",
+            vec![
+                Ty::Str,
+                Ty::list(Ty::Str),
+                Ty::map(Ty::Str, Ty::Str),
+                Ty::map(Ty::Str, Ty::Str),
+                Ty::Protocol("PathLike".into(), vec![]),
+            ],
+            Ty::result(Ty::Int),
             1,
         ),
         // W6-4 — the byte-exact stdout twins of the two spawn forms.
@@ -680,9 +695,9 @@ fn procresult_chz_harvests_its_layout() {
     assert!(harvested.type_params.is_empty());
     assert!(harvested.methods.is_empty());
     assert!(matches!(harvested.origin, StructOrigin::Builtin));
-    // 6 public fns (`cmd`, `run`, `run_args`, `spawn_child`, the 2 W6-4 bytes twins) + the 3
-    // `_` byte seams behind the wrappers = 9.
-    assert_eq!(sig.fns().count(), 9, "std/process.chz must harvest 9 fns");
+    // 7 public fns (`cmd`, `run`, `run_args`, `call`, `spawn_child`, the 2 W6-4 bytes twins) + the
+    // 4 `_` byte seams behind the wrappers = 11.
+    assert_eq!(sig.fns().count(), 11, "std/process.chz must harvest 11 fns");
     // Import-gating preserved: no bare-name leak.
     assert!(
         !c.struct_names.contains("ProcResult"),
@@ -917,9 +932,9 @@ fn math_io_os_rand_fs_representative_sigs_exact() {
     );
     // --- fs.stat/fs.walk (gaps §6 metadata READ + recursive walk): 15 + stat + walk = 17, plus
     // S1's 8 system wrappers (remove_dir_all/symlink/readlink/link/tempfile/tempdir/truncate/utime)
-    // = 25. (FileInfo is a native struct, not a function — not counted here.) The `_` byte-seam
-    // natives and `_wrap_many` are internal to std and not exported (TICKET-243).
-    assert_eq!(fs.fns().count(), 25);
+    // = 25, plus copy_dir = 26. (FileInfo is a native struct, not a function — not counted here.)
+    // The `_` byte-seam natives and `_wrap_many` are internal to std and not exported (TICKET-243).
+    assert_eq!(fs.fns().count(), 26);
 }
 
 /// Hybrid native+Chezzi module: a BODIED `fn` (`math.divmod`) declared alongside the bodyless
@@ -971,8 +986,9 @@ fn math_io_os_rand_fs_runtime_tables_unchanged() {
     assert_eq!(crate::native::native_members("std.os").len(), 19);
     assert_eq!(crate::native::native_members("std.rand").len(), 4);
     // --- fs.stat/fs.walk (gaps §6): 15 original + stat + walk = 17 runtime members; S1 adds 8
-    // system natives (remove_dir_all/symlink/readlink/link/tempfile/tempdir/truncate/utime) = 25.
-    assert_eq!(crate::native::native_members("std.fs").len(), 25);
+    // system natives (remove_dir_all/symlink/readlink/link/tempfile/tempdir/truncate/utime) = 25;
+    // copy_dir = 26.
+    assert_eq!(crate::native::native_members("std.fs").len(), 26);
     let math_sig = native_module_sig_via_graph("math");
     let mut consts: Vec<&str> = math_sig
         .members

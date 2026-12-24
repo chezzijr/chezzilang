@@ -7,7 +7,7 @@
 # a shell or directly with an argument list, capturing stdout, stderr and the exit code in a
 # `ProcResult`. `run_bytes` and `run_args_bytes` are stdout-only byte conveniences: a non-zero exit
 # returns an error. `spawn_child` starts a process with piped stdin/stdout/stderr for incremental
-# interaction.
+# interaction. `call` runs a program on the program's own terminal: nothing is captured.
 #
 # Streams are raw `bytes`; decode text explicitly with `.decode()` (strict) or `.decode_lossy()`
 # (display only).
@@ -15,11 +15,14 @@
 # Optional controls on `run`, `run_args` and `spawn_child` use sentinel defaults:
 #   * `stdin = b""` — no input; the child's stdin is closed and reads EOF. A non-empty buffer is
 #     written, then the pipe is closed.
-#   * `env = {}` — keep the inherited environment. A non-empty map replaces the whole child
-#     environment (it is not a patch).
+#   * `env = {}` — keep the inherited environment, with the changes made by `os.setenv` and
+#     `os.unsetenv`. A non-empty map replaces the whole child environment, those changes too.
+#   * `extra_env = {}` — variables to add to that environment. They win over the others.
 #   * `cwd = ""` — keep the parent's working directory.
 #   * `timeout_ms = 0` — no deadline. A positive value kills the child and returns a `"timeout"`
 #     error.
+#
+# A variable name that is empty, or that contains `=` or a NUL character, is an error at the call.
 
 # Implementation notes (internal):
 #
@@ -81,19 +84,27 @@ native fn cmd(command: str) -> str!
 
 # run `command` through the shell, capturing both streams and the exit code
 fn run(command: str, stdin: bytes = b"", env: Map[str, str] = {}, cwd: PathLike = "",
-       timeout_ms: int = 0) -> ProcResult!:
-    return _run(command, stdin, env, cwd.as_path(), timeout_ms)
+       timeout_ms: int = 0, extra_env: Map[str, str] = {}) -> ProcResult!:
+    return _run(command, stdin, env, extra_env, cwd.as_path(), timeout_ms)
 
 # run `command` with `args` (no shell), capturing both streams and the exit code
 fn run_args(command: str, args: List[str], stdin: bytes = b"", env: Map[str, str] = {},
-            cwd: PathLike = "", timeout_ms: int = 0) -> ProcResult!:
-    return _run_args(command, args, stdin, env, cwd.as_path(), timeout_ms)
+            cwd: PathLike = "", timeout_ms: int = 0,
+            extra_env: Map[str, str] = {}) -> ProcResult!:
+    return _run_args(command, args, stdin, env, extra_env, cwd.as_path(), timeout_ms)
+
+# run `command` with `args` (no shell) on the program's own stdin, stdout and stderr, wait for it,
+# and return its exit code (-1 when a signal ended it). Use it for a program that the user sees or
+# types into, such as an editor. Text printed before the call appears before the child's output.
+fn call(command: str, args: List[str] = [], env: Map[str, str] = {},
+        extra_env: Map[str, str] = {}, cwd: PathLike = "") -> int!:
+    return _call(command, args, env, extra_env, cwd.as_path())
 
 # spawn `command` with `args` (no shell) and piped stdin/stdout/stderr. Named `spawn_child`
 # because `spawn` is a language keyword.
 fn spawn_child(command: str, args: List[str] = [], env: Map[str, str] = {},
-               cwd: PathLike = "") -> Child!:
-    return _spawn(command, args, env, cwd.as_path())
+               cwd: PathLike = "", extra_env: Map[str, str] = {}) -> Child!:
+    return _spawn(command, args, env, extra_env, cwd.as_path())
 
 # Internal: W6-4 — stdout-only byte capture on success. `ProcResult` carries both streams
 # byte-exactly, so this is the no-status-channel convenience: any failed child is `!e` (stderr as
@@ -114,10 +125,14 @@ native fn run_args_bytes(command: str, args: List[str]) -> bytes!
 # A `_` name is internal to std: the checker hides it from user modules (TICKET-243).
 
 # `run` over the byte seam: shell command
-native fn _run(command: str, stdin: bytes, env: Map[str, str], cwd: bytes,
-               timeout_ms: int) -> ProcResult!
+native fn _run(command: str, stdin: bytes, env: Map[str, str], extra_env: Map[str, str],
+               cwd: bytes, timeout_ms: int) -> ProcResult!
 # `run_args` over the byte seam: argv vector, no shell
 native fn _run_args(command: str, args: List[str], stdin: bytes, env: Map[str, str],
-                    cwd: bytes, timeout_ms: int) -> ProcResult!
+                    extra_env: Map[str, str], cwd: bytes, timeout_ms: int) -> ProcResult!
+# `call` over the byte seam: argv vector, no shell, inherited streams
+native fn _call(command: str, args: List[str], env: Map[str, str], extra_env: Map[str, str],
+                cwd: bytes) -> int!
 # `spawn_child` over the byte seam: argv vector, no shell, piped streams
-native fn _spawn(command: str, args: List[str], env: Map[str, str], cwd: bytes) -> Child!
+native fn _spawn(command: str, args: List[str], env: Map[str, str], extra_env: Map[str, str],
+                 cwd: bytes) -> Child!

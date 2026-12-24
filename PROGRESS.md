@@ -57,6 +57,9 @@ The core language is implemented through M24 and still evolves:
   temp files/dirs, `truncate`/`utime`, `Reader.seek`/`tell`, and the full `FileInfo`; `std.process`
   one-shot `stdin`/`env`/`cwd`/`timeout_ms` and a live `Child` handle with streaming pipes; `std.os`
   `cpu_count`/`which`/`getppid`/`uid`/`gid`/`username`/`unsetenv`;
+- files and processes for scripts (2026-12-24, breaking): `Path` methods, `**` in `fs.glob`, `fs.copy_dir`,
+  a `fs.walk` that skips unreadable directories, `process.call` on the user's terminal, `extra_env`, and
+  children that see `os.setenv`. OS signals are the next plan;
 - the P2 `std.net` breadth (2026-12-12, plan `2026-12-12-stdlib-p2`): `UdpSocket`/`udp_bind` with a
   netpoller-parked `recv_from`, `resolve`, Unix-domain `connect_unix`/`listen_unix` over the same
   `Socket`/`Listener` (TCP or Unix via one stream core), `listen(reuseaddr)`, and

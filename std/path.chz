@@ -1,6 +1,7 @@
 # std.path — lexical Unix path manipulation over raw OS bytes.
 #
-# `Path` is the path value type; helpers accept any `PathLike` and return `Path`:
+# `Path` is the path value type, with methods for the common operations (`p.join("b.txt")`,
+# `p.basename()`). The functions do the same for any `PathLike`, such as a `str`, and return `Path`:
 # `basename`, `dirname`, `split`, `ext`, `stem`, `with_ext`, `normalize` and `join`. No filesystem
 # I/O is performed. Paths use `/` as the separator, and raw bytes are preserved so non-UTF-8
 # names survive operations.
@@ -57,6 +58,39 @@ struct Path(PathLike, Stringable, Hashable, Comparable, Eq):
     # interpolation always work and never fault.
     fn str(self) -> str:
         return self.raw.decode_lossy()
+
+    # This path with `part` under it, normalized: `Path.new("a").join("b.txt")` is `a/b.txt`. A leading
+    # `/` in `part` does not restart the path; see the function `join`.
+    fn join(self, part: PathLike) -> Path:
+        return join([self, Path.new(part)])
+
+    # The final component; see the function `basename`.
+    fn basename(self) -> Path:
+        return basename(self)
+
+    # Everything before the final component; see the function `dirname`.
+    fn dirname(self) -> Path:
+        return dirname(self)
+
+    # The final component without its extension; see the function `stem`.
+    fn stem(self) -> Path:
+        return stem(self)
+
+    # The final extension with its dot, or an empty path; see the function `ext`.
+    fn ext(self) -> Path:
+        return ext(self)
+
+    # This path with its final extension replaced; see the function `with_ext`.
+    fn with_ext(self, e: PathLike) -> Path:
+        return with_ext(self, e)
+
+    # This path without `.`, `..` and repeated `/`; see the function `normalize`.
+    fn normalize(self) -> Path:
+        return normalize(self)
+
+    # True when the path starts with `/`.
+    fn is_abs(self) -> bool:
+        return is_abs(self)
 
     # A hash of the raw path bytes for Set and Map keys.
     fn hash(self) -> int:

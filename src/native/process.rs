@@ -5,7 +5,8 @@
 //! `Ok(stdout)` as text, any other status (or a spawn failure) yields `Err(stderr)` — note that on
 //! failure stdout is discarded (only stderr is surfaced). `cmd` decodes stdout strictly: non-UTF-8
 //! is `Err` naming `run`, never a mangled string. This hits the real process table directly (like
-//! `std.io.read_file` hits the real filesystem); it does not route through the injected `HostConfig`.
+//! `std.io.read_file` hits the real filesystem). A child inherits the real environment with the
+//! `os.setenv` changes of the injected `HostConfig` on top.
 //!
 //! SECURITY: because the line is handed to the shell (`shell=True`-style, like Python's
 //! `subprocess`), interpolating untrusted input into it is a shell-injection vector. Callers must
@@ -35,13 +36,14 @@
 //! semantics as `cmd`, same injection caveat); `run_args` runs `prog` directly with `args` as the
 //! argv vector — NO shell — so metacharacters in `args` are passed literally and are injection-safe.
 //!
-//! S2 — CONTROL. `run`/`run_args` add the public controls `stdin: bytes = b""`,
-//! `env: Map[str, str] = {}`, `cwd: PathLike = ""` and `timeout_ms: int = 0` — SENTINEL defaults,
-//! not `T?` (a `T?` argument must be spelled `?x`). The wrappers in `std/process.chz` normalize
-//! `PathLike` to raw bytes, so these native seams (`_run`/`_run_args`) take `bytes` with the same
-//! sentinel, and the empty value becomes the internal `Option` ("unset"). `stdin` writes the bytes
-//! then closes the pipe, so the child reads EOF; that matches `Command::output`'s existing behaviour
-//! (it never inherits the parent's terminal). `env` is the WHOLE child environment, not a patch.
+//! S2 — CONTROL. `run`/`run_args` add the public controls `stdin: bytes = b""`, `env: Map[str, str]
+//! = {}`, `cwd: PathLike = ""`, `timeout_ms: int = 0` and `extra_env: Map[str, str] = {}` —
+//! SENTINEL defaults, not `T?` (a `T?` argument must be spelled `?x`). The wrappers in
+//! `std/process.chz` normalize `PathLike` to raw bytes, so these native seams (`_run`/`_run_args`)
+//! take `bytes` with the same sentinel, and the empty value means "unset". `stdin` writes the bytes
+//! then closes the pipe, so the child reads EOF; that matches `Command::output`'s existing
+//! behaviour (it never inherits the parent's terminal). `env` is the WHOLE child environment, not a
+//! patch; [`ChildOpts`] owns how it, `extra_env` and the `os.setenv` changes combine.
 //! `timeout_ms` kills the child and returns `Err("timeout")` without waiting for a surviving
 //! grandchild to close the drained pipes. `_spawn` is engine-intercepted: it allocates an
 //! `Obj::Child` handle over an `Arc`'d core and returns it from `Vm::process_spawn`.
@@ -60,27 +62,82 @@ fn shell_command(line: &str) -> Command {
     cmd
 }
 
-fn spawn_shell(line: &str) -> std::io::Result<std::process::Output> {
-    shell_command(line).output()
+/// The settings a child process starts with: its environment and its working directory.
+#[derive(Default)]
+pub struct ChildOpts {
+    /// What `std.os.setenv`/`unsetenv` changed ([`super::EnvChanges`]).
+    pub changes: Vec<(String, Option<String>)>,
+    /// The whole environment. Empty: the inherited one with `changes` on top.
+    pub env: Vec<(String, String)>,
+    /// Variables added last.
+    pub extra_env: Vec<(String, String)>,
+    /// The working directory as raw bytes. Empty: the parent's.
+    pub cwd: Vec<u8>,
 }
 
-/// Apply the optional child settings shared by `run`, `run_args` and `spawn`.
-pub fn apply_child_opts(cmd: &mut Command, env: Option<&[(String, String)]>, cwd: Option<&[u8]>) {
-    if let Some(pairs) = env {
-        cmd.env_clear();
-        for (k, v) in pairs {
-            cmd.env(k, v);
+impl ChildOpts {
+    /// The settings of a call that has no controls of its own.
+    fn inherited(h: &dyn Host) -> ChildOpts {
+        ChildOpts {
+            changes: h.os_env_changes(),
+            ..Default::default()
         }
     }
-    if let Some(raw) = cwd {
-        cmd.current_dir(crate::native::fs::bytes_path(raw));
+
+    /// Put the settings on `cmd`. This is the one owner of a child's environment. The error names a
+    /// variable that no environment can hold: the OS would read `A=B` with value `v` as `A`, `B=v`.
+    pub fn apply(&self, cmd: &mut Command) -> Result<(), String> {
+        let set = |cmd: &mut Command, k: &str, v: &str| {
+            if k.is_empty() || k.contains(['=', '\0']) {
+                return Err(format!("invalid environment variable name {k:?}"));
+            }
+            if v.contains('\0') {
+                return Err(format!(
+                    "the value of environment variable {k:?} contains a NUL character"
+                ));
+            }
+            cmd.env(k, v);
+            Ok(())
+        };
+        if self.env.is_empty() {
+            for (k, v) in &self.changes {
+                match v {
+                    Some(v) => set(cmd, k, v)?,
+                    None => {
+                        cmd.env_remove(k);
+                    }
+                }
+            }
+        } else {
+            cmd.env_clear();
+        }
+        for (k, v) in self.env.iter().chain(&self.extra_env) {
+            set(cmd, k, v)?;
+        }
+        if !self.cwd.is_empty() {
+            cmd.current_dir(crate::native::fs::bytes_path(&self.cwd));
+        }
+        Ok(())
     }
+}
+
+/// The `!e` of a child that did not start.
+fn not_started(e: impl std::fmt::Display) -> NativeRet {
+    NativeRet::Err(format!("failed to run command: {e}"))
+}
+
+/// Run a command that has no controls to its end, and capture its output.
+fn output(h: &dyn Host, mut cmd: Command) -> Result<std::process::Output, NativeRet> {
+    ChildOpts::inherited(h)
+        .apply(&mut cmd)
+        .map_err(not_started)?;
+    cmd.output().map_err(not_started)
 }
 
 fn cmd(h: &mut dyn Host) -> Result<NativeRet, HostError> {
     expect_args(h, "cmd", 1)?;
     let line = h.arg_str(0)?;
-    match spawn_shell(&line) {
+    match output(h, shell_command(&line)) {
         Ok(out) => {
             if out.status.success() {
                 match String::from_utf8(out.stdout) {
@@ -94,7 +151,7 @@ fn cmd(h: &mut dyn Host) -> Result<NativeRet, HostError> {
                 Ok(NativeRet::Err(failure_msg(&out)))
             }
         }
-        Err(e) => Ok(NativeRet::Err(format!("failed to run command: {e}"))),
+        Err(e) => Ok(e),
     }
 }
 
@@ -131,22 +188,16 @@ fn stdout_bytes_ret(out: std::process::Output) -> NativeRet {
 fn run_bytes(h: &mut dyn Host) -> Result<NativeRet, HostError> {
     expect_args(h, "run_bytes", 1)?;
     let line = h.arg_str(0)?;
-    Ok(match spawn_shell(&line) {
-        Ok(out) => stdout_bytes_ret(out),
-        Err(e) => NativeRet::Err(format!("failed to run command: {e}")),
-    })
+    Ok(output(h, shell_command(&line)).map_or_else(|e| e, stdout_bytes_ret))
 }
 
 fn run_args_bytes(h: &mut dyn Host) -> Result<NativeRet, HostError> {
     expect_args(h, "run_args_bytes", 2)?;
     let prog = h.arg_str(0)?;
     let args = h.arg_str_list(1)?;
-    Ok(
-        match std::process::Command::new(&prog).args(&args).output() {
-            Ok(out) => stdout_bytes_ret(out),
-            Err(e) => NativeRet::Err(format!("failed to run command: {e}")),
-        },
-    )
+    let mut cmd = Command::new(&prog);
+    cmd.args(&args);
+    Ok(output(h, cmd).map_or_else(|e| e, stdout_bytes_ret))
 }
 
 /// Build a `Result[ProcResult]` from a finished command's captured output. A signal-killed process
@@ -156,9 +207,14 @@ pub(super) fn proc_result_ret(out: std::process::Output) -> NativeRet {
     proc_result_parts(out.stdout, out.stderr, out.status)
 }
 
+/// The exit code a program sees: -1 when a signal ended the child.
+fn exit_code(status: ExitStatus) -> i64 {
+    status.code().unwrap_or(-1) as i64
+}
+
 /// The one `ProcResult` builder from captured streams and an exit status.
 pub fn proc_result_parts(stdout: Vec<u8>, stderr: Vec<u8>, status: ExitStatus) -> NativeRet {
-    let code = status.code().unwrap_or(-1) as i64;
+    let code = exit_code(status);
     NativeRet::Ok(Box::new(NativeRet::Struct {
         name: "ProcResult".into(),
         fields: vec![
@@ -204,15 +260,16 @@ pub fn wait_child(
 pub(super) fn run_controlled(
     mut cmd: Command,
     stdin: Option<Vec<u8>>,
-    env: Option<Vec<(String, String)>>,
-    cwd: Option<Vec<u8>>,
+    opts: &ChildOpts,
     timeout_ms: Option<i64>,
 ) -> NativeRet {
-    apply_child_opts(&mut cmd, env.as_deref(), cwd.as_deref());
+    if let Err(e) = opts.apply(&mut cmd) {
+        return not_started(e);
+    }
     if stdin.is_none() && timeout_ms.is_none() {
         return match cmd.output() {
             Ok(out) => proc_result_ret(out),
-            Err(e) => NativeRet::Err(format!("failed to run command: {e}")),
+            Err(e) => not_started(e),
         };
     }
     cmd.stdin(if stdin.is_some() {
@@ -224,7 +281,7 @@ pub(super) fn run_controlled(
     .stderr(Stdio::piped());
     let mut child = match cmd.spawn() {
         Ok(child) => child,
-        Err(e) => return NativeRet::Err(format!("failed to run command: {e}")),
+        Err(e) => return not_started(e),
     };
     // Feed stdin from a thread: writing a large buffer inline would deadlock a child that fills a
     // stdout pipe before it reads its input. The thread ends at EOF on a child that never reads.
@@ -279,49 +336,65 @@ fn drain(pipe: Option<impl Read + Send + 'static>) -> Option<std::thread::JoinHa
     })
 }
 
-/// `std.process._run(command, stdin, env, cwd, timeout_ms)` — the byte seam behind `run`.
+/// `std.process._run(command, stdin, env, extra_env, cwd, timeout_ms)` — the byte seam behind `run`.
 /// The sentinel controls (`b""`, an empty map, `b""`, `0`) mean "unset".
 fn run(h: &mut dyn Host) -> Result<NativeRet, HostError> {
-    expect_args(h, "_run", 5)?;
+    expect_args(h, "_run", 6)?;
     let line = h.arg_str(0)?;
     let stdin = nonempty(h.arg_bytes(1)?);
-    let env = nonempty_pairs(h.arg_str_map(2)?);
-    let cwd = nonempty(h.arg_bytes(3)?);
-    let ms = h.arg_int(4)?;
+    let opts = child_opts(h, 2)?;
+    let ms = h.arg_int(5)?;
     let timeout = (ms > 0).then_some(ms);
-    Ok(run_controlled(
-        shell_command(&line),
-        stdin,
-        env,
-        cwd,
-        timeout,
-    ))
+    Ok(run_controlled(shell_command(&line), stdin, &opts, timeout))
 }
 
-/// `std.process._run_args(command, args, stdin, env, cwd, timeout_ms)` — the byte seam behind
-/// `run_args`.
+/// `std.process._run_args(command, args, stdin, env, extra_env, cwd, timeout_ms)` — the byte seam
+/// behind `run_args`.
 fn run_args(h: &mut dyn Host) -> Result<NativeRet, HostError> {
-    expect_args(h, "_run_args", 6)?;
+    expect_args(h, "_run_args", 7)?;
     let prog = h.arg_str(0)?;
     let args = h.arg_str_list(1)?;
     let stdin = nonempty(h.arg_bytes(2)?);
-    let env = nonempty_pairs(h.arg_str_map(3)?);
-    let cwd = nonempty(h.arg_bytes(4)?);
-    let ms = h.arg_int(5)?;
+    let opts = child_opts(h, 3)?;
+    let ms = h.arg_int(6)?;
     let timeout = (ms > 0).then_some(ms);
     let mut cmd = Command::new(&prog);
     cmd.args(&args);
-    Ok(run_controlled(cmd, stdin, env, cwd, timeout))
+    Ok(run_controlled(cmd, stdin, &opts, timeout))
+}
+
+/// `std.process._call(command, args, env, extra_env, cwd)` — run a child on the program's own
+/// stdin, stdout and stderr, and return its exit code.
+fn call(h: &mut dyn Host) -> Result<NativeRet, HostError> {
+    expect_args(h, "_call", 5)?;
+    let prog = h.arg_str(0)?;
+    let args = h.arg_str_list(1)?;
+    let opts = child_opts(h, 2)?;
+    let mut cmd = Command::new(&prog);
+    cmd.args(&args);
+    if let Err(e) = opts.apply(&mut cmd) {
+        return Ok(not_started(e));
+    }
+    h.drain_output();
+    Ok(match cmd.status() {
+        Ok(status) => NativeRet::Ok(Box::new(NativeRet::Int(exit_code(status)))),
+        Err(e) => not_started(e),
+    })
+}
+
+/// The arguments `env`, `extra_env`, `cwd` of a seam, from index `at`, with the program's changes.
+fn child_opts(h: &mut dyn Host, at: usize) -> Result<ChildOpts, HostError> {
+    Ok(ChildOpts {
+        env: h.arg_str_map(at)?,
+        extra_env: h.arg_str_map(at + 1)?,
+        cwd: h.arg_bytes(at + 2)?,
+        ..ChildOpts::inherited(h)
+    })
 }
 
 /// The sentinel `b""` means "no bytes".
 fn nonempty(b: Vec<u8>) -> Option<Vec<u8>> {
     (!b.is_empty()).then_some(b)
-}
-
-/// The sentinel empty map means "keep the inherited environment".
-fn nonempty_pairs(pairs: Vec<(String, String)>) -> Option<Vec<(String, String)>> {
-    (!pairs.is_empty()).then_some(pairs)
 }
 
 /// S2 — placeholder for the engine-intercepted `_spawn`: `Vm::process_spawn` allocates the `Child`
@@ -339,6 +412,7 @@ pub const MEMBERS: &[(&str, NativeFn, Kind)] = &[
     ("cmd", cmd, Kind::Blocking),
     ("_run", run, Kind::Blocking),
     ("_run_args", run_args, Kind::Blocking),
+    ("_call", call, Kind::Blocking),
     ("run_bytes", run_bytes, Kind::Blocking),
     ("run_args_bytes", run_args_bytes, Kind::Blocking),
     (
@@ -386,7 +460,7 @@ mod tests {
     #[test]
     fn do_run_captures_both_streams_and_code() {
         // stdout + zero exit.
-        let ok = run_controlled(shell_command("echo hi"), None, None, None, None);
+        let ok = run_controlled(shell_command("echo hi"), None, &ChildOpts::default(), None);
         assert_eq!(as_bytes(proc_field(&ok, "stdout")), b"hi\n");
         assert_eq!(as_bytes(proc_field(&ok, "stderr")), b"");
         assert_eq!(as_int(proc_field(&ok, "code")), 0);
@@ -395,8 +469,7 @@ mod tests {
         let nz = run_controlled(
             shell_command("echo out; echo err 1>&2; exit 3"),
             None,
-            None,
-            None,
+            &ChildOpts::default(),
             None,
         );
         assert_eq!(as_bytes(proc_field(&nz, "stdout")), b"out\n");
@@ -411,7 +484,7 @@ mod tests {
         std::fs::write(&p, b"A\xffB").unwrap();
         let mut cmd = Command::new("cat");
         cmd.arg(&p);
-        let ret = run_controlled(cmd, None, None, None, None);
+        let ret = run_controlled(cmd, None, &ChildOpts::default(), None);
         let _ = std::fs::remove_file(&p);
         assert_eq!(as_bytes(proc_field(&ret, "stdout")), b"A\xffB");
     }
@@ -422,7 +495,7 @@ mod tests {
         let args: Vec<String> = vec!["$(echo PWNED)".into(), ";".into(), "&&".into()];
         let mut cmd = Command::new("echo");
         cmd.args(&args);
-        let ret = run_controlled(cmd, None, None, None, None);
+        let ret = run_controlled(cmd, None, &ChildOpts::default(), None);
         let stdout = String::from_utf8_lossy(as_bytes(proc_field(&ret, "stdout"))).into_owned();
         assert!(stdout.contains("$(echo PWNED)"), "got: {stdout:?}");
         assert!(stdout.contains(';'), "got: {stdout:?}");
@@ -440,7 +513,7 @@ mod tests {
         // `false` exits non-zero — a normal Ok result carrying the code, not an Err.
         let mut cmd = Command::new("sh");
         cmd.args(["-c", "exit 7"]);
-        let ret = run_controlled(cmd, None, None, None, None);
+        let ret = run_controlled(cmd, None, &ChildOpts::default(), None);
         assert_eq!(as_int(proc_field(&ret, "code")), 7);
     }
 
@@ -449,8 +522,7 @@ mod tests {
         let ret = run_controlled(
             Command::new("definitely-no-such-prog-xyz"),
             None,
-            None,
-            None,
+            &ChildOpts::default(),
             None,
         );
         assert!(matches!(ret, NativeRet::Err(_)), "got: {ret:?}");
@@ -461,8 +533,7 @@ mod tests {
         let ret = run_controlled(
             shell_command("cat"),
             Some(b"hi\n".to_vec()),
-            None,
-            None,
+            &ChildOpts::default(),
             None,
         );
         assert_eq!(as_bytes(proc_field(&ret, "stdout")), b"hi\n");
@@ -476,8 +547,10 @@ mod tests {
         let ret = run_controlled(
             shell_command("printf %s \"$CHZ_A$CHZ_B\""),
             None,
-            Some(env),
-            None,
+            &ChildOpts {
+                env,
+                ..Default::default()
+            },
             None,
         );
         assert_eq!(as_bytes(proc_field(&ret, "stdout")), b"12");
@@ -488,8 +561,10 @@ mod tests {
         let ret = run_controlled(
             shell_command("printf %s \"${HOME-unset}\""),
             None,
-            Some(vec![("CHZ_A".into(), "1".into())]),
-            None,
+            &ChildOpts {
+                env: vec![("CHZ_A".into(), "1".into())],
+                ..Default::default()
+            },
             None,
         );
         let got = String::from_utf8_lossy(as_bytes(proc_field(&ret, "stdout"))).into_owned();
@@ -505,8 +580,10 @@ mod tests {
         let ret = run_controlled(
             shell_command("pwd"),
             None,
-            None,
-            Some(crate::native::fs::path_bytes(&dir)),
+            &ChildOpts {
+                cwd: crate::native::fs::path_bytes(&dir),
+                ..Default::default()
+            },
             None,
         );
         let got = String::from_utf8_lossy(as_bytes(proc_field(&ret, "stdout"))).into_owned();
@@ -517,7 +594,12 @@ mod tests {
     fn timeout_kills_and_reports() {
         // `sleep 5` outlives the 50 ms budget, so reaching `Err("timeout")` proves the deadline
         // fired and the child was killed + reaped (a child that exited in budget yields `Ok`).
-        let ret = run_controlled(shell_command("sleep 5"), None, None, None, Some(50));
+        let ret = run_controlled(
+            shell_command("sleep 5"),
+            None,
+            &ChildOpts::default(),
+            Some(50),
+        );
         assert!(
             matches!(&ret, NativeRet::Err(e) if e == "timeout"),
             "got: {ret:?}"

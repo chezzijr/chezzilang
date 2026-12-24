@@ -730,6 +730,7 @@ impl Vm {
                         OffloadReq {
                             func,
                             args: nargs,
+                            env_changes: self.host.env_changes.clone(),
                             span,
                             timer: Some(crate::vm::TimerSleep {
                                 deadline,
@@ -750,6 +751,7 @@ impl Vm {
                 | Kind::InterceptFfi(_) => Some(OffloadReq {
                     func,
                     args: nargs,
+                    env_changes: self.host.env_changes.clone(),
                     span,
                     timer: None,
                 }),

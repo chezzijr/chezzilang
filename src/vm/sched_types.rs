@@ -1154,6 +1154,8 @@ pub(super) struct ConnectInProgress {
 pub(super) struct OffloadReq {
     pub(super) func: crate::native::NativeFn,
     pub(super) args: Vec<crate::native::NativeArg>,
+    /// The program's `os.setenv` changes, for a native that starts a child process.
+    pub(super) env_changes: crate::native::EnvChanges,
     pub(super) span: Span,
     /// D5 owe #2 — `Some(..)` for a `sleep_ms`: park the fiber on the timer thread for its duration
     /// rather than run `func` on a dirty-pool thread (a sleep does no work, just waits a deadline).

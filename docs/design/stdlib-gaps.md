@@ -127,7 +127,7 @@ Do not add a `ConcurrentQueue`: `Channel[T]` already is the concurrent FIFO.
 
 There is no `std.signal` module: a program cannot handle `SIGINT`/`SIGTERM`, ignore a signal, or send
 one to another process. This is separate from the sync primitives above. Ancestor: Python `signal`,
-Go `os/signal`. Priority: **P2, not scheduled** (owner decision 2026-12-12: no OS signals for now).
+Go `os/signal`. Priority: **next** (owner decision 2026-12-24, after the files and processes unit).
 A handler needs a process-global registration plus a safe wake into the M:N run, so it stays a
 design spike when it is picked up.
 
@@ -210,8 +210,9 @@ the `std.os` queries. The remaining rows are the next P1 work.
 
 Correctness notes after S1-S3:
 
-- `os.setenv` stays the in-process `Map`; a child gets its environment from `process`'s per-child
-  `env` (the S2 route), and does not inherit the virtual map.
+- `os.setenv` writes the in-process map, never the real environment of the process. A child inherits
+  the real environment with the program's changes on top; `env` replaces all of it, `extra_env` adds
+  (2026-12-24).
 - `io.stdin` still has no `read_bytes`; a binary stdin consumer must go through a file. (P2.)
 - `FileInfo` now carries `atime`/`ctime`/`uid`/`gid`/`ino`/`dev`/`nlink` (S1).
 
@@ -261,8 +262,8 @@ After S1-S3: `std.net` breadth (UDP, Unix sockets, DNS, socket options) shipped 
 Unit 1), then the `std.http` server (Unit 2), the `std.crypto` password/KDF/AEAD surface (Unit 3,
 2026-12-13), the `std.compression` one-shot codecs (Unit 4, 2026-12-13) and the `std.datetime`
 timezones (Unit 5, 2026-12-13); the §4.2 tail is next. Batches A-C landed on 2026-12-05; the old
-D/E/F batches are replaced by the S-slices above. OS signals are deferred to P2 (owner decision
-2026-12-12).
+D/E/F batches are replaced by the S-slices above. OS signals are next (owner decision
+2026-12-24).
 
 ## 6. Adding an item (process)
 
@@ -278,9 +279,9 @@ D/E/F batches are replaced by the S-slices above. OS signals are deferred to P2 
 
 - **Answered 2026-12-05:** the breaking P1 change is accepted (no compatibility field); it landed with
   no semver promise.
-- **Answered 2026-12-12:** no OS signals for now; `std.signal` is P2, not scheduled. P1 ships as
+- **Answered 2026-12-12:** no OS signals for now (scheduled next on 2026-12-24). P1 ships as
   one unit with workstreams S1 fs, S2 process, S3 os queries (§5). `which` returns `path.Path?`;
-  `setenv` stays virtual with per-child `env`.
+  `setenv` stays virtual with per-child `env` (reversed 2026-12-24: children see the changes).
 - `BytesLike`: a protocol (recommended, mirrors `PathLike`) or per-function overloads?
 - Is a bare `Lock`/`RwLock` wanted even though `Shared`/`RwShared` cover the value case? Recommendation:
   document `Shared` as the mutex and add `Lock` only when a program needs a multi-value guard.

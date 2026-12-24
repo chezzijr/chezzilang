@@ -821,6 +821,7 @@ fn offload_native_panic_still_completes_and_faults() {
     let req = OffloadReq {
         func: panic_native,
         args: vec![],
+        env_changes: Default::default(),
         span: Span::RUNTIME,
         timer: None,
     };
@@ -1121,6 +1122,7 @@ fn offload_runs_native_and_requeues_fiber_with_result() {
     let req = OffloadReq {
         func: double_native,
         args: vec![crate::native::NativeArg::Int(21)],
+        env_changes: Default::default(),
         span: Span::RUNTIME,
         timer: None,
     };
@@ -1178,6 +1180,7 @@ fn timer_offload_parks_then_requeues_fiber_with_nil() {
     let req = OffloadReq {
         func: double_native,
         args: vec![],
+        env_changes: Default::default(),
         span: Span::RUNTIME,
         timer: Some(crate::vm::TimerSleep {
             deadline: std::time::Instant::now() + std::time::Duration::from_millis(40),

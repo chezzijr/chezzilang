@@ -1,0 +1,132 @@
+# tests/chz/stdlib/fs_tree_test.chz — whole-tree operations: `glob` with `**`, `walk` past an unreadable
+# directory, `copy_dir`. The `**` answers are CPython 3.14 `pathlib.Path.glob`'s.
+
+import std.fs
+import std.io
+import std.path
+import std.process
+
+fn text(r: None!) -> str:
+    match r:
+        ?_: return "ok"
+        !e: return e.error()
+
+# A tree with a hidden directory and a symlink that points back up.
+fn tree() -> path.Path:
+    d := fs.tempdir("chz-tree-").unwrap()
+    fs.mkdir(d.join("sub/deep")).unwrap()
+    fs.mkdir(d.join(".hid")).unwrap()
+    for f in ["a.chz", "note.txt", "sub/b.chz", "sub/deep/c.chz", ".hid/h.chz"]:
+        io.write_file(d.join(f), f).unwrap()
+    fs.symlink("..", d.join("sub/up")).unwrap()
+    return d
+
+# `defer f(x).unwrap()` would run `f` at once, so the cleanups are named functions.
+fn drop_tree(d: path.Path):
+    fs.remove_dir_all(d).unwrap()
+
+fn unlock(d: path.Path):
+    fs.chmod(d, 0o755).unwrap()
+
+# The paths below `d`, without `d` itself in front.
+fn below(d: path.Path, found: List[path.Path]) -> List[str]:
+    n := d.str().len() + 1
+    return [p.str()[n..] for p in found]
+
+fn hits(d: path.Path, pattern: str) -> List[str]:
+    # `join` would normalize the pattern; a glob pattern is text.
+    return below(d, fs.glob(d.str() + "/" + pattern).unwrap()).sorted()
+
+test fn a_double_star_is_zero_or_more_directories():
+    d := tree()
+    defer drop_tree(d)
+    all := [".hid/h.chz", "a.chz", "sub/b.chz", "sub/deep/c.chz"]
+    assert hits(d, "**/*.chz") == all, "{hits(d, "**/*.chz")}"
+    assert hits(d, "**/**/*.chz") == all
+    assert hits(d, "sub/**/c.chz") == ["sub/deep/c.chz"]
+    assert hits(d, "**/deep/*") == ["sub/deep/c.chz"]
+    assert hits(d, "nope/**/*") == []
+    assert hits(d, "a.chz/**/*") == []
+
+test fn a_final_double_star_lists_everything_below():
+    d := tree()
+    defer drop_tree(d)
+    assert hits(d, "sub/**") == ["sub/b.chz", "sub/deep", "sub/deep/c.chz", "sub/up"]
+
+test fn two_double_stars_list_a_path_once():
+    d := fs.tempdir("chz-twice-").unwrap()
+    defer drop_tree(d)
+    fs.mkdir(d.join("b/b/b")).unwrap()
+    io.write_file(d.join("b/b/b/c"), "").unwrap()
+    assert hits(d, "**/b/**/c") == ["b/b/b/c"]
+    assert hits(d, "**/b/**") == ["b/b", "b/b/b", "b/b/b/c"]
+
+test fn a_double_star_inside_a_part_is_a_star():
+    d := tree()
+    defer drop_tree(d)
+    assert hits(d, "s**/b.chz") == ["sub/b.chz"]
+    assert hits(d, "**.txt") == ["note.txt"]
+
+test fn walk_skips_what_it_cannot_read():
+    d := tree()
+    defer drop_tree(d)
+    locked := d.join("sub/deep")
+    fs.chmod(locked, 0).unwrap()
+    defer unlock(locked)
+    found := below(d, fs.walk(d).unwrap())
+    assert found == [".hid", ".hid/h.chz", "a.chz", "note.txt", "sub", "sub/b.chz", "sub/deep", "sub/up"], "{found}"
+    match fs.walk(d, strict=true):
+        ?_: assert false, "strict must fail"
+        !e: assert e.error().starts_with(locked.str()), e.error()
+    match fs.walk(locked):
+        ?_: assert false, "an unreadable start must fail"
+        !e: assert e.error().starts_with(locked.str()), e.error()
+
+test fn copy_dir_copies_files_modes_and_links():
+    d := tree()
+    defer drop_tree(d)
+    out := fs.tempdir("chz-copy-").unwrap()
+    defer drop_tree(out)
+    fs.chmod(d.join("a.chz"), 0o640).unwrap()
+    # A read-only directory with a file in it.
+    fs.chmod(d.join("sub/deep"), 0o555).unwrap()
+    e := out.join("e")
+    r := fs.copy_dir(d, e)
+    same := below(e, fs.walk(e).unwrap()) == below(d, fs.walk(d).unwrap())
+    mode := fs.stat(e.join("sub/deep")).unwrap().mode & 0o777
+    again := text(fs.copy_dir(d, e))
+    fs.chmod(d.join("sub/deep"), 0o755).unwrap()
+    fs.chmod(e.join("sub/deep"), 0o755).unwrap()
+    assert text(r) == "ok", text(r)
+    assert same and mode == 0o555
+    assert again.contains("the target exists"), again
+    assert io.read_file(e.join("sub/deep/c.chz")).unwrap() == "sub/deep/c.chz"
+    assert fs.stat(e.join("a.chz")).unwrap().mode & 0o777 == 0o640
+    assert fs.readlink(e.join("sub/up")).unwrap().str() == ".."
+
+test fn copy_dir_refuses_before_it_creates_anything():
+    d := tree()
+    defer drop_tree(d)
+    inside := text(fs.copy_dir(d, d.join("sub/new")))
+    assert inside.contains("inside the source"), inside
+    assert not fs.exists(d.join("sub/new"))
+    assert text(fs.copy_dir(d.join("a.chz"), d.join("x"))).contains("not a directory")
+    assert text(fs.copy_dir(d.join("nope"), d.join("x"))) != "ok"
+    fs.chmod(d.join("sub/deep"), 0).unwrap()
+    locked := text(fs.copy_dir(d.join("sub"), d.join("copy")))
+    fs.chmod(d.join("sub/deep"), 0o755).unwrap()
+    assert locked.contains("Permission denied"), locked
+    assert not fs.exists(d.join("copy"))
+
+# The mode of a directory is set last, so a copy that stops early must not leave it open to others.
+test fn a_failed_copy_dir_does_not_open_a_private_directory():
+    d := tree()
+    defer drop_tree(d)
+    fs.chmod(d.join("sub/deep"), 0o700).unwrap()
+    # A FIFO cannot be copied. Its name sorts after `deep`.
+    process.run_args("mkfifo", [d.join("sub/z").str()]).unwrap()
+    out := d.join("out")
+    failed := text(fs.copy_dir(d.join("sub"), out))
+    assert failed.contains("not a file, directory or symlink"), failed
+    for p in [out, out.join("deep")]:
+        assert fs.stat(p).unwrap().mode & 0o777 == 0o700, p.str()

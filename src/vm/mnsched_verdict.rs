@@ -636,6 +636,7 @@ impl MnSched {
         let OffloadReq {
             func,
             args,
+            env_changes,
             span,
             timer,
         } = req;
@@ -655,8 +656,9 @@ impl MnSched {
             // fault on the fiber (matching an inline native panic, which `run_one_fiber`'s
             // `catch_unwind` also turns into a task fault) rather than letting it escape into the
             // pool's belt-and-suspenders `catch_unwind`.
-            let outcome =
-                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_offload(func, args)));
+            let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                run_offload(func, args, env_changes)
+            }));
             let result = match outcome {
                 Ok(Ok(nr)) => Ok(nr),
                 Ok(Err(e)) => Err(RuntimeError {

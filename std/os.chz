@@ -28,7 +28,7 @@ native fn cpu_count() -> int
 native fn _which(name: str, path: str) -> bytes?
 # the parent process id
 native fn getppid() -> int
-# remove an environment variable from the in-process map (`env`/`environ`)
+# remove an environment variable for this program and the children it starts later
 native fn unsetenv(key: str) -> None
 # the real user id (0 on non-unix)
 native fn uid() -> int
@@ -79,11 +79,11 @@ native fn _temp_dir() -> bytes
 fn temp_dir() -> path.Path:
     return path.Path(_temp_dir())
 # All environment variables as a Map sorted by key. Reads the same in-process
-# environment map as env; a setenv is visible here and across tasks. Children spawned
-# with std.process still inherit the real process environment.
+# environment map as env; a setenv is visible here and across tasks.
 native fn environ() -> Map[str, str]
-# Set an environment variable in the in-process environment map. env and environ see
-# it. An invalid key or value is accepted silently.
+# Set an environment variable for this program and the children it starts later. env and
+# environ see it, in every task. A name or value that no environment can hold is accepted here;
+# starting a child with it is an error.
 native fn setenv(key: str, value: str) -> None
 # Change the process working directory (`!e` on failure). Process-global: a task's
 # chdir affects every task's relative paths.

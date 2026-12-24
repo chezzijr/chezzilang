@@ -3,13 +3,13 @@
 //! `list_dir` returns entry names (not full paths), sorted for determinism. `exists`/`is_file`/
 //! `is_dir` are booleans; `size` returns the byte length as a `Result[int]`. `glob` is the Go
 //! `filepath.Match` dialect — `*` (any run), `?` (single char), `[abc]`/`[a-z]`/`[^abc]` character
-//! classes — in any path component (`a/*/b.txt`), as Go `filepath.Glob`: no `**`, no brace expansion,
-//! no escape character.
+//! classes — in any path component (`a/*/b.txt`), as Go `filepath.Glob`, plus a recursive `**`
+//! component (see `glob_paths`). No brace expansion, no escape character.
 //! A malformed `[...]` class is an `Err` carrying "bad pattern", not a silent `Ok([])`.
 //!
 //! Mutations (each `Result[nil]`, recoverable fault on error): `mkdir` (recursive, idempotent),
-//! `remove_file`, `remove_dir` (empty-only — no recursive `rm -rf`), `rename`, `copy` (file), and
-//! `append` (create-or-append, never truncates). All filesystem access is real (like
+//! `remove_file`, `remove_dir` (empty-only — no recursive `rm -rf`), `rename`, `copy` (file),
+//! `copy_dir` (a whole tree), and `append` (create-or-append, never truncates). All filesystem access is real (like
 //! `std.io.read_file`).
 
 use super::{Host, HostError, Kind, NativeFn, NativeRet, expect_args};
@@ -179,38 +179,61 @@ fn stat(h: &mut dyn Host) -> Result<NativeRet, HostError> {
 /// strings. Each directory's entries are SORTED by name before pushing/recursing — this makes the
 /// order deterministic (`read_dir` yields filesystem-arbitrary order), which is REQUIRED for
 /// byte-identical output regardless of worker count. Pre-order: a directory is listed before its children. A symlinked directory is
-/// LISTED but NOT descended (cycle guard). The first unreadable directory, the root or any
-/// descendant, aborts the walk with a recoverable `Err` NAMING THAT DIRECTORY (W8-39): `walk_into`
+/// LISTED but NOT descended (cycle guard). An unreadable root is a recoverable `Err`. An unreadable
+/// descendant is listed and skipped (CPython `os.walk`), or with `strict` aborts the walk with an
+/// `Err`. Either error NAMES THE DIRECTORY THAT FAILED (W8-39): `walk_into`
 /// formats the message at the failing level because a bare `std::io::Error` carries no path, so it
 /// must not go back to propagating one with `?`.
 fn walk(h: &mut dyn Host) -> Result<NativeRet, HostError> {
-    expect_args(h, "walk", 1)?;
+    expect_args(h, "walk", 2)?;
     let root = arg_path(h, 0)?;
-    let mut out: Vec<Vec<u8>> = Vec::new();
-    if let Err(msg) = walk_into(&root, &mut out) {
+    let strict = h.arg_bool(1)?;
+    let mut out: Vec<TreeEntry> = Vec::new();
+    if let Err(msg) = walk_into(&root, strict, &mut out) {
         return Ok(NativeRet::Err(msg));
     }
-    let items = out.into_iter().map(NativeRet::Bytes).collect();
+    let items = out
+        .iter()
+        .map(|e| NativeRet::Bytes(path_bytes(&e.path)))
+        .collect();
     Ok(NativeRet::Ok(Box::new(NativeRet::List(items))))
 }
 
-/// Recursion helper for [`walk`]: sort each directory's entries by file name, then push each entry's
-/// full path and recurse into it only if it is a real (non-symlink) directory. On failure, the
-/// returned message names the directory that actually failed, not `dir`'s caller.
-fn walk_into(dir: &Path, out: &mut Vec<Vec<u8>>) -> Result<(), String> {
+/// One entry below the directory given to [`walk_into`]. A symlink is neither `is_dir` nor followed.
+struct TreeEntry {
+    path: std::path::PathBuf,
+    is_dir: bool,
+}
+
+/// Everything below `dir`, for [`walk`], a `**` in [`glob_paths`] and [`copy_dir`]: sort each
+/// directory's entries by file name, then push each entry and recurse into it only if it is a real
+/// (non-symlink) directory. `Err` names the directory that failed: `dir`, or with `strict` any
+/// descendant too. Not `strict`, an unreadable descendant is pushed and skipped.
+fn walk_into(dir: &Path, strict: bool, out: &mut Vec<TreeEntry>) -> Result<(), String> {
     let rd = std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", shown(dir)))?;
-    let mut entries: Vec<std::fs::DirEntry> = rd
+    // A `DirEntry` keeps its directory open. Take what is needed and drop it before the recursion,
+    // or a deep tree runs out of open files. `file_type` does NOT follow symlinks, so a symlink to a
+    // directory is no `is_dir`.
+    let mut entries = rd
+        .map(|e| e.map(|e| (e.path(), e.file_type())))
         .collect::<std::io::Result<Vec<_>>>()
         .map_err(|e| format!("{}: {e}", shown(dir)))?;
-    entries.sort_by_key(|e| e.file_name());
-    for e in entries {
-        let p = e.path();
-        let ft = e
-            .file_type()
-            .map_err(|err| format!("{}: {err}", shown(&p)))?; // does NOT follow symlinks — is_symlink is accurate
-        out.push(path_bytes(&p));
-        if ft.is_dir() && !ft.is_symlink() {
-            walk_into(&p, out)?;
+    entries.sort_by(|(a, _), (b, _)| a.file_name().cmp(&b.file_name()));
+    for (path, file_type) in entries {
+        let is_dir = match file_type {
+            Ok(ft) => ft.is_dir(),
+            Err(err) if strict => return Err(format!("{}: {err}", shown(&path))),
+            Err(_) => false,
+        };
+        out.push(TreeEntry {
+            path: path.clone(),
+            is_dir,
+        });
+        if is_dir
+            && let Err(msg) = walk_into(&path, strict, out)
+            && strict
+        {
+            return Err(msg);
         }
     }
     Ok(())
@@ -324,6 +347,10 @@ const GLOB_DEPTH_LIMIT: usize = 10000;
 /// sorted by bytes (Go: `a/x` before `a-b/x`). The caller's directory prefix is kept byte-exact.
 /// `None` when the recursion reaches [`GLOB_DEPTH_LIMIT`].
 ///
+/// Beyond Go: a part that is exactly `**` stands for zero or more directories (CPython
+/// `pathlib.Path.glob`): hidden ones count, a symlink to a directory is not entered, and no path is
+/// listed twice. As the last part it lists every entry below the directory, not the directory.
+///
 /// Every level's pattern is a prefix of the caller's, so `first_meta` (the byte index of the
 /// caller's first `*`, `?` or `[`; there is no escape character) answers "does this prefix hold a
 /// wildcard" in O(1). Rescanning each prefix made a long literal prefix cost quadratic time.
@@ -342,22 +369,18 @@ fn glob_paths(pattern: &[u8], first_meta: Option<usize>, depth: usize) -> Option
         Some(i) => (Some(&pattern[..i]), &pattern[i + 1..]),
         None => (None, pattern),
     };
-    let dirs: Vec<Vec<u8>> = match dir {
-        Some(d) if has_meta(d) => glob_paths(d, first_meta, depth + 1)?,
-        Some(d) => vec![d.to_vec()],
-        None => vec![Vec::new()],
-    };
     let mut hits: Vec<Vec<u8>> = Vec::new();
-    for d in dirs {
-        let scan: &[u8] = match dir {
-            None => b".",
-            Some(_) if d.is_empty() => b"/",
-            Some(_) => &d,
-        };
+    let mut seen = std::collections::HashSet::new();
+    for d in glob_dirs(dir, first_meta, depth + 1)? {
+        if pat == b"**" {
+            let below = tree_below(d.as_deref()).into_iter().map(|(p, _)| p);
+            hits.extend(below.filter(|p| seen.insert(p.clone())));
+            continue;
+        }
         // Go `filepath.Glob` ignores I/O errors reading directories (measured Go 1.26.6:
         // `Glob("nope/*")`, `Glob("noperm/*")` and `Glob("plain.txt/*")` all give `[] err=<nil>`),
         // and its `readDirNames` discards the per-entry `Readdirnames` error the same way.
-        let Ok(rd) = std::fs::read_dir(bytes_path(scan)) else {
+        let Ok(rd) = std::fs::read_dir(scan_path(d.as_deref())) else {
             continue;
         };
         let mut names: Vec<Vec<u8>> = rd
@@ -366,20 +389,100 @@ fn glob_paths(pattern: &[u8], first_meta: Option<usize>, depth: usize) -> Option
             .filter(|name| wildcard_match(pat, name))
             .collect();
         names.sort();
-        for name in names {
-            // Re-attach the directory prefix the caller wrote, so results are usable paths.
-            match dir {
-                None => hits.push(name),
-                Some(_) => {
-                    let mut full = d.clone();
-                    full.push(b'/');
-                    full.extend_from_slice(&name);
-                    hits.push(full);
-                }
-            }
-        }
+        hits.extend(names.iter().map(|name| under(d.as_deref(), name)));
     }
     Some(hits)
+}
+
+/// The directories that the directory part of a [`glob_paths`] pattern names. `None` is the current
+/// directory of a pattern with no directory part, whose results carry no prefix; it is not
+/// `Some("")`, the root that `/x` names.
+fn glob_dirs(
+    dir: Option<&[u8]>,
+    first_meta: Option<usize>,
+    depth: usize,
+) -> Option<Vec<Option<Vec<u8>>>> {
+    let Some(d) = dir else {
+        return Some(vec![None]);
+    };
+    if first_meta.is_none_or(|m| m >= d.len()) {
+        return Some(vec![Some(d.to_vec())]);
+    }
+    // `**/**` is `**`.
+    let mut base = Some(d);
+    let mut any_depth = false;
+    while let Some(b) = base {
+        let (parent, last) = match b.iter().rposition(|&c| c == b'/') {
+            Some(i) => (Some(&b[..i]), &b[i + 1..]),
+            None => (None, b),
+        };
+        if last != b"**" {
+            break;
+        }
+        any_depth = true;
+        base = parent;
+    }
+    if !any_depth {
+        return Some(
+            glob_paths(d, first_meta, depth)?
+                .into_iter()
+                .map(Some)
+                .collect(),
+        );
+    }
+    if depth >= GLOB_DEPTH_LIMIT {
+        return None;
+    }
+    let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for b in glob_dirs(base, first_meta, depth + 1)? {
+        let below = tree_below(b.as_deref())
+            .into_iter()
+            .filter(|(_, is_dir)| *is_dir)
+            .map(|(p, _)| Some(p));
+        out.extend(
+            std::iter::once(b.clone())
+                .chain(below)
+                .filter(|p| seen.insert(p.clone())),
+        );
+    }
+    Some(out)
+}
+
+/// The path to read for a [`glob_dirs`] directory.
+fn scan_path(dir: Option<&[u8]>) -> std::path::PathBuf {
+    bytes_path(match dir {
+        None => b".",
+        Some(b"") => b"/",
+        Some(d) => d,
+    })
+}
+
+/// `name` below a [`glob_dirs`] directory, with the prefix the caller wrote.
+fn under(dir: Option<&[u8]>, name: &[u8]) -> Vec<u8> {
+    let Some(d) = dir else {
+        return name.to_vec();
+    };
+    let mut full = d.to_vec();
+    full.push(b'/');
+    full.extend_from_slice(name);
+    full
+}
+
+/// Everything below a [`glob_dirs`] directory, and whether each entry is a directory. What cannot be
+/// read is skipped, as in the rest of [`glob_paths`].
+fn tree_below(dir: Option<&[u8]>) -> Vec<(Vec<u8>, bool)> {
+    let root = scan_path(dir);
+    let mut entries = Vec::new();
+    // An unreadable root has nothing below it.
+    let _ = walk_into(&root, false, &mut entries);
+    entries
+        .iter()
+        .map(|e| {
+            let rel = e.path.strip_prefix(&root).unwrap_or(&e.path);
+            (under(dir, &path_bytes(rel)), e.is_dir)
+        })
+        .collect()
 }
 
 /// Raw OS bytes → an owned `PathBuf` (byte-exact on unix, lossy elsewhere). The `&[u8]` twin of
@@ -501,6 +604,90 @@ fn copy(h: &mut dyn Host) -> Result<NativeRet, HostError> {
             shown(&from),
             shown(&to)
         ))),
+    }
+}
+
+/// Copy the directory `src` and everything below it to the new directory `dst`, with permission bits.
+/// A symlink is copied as a symlink. `Err` when `dst` exists (CPython `shutil.copytree`), when it is
+/// inside `src`, or when any directory of `src` cannot be read; those three create nothing. A later
+/// error leaves the part copied so far.
+fn copy_dir(h: &mut dyn Host) -> Result<NativeRet, HostError> {
+    expect_args(h, "copy_dir", 2)?;
+    let from = arg_path(h, 0)?;
+    let to = arg_path(h, 1)?;
+    Ok(match copy_tree(&from, &to) {
+        Ok(()) => NativeRet::Ok(Box::new(NativeRet::Nil)),
+        Err(e) => NativeRet::Err(format!("{} -> {}: {e}", shown(&from), shown(&to))),
+    })
+}
+
+fn copy_tree(from: &Path, to: &Path) -> Result<(), String> {
+    let named = |p: &Path, e: std::io::Error| format!("{}: {e}", shown(p));
+    let root = std::fs::metadata(from).map_err(|e| named(from, e))?;
+    if !root.is_dir() {
+        return Err("the source is not a directory".to_string());
+    }
+    if std::fs::symlink_metadata(to).is_ok() {
+        return Err("the target exists".to_string());
+    }
+    let parent = to
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let real_parent = std::fs::canonicalize(parent).map_err(|e| named(parent, e))?;
+    let real_from = std::fs::canonicalize(from).map_err(|e| named(from, e))?;
+    if real_parent.starts_with(&real_from) {
+        return Err("the target is inside the source".to_string());
+    }
+    let mut entries = Vec::new();
+    walk_into(from, true, &mut entries)?;
+    create_private_dir(to).map_err(|e| named(to, e))?;
+    // A directory gets its mode last: a read-only one could not be filled. Until then, and after an
+    // error, only the owner can enter it: the source may be private.
+    let mut modes = vec![(to.to_path_buf(), root.permissions())];
+    for e in &entries {
+        let dst = to.join(e.path.strip_prefix(from).unwrap_or(&e.path));
+        let meta = std::fs::symlink_metadata(&e.path).map_err(|err| named(&e.path, err))?;
+        if e.is_dir {
+            create_private_dir(&dst).map_err(|err| named(&dst, err))?;
+            modes.push((dst, meta.permissions()));
+        } else if meta.is_symlink() {
+            copy_symlink(&e.path, &dst).map_err(|err| named(&e.path, err))?;
+        } else if meta.is_file() {
+            std::fs::copy(&e.path, &dst).map_err(|err| named(&e.path, err))?;
+        } else {
+            // Opening a FIFO to copy it would wait for a writer.
+            return Err(format!(
+                "{}: not a file, directory or symlink",
+                shown(&e.path)
+            ));
+        }
+    }
+    for (dir, mode) in modes.into_iter().rev() {
+        std::fs::set_permissions(&dir, mode).map_err(|e| named(&dir, e))?;
+    }
+    Ok(())
+}
+
+/// Create a directory that only its owner can enter.
+fn create_private_dir(dir: &Path) -> std::io::Result<()> {
+    let mut builder = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.create(dir)
+}
+
+/// Make `dst` a symlink with the target text of the symlink `src`.
+fn copy_symlink(src: &Path, dst: &Path) -> std::io::Result<()> {
+    let target = std::fs::read_link(src)?;
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(target, dst)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (target, dst);
+        Err(std::io::Error::other("symlink is unix-only"))
     }
 }
 
@@ -903,6 +1090,7 @@ pub const MEMBERS: &[(&str, NativeFn, Kind)] = &[
     ("_utime", utime, Kind::Blocking),
     ("_rename", rename, Kind::Blocking),
     ("_copy", copy, Kind::Blocking),
+    ("_copy_dir", copy_dir, Kind::Blocking),
     ("_append", append, Kind::Blocking),
 ];
 
@@ -927,6 +1115,9 @@ mod tests {
             self.ints.get(&i).copied().ok_or(HostError {
                 message: "missing int arg".into(),
             })
+        }
+        fn arg_bool(&mut self, i: usize) -> Result<bool, HostError> {
+            self.arg_int(i).map(|n| n != 0)
         }
         fn arg_float(&mut self, _i: usize) -> Result<f64, HostError> {
             Err(HostError {
@@ -979,7 +1170,7 @@ mod tests {
         }
     }
 
-    /// Host for `chmod(path, mode)`: str at 0, int at 1.
+    /// Host for `chmod(path, mode)` and `walk(path, strict)`: str at 0, int (or bool as 0/1) at 1.
     fn host_path_mode(path: &str, mode: i64) -> StrHost {
         StrHost {
             strs: vec![path.to_string()],
@@ -1296,7 +1487,7 @@ mod tests {
         std::fs::write(at(&tmp, "root/b.txt"), "b").unwrap();
         std::fs::create_dir(at(&tmp, "root/sub")).unwrap();
         std::fs::write(at(&tmp, "root/sub/c.txt"), "c").unwrap();
-        let got = ok_str_list(walk(&mut host(&[&root])).unwrap());
+        let got = ok_str_list(walk(&mut host_path_mode(&root, 0)).unwrap());
         assert_eq!(
             got,
             vec![
@@ -1307,7 +1498,9 @@ mod tests {
             ]
         );
         // walk a missing root → Err.
-        assert!(is_err(walk(&mut host(&[&at(&tmp, "nope")])).unwrap()));
+        assert!(is_err(
+            walk(&mut host_path_mode(&at(&tmp, "nope"), 0)).unwrap()
+        ));
     }
 
     /// `walk` lists a symlinked directory entry but does NOT recurse into it (cycle guard).
@@ -1322,7 +1515,7 @@ mod tests {
         std::fs::write(at(&tmp, "r/real/x.txt"), "x").unwrap();
         // A symlink to the sibling dir — must be listed but NOT descended.
         std::os::unix::fs::symlink(&real, at(&tmp, "r/lnk")).unwrap();
-        let got = ok_str_list(walk(&mut host(&[&root])).unwrap());
+        let got = ok_str_list(walk(&mut host_path_mode(&root, 0)).unwrap());
         assert_eq!(
             got,
             vec![
@@ -1333,7 +1526,7 @@ mod tests {
         );
     }
 
-    /// `walk` over a readable root holding an unreadable subdirectory must name the subdirectory in
+    /// A `strict` `walk` over a readable root holding an unreadable subdirectory must name the subdirectory in
     /// the `Err`, not the root — the message is formatted at the level that actually failed.
     #[cfg(unix)]
     #[test]
@@ -1345,7 +1538,7 @@ mod tests {
         std::fs::create_dir(&root).unwrap();
         std::fs::create_dir(&sub).unwrap();
         std::fs::set_permissions(&sub, std::fs::Permissions::from_mode(0o000)).unwrap();
-        let got = walk(&mut host(&[&root])).unwrap();
+        let got = walk(&mut host_path_mode(&root, 1)).unwrap();
         std::fs::set_permissions(&sub, std::fs::Permissions::from_mode(0o755)).unwrap();
         match got {
             NativeRet::Err(msg) => assert!(
@@ -1366,7 +1559,7 @@ mod tests {
         let root = at(&tmp, "wroot2");
         std::fs::create_dir(&root).unwrap();
         std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o000)).unwrap();
-        let got = walk(&mut host(&[&root])).unwrap();
+        let got = walk(&mut host_path_mode(&root, 0)).unwrap();
         std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o755)).unwrap();
         match got {
             NativeRet::Err(msg) => assert!(

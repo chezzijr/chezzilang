@@ -102,6 +102,7 @@ impl Vm {
         worker.host = crate::native::HostConfig {
             args: self.host.args.clone(),
             env: self.host.env.clone(),
+            env_changes: self.host.env_changes.clone(),
             stdin: self.host.stdin.clone(),
             // Streaming CLI: an M:N worker writes its task's output straight to the process stdout
             // as it prints (line-atomic), instead of buffering it until the nursery joins — which for

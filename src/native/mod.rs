@@ -38,7 +38,7 @@ pub mod std_embed;
 pub mod time;
 pub mod uuid;
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::Read as _;
 
 /// The source of lines for `std.io.read_line`. Tests inject a fixed buffer for determinism; the CLI
@@ -230,6 +230,8 @@ pub struct HostConfig {
     /// (Python `os.environ` / Go `os.Setenv` are visible across threads). The `Mutex` guards the
     /// concurrent access from real OS-thread workers.
     pub env: std::sync::Arc<std::sync::Mutex<HashMap<String, String>>>,
+    /// What `std.os.setenv`/`unsetenv` changed. Shared like `env`.
+    pub env_changes: EnvChanges,
     pub stdin: Stdin,
     /// STREAM the program's stdout/stderr straight to the process's real streams (one locked write
     /// per `print` → line-atomic), instead of accumulating into the VM's captured buffers. Only the
@@ -238,6 +240,11 @@ pub struct HostConfig {
     pub stream: bool,
 }
 
+/// The variables a program changed: a new value, or `None` when it removed the variable. A child
+/// process gets these ON TOP of the real environment it inherits. It is not built from
+/// [`HostConfig::env`], which holds decoded text: a variable that is not UTF-8 would be damaged.
+pub type EnvChanges = std::sync::Arc<std::sync::Mutex<BTreeMap<String, Option<String>>>>;
+
 impl HostConfig {
     /// Build a config from the real process: program args (everything after the script path is the
     /// caller's responsibility to pass in), the full environment, and real stdin.
@@ -245,6 +252,7 @@ impl HostConfig {
         HostConfig {
             args,
             env: Self::process_env(),
+            env_changes: EnvChanges::default(),
             stdin: Stdin::Real,
             stream: false,
         }
@@ -523,6 +531,10 @@ pub trait Host {
     /// and as what `io.flush()` calls. It must NEVER wait on stdout's consumer: a fiber blocked on a
     /// stalled reader pins a core worker (the D5 invariant).
     fn flush_stdout(&mut self) {}
+    /// Wait until everything the program printed has reached the real stdout and stderr, so that a
+    /// child which inherits them writes after it. It waits on stdout's consumer, so only a
+    /// [`Kind::Blocking`] native may call it. DEFAULTED to a no-op: a buffered sink has no real stream.
+    fn drain_output(&mut self) {}
 
     /// The program arguments (injected; defaults to empty).
     fn os_args(&self) -> Vec<String>;
@@ -545,6 +557,10 @@ pub trait Host {
     /// Remove an environment variable from the injected env (the same map `os_env`/`os_environ` read).
     /// DEFAULTED to a no-op (test/off-heap hosts).
     fn os_unsetenv(&mut self, _key: String) {}
+    /// The variables `os_setenv`/`os_unsetenv` changed, for a child process. DEFAULTED to none.
+    fn os_env_changes(&self) -> Vec<(String, Option<String>)> {
+        vec![]
+    }
 
     /// Record a cooperative-exit request (`std.os.exit(code)`). The engine stores the code and the
     /// native fn returns an error sentinel that unwinds past any `recover:` to the top level, where
@@ -1202,7 +1218,7 @@ mod tests {
     }
 
     /// `std.process` exposes `cmd` + the `_` byte seams behind the public wrappers (`_run`,
-    /// `_run_args`, `_spawn`) + the W6-4 bytes twins (`run_bytes`/`run_args_bytes`).
+    /// `_run_args`, `_call`, `_spawn`) + the W6-4 bytes twins (`run_bytes`/`run_args_bytes`).
     #[test]
     fn native_process_members_and_blocking() {
         let names: Vec<&str> = native_members("std.process")
@@ -1215,6 +1231,7 @@ mod tests {
                 "cmd",
                 "_run",
                 "_run_args",
+                "_call",
                 "run_bytes",
                 "run_args_bytes",
                 "_spawn"

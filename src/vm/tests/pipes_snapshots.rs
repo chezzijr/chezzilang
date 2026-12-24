@@ -170,6 +170,7 @@ fn extract_native_args_carries_bytes() {
 fn offload_host_serves_bytes_arg() {
     use crate::native::{Host, NativeArg as A};
     let mut h = OffloadHost {
+        env_changes: Default::default(),
         args: vec![A::Bytes(vec![7, 8]), A::Str("x".into())],
     };
     assert_eq!(h.arg_bytes(0).unwrap(), vec![7u8, 8]);

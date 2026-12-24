@@ -23,6 +23,7 @@ fn build_str_map(vm: &mut Vm, pairs: &[(&str, &str)]) -> Value {
 fn offload_host_arg_str_map_roundtrips() {
     use crate::native::Host;
     let mut host = OffloadHost {
+        env_changes: Default::default(),
         args: vec![
             crate::native::NativeArg::Map(vec![("X-Custom".into(), "value".into())]),
             crate::native::NativeArg::Str("not-a-map".into()),
@@ -88,6 +89,7 @@ fn vm_host_arg_str_map_reads_live_map() {
 fn offload_host_arg_str_list_roundtrips() {
     use crate::native::Host;
     let mut host = OffloadHost {
+        env_changes: Default::default(),
         args: vec![
             crate::native::NativeArg::List(vec!["a".into(), "b".into()]),
             crate::native::NativeArg::Str("not-a-list".into()),

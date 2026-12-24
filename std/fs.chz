@@ -83,8 +83,9 @@ native fn _is_dir(path: bytes) -> bool
 native fn _size(path: bytes) -> int!
 # the path's metadata as a `FileInfo` (`!e` on a missing or unreadable path)
 native fn _stat(path: bytes) -> FileInfo!
-# every entry under the path as full path bytes, dir before its children (`!e` on the first unreadable dir)
-native fn _walk(path: bytes) -> List[bytes]!
+# every entry under the path as full path bytes, dir before its children; `strict` gives `!e` on the first
+# unreadable dir below `path`
+native fn _walk(path: bytes, strict: bool) -> List[bytes]!
 # the paths whose bytes match the pattern (`!e` on a bad pattern)
 native fn _glob(pattern: bytes) -> List[bytes]!
 # the absolute real path with symlinks resolved (`!e` when the path does not exist)
@@ -115,6 +116,8 @@ native fn _utime(path: bytes, mtime: int) -> None!
 native fn _rename(src: bytes, dst: bytes) -> None!
 # copy `src`'s bytes over `dst` (`!e` on failure)
 native fn _copy(src: bytes, dst: bytes) -> None!
+# copy the directory `src` to the new directory `dst` (`!e` on failure)
+native fn _copy_dir(src: bytes, dst: bytes) -> None!
 # append `text` to the file, creating it if absent (`!e` on failure)
 native fn _append(path: bytes, text: str) -> None!
 # set the unix permission bits of the path (`!e` off unix, or on failure)
@@ -151,12 +154,17 @@ fn stat(p: PathLike) -> FileInfo!:
 
 # walk recursively lists every entry (files + dirs) under `path` as full paths, in a deterministic
 # per-directory-sorted, dir-before-children order. Does NOT follow symlinked dirs.
-# Errs on the first unreadable directory, root or descendant, naming that directory — not `p`.
-fn walk(p: PathLike) -> List[path.Path]!:
-    return _wrap_many(_walk(p.as_path()))
+# A directory below `p` that cannot be read is listed, and what is in it is SKIPPED without an error
+# (Python `os.walk`). `strict=true` gives an error that names it instead. An unreadable `p` is always an
+# error.
+fn walk(p: PathLike, strict: bool = false) -> List[path.Path]!:
+    return _wrap_many(_walk(p.as_path(), strict))
 
 # glob is Go `filepath.Glob`: the `filepath.Match` dialect (`*`, `?`, `[abc]`, `[a-z]`, `[^abc]`) in
-# ANY component (`a/*/b.txt`) — no recursive `**`, no brace expansion, no escape character. `[` is a
+# ANY component (`a/*/b.txt`), plus Python `pathlib`'s `**`: a component that is exactly `**` stands for
+# zero or more directories, so `src/**/*.chz` finds the files at every depth. It enters hidden
+# directories, not symlinks. A final `**` lists everything below. No brace expansion, no escape
+# character. `[` is a
 # metacharacter; a malformed `[...]` class is an error carrying "bad pattern", never a silent `?[]`.
 # The pattern is matched over raw BYTES, so an ASCII pattern still matches a non-UTF-8 filename. `?`
 # and a class's single character consume one Unicode SCALAR wherever the name is valid UTF-8 (Go
@@ -229,6 +237,13 @@ fn rename(src: PathLike, dst: PathLike) -> None!:
 # copy `src`'s bytes over `dst` (`!e` on failure)
 fn copy(src: PathLike, dst: PathLike) -> None!:
     return _copy(src.as_path(), dst.as_path())
+
+# copy the directory `src` and everything below it to the new directory `dst`, with permissions; a
+# symlink is copied as a symlink. `!e` when `dst` exists (Python `shutil.copytree`), when it is inside
+# `src`, or when a directory cannot be read: those create nothing. A later error leaves a partial copy,
+# whose directories only the owner can enter.
+fn copy_dir(src: PathLike, dst: PathLike) -> None!:
+    return _copy_dir(src.as_path(), dst.as_path())
 
 # append `text` to the file, creating it if absent (`!e` on failure)
 fn append(p: PathLike, text: str) -> None!:
