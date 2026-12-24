@@ -178,25 +178,23 @@ fn a_signal_nobody_asked_for_ends_the_program() {
     let after_reset = r#"
 import std.io
 import std.signal
-import std.time
 _ := signal.notify([signal.INT, signal.TERM])
 signal.reset([signal.INT])
 print("ready")
 io.flush()
-time.sleep_ms(60000)
+_ := signal.notify([signal.USR1]).recv()
 "#;
     // A `notify` that faults changes nothing for the signals before the bad one.
     let after_fault = r#"
 import std.io
 import std.signal
-import std.time
 r := recover: signal.ignore([signal.INT, signal.KILL])
 match r:
     ?_: panic("no fault")
     !_: pass
 print("ready")
 io.flush()
-time.sleep_ms(60000)
+_ := signal.notify([signal.USR1]).recv()
 "#;
     for src in [after_reset, after_fault] {
         let mut p = start(src, "4");
@@ -241,14 +239,12 @@ fn a_signal_ignored_at_the_start_can_be_asked_for_and_is_ignored_again() {
 import std.io
 import std.os
 import std.signal
-import std.time
 _ := signal.send(os.getpid(), signal.INT)
 ch := signal.notify([signal.INT])
 _ := signal.send(os.getpid(), signal.INT)
 print("got {ch.recv()}")
 signal.reset([signal.INT])
 _ := signal.send(os.getpid(), signal.INT)
-time.sleep_ms(50)
 print("alive")
 "#;
     let (out, err, status) = start_with(src, "4", true).end();
@@ -356,8 +352,7 @@ fn ctrl_c_in_a_call_ends_the_program_when_it_ends_the_child() {
     // The child is no shell: bash ignores SIGQUIT, also just before it `exec`s.
     let dir = TmpDir::new();
     let child = dir.join("child.chz");
-    let src =
-        "import std.io\nimport std.time\nprint(\"ready\")\nio.flush()\ntime.sleep_ms(60000)\n";
+    let src = "import std.io\nimport std.signal\nprint(\"ready\")\nio.flush()\n_ := signal.notify([signal.USR1]).recv()\n";
     std::fs::write(&child, src).unwrap();
     let args = ["run", child.to_str().unwrap()];
     for threads in ["1", "4"] {
@@ -466,7 +461,7 @@ fn ctrl_c_in_a_call_leaves_the_program_alive_when_the_child_or_the_program_takes
 #[test]
 fn a_child_that_alone_dies_of_int_is_a_result() {
     let src = calls("pass", "kill -INT $$")
-        + "import std.io\nimport std.time\nprint(\"ready\")\nio.flush()\ntime.sleep_ms(60000)\n";
+        + "import std.io\nprint(\"ready\")\nio.flush()\n_ := signal.notify([signal.USR1]).recv()\n";
     let mut p = start(&src, "4");
     p.wait_line("returned -1");
     p.wait_line("after");

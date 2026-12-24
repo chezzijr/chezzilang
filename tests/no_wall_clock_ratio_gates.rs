@@ -329,7 +329,12 @@ fn sleep_synchronised_tests() -> BTreeSet<String> {
 /// rejected it (the walk returns 68). Obtain it by compiling once with an empty array and copying
 /// the "sleeps but is not listed" list `no_new_rust_test_sleeps_to_order_two_events` reports,
 /// verbatim, the same way `stack_trace_reports_call_chain`'s golden was obtained.
-const SLEEP_SYNCHRONISED_TESTS: [&str; 107] = [
+const SLEEP_SYNCHRONISED_TESTS: [&str; 109] = [
+    // `tests/signal_cli.rs`. The sleep is the input under test: each round sends the Ctrl-C a few
+    // microseconds later, to hit every moment of a child's start (`fork`, `exec`). Nothing can signal
+    // from there. The assertions hold for every moment.
+    "ctrl_c_while_the_child_starts_is_not_lost",
+    "a_child_on_its_way_to_exec_does_not_report_its_signal_to_the_program",
     // `tests/timer_wait_count.rs`. Its `time.sleep_ms(50)` is inside the fixture .chz program's
     // SOURCE STRING: the sender waits so the `wait:` parks with its timer arm armed before the recv
     // arm wins (the shape under test is a timer left armed with no waiter). The Rust test orders
@@ -585,7 +590,14 @@ fn no_new_rust_test_sleeps_to_order_two_events() {
 /// nothing else can express the wait: a parked rendezvous sender or a job that must be INSIDE the
 /// sleep when cancelled has no Chezzi-visible predicate, and one entry asserts a window a value must
 /// NOT change across, which is a legitimate clock use, not a happens-before guess (TICKET-059/060).
-const CHZ_SLEEP_SITES: [(&str, &str); 24] = [
+const CHZ_SLEEP_SITES: [(&str, &str); 25] = [
+    // The sleep lets two tasks get into `wait_child` before a third ends the child, so the row covers
+    // a kill during a wait. It orders no result: a kill that lands first gives the same codes. No
+    // handshake can say "the other task is inside the wait".
+    (
+        "tests/chz/stdlib/process_control_test.chz",
+        "time.sleep_ms(100)",
+    ),
     // The socket and `request.get` timeout grid: for a waiting form (`None` or no argument) the
     // peer acts after the sleep, so the call is seen to wait. It orders no result: a waiting call
     // succeeds whether the peer acts before or after it, and a polling form has no peer action.
