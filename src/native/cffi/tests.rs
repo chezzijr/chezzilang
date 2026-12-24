@@ -1,5 +1,8 @@
 //! C FFI unit tests. Moved out of `src/native/cffi.rs`; `super::*` is that module.
 
+use super::callbacks::{
+    CallbackClosure, POISON_MSG, cached_callback_entries, pinned_callback_registry, write_all_fd,
+};
 use super::*;
 use crate::native::{Host, HostError, NativeRet};
 use crate::test_support::build_callback_so;
