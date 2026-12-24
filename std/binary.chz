@@ -6,7 +6,7 @@
 
 # WHY: `bytes` had only `decode`/`len`/index/slice/`+`/`in`/`copy`/`push`/`extend`. Protocol and
 # file work needs the `str`-shaped helpers over bytes without a lossy `str` round trip. This module
-# is the byte twin of `std.string`, with the binary-carrier rule (docs/design/stdlib-gaps.md §1):
+# is the byte twin of the `str` methods, with the binary-carrier rule (docs/design/stdlib-gaps.md §1):
 # every result is `bytes`; a text view is an explicit `decode()`/`decode_lossy()`.
 #
 # NOT named `std.bytes`: a module named `bytes` would collide with the builtin type in

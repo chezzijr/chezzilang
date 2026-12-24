@@ -66,7 +66,7 @@ test fn str_methods():
         !e: assert e == "to_int: cannot parse 'nope' as int"
 
 test fn str_count_empty_sub():
-    # Python/Go: count("") == codepoint-len + 1 (matches sibling std.string.count).
+    # Python/Go: count("") == codepoint-len + 1 (CPython).
     assert "abc".count("") == 4
     assert "".count("") == 1
     assert "héllo".count("") == 6
@@ -75,7 +75,7 @@ test fn str_count_empty_sub():
     assert "abc".count("b") == 1
 
 test fn str_split_empty_sep_faults():
-    # Python raises / std.string.split panics on empty sep — native method must fault too.
+    # Python raises on an empty sep.
     r := recover: "abc".split("")
     match r:
         ?_: assert false, "empty sep must fault"

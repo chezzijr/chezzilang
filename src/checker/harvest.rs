@@ -225,13 +225,7 @@ impl Checker {
                 // type-checked back in the graph loop's native arm (which now runs `check_fn_body` on a
                 // FRESH self-carrying `fn_sig` — NOT this stripped table sig); this harvest only supplies
                 // the call-arg method-table shape.
-                let owner_args: Vec<Ty> = type_params
-                    .iter()
-                    .map(|tp| Ty::Param(tp.name.clone()))
-                    .collect();
-                let owner = self
-                    .qualified_builtin_ty(name, &owner_args)
-                    .unwrap_or_else(|| self.struct_self_ty(name));
+                let owner = self.native_struct_self_ty(name, type_params);
                 for m in bodied_methods {
                     let fsig = self.bodied_native_method_sig(m, &owner);
                     table.insert(m.name.clone(), fsig);
@@ -459,13 +453,7 @@ impl Checker {
                 // A bodied method (`int.from(x: bool)`) is in the same table, as the native-module
                 // harvest puts it.
                 if !bodied_methods.is_empty() {
-                    let owner_args: Vec<Ty> = type_params
-                        .iter()
-                        .map(|tp| Ty::Param(tp.name.clone()))
-                        .collect();
-                    let owner = self
-                        .qualified_builtin_ty(name, &owner_args)
-                        .unwrap_or_else(|| self.struct_self_ty(name));
+                    let owner = self.native_struct_self_ty(name, type_params);
                     for m in bodied_methods {
                         let fsig = self.bodied_native_method_sig(m, &owner);
                         table.insert(m.name.clone(), fsig);

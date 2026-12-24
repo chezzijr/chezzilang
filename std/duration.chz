@@ -14,7 +14,6 @@
 # Internal notes: pure-Chezzi module; `Duration` is one i64 of milliseconds, matching
 # `sleep_ms`/`timer(ms)` and overflowing only at about 292 million years.
 
-import std.string as s
 import std.time as time
 
 # ---- the Duration value (access as duration.Duration) ----
@@ -110,24 +109,13 @@ fn _fmt_pos(ms: int) -> str:
     if rem == 0:
         out = out + "{sec}s"
     else:
-        frac := _trim_trailing_zeros(s.pad_left("{rem}", 3, "0"))
+        frac := _trim_trailing_zeros("{rem}".pad_left(3, "0"))
         out = out + "{sec}." + frac + "s"
     return out
 
 # ---- parse (inverse of to_string; also accepts Go's looser forms) ----
 
-# True iff x is one or more ASCII digits (no sign/dot/ws). Guards every to_uint. (Copied from
-# datetime.chz — ponytail: a shared std.string.is_digits could dedupe; copying keeps duration
-# depending only on std.string, not the whole civil-calendar module.)
-fn _all_digits(x: str) -> bool:
-    if x.len() == 0:
-        return false
-    for c in x:
-        if c < "0" or c > "9":
-            return false
-    return true
-
-# ASCII digits -> non-negative int. Caller MUST _all_digits-guard first.
+# ASCII digits -> non-negative int. Caller MUST `is_digit`-guard first.
 fn _to_uint(x: str) -> int:
     n := 0
     for c in x:
@@ -168,7 +156,7 @@ fn _num_ms(numstr: str, unit_ms: int, neg: bool) -> int!:
     if parts.len() == 2 and frac == "":
         return !("malformed number '" + numstr + "'")
     if intpart != "":
-        if not _all_digits(intpart):
+        if not intpart.is_digit():
             return !("malformed number '" + numstr + "'")
     whole := 0
     if intpart != "":
@@ -180,7 +168,7 @@ fn _num_ms(numstr: str, unit_ms: int, neg: bool) -> int!:
         whole = v * unit_ms
     frac_ms := 0
     if frac != "":
-        if not _all_digits(frac):
+        if not frac.is_digit():
             return !("malformed number '" + numstr + "'")
         # Cap fractional precision at 9 digits (below 1ms floors to 0 anyway); keeps the product
         # unit_ms * frac_num (<= 3_600_000 * 1e9 = 3.6e15) inside i64.

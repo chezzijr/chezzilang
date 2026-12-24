@@ -178,6 +178,7 @@ impl Checker {
             native_prelude_sigs: HashMap::new(),
             skipped_prelude_structs: Vec::new(),
             skip_fn_bodies: crate::resolver::SkippedFns::default(),
+            native_body_skips: crate::resolver::SkippedFns::default(),
             keep_default_names: None,
             type_keys: HashMap::new(),
             current_module_id: None,

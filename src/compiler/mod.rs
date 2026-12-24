@@ -141,7 +141,7 @@ pub fn compile_graph(graph: &ModuleGraph) -> Result<Program, CompileError> {
     // only its `test fn`s / suites are recorded for `chezzi test` discovery.
     for (idx, lm) in graph.modules.iter().enumerate() {
         c.skip_fns = graph.fn_skips(lm);
-        c.skip_native_bodies = graph.skips_prelude_native_bodies(lm);
+        c.native_body_skips = graph.native_body_skips(lm);
         let toplevel =
             c.compile_module(idx, &lm.ast, &lm.imports, idx == entry_idx, &binds[idx])?;
         let global_slots = std::mem::take(&mut c.global_slots);
@@ -324,9 +324,9 @@ struct Compiler {
     /// their prelude methods are not compiled, and [`Compiler::emit_new_struct`] stops a build that
     /// emits one.
     unused_prelude_structs: Vec<&'static str>,
-    /// Set per module from [`ModuleGraph::skips_prelude_native_bodies`]: the prelude's bodied
-    /// native methods (`int.from`, `Option.unwrap`) are compiled only for a graph that names one.
-    skip_native_bodies: bool,
+    /// Set per module from [`ModuleGraph::native_body_skips`]: the prelude's bodied
+    /// native methods (`int.from`, `Option.unwrap`) that no source names get no proto.
+    native_body_skips: crate::resolver::SkippedFns,
     /// TICKET-265 — set per module from [`ModuleGraph::fn_skips`]: the top-level fns of a std module
     /// that the program does not reach. They get no proto and their global slot stays unset.
     skip_fns: crate::resolver::SkippedFns,
@@ -648,7 +648,7 @@ impl Compiler {
         Compiler {
             program,
             unused_prelude_structs: Vec::new(),
-            skip_native_bodies: false,
+            native_body_skips: Default::default(),
             skip_fns: crate::resolver::SkippedFns::default(),
             hook_table: crate::checker::HookTable::new(),
             hook_calls: crate::checker::HookCallTable::new(),
@@ -1096,12 +1096,13 @@ impl Compiler {
                 let mut compiled: HashMap<String, ProtoId> = HashMap::new();
                 // A skipped prelude native-struct body still records its inherited defaults: those
                 // point at the protocol's shared proto, not at a prelude body.
-                if !self.skip_native_bodies {
-                    for m in bodied_methods {
-                        let pid = self.compile_fn(m, false)?;
-                        // A bodied method wins over an inherited default of the same name.
-                        compiled.insert(m.name.clone(), pid);
+                for m in bodied_methods {
+                    if self.native_body_skips.skips(&m.name) {
+                        continue;
                     }
+                    let pid = self.compile_fn(m, false)?;
+                    // A bodied method wins over an inherited default of the same name.
+                    compiled.insert(m.name.clone(), pid);
                 }
                 if !compiled.is_empty() {
                     self.program
@@ -1130,9 +1131,11 @@ impl Compiler {
                 ..
             } = &stmt.kind
                 && !bodied_methods.is_empty()
-                && !self.skip_native_bodies
             {
                 for m in bodied_methods {
+                    if self.native_body_skips.skips(&m.name) {
+                        continue;
+                    }
                     let pid = self.compile_fn(m, false)?;
                     self.program
                         .enum_methods

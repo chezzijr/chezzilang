@@ -456,9 +456,17 @@ fn every_granted_method_has_a_table_entry() {
     let dir = std::env::temp_dir().join(format!("chezzi-method-table-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let entry = dir.join("main.chz");
+    // A prelude body compiles only when the program names it, so the probe names every bodied method.
+    let named: String = DECLARED_METHODS
+        .iter()
+        .flat_map(|(_, _, bodied)| bodied.iter())
+        .map(|m| format!("    x.{m}()\n"))
+        .collect();
     std::fs::write(
         &entry,
-        format!("{CONC}import std.io\n{DECLS}w: int? = ?1\nprint(w.unwrap())\n"),
+        format!(
+            "{CONC}import std.io\n{DECLS}fn names(x: P):\n{named}w: int? = ?1\nprint(w.unwrap())\n"
+        ),
     )
     .unwrap();
     let program = chezzi::compiler::compile_entry_file(&entry, None).expect("the probe compiles");

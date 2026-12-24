@@ -329,7 +329,7 @@ fn worker_calls_sibling_free_fn() {
 }
 
 /// A spawned task calls a function from an IMPORTED module — proves cross-module `module_objs`
-/// reconstruction (the `text` import alias maps to the worker's std.string module obj, whose own
+/// reconstruction (the `bin` import alias maps to the worker's std.binary module obj, whose own
 /// globals are reconstructed too).
 #[test]
 fn worker_calls_imported_fn() {
@@ -344,7 +344,7 @@ fn worker_calls_imported_fn() {
     let entry = dir.join("main.chz");
     std::fs::write(
         &entry,
-        "import std.string as text\nfn task() -> str:\n    return text.repeat(\"ab\", 2)\n",
+        "import std.binary as bin\nfn task() -> str:\n    return bin.hex(b\"ab\")\n",
     )
     .unwrap();
     let mut vm = ran_graph(&entry);
@@ -358,8 +358,8 @@ fn worker_calls_imported_fn() {
         .run_task_isolated(task)
         .expect("task calls an imported fn in its worker");
     let got = res.value;
-    let want = Value::obj(vm.heap.alloc(Obj::Str("abab".into())));
-    assert!(vm.values_equal(got, want), "imported repeat returns abab");
+    let want = Value::obj(vm.heap.alloc(Obj::Str("6162".into())));
+    assert!(vm.values_equal(got, want), "imported hex returns 6162");
 }
 
 // ----- B3.3d: method tasks (`spawn recv.m()`) -----

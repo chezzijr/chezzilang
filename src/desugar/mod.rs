@@ -401,11 +401,11 @@ fn run_modules(
             meta,
             templates: std::mem::take(&mut templates),
             skipped_fns: graph.fn_skips(&graph.modules[mi]),
-            skips_native_bodies: graph.skips_prelude_native_bodies(&graph.modules[mi]),
+            native_body_skips: graph.native_body_skips(&graph.modules[mi]),
         };
         let ast: &mut Module = &mut graph.modules[mi].ast;
         walker.walk_block(&mut ast.stmts)?;
-        if walker.builds_range && graph.modules[mi].dotted != ["std", "prelude"] {
+        if walker.builds_range {
             graph.prelude_used.mark(crate::resolver::RANGE_STRUCT);
         }
         templates = walker.templates;
@@ -431,7 +431,7 @@ pub fn run_standalone(module: &mut Module) -> Result<(), ResolveError> {
         meta,
         templates: Templates::new(),
         skipped_fns: crate::resolver::SkippedFns::default(),
-        skips_native_bodies: false,
+        native_body_skips: Default::default(),
     };
     walker.walk_block(&mut module.stmts)?;
     Ok(())
@@ -1021,9 +1021,9 @@ struct Walker {
     /// TICKET-265 — this module's [`ModuleGraph::fn_skips`]. The checker and the compiler skip those
     /// bodies, so a range literal inside one records no `Range` use.
     skipped_fns: crate::resolver::SkippedFns,
-    /// [`crate::resolver::ModuleGraph::skips_prelude_native_bodies`] for this module: the checker
-    /// and the compiler skip those bodies, so the walk does too.
-    skips_native_bodies: bool,
+    /// [`crate::resolver::ModuleGraph::native_body_skips`] for this module: the checker and the
+    /// compiler skip those bodies, so the walk does too.
+    native_body_skips: crate::resolver::SkippedFns,
 }
 
 /// TICKET-109 / W12-12 — how deep `fn` declarations may nest. A top-level `fn`, a `test fn` or a
@@ -1217,8 +1217,10 @@ impl Walker {
             // normalization, `ref` lowering). The bodyless `native fn` sigs alongside them have nothing.
             StmtKind::NativeStruct { bodied_methods, .. }
             | StmtKind::NativeEnum { bodied_methods, .. } => {
-                let skip = self.skips_native_bodies;
-                for m in bodied_methods.iter_mut().filter(|_| !skip) {
+                for m in bodied_methods {
+                    if self.native_body_skips.skips(&m.name) {
+                        continue;
+                    }
                     for p in m.params.iter_mut() {
                         if let Some(d) = &mut p.default {
                             self.walk_expr(d)?;

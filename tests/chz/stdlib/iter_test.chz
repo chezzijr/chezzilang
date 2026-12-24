@@ -1,20 +1,24 @@
-# tests/chz/stdlib/iter_test.chz — the eager and lazy std.iter gaps.
+# tests/chz/stdlib/iter_test.chz — std.iter over any iterable, and the eager `List` helpers.
 #
-# Deterministic goldens: eager helpers return `List[T]` and keep input order; the lazy helpers are
-# generators and terminate when their source does. Ancestors: Python `itertools`, more-itertools,
+# Deterministic goldens: the direct helpers keep input order; the lazy adapters are generators and
+# terminate when their source does. Ancestors: Python `itertools`, more-itertools,
 # Rust `Iterator`/`slice`.
 
-import Iterator from std.iter
+import Iterator, Iterable from std.iter
 import std.iter as iter
 
+# A bare `[]` does not fix an iterable's element type, so the empty rows are typed.
+NO_INTS: List[int] = []
+NO_STRS: List[str] = []
+
 test fn zip_longest_pads_the_short_side_with_none():
-    assert iter.zip_longest([1, 2, 3], ["a"]) == [(?1, ?"a"), (?2, None), (?3, None)]
-    assert iter.zip_longest([], []) == []
-    assert iter.zip_longest([], ["a"]) == [(None, ?"a")]
-    assert iter.zip_longest([1], []) == [(?1, None)]
+    assert List.from_iter(iter.zip_longest([1, 2, 3], ["a"])) == [(?1, ?"a"), (?2, None), (?3, None)]
+    assert List.from_iter(iter.zip_longest(NO_INTS, NO_STRS)) == []
+    assert List.from_iter(iter.zip_longest(NO_INTS, ["a"])) == [(None, ?"a")]
+    assert List.from_iter(iter.zip_longest([1], NO_STRS)) == [(?1, None)]
     # An optional element nests: a real None is ?None, the pad is plain None.
     opt: List[int?] = [?1, None]
-    r := iter.zip_longest(opt, ["x"])
+    r := List.from_iter(iter.zip_longest(opt, ["x"]))
     assert r[1].1 == None
     match r[1].0:
         ?inner:
@@ -33,16 +37,16 @@ test fn group_by_whole_list_in_first_seen_key_order():
     assert iter.group_by(empty, fn(x): x) == []
 
 test fn chunk_by_consecutive_runs_only():
-    c := iter.chunk_by([1, 1, 2, 2, 1], fn(x): x)
+    c := List.from_iter(iter.chunk_by([1, 1, 2, 2, 1], fn(x): x))
     assert c == [(1, [1, 1]), (2, [2, 2]), (1, [1])]
     empty: List[int] = []
-    assert iter.chunk_by(empty, fn(x): x) == []
-    reals := iter.chunk_by(["aa", "ab", "ba"], fn(s): s[0])
+    assert List.from_iter(iter.chunk_by(empty, fn(x): x)) == []
+    reals := List.from_iter(iter.chunk_by(["aa", "ab", "ba"], fn(s): s[0]))
     assert reals == [("a", ["aa", "ab"]), ("b", ["ba"])]
 
 test fn pairwise_pairs_neighbours():
     assert List.from_iter(iter.pairwise([1, 2, 3])) == [(1, 2), (2, 3)]
-    assert List.from_iter(iter.pairwise([])) == []
+    assert List.from_iter(iter.pairwise(NO_INTS)) == []
     assert List.from_iter(iter.pairwise([7])) == []
 
 test fn combinations_follow_cpython_order_and_edges():
@@ -51,8 +55,8 @@ test fn combinations_follow_cpython_order_and_edges():
     assert iter.combinations([1, 2, 3], 3) == [[1, 2, 3]]
     assert iter.combinations([1, 2, 3], 4) == []
     assert iter.combinations([1, 2, 3], -1) == []
-    assert iter.combinations([], 0) == [[]]
-    assert iter.combinations([], 1) == []
+    assert iter.combinations(NO_INTS, 0) == [[]]
+    assert iter.combinations(NO_INTS, 1) == []
 
 test fn combinations_prunes_branches_that_cannot_reach_r():
     # r near len: without the `remaining < needed` break this walks every prefix (2^n) and a
@@ -72,8 +76,8 @@ test fn permutations_follow_cpython_order_and_edges():
 
 test fn product_outer_loop_is_the_first_list():
     assert iter.product([1, 2], ["a", "b"]) == [(1, "a"), (1, "b"), (2, "a"), (2, "b")]
-    assert iter.product([], [1]) == []
-    assert iter.product([1], []) == []
+    assert iter.product(NO_INTS, [1]) == []
+    assert iter.product([1], NO_INTS) == []
 
 test fn scan_yields_the_seed_then_each_running_fold():
     assert List.from_iter(iter.scan([1, 2, 3], 0, fn(a, b): a + b)) == [0, 1, 3, 6]
@@ -83,37 +87,28 @@ test fn scan_yields_the_seed_then_each_running_fold():
 
 test fn sorted_returns_a_new_sorted_list():
     xs := [3, 1, 2]
-    ys := iter.sorted(xs)
+    ys := xs.sorted()
     assert ys == [1, 2, 3]
     assert xs == [3, 1, 2], "sorted must not mutate its input"
     empty: List[int] = []
-    assert iter.sorted(empty) == []
-    assert iter.sorted(["b", "a"]) == ["a", "b"]
-    assert iter.sorted([(2, "b"), (1, "a")]) == [(1, "a"), (2, "b")]
+    assert empty.sorted() == []
+    assert ["b", "a"].sorted() == ["a", "b"]
+    assert [(2, "b"), (1, "a")].sorted() == [(1, "a"), (2, "b")]
 
 test fn partition_keeps_order_and_puts_matches_first():
-    yes, no := iter.partition([1, 2, 3, 4, 5], fn(x): x % 2 == 0)
+    yes, no := [1, 2, 3, 4, 5].partition(fn(x): x % 2 == 0)
     assert yes == [2, 4]
     assert no == [1, 3, 5]
     empty: List[int] = []
-    a, b := iter.partition(empty, fn(x): true)
+    a, b := empty.partition(fn(x): true)
     assert a == []
     assert b == []
 
 test fn flat_map_concatenates_the_returned_lists():
-    assert iter.flat_map([1, 2, 3], fn(x): [x, x * 10]) == [1, 10, 2, 20, 3, 30]
+    assert [1, 2, 3].flat_map(fn(x): [x, x * 10]) == [1, 10, 2, 20, 3, 30]
     empty: List[int] = []
-    assert iter.flat_map(empty, fn(x): [x]) == []
-    assert iter.flat_map(["ab", "c"], fn(s): List.from_iter(s)) == ["a", "b", "c"]
-
-test fn tee_cursors_are_independent():
-    a, b := iter.tee([1, 2, 3])
-    match a.next():
-        ?x: assert x == 1, "{x}"
-        None: assert false, "tee cursor is empty"
-    # Pulling from `a` must not advance `b`.
-    assert List.from_iter(b) == [1, 2, 3]
-    assert List.from_iter(a) == [2, 3]
+    assert empty.flat_map(fn(x): [x]) == []
+    assert ["ab", "c"].flat_map(fn(s): List.from_iter(s)) == ["a", "b", "c"]
 
 test fn take_while_prefixes_a_lazy_source():
     assert List.from_iter(iter.take_while([1, 2, 3, 1], fn(x): x < 3)) == [1, 2]
@@ -126,4 +121,55 @@ test fn drop_while_skips_a_lazy_prefix():
     assert List.from_iter(iter.drop_while([1, 2, 3, 1], fn(x): x < 3)) == [3, 1]
     empty: List[int] = []
     assert List.from_iter(iter.drop_while(empty, fn(x): x < 3)) == []
-    assert List.from_iter(iter.islice(iter.drop_while(iter.count(0), fn(x): x < 4), 3)) == [4, 5, 6]
+    assert List.from_iter(iter.take(iter.drop_while(iter.count(0), fn(x): x < 4), 3)) == [4, 5, 6]
+
+fn gen() -> Iterator[int]:
+    yield 5
+    yield 6
+
+struct Bag(Iterable[int]):
+    xs: List[int]
+    fn iter(self) -> Iterator[int]:
+        return self.xs.iter()
+
+test fn enumerate_and_zip_take_any_iterable():
+    assert List.from_iter(iter.enumerate("ab")) == [(0, "a"), (1, "b")]
+    assert List.from_iter(iter.enumerate({7})) == [(0, 7)]
+    assert List.from_iter(iter.enumerate(3..5)) == [(0, 3), (1, 4)]
+    assert List.from_iter(iter.enumerate(gen())) == [(0, 5), (1, 6)]
+    assert List.from_iter(iter.enumerate(Bag([9]))) == [(0, 9)]
+    assert List.from_iter(iter.enumerate({"k": 1})) == [(0, ("k", 1))]
+    assert List.from_iter(iter.zip("ab", iter.count())) == [("a", 0), ("b", 1)]
+    assert List.from_iter(iter.zip(iter.count(), "ab")) == [(0, "a"), (1, "b")]
+    assert List.from_iter(iter.zip_longest("a", 0..2)) == [(?"a", ?0), (None, ?1)]
+
+test fn lazy_adapters_take_any_iterable():
+    assert List.from_iter(iter.chain([1], gen())) == [1, 5, 6]
+    assert List.from_iter(iter.flatten([[1, 2], [3]])) == [1, 2, 3]
+    assert List.from_iter(iter.drop(gen(), 1)) == [6]
+    assert List.from_iter(iter.drop([1, 2], -1)) == [1, 2]
+    assert List.from_iter(iter.pairwise("abc")) == [("a", "b"), ("b", "c")]
+    assert List.from_iter(iter.scan(gen(), 0, fn(a, b): a + b)) == [0, 5, 11]
+    assert List.from_iter(iter.take(iter.cycle(gen()), 5)) == [5, 6, 5, 6, 5]
+    assert List.from_iter(iter.chunk_by("aab", fn(c): c)) == [("a", ["a", "a"]), ("b", ["b"])]
+    assert List.from_iter(iter.map(iter.filter(iter.take(iter.count(), 5), fn(x): x % 2 == 0), fn(x): x * 10)) == [0, 20, 40]
+
+test fn take_pulls_exactly_n():
+    g := iter.count()
+    assert List.from_iter(iter.take(g, 3)) == [0, 1, 2]
+    assert List.from_iter(iter.take(g, 2)) == [3, 4]
+    assert List.from_iter(iter.take(g, 0)) == []
+
+test fn direct_results_stop_early_on_an_endless_source():
+    assert iter.find(iter.count(), fn(n: int) -> bool: n * n > 50) == ?8
+    assert iter.any(iter.count(), fn(n: int) -> bool: n > 3)
+    assert not iter.all(iter.count(), fn(n: int) -> bool: n < 3)
+
+test fn direct_results_take_any_iterable():
+    assert iter.fold(gen(), 1, fn(a, b): a * b) == 30
+    assert iter.reduce("abc", fn(a, b): b + a) == "cba"
+    assert iter.find({1, 2}, fn(x): x > 5) == None
+    assert iter.group_by("aba", fn(c): c) == [("a", ["a", "a"]), ("b", ["b"])]
+    assert iter.combinations("abc", 2) == [["a", "b"], ["a", "c"], ["b", "c"]]
+    assert iter.permutations(0..2, 2) == [[0, 1], [1, 0]]
+    assert iter.product("a", gen()) == [("a", 5), ("a", 6)]

@@ -233,14 +233,15 @@ pub struct ModuleGraph {
     pub(crate) words: HashMap<u32, Words>,
 }
 
-/// TICKET-265 — the top-level fns of one std module that the program does not reach. The one owner
-/// of the test "desugar, the checker and the compiler skip the body of this top-level fn":
-/// [`SkippedFns::skips`]. A reader takes its module's set from [`ModuleGraph::fn_skips`].
+/// TICKET-265 — the top-level fns, or the bodied native methods, of one std module that the program
+/// does not reach. The one owner of the test "desugar, the checker and the compiler skip this body":
+/// [`SkippedFns::skips`]. A reader takes its module's set from [`ModuleGraph::fn_skips`] or
+/// [`ModuleGraph::native_body_skips`].
 #[derive(Debug, Clone, Default)]
 pub struct SkippedFns(HashSet<String>);
 
 impl SkippedFns {
-    /// True when the body of top-level fn `name` is skipped.
+    /// True when the body of fn `name` is skipped.
     pub fn skips(&self, name: &str) -> bool {
         self.0.contains(name)
     }
@@ -279,10 +280,56 @@ impl ModuleGraph {
         }
     }
 
-    /// True when `lm` is the prelude and the graph names none of its bodied native methods
-    /// ([`PreludeUse::uses_native_bodies`]): desugar, the checker and the compiler skip those bodies.
-    pub fn skips_prelude_native_bodies(&self, lm: &LoadedModule) -> bool {
-        lm.dotted == ["std", "prelude"] && !self.prelude_used.uses_native_bodies()
+    /// The bodied native methods (`Option.unwrap`, `str.title`) whose bodies desugar, the checker and
+    /// the compiler skip in `lm`. Empty for every module but the prelude, and for the prelude as the
+    /// entry (`chezzi check std/prelude.chz` reads every body). Else all of them when no
+    /// other module names one ([`PreludeUse::uses_native_bodies`]), else the ones that no other module
+    /// spells as a member and no kept prelude body calls. A graph built without source text
+    /// (`spelled_members` is `None`) keeps every body.
+    pub fn native_body_skips(&self, lm: &LoadedModule) -> SkippedFns {
+        if lm.dotted != ["std", "prelude"] || lm.id == self.entry {
+            return SkippedFns::default();
+        }
+        let mut skipped: HashSet<String> = native_body_names(&lm.ast).into_iter().collect();
+        if !self.prelude_used.uses_native_bodies() {
+            return SkippedFns(skipped);
+        }
+        let Some(own) = self.words.get(&lm.file) else {
+            return SkippedFns::default();
+        };
+        // The members each bodied method spells: a word belongs to the bodied method that starts last
+        // at or before its line. Overloads across types (`int.from`, `float.from`) share one name.
+        let mut starts: Vec<(u32, &str)> = native_bodies(&lm.ast)
+            .map(|m| (m.name_span.line, m.name.as_str()))
+            .collect();
+        starts.sort_unstable();
+        let mut calls: HashMap<Option<&str>, Vec<&str>> = HashMap::new();
+        for (line, range) in &own.at {
+            let word = &own.text[range.clone()];
+            if skipped.contains(word)
+                && own
+                    .members
+                    .binary_search_by(|m| m.as_str().cmp(word))
+                    .is_ok()
+            {
+                let at = starts.partition_point(|(l, _)| l <= line);
+                let body = at.checked_sub(1).map(|k| starts[k].1);
+                calls.entry(body).or_default().push(word);
+            }
+        }
+        let mut queue: Vec<&str> = self
+            .words
+            .iter()
+            .filter(|(file, _)| **file != lm.file)
+            .flat_map(|(_, w)| w.members.iter().map(String::as_str))
+            .chain(calls.remove(&None).unwrap_or_default())
+            .collect();
+        while let Some(name) = queue.pop() {
+            if skipped.remove(name) {
+                queue.extend(calls.remove(&Some(name)).unwrap_or_default());
+            }
+        }
+        SkippedFns(skipped)
     }
 
     /// Record that `modules[module]` receives code whose names are all in `text` (a macro's output),
@@ -304,6 +351,9 @@ impl ModuleGraph {
         self.prelude_used.add(PreludeUse::named_in(text, &noted));
         // Only a word that names a skipped fn can change the reach set.
         let words = self.words.entry(self.modules[module].file).or_default();
+        words.members.extend(noted.members.iter().cloned());
+        words.members.sort();
+        words.members.dedup();
         let known = words.at.len();
         for name in &noted.members {
             if self.skipped_fns.values().any(|s| s.skips(name))
@@ -1793,7 +1843,15 @@ fn shared_std_parse_at(index: usize, dotted: &[String]) -> Option<&'static Share
 /// The names of the bodied methods of the `native struct` and `native enum` decls of `module`, sorted
 /// and deduped.
 fn native_body_names(module: &Module) -> Vec<String> {
-    let mut names: Vec<String> = module
+    let mut names: Vec<String> = native_bodies(module).map(|m| m.name.clone()).collect();
+    names.sort();
+    names.dedup();
+    names
+}
+
+/// The bodied methods of the `native struct` and `native enum` decls of `module`, in source order.
+fn native_bodies(module: &Module) -> impl Iterator<Item = &crate::ast::FnDecl> {
+    module
         .stmts
         .iter()
         .filter_map(|s| {
@@ -1806,11 +1864,6 @@ fn native_body_names(module: &Module) -> Vec<String> {
             }
         })
         .flatten()
-        .map(|m| m.name.clone())
-        .collect();
-    names.sort();
-    names.dedup();
-    names
 }
 
 /// The bodied methods of the embedded prelude's `native struct` and `native enum` decls (`int.from`,

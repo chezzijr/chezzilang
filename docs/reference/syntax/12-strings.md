@@ -222,12 +222,20 @@ s.chars()        # → List[str] of 1-char strings; also `for c in s:` iterates 
 s.replace("a","b")  s.repeat(3)   s.reversed()     s.pad_left(4,"0")  s.pad_right(4," ")
 s.index_of("x")  s.count("x")     s.strip_prefix("p")  s.strip_suffix("s")
 s.split_lines()  # → List[str] split on a newline (LF, CRLF, or lone CR)
+s.split(",", 1)  s.rsplit(",", 1)  # at most 1 split, from the left / from the right
+s.split_whitespace()               # split on runs of blanks, no empty pieces
+s.partition("=") s.rpartition("=") # → (before, sep, after) at the first / last "="
+s.index_of("x", 3)                 # search from index 3; -1 on a miss
+s.lstrip()       s.rstrip()       # one side only
+s.strip(?"xy")   s.lstrip(?"xy")  s.rstrip(?"xy")  # strip these characters instead of blanks
+s.center(9,"*")  s.zfill(5)       s.expandtabs(4)
+s.capitalize()   s.title()        s.swapcase()     s.casefold()
+s.is_digit()     s.is_alpha()     s.is_alnum()     s.is_space()     s.is_cased()
 s.to_int()       s.to_float()     # → int! / float! (the value / an error that names the cause)
 "a" + "b"        # concatenation
 ```
 
-`ends_with`/`replace`/`repeat`/`pad_left`/`index_of`/`count`/`strip_prefix`/`strip_suffix`/`split_lines`
-call the matching `std.string` free fns (no import needed). A character is a 1-char `str` (there is no
+None of them needs an import. A character is a 1-char `str` (there is no
 `char` type): index with `s[i]`, iterate with `for c in s:` or `s.chars()`, convert with `ord`/`chr`.
 
 **List methods:** `xs.push(x)` `xs.pop()` `xs.len()` `xs.reverse()` `xs.contains(v)` `xs.index_of(v)`
@@ -235,7 +243,12 @@ call the matching `std.string` free fns (no import needed). A character is a 1-c
 `xs.concat(ys)→list` (new list), `xs.extend(ys)` (append in place, → None), `xs.copy()→list`
 (shallow), `xs.map(f)` `xs.filter(p)` `xs.fold(init, f)`, `xs.sort_by(fn(a, b) -> int)` (negative means
 `a` first; stable, in place), `xs.sort_by_key(fn(x) -> K)` (`K` Comparable: int/float/bool/str or a type
-with `compare`; stable, in place).
+with `compare`; stable, in place), `xs.sorted()→list` (new list), `xs.any(p)` `xs.all(p)`,
+`xs.find(p)→T?` (the first match), `xs.reduce(f)` (no seed; faults on an empty list),
+`xs.flat_map(f)→list`, `xs.partition(p)→(matching, rest)`.
+
+A set, a map, a string, a range or a generator uses the lazy functions of `std.iter`, which take any
+iterable: `for i, c in iter.enumerate("ab"):`, `List.from_iter(iter.map(gen(), f))`.
 
 **Map methods:** `m.get(k)→V?` `m.contains(k)` `m.keys()` `m.values()` `m.remove(k)` `m.len()`,
 `m.items()→List[(K, V)]` (insertion order, so `Map.from_iter(m.items()) == m`), `m.copy()→map` (shallow),

@@ -959,6 +959,9 @@ fn completion_member_grid() {
         ("[p]", "push", "mag"),
         ("{\"a\": 1}", "keys", "mag"),
         ("\"a\"", "upper", "mag"),
+        // Methods written in Chezzi in the prelude.
+        ("\"b\"", "partition", "mag"),
+        ("[1]", "sorted", "mag"),
         ("s", "area", "Circle"),
         ("Shape", "Circle", "x"),
         ("P", "make", "x"),

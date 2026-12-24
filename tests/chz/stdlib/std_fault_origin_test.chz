@@ -31,7 +31,7 @@ test fn a_std_panic_stays_unstamped():
             assert e.origin() == None, "a std panic names no origin"
 
 test fn a_first_class_panic_called_inside_std_stays_unstamped():
-    r: List[int]!Error = recover: iter.map(["boom"], panic)
+    r: List[int]!Error = recover: List.from_iter(iter.map(["boom"], panic))
     match r:
         ?_: assert false, "a panic callback must fault"
         !e:

@@ -27,7 +27,6 @@
 
 import std.meta
 import std.json
-import std.string
 
 # ----- what a format implements ----------------------------------------------------------------
 
@@ -592,7 +591,7 @@ fn styled(words: List[str], style: str) -> str:
         if i == 0 and style == "camelCase":
             out = out + lowered[0]
         else:
-            out = out + string.capitalize(lowered[i])
+            out = out + lowered[i].capitalize()
     return out
 
 # The value of an attribute argument that is a string literal, or None for any other source text:
@@ -731,7 +730,7 @@ fn split_args(text: str) -> List[str]:
 # True when `text` is a plain or dotted name whose last part starts with a capital letter.
 fn is_type_name(text: str) -> bool:
     for c in text:
-        if not string.is_alnum(c) and c != "_" and c != ".":
+        if not c.is_alnum() and c != "_" and c != ".":
             return false
     parts := text.split(".")
     last := parts[parts.len() - 1]

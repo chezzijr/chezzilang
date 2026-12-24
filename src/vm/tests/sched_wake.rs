@@ -1085,7 +1085,7 @@ main()
 /// `std/iter.chz`) parks (snapshot-suspends) instead of demoting, unlike the native `.map`
 /// (`fibers_recv_inside_map_callback_demotes_on_mn`, whose Rust loop frame breaks the snapshot
 /// chain and must demote a worker instead). Every frame from the fiber's entry to the `recv` is a
-/// VM frame (`map`'s `for`-loop + the closure), so the park-in-place path is sound and no
+/// VM frame (the `from_iter` drain, `map`'s generator body and the closure), so the park-in-place path is sound and no
 /// replacement worker is needed. Both mechanisms now converge on the same result (M:N is the only
 /// engine), so the thing worth pinning is that Path A really did *park*, not just get lucky with an
 /// already-filled buffer: `produce` delays its first `send` (`time.sleep_ms`, same technique as
@@ -1108,7 +1108,7 @@ fn consume(ch: Channel[int], out: Shared[int]):
     fn add_recv(x: int) -> int:
         r := ch.recv() else: panic(\"ch closed\")
         return x + r
-    ys := iter.map([1, 2, 3], add_recv)
+    ys := List.from_iter(iter.map([1, 2, 3], add_recv))
     out.update(fn(a): a + ys[0] + ys[1] + ys[2])
 
 fn main():
@@ -1159,11 +1159,11 @@ import std.iter
 
 fn main():
     xs := [1, 2, 3, 4, 5]
-    print(iter.map(xs, fn(x: int) -> int: x * x))
-    print(iter.filter(xs, fn(x: int) -> bool: x % 2 == 0))
+    print(List.from_iter(iter.map(xs, fn(x: int) -> int: x * x)))
+    print(List.from_iter(iter.filter(xs, fn(x: int) -> bool: x % 2 == 0)))
     print(iter.fold(xs, 0, fn(a: int, x: int) -> int: a + x))
     print(iter.reduce(xs, fn(a: int, b: int) -> int: a * b))
-    print(iter.map([1, 2], fn(x: int) -> str: \"n{x}\"))
+    print(List.from_iter(iter.map([1, 2], fn(x: int) -> str: \"n{x}\")))
     # subtraction is non-commutative — locks the left-to-right fold order (0-1-2-3-4-5 = -15)
     print(iter.fold(xs, 0, fn(a: int, x: int) -> int: a - x))
 

@@ -358,7 +358,7 @@ fn str_split_arg_must_be_str() {
 
 #[test]
 fn str_new_methods_infer_types_ok() {
-    // gap #1 minimal subset: receiver methods forwarding to std.string free fns.
+    // gap #1 minimal subset: the `str` helper methods.
     ok("s := \"hi\"\nb: bool = s.ends_with(\"i\")\nprint(b)\n");
     ok("s := \"aXaX\"\nr: str = s.replace(\"X\", \"y\")\nprint(r)\n");
     ok("s := \"ab\"\nr: str = s.repeat(3)\nprint(r)\n");

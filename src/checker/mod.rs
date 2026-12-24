@@ -1534,6 +1534,9 @@ struct Checker {
     /// TICKET-265 — set per module by `run_graph_pass` from [`ModuleGraph::fn_skips`]: the top-level
     /// fns of a std module that the program does not reach. Their bodies are not checked.
     skip_fn_bodies: crate::resolver::SkippedFns,
+    /// Set per module by `run_graph_pass` from [`ModuleGraph::native_body_skips`]: the prelude's bodied
+    /// native methods whose bodies are not checked.
+    native_body_skips: crate::resolver::SkippedFns,
     /// TICKET-301 — set per module by `run_graph_pass` from [`ModuleGraph::spelled_members`]: in a
     /// gated std module, only the protocol defaults whose names the sources spell have their bodies
     /// checked. `None` (a user module, the entry, or a source-less test graph) checks every default.

@@ -171,6 +171,54 @@ native struct List[T](Comparable, Eq, Stringable, Contains[T], Iterable[T], Inde
     native fn position(self, pred: fn(T) -> bool) -> Option[int]
     # a new list holding the same element handles (shallow: the elements are shared, not copied).
     native fn copy(self) -> List[T]
+    # does `pred` hold for at least one element? (false for the empty list)
+    fn any(self, pred: fn(T) -> bool) -> bool:
+        for x in self:
+            if pred(x):
+                return true
+        return false
+    # does `pred` hold for every element? (true for the empty list)
+    fn all(self, pred: fn(T) -> bool) -> bool:
+        for x in self:
+            if not pred(x):
+                return false
+        return true
+    # the first element `pred` accepts (`None` when none does)
+    fn find(self, pred: fn(T) -> bool) -> T?:
+        for x in self:
+            if pred(x):
+                return ?x
+        return None
+    # Fold with no seed: the first element starts the accumulator and `f` combines the rest. An empty
+    # list faults (`reduce: empty list with no initial value`); use `fold` when it can be empty.
+    fn reduce(self, f: fn(T, T) -> T) -> T:
+        if self.len() == 0:
+            panic("reduce: empty list with no initial value")
+        acc := self[0]
+        for i in 1..self.len():
+            acc = f(acc, self[i])
+        return acc
+    # a new list in ascending order (Python `sorted`); `sort` works in place. Stable.
+    fn sorted(self) -> List[T] where T: Comparable:
+        out := self.copy()
+        out.sort()
+        return out
+    # a new list of the elements of every list `f` returns, in order
+    fn flat_map[U](self, f: fn(T) -> List[U]) -> List[U]:
+        out: List[U] = []
+        for x in self:
+            out.extend(f(x))
+        return out
+    # split into `(matching, rest)` in one pass, each side in input order
+    fn partition(self, pred: fn(T) -> bool) -> (List[T], List[T]):
+        yes: List[T] = []
+        no: List[T] = []
+        for x in self:
+            if pred(x):
+                yes.push(x)
+            else:
+                no.push(x)
+        return (yes, no)
 
 # `Map[K, V]` — an insertion-ordered mapping from keys to values, built by the `{k: v}` literal, by
 # an empty `Map[str, int]()`, or by `Map.from_iter(pairs)`. A repeated key keeps the last value, and
@@ -287,7 +335,9 @@ native struct str(Comparable, Eq, Stringable, Hashable, Error, PathLike, Contain
     # `str` conforms to `Error`: `error()` returns the string itself.
     native fn error(self) -> str
     # split on `sep` into a list of strings
-    native fn split(self, sep: str) -> List[str]
+    # At most `maxsplit + 1` pieces, from the left (Python `str.split(sep, maxsplit)`); a negative
+    # `maxsplit` is unlimited.
+    native fn split(self, sep: str, maxsplit: int = -1) -> List[str]
     # the codepoints as a list of one-character strings
     native fn chars(self) -> List[str]
     # join the parts into one string, this string between each
@@ -316,7 +366,9 @@ native struct str(Comparable, Eq, Stringable, Hashable, Error, PathLike, Contain
     # SENTINEL, NOT A CARRIER — `-1` on a miss, exactly Python's `str.find`. Same hazard as
     # `List.index_of`: `s[s.index_of(t)]` on a miss silently yields the LAST character. `contains` is
     # the miss-visible check; `str` has no `position` twin.
-    native fn index_of(self, needle: str) -> int
+    # The search begins at index `start` (Python `str.find(needle, start)`): a negative `start` counts
+    # from the end and stops at 0, and a `start` past the end is a miss, for the empty needle too.
+    native fn index_of(self, needle: str, start: int = 0) -> int
     # how many non-overlapping times `needle` occurs
     native fn count(self, needle: str) -> int
     # a new string without the leading `prefix` (unchanged when absent)
@@ -325,13 +377,154 @@ native struct str(Comparable, Eq, Stringable, Hashable, Error, PathLike, Contain
     native fn strip_suffix(self, suffix: str) -> str
     # split into lines (`\n`, `\r\n`; no trailing empty line)
     native fn split_lines(self) -> List[str]
-    # `strip` is a trim alias.
-    native fn strip(self) -> str
     # Numeric parse (trims, like Python `int()` / `float()`): a bad input gives an error that names
     # the cause (`!"to_int: cannot parse 'x' as int"`), never a fault.
     native fn to_int(self) -> int!
     # parse the string as a float, or `!e` when it is not one
     native fn to_float(self) -> float!
+    # Split on `sep` from the RIGHT, at most `maxsplit + 1` pieces (Python `str.rsplit(sep, maxsplit)`);
+    # a negative `maxsplit` is unlimited and an empty `sep` faults. Matching from the right is matching
+    # from the left in the reversed string, so a separator that overlaps itself ("aaa" on "aa") matches
+    # at the right end, as in CPython.
+    fn rsplit(self, sep: str, maxsplit: int = -1) -> List[str]:
+        if sep == "":
+            panic("rsplit: sep must not be empty")
+        out := [p.reversed() for p in self.reversed().split(sep.reversed(), maxsplit)]
+        out.reverse()
+        return out
+    # split on runs of whitespace, dropping empty pieces (Python `str.split()`): "  a  b " gives ["a", "b"]
+    fn split_whitespace(self) -> List[str]:
+        out: List[str] = []
+        word: List[str] = []
+        for c in self:
+            if c.trim() != "":
+                word.push(c)
+            elif word.len() > 0:
+                out.push("".join(word))
+                word = []
+        if word.len() > 0:
+            out.push("".join(word))
+        return out
+    # Split at the FIRST `sep` into `(before, sep, after)`; `(self, "", "")` when `sep` is absent.
+    # An empty `sep` faults (Python `str.partition`).
+    fn partition(self, sep: str) -> (str, str, str):
+        if sep == "":
+            panic("partition: sep must not be empty")
+        parts := self.split(sep, 1)
+        if parts.len() == 1:
+            return (self, "", "")
+        return (parts[0], sep, parts[1])
+    # Split at the LAST `sep` into `(before, sep, after)`; `("", "", self)` when `sep` is absent.
+    # An empty `sep` faults (Python `str.rpartition`).
+    fn rpartition(self, sep: str) -> (str, str, str):
+        if sep == "":
+            panic("rpartition: sep must not be empty")
+        parts := self.rsplit(sep, 1)
+        if parts.len() == 1:
+            return ("", "", self)
+        return (parts[0], sep, parts[1])
+    # Center in `width` codepoints, padding with `fill` (Python `str.center`): the odd pad goes left
+    # only when both the gap and `width` are odd. A `width` at or below the length returns the string
+    # unchanged; `fill` must be exactly one character.
+    fn center(self, width: int, fill: str = " ") -> str:
+        if fill.len() != 1:
+            panic("center: fill must be exactly one character")
+        n := self.len()
+        if width <= n:
+            return self
+        gap := width - n
+        left := gap / 2 + (gap & width & 1)
+        return fill.repeat(left) + self + fill.repeat(gap - left)
+    # Left-pad with `0` to `width` codepoints, keeping a leading `+`/`-` in front (Python `str.zfill`):
+    # "-42".zfill(5) is "-0042".
+    fn zfill(self, width: int) -> str:
+        if width <= self.len():
+            return self
+        if self.starts_with("-") or self.starts_with("+"):
+            return self[0..1] + self[1..self.len()].pad_left(width - 1, "0")
+        return self.pad_left(width, "0")
+    # Strip whitespace from the LEFT, or every leading codepoint in `chars` when it is given (Python
+    # `str.lstrip`); `?""` strips nothing. `trim()` strips whitespace from both ends.
+    fn lstrip(self, chars: str? = None) -> str:
+        i := 0
+        for c in self:
+            strip := match chars:
+                None: c.trim() == ""
+                ?set: set.contains(c)
+            if not strip:
+                break
+            i += 1
+        return self[i..self.len()]
+    # strip whitespace, or the codepoints in `chars`, from both ends (Python `str.strip`); see `lstrip`
+    fn strip(self, chars: str? = None) -> str:
+        if chars == None:
+            return self.trim()
+        return self.lstrip(chars).rstrip(chars)
+    # strip whitespace, or the codepoints in `chars`, from the RIGHT; see `lstrip`
+    fn rstrip(self, chars: str? = None) -> str:
+        return self.reversed().lstrip(chars).reversed()
+    # the first character upper-cased, the rest lower-cased (Python `str.capitalize`)
+    fn capitalize(self) -> str:
+        if self == "":
+            return self
+        return self[0..1].upper() + self[1..self.len()].lower()
+    # Upper-case the first cased character of each word and lower-case the rest (Python `str.title`).
+    # Any uncased character ends a word: "they're" gives "They'Re".
+    fn title(self) -> str:
+        out: List[str] = []
+        in_word := false
+        for c in self:
+            out.push(if in_word: c.lower() else: c.upper())
+            in_word = c.is_cased()
+        return "".join(out)
+    # upper-case characters become lower-case and the reverse (Python `str.swapcase`)
+    fn swapcase(self) -> str:
+        return "".join([if c == c.lower(): c.upper() else: c.lower() for c in self])
+    # Case folding for caseless comparison (Python `str.casefold`), expanding common full folds
+    # ("Straße" gives "strasse") and exact for ASCII. A few special uppercase codepoints may fold
+    # differently from Python. Use `lower` for simple lower-casing.
+    fn casefold(self) -> str:
+        return self.upper().lower()
+    # Expand `\t` to the next multiple of `tabsize` columns (Python `str.expandtabs`). A newline or a
+    # carriage return resets the column to 0; `tabsize <= 0` removes tabs.
+    fn expandtabs(self, tabsize: int = 8) -> str:
+        out: List[str] = []
+        col := 0
+        for c in self:
+            if c == "\t":
+                if tabsize > 0:
+                    n := tabsize - col % tabsize
+                    out.push(" ".repeat(n))
+                    col += n
+            else:
+                out.push(c)
+                col = if c == "\n" or c == "\r": 0 else: col + 1
+        return "".join(out)
+    # true when upper-casing and lower-casing the string give different text
+    fn is_cased(self) -> bool:
+        return self.upper() != self.lower()
+    # True when the string is non-empty and every character is a letter (has distinct upper and lower
+    # case; accented Latin letters count, uncased scripts such as CJK do not).
+    fn is_alpha(self) -> bool:
+        for c in self:
+            if not c.is_cased():
+                return false
+        return self != ""
+    # true when the string is non-empty and all ASCII digits
+    fn is_digit(self) -> bool:
+        for c in self:
+            if c < "0" or c > "9":
+                return false
+        return self != ""
+    # true when the string is non-empty and all whitespace
+    fn is_space(self) -> bool:
+        return self != "" and self.trim() == ""
+    # true when the string is non-empty and all letters or ASCII digits
+    fn is_alnum(self) -> bool:
+        for c in self:
+            if not c.is_cased() and (c < "0" or c > "9"):
+                return false
+        return self != ""
 
 # `bool` — `true` or `false`. Ordering, equality, hashing, display and structural equality are
 # intrinsic, so the type declares no methods.

@@ -146,6 +146,20 @@ impl Checker {
         }
     }
 
+    /// The type of `self` in the bodied methods of the `native struct` `name`: the builtin type the
+    /// decl names (`List[T]`, `str`, `Reader`), applied to its own type parameters, or the nominal
+    /// struct type for a decl that names no builtin (`FileInfo`).
+    pub(super) fn native_struct_self_ty(&self, name: &str, type_params: &[TypeParam]) -> Ty {
+        let args: Vec<Ty> = type_params
+            .iter()
+            .map(|tp| Ty::Param(tp.name.clone()))
+            .collect();
+        BuiltinType::from_name(name)
+            .and_then(|b| b.plain_ty().or_else(|| b.applied_ty(args.clone())))
+            .or_else(|| self.qualified_builtin_ty(name, &args))
+            .unwrap_or_else(|| self.struct_self_ty(name))
+    }
+
     /// Does `n` name a protocol with ANY STATIC method requirement (first param NOT `self`), directly OR
     /// through a transitively-embedded protocol? Such a protocol (e.g. `From`'s static-ctor
     /// `from(x: S) -> Self`, or a bundle `protocol MakeInt: From[int]` that EMBEDS it) is

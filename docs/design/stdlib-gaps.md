@@ -168,34 +168,20 @@ Do not name it `std.bytes`: a module named `bytes` collides with the builtin typ
 Free functions first; a method alias needs a `native struct` declaration and a VM arm, so it is a
 later step.
 
-### 3.3 `std.iter`
+### 3.3 `std.iter` and `List`
 
-Missing, against Python `itertools` / `more-itertools`:
+No open row. Since 2026-12-24 every `std.iter` function takes any `Iterable` and the adapters are lazy;
+the eager list helpers are `List` methods. `tee` is gone: iterate the list twice, or materialize a
+generator with `List.from_iter`. `flatten` takes an iterable of `List`s, because the checker does not
+infer an iterable nested in an iterable.
 
-`zip_longest`, `group_by`, `chunk_by`, `pairwise`, `combinations`, `permutations`, `product`, `scan`,
-`sorted`, `partition`, `flat_map`, `tee`, lazy `take_while`/`drop_while`.
+### 3.4 `str`
 
-**Landed 2026-12-05:** every row above is in `std/iter.chz`. The eager helpers return `List[T]`
-(`zip_longest` pads with `None`, `sorted` copies, `partition` returns `(yes, no)`); `scan`/
-`pairwise`/`take_while`/`drop_while` are lazy generators. `tee` takes a `List`, because a Chezzi
-generator cannot be cloned; materialize with `List.from_iter` first for another iterator.
-
-Priority: P2.
-
-### 3.4 `std.string`
-
-Missing, against Python `str`:
-
-`partition`/`rpartition`, `center`, `zfill`, `is_alpha`/`is_digit`/`is_space`/`is_alnum`, `casefold`,
-`expandtabs`, `lstrip`/`rstrip`, `removeprefix`/`removesuffix` (the `strip_*` aliases exist).
-
-**Landed 2026-12-05:** all except `removeprefix`/`removesuffix` are in `std/string.chz`; those two
-stay the existing `strip_prefix`/`strip_suffix` (no second name). Documented divergences:
-`is_digit` is ASCII-only and `is_alpha` is `upper != lower`, so uncased scripts (CJK) are false;
-`casefold` is `upper().lower()`, which matches Python on ASCII and common full folds but not every
-codepoint (`ẞ`).
-
-Priority: P3.
+No open row. Since 2026-12-24 the text helpers are `str` methods and `std.string` holds only
+`Stringable`. `removeprefix`/`removesuffix` stay `strip_prefix`/`strip_suffix`, and Python's
+`find(x, start)` is `index_of(x, start)` (no second name). Documented divergences: `is_digit` is
+ASCII-only and `is_alpha` is `upper != lower`, so uncased scripts (CJK) are false; `casefold` is
+`upper().lower()`, which matches Python on ASCII and common full folds but not every codepoint (`ẞ`).
 
 ---
 
@@ -236,7 +222,6 @@ Correctness notes after S1-S3:
 | serialization | YAML, TOML, MessagePack, CBOR (JSON and CSV exist; `std.codec`'s `Schema` types work with any format that implements its `Source` and `Sink`) | serde ecosystem |
 | testing | table-driven subtests, skip/xfail, benchmark helper | Go `testing`, pytest |
 | concurrency | a `Task` arm in `wait:` and `Task.run(f)` (see §2.2) | Rust `JoinHandle`, tokio `select!` |
-| ergonomics | receiver forwarders `List.enumerate/zip/any/all/find/flatten/reduce/take/drop` (see `backlog.md`) | Python `list`/`itertools` |
 | checksums | `crc32`, `adler32`, `fnv` | Python `zlib.crc32`, Go `hash/crc32` |
 | regex | a compiled `Regex` handle, named groups (the per-worker cache exists, the handle does not) | Python `re`, Rust `regex` |
 | json | streaming parser, JSON pointer/patch | serde_json, Go `encoding/json` |

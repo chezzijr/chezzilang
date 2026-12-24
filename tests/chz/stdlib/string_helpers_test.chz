@@ -1,109 +1,160 @@
-# tests/chz/stdlib/string_helpers_test.chz — the std.string helpers added for the stdlib gaps.
+# tests/chz/stdlib/string_helpers_test.chz — the `str` helper methods written in Chezzi (`std/prelude.chz`).
 #
 # Goldens for partition/rpartition, center, zfill, the whole-string predicates, casefold,
 # expandtabs and lstrip/rstrip. Ancestor: CPython `str` (3.14); the documented divergences are the
-# ASCII-only `is_digit` and the casefold approximation in `std/string.chz`.
+# ASCII-only `is_digit` and the casefold approximation in `std/prelude.chz`.
 
-import std.string as text
+import std.time
 
 test fn partition_splits_at_the_first_separator():
-    assert text.partition("a=b=c", "=") == ("a", "=", "b=c")
-    assert text.partition("abc", "z") == ("abc", "", "")
-    assert text.partition("abc", "abc") == ("", "abc", "")
-    assert text.partition("", "x") == ("", "", "")
-    assert text.rpartition("a=b=c", "=") == ("a=b", "=", "c")
-    assert text.rpartition("abc", "z") == ("", "", "abc")
-    assert text.rpartition("abc", "abc") == ("", "abc", "")
-    assert text.rpartition("", "x") == ("", "", "")
+    assert "a=b=c".partition("=") == ("a", "=", "b=c")
+    assert "abc".partition("z") == ("abc", "", "")
+    assert "abc".partition("abc") == ("", "abc", "")
+    assert "".partition("x") == ("", "", "")
+    assert "a=b=c".rpartition("=") == ("a=b", "=", "c")
+    assert "abc".rpartition("z") == ("", "", "abc")
+    assert "abc".rpartition("abc") == ("", "abc", "")
+    assert "".rpartition("x") == ("", "", "")
 
 test fn partition_rejects_an_empty_separator():
-    r := recover: text.partition("abc", "")
+    r := recover: "abc".partition("")
     match r:
         ?_: assert false, "expected an empty-separator fault"
         !e: assert e.error() == "partition: sep must not be empty", e.error()
-    r2 := recover: text.rpartition("abc", "")
+    r2 := recover: "abc".rpartition("")
     match r2:
         ?_: assert false, "expected an empty-separator fault"
         !e: assert e.error() == "rpartition: sep must not be empty", e.error()
 
+test fn split_takes_a_maxsplit():
+    assert "a,b,c".split(",") == ["a", "b", "c"]
+    assert "a,b,c".split(",", 1) == ["a", "b,c"]
+    assert "a,b,c".split(",", maxsplit=1) == ["a", "b,c"]
+    assert "a,b,c".split(",", 0) == ["a,b,c"]
+    assert "a,b,c".split(",", 9) == ["a", "b", "c"]
+    assert "a,b,c".split(",", 9223372036854775807) == ["a", "b", "c"]
+
+# Every value is CPython's `str.find(needle, start)`.
+test fn index_of_takes_a_start():
+    assert "abcabc".index_of("a", 1) == 3
+    assert "abcabc".index_of("a", start=4) == -1
+    assert "abcabc".index_of("bc", -3) == 4
+    assert "abcabc".index_of("a", -99) == 0
+    assert "abc".index_of("", 3) == 3
+    assert "abc".index_of("", 4) == -1
+    assert "abc".index_of("c", 9223372036854775807) == -1
+    assert "abc".index_of("a", -9223372036854775808) == 0
+    assert "日本日本".index_of("本", 2) == 3
+    assert "日本".index_of("", 2) == 2
+    assert "日本".index_of("", 3) == -1
+
+test fn case_helpers():
+    assert "hello WORLD".capitalize() == "Hello world"
+    assert "they're 2nd".title() == "They'Re 2Nd"
+    assert "aB3é".swapcase() == "Ab3É"
+    assert "a".is_cased() and not "1".is_cased()
+
+test fn long_text_is_not_quadratic():
+    s := "ab cd\t".repeat(20000)
+    t0 := time.monotonic()
+    assert s.title().len() == s.len()
+    assert s.swapcase().len() == s.len()
+    assert s.split_whitespace().len() == 40000
+    assert s.expandtabs().len() == 160000
+    d := time.monotonic() - t0
+    assert d < 5.0, "took {d}s"
+
 test fn center_matches_cpython_padding_side():
-    assert text.center("abc", 6, "-") == "-abc--"
-    assert text.center("abc", 8, "-") == "--abc---"
-    assert text.center("abc", 5, "-") == "-abc-"
-    assert text.center("abc", 7, "-") == "--abc--"
+    assert "abc".center(6, "-") == "-abc--"
+    assert "abc".center(8, "-") == "--abc---"
+    assert "abc".center(5, "-") == "-abc-"
+    assert "abc".center(7, "-") == "--abc--"
     # Even-length input with odd width puts the extra pad on the LEFT (CPython's gap & width & 1).
-    assert text.center("abcd", 7, "-") == "--abcd-"
-    assert text.center("ab", 5, "-") == "--ab-"
-    assert text.center("abc", 3, "-") == "abc"
-    assert text.center("abc", 1, "-") == "abc"
-    assert text.center("", 3) == "   "
+    assert "abcd".center(7, "-") == "--abcd-"
+    assert "ab".center(5, "-") == "--ab-"
+    assert "abc".center(3, "-") == "abc"
+    assert "abc".center(1, "-") == "abc"
+    assert "".center(3) == "   "
 
 test fn center_requires_a_single_codepoint_fill():
-    r := recover: text.center("abc", 9, "")
+    r := recover: "abc".center(9, "")
     match r:
         ?_: assert false, "expected a fill fault"
         !e:
             assert e.error() == "center: fill must be exactly one character", e.error()
-    r2 := recover: text.center("abc", 9, "xy")
+    r2 := recover: "abc".center(9, "xy")
     match r2:
         ?_: assert false, "expected a fill fault"
         !e:
             assert e.error() == "center: fill must be exactly one character", e.error()
 
 test fn zfill_is_sign_aware():
-    assert text.zfill("-42", 5) == "-0042"
-    assert text.zfill("+42", 5) == "+0042"
-    assert text.zfill("42", 5) == "00042"
-    assert text.zfill("-42", 6) == "-00042"
-    assert text.zfill(" 42", 5) == "00 42"
-    assert text.zfill("", 3) == "000"
-    assert text.zfill("abc", 2) == "abc"
+    assert "-42".zfill(5) == "-0042"
+    assert "+42".zfill(5) == "+0042"
+    assert "42".zfill(5) == "00042"
+    assert "-42".zfill(6) == "-00042"
+    assert " 42".zfill(5) == "00 42"
+    assert "".zfill(3) == "000"
+    assert "abc".zfill(2) == "abc"
 
 test fn whole_string_predicates_match_ascii_python():
-    assert text.is_alpha("abcXYZ")
-    assert not text.is_alpha("abc1")
-    assert not text.is_alpha("")
-    assert text.is_digit("0123")
-    assert not text.is_digit("12a")
-    assert not text.is_digit("")
-    assert text.is_space(" \t\n\r")
-    assert not text.is_space("  a ")
-    assert not text.is_space("")
-    assert text.is_alnum("abc123")
-    assert not text.is_alnum("abc-123")
-    assert not text.is_alnum("")
+    assert "abcXYZ".is_alpha()
+    assert not "abc1".is_alpha()
+    assert not "".is_alpha()
+    assert "0123".is_digit()
+    assert not "12a".is_digit()
+    assert not "".is_digit()
+    assert " \t\n\r".is_space()
+    assert not "  a ".is_space()
+    assert not "".is_space()
+    assert "abc123".is_alnum()
+    assert not "abc-123".is_alnum()
+    assert not "".is_alnum()
 
 test fn predicates_document_their_unicode_rule():
     # is_alpha follows upper != lower (Rust case mapping): a cased non-ASCII letter counts ...
-    assert text.is_alpha("é")
-    assert text.is_alpha("ß")
+    assert "é".is_alpha()
+    assert "ß".is_alpha()
     # ... an uncased script (CJK) does not. This is the documented divergence from CPython.
-    assert not text.is_alpha("中")
+    assert not "中".is_alpha()
     # is_space uses the native trim class, which includes the Unicode non-breaking space.
-    assert text.is_space("\u{00a0}")
+    assert "\u{00a0}".is_space()
 
 test fn casefold_matches_the_common_full_folds():
-    assert text.casefold("HeLLo") == "hello"
-    assert text.casefold("Straße") == "strasse"
-    assert text.casefold("ﬁ") == "fi"
-    assert text.casefold("ABC") == "abc"
-    assert text.casefold("") == ""
+    assert "HeLLo".casefold() == "hello"
+    assert "Straße".casefold() == "strasse"
+    assert "ﬁ".casefold() == "fi"
+    assert "ABC".casefold() == "abc"
+    assert "".casefold() == ""
 
 test fn expandtabs_advances_to_the_next_stop():
-    assert text.expandtabs("a\tb") == "a       b"
-    assert text.expandtabs("a\tb", 4) == "a   b"
-    assert text.expandtabs("\tab", 4) == "    ab"
-    assert text.expandtabs("abc\tx", 4) == "abc x"
-    assert text.expandtabs("a\tb", 0) == "ab"
+    assert "a\tb".expandtabs() == "a       b"
+    assert "a\tb".expandtabs(4) == "a   b"
+    assert "\tab".expandtabs(4) == "    ab"
+    assert "abc\tx".expandtabs(4) == "abc x"
+    assert "a\tb".expandtabs(0) == "ab"
     # A newline resets the column.
-    assert text.expandtabs("ab\nc\td", 4) == "ab\nc   d"
+    assert "ab\nc\td".expandtabs(4) == "ab\nc   d"
 
 test fn lstrip_and_rstrip_strip_edges_only():
-    assert text.lstrip("  ab  ") == "ab  "
-    assert text.rstrip("  ab  ") == "  ab"
-    assert text.lstrip("xxabxx", ?"x") == "abxx"
-    assert text.rstrip("xxabxx", ?"x") == "xxab"
+    assert "  ab  ".lstrip() == "ab  "
+    assert "  ab  ".rstrip() == "  ab"
+    assert "xxabxx".lstrip(?"x") == "abxx"
+    assert "xxabxx".rstrip(?"x") == "xxab"
     # An explicitly empty chars set removes nothing (Python's `s.lstrip("")` / `s.rstrip("")`).
-    assert text.lstrip("  a", ?"") == "  a"
-    assert text.rstrip("   ", ?"") == "   "
-    assert text.rstrip("   ") == ""
+    assert "  a".lstrip(?"") == "  a"
+    assert "   ".rstrip(?"") == "   "
+    assert "   ".rstrip() == ""
+
+# Every value is CPython's `str.strip(chars)`.
+test fn strip_takes_a_character_set():
+    assert "xxaxx".strip(?"x") == "a"
+    assert "xyaxbyx".strip(?"xy") == "axb"
+    assert "xxx".strip(?"x") == ""
+    assert "".strip(?"x") == ""
+    assert " a ".strip(?"x") == " a "
+    assert " a ".strip(?"") == " a "
+    assert "日a本日".strip(?"日本") == "a"
+    assert "xax".strip(chars=?"x") == "a"
+    assert "  a\t".strip() == "a"
+    assert "  a\t".strip(None) == "a"

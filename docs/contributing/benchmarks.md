@@ -134,7 +134,7 @@ compiles only the top-level fns the program reaches, `resolver::unreached_std_fn
 | `print(1)` | 8.0 ms | 8214 us (8086) |
 | `import max from std.cmp` | 8.9 ms | 8793 us (8799) |
 | `import enumerate from std.iter` | 14.1 ms | 11116 us (11080) |
-| `import is_empty from std.string` | 14.9 ms | 10292 us (10189) |
+| `import is_empty from std.string` (a `str` method or gone since 2026-12-24) | 14.9 ms | 10292 us (10189) |
 | `import Add from std.ops` | 10.7 ms | 10727 us (10571) |
 
 The target is each row within 1 ms of `print(1)`; `std.cmp` meets it, the other three do not. For
@@ -163,7 +163,7 @@ the `ffi.chz` lex. `$CHEZZI_STD` and a live buffer keep the text path. Release, 
 | `print(1)` | 8.0 ± 0.3 ms | 6.5 ± 0.4 ms | 1.5 ms |
 | `import Iterator from std.iter` | 10.6 ± 0.5 ms | 9.0 ± 0.4 ms | 1.6 ms |
 | `import Eq from std.cmp` | 8.6 ± 0.4 ms | 6.8 ± 0.4 ms | 1.8 ms |
-| `import split from std.string` | 11.8 ± 0.8 ms | 10.1 ± 0.5 ms | 1.7 ms |
+| `import split from std.string` (a `str` method since 2026-12-24) | 11.8 ± 0.8 ms | 10.1 ± 0.5 ms | 1.7 ms |
 
 A first run of the same commands at load average 20 gave drops of 1.8, 1.5, 1.2 and 2.0 ms. The
 saving is per run (prelude parse plus protocol scan). A std import still costs about 2.5 ms over

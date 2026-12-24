@@ -1,19 +1,19 @@
-//! VM tests: `iter.sum`, cross-module witness defer, TICKET-063 guards.
+//! VM tests: `List.sum`, cross-module witness defer, TICKET-063 guards.
 //! Split out of `src/vm/tests.rs`. `super::*` is the parent module.
 
 use super::*;
 use crate::vm::core::acquire_update_guard_within;
 
-// ===== `iter.sum` =====
+// ===== `List.sum` =====
 
-/// `iter.sum` delegates to the native List `sum` method — including its empty-list → `0`.
+/// `List.sum`, with an empty list → `0`.
 #[test]
-fn iter_sum_delegates_and_empty_is_zero() {
-    let src = "import std.iter\nprint(iter.sum([1, 2, 3]))\nprint(iter.sum([]))\n";
-    let entry = write_temp_chz("iter_sum", src);
+fn list_sum_of_an_empty_list_is_zero() {
+    let src = "e: List[int] = []\nprint([1, 2, 3].sum())\nprint(e.sum())\n";
+    let entry = write_temp_chz("list_sum", src);
     let (out, _e, res, _c) = run_file(&entry);
     let _ = std::fs::remove_file(&entry);
-    assert!(res.is_ok(), "iter.sum faulted: {res:?}");
+    assert!(res.is_ok(), "sum faulted: {res:?}");
     assert_eq!(out, "6\n0\n");
 }
 

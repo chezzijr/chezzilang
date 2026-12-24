@@ -31,16 +31,9 @@ Each entry was checked against the code on 2026-10-16.
 
 From a fresh-dev audit (2026-06-23). None of these blocks an app, but each is a first-hour stumble.
 
-1. **Method vs free-function split** (highest friction). The str half is fixed: `ends_with`,
-   `replace`, `repeat`, `reverse`, `pad_left`, `index_of`, `count`, `strip_prefix`, `strip_suffix`,
-   `split_lines` and `strip` are str methods. The list half is open:
-   - `map`, `filter`, `fold`, `sum`, `sort`, `contains`, `index_of`, `concat`, `min`, `max` are List
-     methods.
-   - `enumerate`, `zip`, `any`, `all`, `find`, `flatten`, `reduce`, `take`, `drop` are `std.iter` free
-     functions (`std/iter.chz`).
-   - Two-argument `min`, `max` and `clamp` are `std.cmp` free functions (`std/cmp.chz`).
-   - Fix: (a) add the common `std.iter`/`std.cmp` operations as receiver methods (thin forwarders), or
-     (b) document one hard rule.
+1. **Method vs free-function split.** Closed for `str` and `List` on 2026-12-24 by one rule: a helper
+   of one type is a method of that type, and a function over any iterable is in `std.iter`. Still
+   free functions: two-argument `min`, `max` and `clamp` (`std/cmp.chz`).
 2. **Docs clarity.** `/` on ints is integer division, and `%` and `/` truncate toward zero
    (`-7 % 3 == -1`, `-7 / 2 == -3`). This is correct by design but conflicts with the "Python-feel"
    label (`7/2 == 3.5`, `-7 % 3 == 2` in Python). Add a loud one-line note to the syntax reference

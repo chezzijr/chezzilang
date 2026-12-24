@@ -826,6 +826,8 @@ fn native_container_results_are_new_objects() {
             "r.pop()",
         ),
         ("List", "x := [3, 1, 1, 2]", "copy()", "r.pop()"),
+        ("List", "x := [1, 2]", "sorted()", "r.pop()"),
+        ("List", "x := [1, 2]", "flat_map(fn(a): [a])", "r.pop()"),
         ("Map", "x := {\"a\": 1, \"b\": 2}", "keys()", "r.pop()"),
         ("Map", "x := {\"a\": 1, \"b\": 2}", "values()", "r.pop()"),
         ("Map", "x := {\"a\": 1, \"b\": 2}", "items()", "r.pop()"),
@@ -861,6 +863,8 @@ fn native_container_results_are_new_objects() {
         ("str", "x := \"a,b\"", "split(\",\")", "r.pop()"),
         ("str", "x := \"a,b\"", "chars()", "r.pop()"),
         ("str", "x := \"a\\nb\"", "split_lines()", "r.pop()"),
+        ("str", "x := \"a,b\"", "rsplit(\",\")", "r.pop()"),
+        ("str", "x := \"a b\"", "split_whitespace()", "r.pop()"),
     ];
     // The static methods that return a container: `r := {kind}.{call}` must not share `x`.
     let static_rows: &[(&str, &str, &str, &str)] = &[

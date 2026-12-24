@@ -20,7 +20,6 @@
 # a quote that starts the field still opens a quoted one, so `a,"b"c` -> ["a", "bc"].
 # format encodes a single-empty-field record `[""]` as a quoted empty field (`""`).
 
-import std.string as s
 
 # Parse RFC 4180 CSV text into records of string fields.
 fn parse(text: str) -> List[List[str]]:
@@ -104,12 +103,12 @@ fn parse(text: str) -> List[List[str]]:
 
 # Does `f` need quoting? (contains a comma, a double-quote, a CR, or an LF)
 fn needs_quote(f: str) -> bool:
-    return s.index_of(f, ",") >= 0 or s.index_of(f, "\"") >= 0 or s.index_of(f, "\r") >= 0 or s.index_of(f, "\n") >= 0
+    return f.index_of(",") >= 0 or f.index_of("\"") >= 0 or f.index_of("\r") >= 0 or f.index_of("\n") >= 0
 
 # Quote a single field iff needed, doubling embedded quotes.
 fn quote_field(f: str) -> str:
     if needs_quote(f):
-        return "\"" + s.replace(f, "\"", "\"\"") + "\""
+        return "\"" + f.replace("\"", "\"\"") + "\""
     return f
 
 # Serialize records to RFC 4180 CSV text. Each record is TERMINATED by CRLF (not separator-joined),

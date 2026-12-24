@@ -24,7 +24,6 @@ import std.math
 import std.json
 import std.crypto
 import std.flag
-import std.string as s
 import std.datetime as dt
 import std.os
 import Atomic, AtomicInt from std.concurrency
@@ -92,8 +91,7 @@ test fn string_repeat_overflow_faults():
     match r1:
         ?_: assert false, "huge repeat must fault"
         !e: assert e.error() == "string repeat capacity overflow"
-    # std.string free-fn form (delegates to the same native method)
-    r2 := recover: s.repeat("ab", 9223372036854775807)
+    r2 := recover: "ab".repeat(9223372036854775807)
     match r2:
         ?_: assert false, "huge repeat must fault"
         !e: assert e.error() == "string repeat capacity overflow"
@@ -103,34 +101,32 @@ test fn string_pad_left_faults():
     match r1:
         ?_: assert false, "empty fill must fault"
         !e: assert e.error() == "pad_left: fill must not be empty"
-    r2 := recover: s.pad_left("a", 4, "")
+    r2 := recover: "a".pad_left(4, "")
     match r2:
         ?_: assert false, "empty fill must fault"
         !e: assert e.error() == "pad_left: fill must not be empty"
-    # A huge width faults with the same capacity guard through BOTH spellings. The free fn used to
-    # hand-roll the pad loop with no guard and HUNG here (measured 2026-08-18: still running at 15s);
-    # it now delegates to the method, so this pair is what keeps the two from diverging again.
+    # A huge width faults with the same capacity guard. A hand-rolled pad loop
+    # with no guard HUNG here (measured 2026-08-18: still running at 15s).
     r3 := recover: "a".pad_left(9223372036854775807, "x")
     match r3:
         ?_: assert false, "huge width must fault"
         !e: assert e.error() == "string pad capacity overflow"
-    r4 := recover: s.pad_left("a", 9223372036854775807, "x")
+    r4 := recover: "a".pad_left(9223372036854775807, "x")
     match r4:
-        ?_: assert false, "huge width must fault through the free fn too"
+        ?_: assert false, "huge width must fault"
         !e: assert e.error() == "string pad capacity overflow"
 
-    # The delegation must preserve every documented behaviour, not just the fault: the pad cycle,
-    # the exact-width truncation, and the never-shrink early-out.
-    assert s.pad_left("7", 3, "0") == "007"
-    assert s.pad_left("a", 4, "xy") == "xyxa"
-    assert s.pad_left("abc", 2, "0") == "abc"
+    # The documented behaviour beside the fault: the pad cycle, the exact-width truncation, and the never-shrink early-out.
+    assert "7".pad_left(3, "0") == "007"
+    assert "a".pad_left(4, "xy") == "xyxa"
+    assert "abc".pad_left(2, "0") == "abc"
 
 # `pad_right` is the mirror (CPython `str.ljust`): same guards, fill after the text. Each expected value
 # below is CPython 3.14's `ljust` output (a multi-char fill has no CPython twin; it mirrors `pad_left`).
 test fn string_pad_right_mirrors_pad_left():
     w := 6
     assert "ab".pad_right(w, " ") == "ab    "
-    assert s.pad_right("ab", 6, " ") == "ab    "
+    assert "ab".pad_right(6, " ") == "ab    "
     assert "a".pad_right(4, "xy") == "axyx"
     assert "abc".pad_right(2, "0") == "abc"
     assert "a".pad_right(-9223372036854775808, "x") == "a"
@@ -139,17 +135,17 @@ test fn string_pad_right_mirrors_pad_left():
     match r1:
         ?_: assert false, "empty fill must fault"
         !e: assert e.error() == "pad_right: fill must not be empty"
-    r2 := recover: s.pad_right("a", 9223372036854775807, "x")
+    r2 := recover: "a".pad_right(9223372036854775807, "x")
     match r2:
         ?_: assert false, "huge width must fault"
         !e: assert e.error() == "string pad capacity overflow"
 
 test fn string_split_rsplit_empty_sep_faults():
-    r1 := recover: s.split("abc", "")
+    r1 := recover: "abc".split("")
     match r1:
         ?_: assert false, "empty sep must fault"
         !e: assert e.error() == "split: sep must not be empty"
-    r2 := recover: s.rsplit("abc", "")
+    r2 := recover: "abc".rsplit("")
     match r2:
         ?_: assert false, "empty sep must fault"
         !e: assert e.error() == "rsplit: sep must not be empty"

@@ -29,6 +29,9 @@ The core language is implemented through M24 and still evolves:
   module globals and closure parameters still need a written type;
 - exhaustive `match` with guards, closures and higher-order functions; a closure body is one
   expression or an indented statement block (the block requires `-> T` and has no implicit return);
+- text helpers as `str` methods and eager list helpers as `List` methods, written in Chezzi in
+  `std/prelude.chz`; `std.iter` takes any `Iterable` and its adapters are lazy (2026-12-24, breaking:
+  `std.string` holds only `Stringable`; `imap`/`ifilter`/`islice` are `map`/`filter`/`take`);
 - modules, including Python full paths (`a.b.X`), `_` names private to their module, and imported
   names as members of the importing module (2026-12-24);
 - attribute macros: every `@name` is a macro call (the import is the gate), a declaration-position

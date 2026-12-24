@@ -425,42 +425,42 @@ main()
     );
 }
 
-// --- lazy iterator adapters (gaps §3) — count/repeat/cycle/chain/islice/imap/ifilter ---
+// --- lazy iterator adapters (gaps §3) — count/repeat/cycle/chain/take/map/filter ---
 // Each RUNS inline source through the graph path via golden_entry against a literal stdout. The
-// count+islice test is the laziness canary: an infinite
+// count+take test is the laziness canary: an infinite
 // source pulled through a finite prefix MUST terminate — if it hangs, laziness broke.
 
 #[test]
-fn test_lazy_count_islice_terminates() {
-    // Infinite count() → islice prefix of 5. Must terminate.
+fn test_lazy_count_take_terminates() {
+    // Infinite count() → take prefix of 5. Must terminate.
     let out = golden_entry(
-        "import std.iter\nfn main():\n  out:=[]\n  for x in iter.islice(iter.count(), 5): out.push(x)\n  print(out)\nmain()\n",
+        "import std.iter\nfn main():\n  out:=[]\n  for x in iter.take(iter.count(), 5): out.push(x)\n  print(out)\nmain()\n",
     );
     assert_eq!(out, "[0, 1, 2, 3, 4]\n");
     // count(start, step) arithmetic + stop<=0 = empty.
     let out2 = golden_entry(
-        "import std.iter\nfn main():\n  a:=[]\n  for x in iter.islice(iter.count(10, 3), 4): a.push(x)\n  b:=[]\n  for x in iter.islice(iter.count(), 0): b.push(x)\n  print(a)\n  print(b)\nmain()\n",
+        "import std.iter\nfn main():\n  a:=[]\n  for x in iter.take(iter.count(10, 3), 4): a.push(x)\n  b:=[]\n  for x in iter.take(iter.count(), 0): b.push(x)\n  print(a)\n  print(b)\nmain()\n",
     );
     assert_eq!(out2, "[10, 13, 16, 19]\n[]\n");
 }
 
 #[test]
-fn test_lazy_islice_consumes_exactly_stop() {
-    // islice pulls EXACTLY `stop` from a shared live source (CPython itertools.islice contract), not
+fn test_lazy_take_consumes_exactly_n() {
+    // take pulls EXACTLY `n` from a shared live source (CPython itertools.islice contract), not
     // stop+1. Slice 3 off a live count(), then slice 2 more off the SAME generator: exact ⇒ [0,1,2]
     // then [3,4]; over-consuming by one would leave the source at 4 ⇒ [4,5].
     let out = golden_entry(
-        "import std.iter\nfn main():\n  g:=iter.count()\n  a:=[]\n  for x in iter.islice(g, 3): a.push(x)\n  b:=[]\n  for x in iter.islice(g, 2): b.push(x)\n  print(a)\n  print(b)\nmain()\n",
+        "import std.iter\nfn main():\n  g:=iter.count()\n  a:=[]\n  for x in iter.take(g, 3): a.push(x)\n  b:=[]\n  for x in iter.take(g, 2): b.push(x)\n  print(a)\n  print(b)\nmain()\n",
     );
     assert_eq!(out, "[0, 1, 2]\n[3, 4]\n");
 }
 
-// std.string.count with an EMPTY substring matches Python/Go (`len(s)+1`), not 0 (the old guard drifted
+// `str.count` with an EMPTY substring matches Python/Go (`len(s)+1`), not 0 (the old guard drifted
 // from both ancestors + from its own sibling `index_of(s,"")==0`) — this pins the corrected value.
 #[test]
 fn string_count_empty_substring_matches_python() {
     let out = golden_entry(
-        "import std.string\nfn main():\n  print(string.count(\"abc\", \"\"))\n  print(string.count(\"hello\", \"\"))\n  print(string.count(\"\", \"\"))\n  print(string.count(\"abc\", \"b\"))\nmain()\n",
+        "fn main():\n  print(\"abc\".count(\"\"))\n  print(\"hello\".count(\"\"))\n  print(\"\".count(\"\"))\n  print(\"abc\".count(\"b\"))\nmain()\n",
     );
     // Python: "abc".count("")==4, "hello".count("")==6, "".count("")==1, "abc".count("b")==1.
     assert_eq!(out, "4\n6\n1\n1\n");
@@ -469,7 +469,7 @@ fn string_count_empty_substring_matches_python() {
 #[test]
 fn test_lazy_repeat() {
     let out = golden_entry(
-        "import std.iter\nfn main():\n  a:=[]\n  for x in iter.islice(iter.repeat(7), 3): a.push(x)\n  b:=[]\n  for x in iter.repeat(9, 2): b.push(x)\n  print(a)\n  print(b)\nmain()\n",
+        "import std.iter\nfn main():\n  a:=[]\n  for x in iter.take(iter.repeat(7), 3): a.push(x)\n  b:=[]\n  for x in iter.repeat(9, 2): b.push(x)\n  print(a)\n  print(b)\nmain()\n",
     );
     assert_eq!(out, "[7, 7, 7]\n[9, 9]\n");
 }
@@ -477,7 +477,7 @@ fn test_lazy_repeat() {
 #[test]
 fn test_lazy_cycle_and_empty() {
     let out = golden_entry(
-        "import std.iter\nfn main():\n  a:=[]\n  for x in iter.islice(iter.cycle([1,2,3]), 7): a.push(x)\n  b:=[]\n  for x in iter.cycle([]): b.push(x)\n  print(a)\n  print(b)\nmain()\n",
+        "import std.iter\nfn main():\n  a:=[]\n  for x in iter.take(iter.cycle([1,2,3]), 7): a.push(x)\n  b:=[]\n  e: List[int]=[]\n  for x in iter.cycle(e): b.push(x)\n  print(a)\n  print(b)\nmain()\n",
     );
     // cycle of empty list terminates to [] (not an infinite spin).
     assert_eq!(out, "[1, 2, 3, 1, 2, 3, 1]\n[]\n");
@@ -492,10 +492,10 @@ fn test_lazy_chain_order() {
 }
 
 #[test]
-fn test_lazy_imap_ifilter_compose() {
+fn test_lazy_map_filter_compose() {
     // Lazy map/filter over an infinite count(), sliced — must compose and terminate.
     let out = golden_entry(
-        "import std.iter\nfn double(x:int)->int: return x*2\nfn is_even(x:int)->bool: return x%2==0\nfn main():\n  a:=[]\n  for x in iter.islice(iter.imap(iter.count(1), double), 4): a.push(x)\n  b:=[]\n  for x in iter.islice(iter.ifilter(iter.count(), is_even), 3): b.push(x)\n  print(a)\n  print(b)\nmain()\n",
+        "import std.iter\nfn double(x:int)->int: return x*2\nfn is_even(x:int)->bool: return x%2==0\nfn main():\n  a:=[]\n  for x in iter.take(iter.map(iter.count(1), double), 4): a.push(x)\n  b:=[]\n  for x in iter.take(iter.filter(iter.count(), is_even), 3): b.push(x)\n  print(a)\n  print(b)\nmain()\n",
     );
     assert_eq!(out, "[2, 4, 6, 8]\n[0, 2, 4]\n");
 }

@@ -1,11 +1,8 @@
-# tests/chz/stdlib/string_test.chz — std.string.repeat's capacity guard.
+# tests/chz/stdlib/string_test.chz — `str` capacity guards, `replace` and line splitting.
 #
-# `string.repeat` used to be an unbounded `while`-concat loop that OOM-killed the process on a huge
-# `n`; it now delegates to the native `str.repeat` method, which has the same recoverable
-# `string repeat capacity overflow` guard as every other overflow fault in the language.
+# A huge `repeat` is the recoverable `string repeat capacity overflow` fault, not an OOM kill.
 # Run: `cargo run -- test tests/chz/`. Gated by `chz_suite_passes` (`tests/chz_suite.rs`).
 
-import std.string
 import std.time
 
 # `replace` built its output with `out = out + c` per codepoint (O(n) copy each), so it is O(n^2)
@@ -15,15 +12,15 @@ import std.time
 test fn replace_large_input_is_not_quadratic():
     n := 100000
     t0 := time.monotonic()
-    r := string.replace("x".repeat(n), "x", "y")
+    r := "x".repeat(n).replace("x", "y")
     d := time.monotonic() - t0
     assert r == "y".repeat(n)
-    assert d < 2.0, "string.replace({n} chars) took {d}s, expected < 2.0s"
+    assert d < 2.0, "({n} chars).replace() took {d}s, expected < 2.0s"
 
 test fn repeat_contract_unchanged():
-    assert string.repeat("ab", 3) == "ababab"
-    assert string.repeat("ab", 0) == ""
-    assert string.repeat("ab", -5) == ""
+    assert "ab".repeat(3) == "ababab"
+    assert "ab".repeat(0) == ""
+    assert "ab".repeat(-5) == ""
 
 # W13-17: an empty `old` currently returns the receiver unchanged; both owning ancestors insert
 # the replacement between every codepoint (CPython 3.14 `"abc".replace("", "-")` and Go 1.27
@@ -34,10 +31,9 @@ test fn replace_empty_old_inserts_between_every_codepoint():
     assert "".replace("", "-") == "-"
 
 # The interleave rule must hold codepoint-wise (not byte-wise), agree with `count`/`index_of` on
-# how many empty matches exist, and ride BOTH spellings (`std.string.replace` delegates to the
-# native arm per DEC-068), while a genuine non-empty `old` stays unaffected.
-test fn replace_empty_old_agrees_with_count_and_both_spellings():
-    assert string.replace("abc", "", "-") == "-a-b-c-"
+# how many empty matches exist, while a genuine non-empty `old` stays unaffected.
+test fn replace_empty_old_agrees_with_count():
+    assert "abc".replace("", "-") == "-a-b-c-"
     assert "héllo".replace("", "-") == "-h-é-l-l-o-"
     assert "abc".replace("", "") == "abc"
     assert "abc".count("") == 4
@@ -45,12 +41,12 @@ test fn replace_empty_old_agrees_with_count_and_both_spellings():
     assert "a.b".replace(".", "-") == "a-b"
 
 test fn repeat_huge_n_faults_recoverably():
-    r := recover: string.repeat("ab", 9223372036854775807)
+    r := recover: "ab".repeat(9223372036854775807)
     match r:
         ?_: assert false, "expected a capacity fault"
         !e: assert e.error() == "string repeat capacity overflow"
     # the process is still alive afterwards
-    assert string.repeat("ab", 3) == "ababab"
+    assert "ab".repeat(3) == "ababab"
 
 # `trim` claims Rust's Unicode `White_Space` class; CPython's `str.strip()` also strips the four
 # C0 separator controls U+001C..U+001F even though they aren't `White_Space`. Chezzi does not.
@@ -61,7 +57,7 @@ test fn trim_strips_c0_information_separators():
 # `split_lines` on a CRLF string must not leave a trailing CR on each line, matching Python's
 # `str.splitlines()` and this stdlib's own `io.Reader.lines()`.
 test fn split_lines_strips_crlf():
-    xs := string.split_lines("a\r\nb\r\n")
+    xs := "a\r\nb\r\n".split_lines()
     assert xs.len() == 2, "len={xs.len()}"
     assert xs[0] == "a", xs[0]
     assert xs[1] == "b", xs[1]

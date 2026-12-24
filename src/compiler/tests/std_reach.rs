@@ -50,68 +50,68 @@ struct Row {
 const ROWS: &[Row] = &[
     // from-import
     Row {
-        src: "import is_empty from std.string\nprint(is_empty(\"\"))\n",
-        module: &["std", "string"],
-        kept: &["is_empty"],
-        skipped: &["reverse", "title", "is_cased"],
+        src: "import hex from std.binary\nprint(hex(b\"\"))\n",
+        module: &["std", "binary"],
+        kept: &["hex"],
+        skipped: &["split_at", "strip_prefix", "starts_with"],
     },
     // alias import, qualified call
     Row {
-        src: "import std.string as s\nprint(s.reverse(\"ab\"))\n",
-        module: &["std", "string"],
-        kept: &["reverse"],
-        skipped: &["is_empty", "title"],
+        src: "import std.binary as b\nprint(b.join([], b\"\"))\n",
+        module: &["std", "binary"],
+        kept: &["join"],
+        skipped: &["hex", "strip_prefix"],
     },
     // whole-module import, qualified call
     Row {
-        src: "import std.string\nprint(string.is_empty(\"\"))\n",
-        module: &["std", "string"],
-        kept: &["is_empty"],
-        skipped: &["reverse"],
+        src: "import std.binary\nprint(binary.hex(b\"\"))\n",
+        module: &["std", "binary"],
+        kept: &["hex"],
+        skipped: &["split_at"],
     },
     // a name inside an f-string hole
     Row {
-        src: "import std.string as s\nprint(\"{s.reverse(\"ab\")}\")\n",
-        module: &["std", "string"],
-        kept: &["reverse"],
-        skipped: &["is_empty"],
+        src: "import std.binary as b\nprint(\"{b.join([], b\"\")}\")\n",
+        module: &["std", "binary"],
+        kept: &["join"],
+        skipped: &["hex"],
     },
     // a name only in a comment reaches nothing
     Row {
-        src: "import std.string as s\n# s.is_empty\nprint(1)\n",
-        module: &["std", "string"],
+        src: "import std.binary as b\n# b.hex\nprint(1)\n",
+        module: &["std", "binary"],
         kept: &[],
-        skipped: &["is_empty"],
+        skipped: &["hex"],
     },
-    // transitive, same module: `title` calls `is_cased`
+    // transitive, same module: `strip_prefix` calls `starts_with`
     Row {
-        src: "import std.string as s\nprint(s.title(\"ab\"))\n",
-        module: &["std", "string"],
-        kept: &["title", "is_cased"],
-        skipped: &["is_empty"],
+        src: "import std.binary as b\nprint(b.strip_prefix(b\"ab\", b\"a\"))\n",
+        module: &["std", "binary"],
+        kept: &["strip_prefix", "starts_with"],
+        skipped: &["hex"],
     },
-    // transitive, across modules: `datetime.pad_year` calls `s.pad_left`
+    // transitive, across modules: `http.json` calls std.json's `stringify`
     Row {
-        src: "import std.datetime as d\nprint(d.pad_year(5))\n",
-        module: &["std", "string"],
-        kept: &["pad_left"],
-        skipped: &["is_empty"],
+        src: "import std.http as h\nimport Json from std.json\nprint(h.json(200, Json.Null).status)\n",
+        module: &["std", "json"],
+        kept: &["stringify"],
+        skipped: &["is_null"],
     },
-    // a datetime fn that reaches no std.string fn — but `Zoned.to_iso8601` is a STRUCT METHOD,
-    // and a gated module's non-fn statements are roots (rule 2), so its `s.pad_left` keeps
-    // std.string's `pad_left` for any datetime import
+    // a codec fn that reaches no std.json fn — but `JsonSink.str` is a STRUCT METHOD, and a gated
+    // module's non-fn statements are roots (rule 2), so its `json.escape` keeps std.json's `escape`
+    // for any codec import
     Row {
-        src: "import std.datetime as d\nprint(d.is_leap_year(2000))\n",
-        module: &["std", "string"],
-        kept: &["pad_left"],
-        skipped: &["is_empty"],
+        src: "import std.codec as c\nprint(c.is_upper(\"A\"))\n",
+        module: &["std", "json"],
+        kept: &["escape"],
+        skipped: &["is_null"],
     },
-    // the word names a fn of a module the program does not import: std.string stays unreached
+    // the word names a fn of a module the program does not import: std.json's stays unreached
     Row {
-        src: "import std.datetime as d\nfn is_empty() -> bool:\n    return d.is_leap_year(2000)\nprint(is_empty())\n",
-        module: &["std", "string"],
+        src: "import std.http as h\nfn is_null() -> bool:\n    return h.text(200, \"\").status == 200\nprint(is_null())\n",
+        module: &["std", "json"],
         kept: &[],
-        skipped: &["is_empty"],
+        skipped: &["is_null"],
     },
     // `json.decode[T]` reads std.json's `parse` slot, a name the program never spells
     Row {
@@ -186,16 +186,16 @@ fn std_fn_reach_grid() {
 
 #[test]
 fn a_std_import_checks_only_the_reached_bodies() {
-    let graph = graph_of("import is_empty from std.string\nprint(is_empty(\"\"))\n");
+    let graph = graph_of("import needs_quote from std.csv\nprint(needs_quote(\"\"))\n");
     let bodies = crate::checker::check_graph_counting_fn_bodies(&graph);
-    // Only `is_empty`: `Error.origin` is a default no source names (`print(is_empty(""))`), so its
+    // Only `needs_quote`: `Error.origin` is a default no source names (`print(needs_quote(""))`), so its
     // body is skipped.
     assert_eq!(bodies, 1, "checked {bodies} fn bodies");
 }
 
 #[test]
 fn a_std_import_compiles_only_the_reached_fns() {
-    let graph = graph_of("import is_empty from std.string\nprint(is_empty(\"\"))\n");
+    let graph = graph_of("import needs_quote from std.csv\nprint(needs_quote(\"\"))\n");
     let program = compile_graph(&graph).expect("compile");
     let names: Vec<&str> = program
         .protos
@@ -204,7 +204,7 @@ fn a_std_import_compiles_only_the_reached_fns() {
         .filter(|n| !n.starts_with('<'))
         .collect();
     // Only the reached std fn; an unreached protocol default gets no proto.
-    assert_eq!(names, ["is_empty"], "compiled protos {names:?}");
+    assert_eq!(names, ["needs_quote"], "compiled protos {names:?}");
 }
 
 /// A std protocol default is reached only by a spelling `.<name>`: a type that lists the protocol
@@ -250,11 +250,11 @@ fn a_std_default_is_compiled_and_checked_only_when_spelled() {
     );
 }
 
-/// The entry module keeps every fn, a std file included: `chezzi check std/string.chz` checks
+/// The entry module keeps every fn, a std file included: `chezzi check std/iter.chz` checks
 /// each body.
 #[test]
 fn a_std_entry_keeps_every_fn() {
-    let path = crate::resolver::std_root().join("string.chz");
+    let path = crate::resolver::std_root().join("iter.chz");
     let graph = crate::resolver::build_graph(&path).expect("graph should build");
     let lm = graph.modules.last().expect("the entry");
     let all = lm
@@ -263,7 +263,21 @@ fn a_std_entry_keeps_every_fn() {
         .iter()
         .filter(|s| matches!(s.kind, StmtKind::Fn(_)))
         .count();
+    assert!(all > 0, "the entry declares no fn");
     assert_eq!(kept_fns(&graph, lm).len(), all);
+}
+
+/// The prelude as the entry keeps every bodied native method, so `chezzi check std/prelude.chz`
+/// reads them all.
+#[test]
+fn a_prelude_entry_keeps_every_native_body() {
+    let path = crate::resolver::std_root().join("prelude.chz");
+    let graph = crate::resolver::build_graph(&path).expect("graph should build");
+    let prelude = module(&graph, &["std", "prelude"]);
+    let skips = graph.native_body_skips(prelude);
+    for name in ["unwrap", "title", "sorted"] {
+        assert!(!skips.skips(name), "{name} is skipped");
+    }
 }
 
 /// A std body a program does not reach is no longer checked in that program, so each std file is
@@ -291,16 +305,16 @@ fn every_std_file_checks_clean_as_the_entry() {
     }
 }
 
-/// A range literal counts only in a body the program reaches: `capitalize` slices with `s[0..1]`,
-/// `is_empty` builds no range.
+/// A range literal counts only in a body the program reaches: `split_at` slices with `b[0..i]`,
+/// `hex` builds no range.
 #[test]
 fn a_range_in_a_skipped_std_body_records_no_range_use() {
-    let skipped = graph_of("import std.string as s\nprint(s.is_empty(\"\"))\n");
+    let skipped = graph_of("import std.binary as b\nprint(b.hex(b\"\"))\n");
     assert!(
         !skipped.prelude_used.uses(crate::resolver::RANGE_STRUCT),
         "a skipped body recorded a Range use"
     );
-    let reached = graph_of("import std.string as s\nprint(s.capitalize(\"ab\"))\n");
+    let reached = graph_of("import std.binary as b\nprint(b.split_at(b\"ab\", 1))\n");
     assert!(
         reached.prelude_used.uses(crate::resolver::RANGE_STRUCT),
         "a reached body recorded no Range use"
@@ -309,51 +323,51 @@ fn a_range_in_a_skipped_std_body_records_no_range_use() {
 }
 
 /// The prelude's bodied native methods (`int.from`, `Option.unwrap`) are checked and compiled
-/// only for a graph whose sources name one ([`crate::resolver::PreludeUse::uses_native_bodies`]):
+/// each only for a graph whose sources name it ([`crate::resolver::ModuleGraph::native_body_skips`]):
 /// `print(1)` skips them, a member path (`int.from`, `T.from`) keeps them, and the kept program runs
 /// them (`tests/chz/spec/builtin_from_test.chz`).
 #[test]
 fn prelude_native_bodies_are_kept_only_when_named() {
-    let rows: [(&str, bool); 11] = [
-        ("print(1)\n", false),
+    const WATCHED: [&str; 6] = ["from", "try_from", "unwrap", "title", "is_cased", "sorted"];
+    let rows: [(&str, &[&str]); 13] = [
+        ("print(1)\n", &[]),
         // A carrier's force methods are bodied prelude methods too.
-        ("x: int? = ?1\nprint(x.unwrap())\n", true),
-        ("x: int? = ?1\nprint(x ?? 0)\n", false),
+        ("x: int? = ?1\nprint(x.unwrap())\n", &["unwrap"]),
+        ("x: int? = ?1\nprint(x ?? 0)\n", &[]),
         // `from` the import keyword and `bytes.from_iter` name no bodied method.
-        (
-            "import is_empty from std.string\nprint(is_empty(\"\"))\n",
-            false,
-        ),
-        ("print(bytes.from_iter([1]))\n", false),
-        ("print(int.from(true))\n", true),
-        ("print(float.try_from(\"1.5\") ?? 0.0)\n", true),
+        ("import hex from std.binary\nprint(hex(b\"\"))\n", &[]),
+        ("print(bytes.from_iter([1]))\n", &[]),
+        ("print(int.from(true))\n", &["from"]),
+        ("print(float.try_from(\"1.5\") ?? 0.0)\n", &["try_from"]),
+        // One name keeps one body, and the prelude body that it calls.
+        ("print([2, 1].sorted())\n", &["sorted"]),
+        ("print(\"ab\".title())\n", &["title", "is_cased"]),
         // The decision reads tokens: a comment between `.` and the name, or holding the path.
-        ("x := (int.  # pick\n    from(true))\nprint(x)\n", true),
+        ("x := (int.  # pick\n    from(true))\nprint(x)\n", &["from"]),
         (
             "f := (float.  # c\n    try_from)\nprint(f(\"2.5\") ?? 0.0)\n",
-            true,
+            &["try_from"],
         ),
-        ("# int.from(true)\nprint(\"a.from\")\n", false),
+        ("# int.from(true)\nprint(\"a.from\")\n", &[]),
         (
             "import From from std.convert\nfn lift[T: From[bool]](b: bool) -> T:\n    return T.from(b)\nprint(lift[int](true))\n",
-            true,
+            &["from"],
         ),
     ];
     for (src, kept) in rows {
         let graph = graph_of(src);
-        let prelude = module(&graph, &["std", "prelude"]);
-        assert_eq!(
-            !graph.skips_prelude_native_bodies(prelude),
-            kept,
-            "{src:?}: kept the prelude's native-struct bodies"
-        );
+        let skips = graph.native_body_skips(module(&graph, &["std", "prelude"]));
+        for name in WATCHED {
+            let want = kept.contains(&name);
+            assert_eq!(!skips.skips(name), want, "{src:?}: kept the body of {name}");
+        }
         let (res, _) = crate::checker::check_graph_diags(&graph, None);
         assert!(res.is_ok(), "{src:?}: {res:?}");
         let program = compile_graph(&graph).expect("compile");
-        assert_eq!(
-            program.native_methods.contains_key("int"),
-            kept,
-            "{src:?}: compiled int's bodied statics"
-        );
+        let from = program
+            .native_methods
+            .get("int")
+            .is_some_and(|m| m.contains_key("from"));
+        assert_eq!(from, kept.contains(&"from"), "{src:?}: compiled int.from");
     }
 }

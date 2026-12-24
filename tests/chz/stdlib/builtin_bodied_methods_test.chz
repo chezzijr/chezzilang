@@ -1,0 +1,71 @@
+# Methods written in Chezzi on the builtin `str` and `List` (`std/prelude.chz`).
+
+fn has_big[T](xs: List[T], big: fn(T) -> bool) -> bool:
+    return xs.any(big)
+
+test fn str_is_digit():
+    assert "12".is_digit()
+    assert not "".is_digit()
+    assert not "1a".is_digit()
+    assert not "é".is_digit()
+
+test fn list_any():
+    assert [1, 2].any(fn(x: int) -> bool: x > 1)
+    assert not [1, 2].any(fn(x: int) -> bool: x > 5)
+    empty: List[int] = []
+    assert not empty.any(fn(x: int) -> bool: true)
+
+test fn list_any_stops_at_the_first_match():
+    seen: List[int] = []
+    assert [1, 2, 3].any(fn(x: int) -> bool:
+        seen.push(x)
+        return x == 2
+    )
+    assert seen == [1, 2]
+
+test fn list_any_in_a_generic_fn():
+    limit := 3
+    assert has_big([1, 4], fn(x: int) -> bool: x > limit)
+    assert not has_big(["a"], fn(s: str) -> bool: s.len() > limit)
+
+test fn list_any_callback_may_wait():
+    ch: Channel[int] = Channel(0)
+    out: List[bool] = []
+    parallel:
+        spawn:
+            out.push([1, 2].any(fn(x: int) -> bool: (ch.recv() ?? 0) == x))
+        ch.send(7)
+        ch.send(2)
+    assert out == [true]
+
+struct Plain:
+    n: int
+
+test fn list_all_and_find():
+    assert [1, 2].all(fn(x: int) -> bool: x > 0)
+    assert not [1, 2].all(fn(x: int) -> bool: x > 1)
+    empty: List[int] = []
+    assert empty.all(fn(x: int) -> bool: false)
+    assert [1, 2, 3].find(fn(x: int) -> bool: x > 1) == ?2
+    assert [1].find(fn(x: int) -> bool: x > 1) == None
+    # An optional element that is None is found, not a miss.
+    opt: List[int?] = [None]
+    assert opt.find(fn(x: int?) -> bool: x == None) == ?None
+
+test fn list_reduce():
+    assert [1, 2, 3].reduce(fn(a: int, b: int) -> int: a * 10 + b) == 123
+    assert ["x"].reduce(fn(a: str, b: str) -> str: a + b) == "x"
+    empty: List[int] = []
+    r := recover: empty.reduce(fn(a: int, b: int) -> int: a + b)
+    match r:
+        ?_: assert false, "an empty reduce must fault"
+        !e: assert e.error() == "reduce: empty list with no initial value", e.error()
+
+test fn list_sorted_flat_map_partition():
+    ps := [Plain(2), Plain(1)]
+    assert ps.flat_map(fn(p: Plain) -> List[int]: [p.n, p.n]) == [2, 2, 1, 1]
+    big, small := ps.partition(fn(p: Plain) -> bool: p.n > 1)
+    assert big.len() == 1 and small[0].n == 1
+    xs := [2, 3, 1]
+    assert xs.sorted() == [1, 2, 3]
+    assert xs == [2, 3, 1]

@@ -55,13 +55,7 @@ impl Checker {
                 // `Ty::Struct("Reader")` would route to the generic struct arm and wrongly demand a
                 // receiver slot. Fall back to the nominal struct type for a plain (non-reserved)
                 // native struct.
-                let args: Vec<Ty> = type_params
-                    .iter()
-                    .map(|tp| Ty::Param(tp.name.clone()))
-                    .collect();
-                let self_ty = self
-                    .qualified_builtin_ty(name, &args)
-                    .unwrap_or_else(|| self.struct_self_ty(name));
+                let self_ty = self.native_struct_self_ty(name, type_params);
                 self.check_native_method_bodies(&self_ty, bodied_methods);
                 self.exit_type_params(saved);
             } else if let StmtKind::NativeEnum {
@@ -81,6 +75,9 @@ impl Checker {
 
     fn check_native_method_bodies(&mut self, self_ty: &Ty, methods: &[FnDecl]) {
         for m in methods {
+            if self.native_body_skips.skips(&m.name) {
+                continue;
+            }
             let msig = self.fn_sig(m, m.name_span, Some(self_ty));
             self.check_fn_body(m, Some(self_ty.clone()), msig);
         }
@@ -271,6 +268,7 @@ impl Checker {
             c.module_idx_of.insert(lm.id.clone(), idx);
             c.skipped_prelude_structs = graph.skipped_prelude_structs(lm);
             c.skip_fn_bodies = graph.fn_skips(lm);
+            c.native_body_skips = graph.native_body_skips(lm);
             // A default declared in a std module is checked only when its name is spelled after a
             // `.`. A user module, the entry (a std file checked as one) and a source-less test
             // graph keep every default.
@@ -458,9 +456,7 @@ impl Checker {
                     .into_iter()
                     .collect();
                 c.harvest_carrier_methods(&lm.ast);
-                if !graph.skips_prelude_native_bodies(lm) {
-                    c.check_prelude_native_bodies(&lm.ast.stmts);
-                }
+                c.check_prelude_native_bodies(&lm.ast.stmts);
             }
             // M24 — the manifest's `[project] entrypoint = "mod:fn"` names a function the runtime
             // invokes BY NAME at a fixed arity of ZERO, exactly like a `test fn`. A hidden witness

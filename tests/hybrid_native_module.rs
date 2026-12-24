@@ -101,11 +101,11 @@ fn native_file_can_import_another_module() {
     let math = stddir.0.join("math.chz");
     let mut src = std::fs::read_to_string(&math).unwrap();
     src.push_str(
-        "\nimport std.string as s\n\
+        "\nimport std.binary as b\n\
          fn word(n: int) -> str:\n\
         \x20   if n % 2 == 0:\n\
-        \x20       return s.reverse(\"even\")\n\
-        \x20   return s.repeat(\"odd\", 2)\n",
+        \x20       return b.hex(b\"even\")\n\
+        \x20   return b.hex(b\"odd\")\n",
     );
     std::fs::write(&math, src).unwrap();
 
@@ -119,7 +119,7 @@ fn native_file_can_import_another_module() {
     );
     let (mn_out, mn_err, mn_ok) = run(&prog, &[], Some(&stddir.0));
     assert!(mn_ok, "native-file-import run failed: {mn_err}");
-    assert_eq!(mn_out, "neve\noddodd\n(4, 1)\n");
+    assert_eq!(mn_out, "6576656e\n6f6464\n(4, 1)\n");
 }
 
 #[test]
@@ -210,9 +210,9 @@ fn ill_typed_bodied_native_struct_method_is_rejected() {
 const BOUND_ONCE: &[(&str, &str, &str, &str)] = &[
     (
         "math.chz",
-        "\nimport reverse from std.string\nimport reverse from std.string\n",
+        "\nimport hex from std.binary\nimport hex from std.binary\n",
         "math",
-        "'reverse' is already imported",
+        "'hex' is already imported",
     ),
     (
         "math.chz",

@@ -356,65 +356,63 @@ fn from_import_then_module_scope_redeclare() {
 }
 
 /// Bug 4 acceptance: the std string module is `std.string`, so importing it UN-aliased does not
-/// bind the reserved name `str` — the global `str()` ctor and the qualified module fn both work in
+/// bind the reserved name `str` — the global `str` type and the qualified module member both work in
 /// the SAME module.
 #[test]
 fn import_std_string_and_str_ctor() {
     let src = "import std.string
+struct S(string.Stringable):
+    fn str(self) -> str:
+        return \"--a\"
 fn main():
-    print(\"5\")
-    print(string.pad_left(\"a\", 3, \"-\"))\nmain()";
+    x: str = \"5\"
+    print(x)
+    print(S())\nmain()";
     assert_eq!(golden_entry(src), "5\n--a\n");
 }
 
 #[test]
 fn std_str_pure_chezzi_with_mixed_native_import() {
-    // std.string is a real Chezzi file (crate/std/string.chz); std.io is native — both in one program.
-    let src = "import std.io\nimport std.string as text\nfn main():\n    io.print(text.repeat(\"ab\", 3))\n    io.print(text.reverse(\"hello\"))\n    io.print(text.pad_left(\"7\", 3, \"0\"))\n    if text.is_empty(\"\"):\n        io.print(\"empty\")\n    for line in text.split_lines(\"a\\nb\\nc\"):\n        io.print(line)\nmain()";
-    assert_eq!(golden_entry(src), "ababab\nolleh\n007\nempty\na\nb\nc\n");
+    // std.binary is a real Chezzi file (std/binary.chz); std.io is native — both in one program.
+    let src = "import std.io\nimport std.binary as bin\nfn main():\n    io.print(bin.hex(b\"ab\"))\n    if bin.starts_with(b\"abc\", b\"ab\"):\n        io.print(\"prefix\")\n    for part in bin.split(b\"a,b,c\", b\",\"):\n        io.print(part.decode_lossy())\nmain()";
+    assert_eq!(golden_entry(src), "6162\nprefix\na\nb\nc\n");
 }
 
-/// The pure-Chezzi `std.string` free fn is a byte-identical alias of the native `pad_left` METHOD:
-/// same never-shrinks rule, and the same truncated-cycle rule for a multi-char fill (it used to
+/// `str.pad_left`: the never-shrinks rule, and the same truncated-cycle rule for a multi-char fill (it used to
 /// overshoot `width`). Codepoints, not bytes — a non-ASCII fill char counts as 1.
 #[test]
-fn std_str_pad_left_matches_native_method() {
-    for (args, want) in [
-        (r#""a", 4, "xy""#, "xyxa"),
-        (r#""ab", 7, "xyz""#, "xyzxyab"),
-        (r#""7", 3, "0""#, "007"),
-        (r#""12345", 3, "0""#, "12345"),
-        (r#""a", -5, "0""#, "a"),
-        // `width = i64::MIN`: the free fn must return `s` unchanged like the native method — no
-        // `integer overflow in Sub` fault (Chezzi `-` is checked), no divergence from the alias.
-        (r#""ab", -9223372036854775808, "x""#, "ab"),
-        (r#""é", 3, "ü""#, "üüé"),
-        (r#""a", 4, "日本""#, "日本日a"),
+fn str_pad_left_cycles_the_fill_and_never_shrinks() {
+    for (recv, args, want) in [
+        (r#""a""#, r#"4, "xy""#, "xyxa"),
+        (r#""ab""#, r#"7, "xyz""#, "xyzxyab"),
+        (r#""7""#, r#"3, "0""#, "007"),
+        (r#""12345""#, r#"3, "0""#, "12345"),
+        (r#""a""#, r#"-5, "0""#, "a"),
+        // `width = i64::MIN`: the string comes back unchanged — no
+        // `integer overflow in Sub` fault (Chezzi `-` is checked).
+        (r#""ab""#, r#"-9223372036854775808, "x""#, "ab"),
+        (r#""é""#, r#"3, "ü""#, "üüé"),
+        (r#""a""#, r#"4, "日本""#, "日本日a"),
     ] {
-        let src = format!(
-            "import std.string as text\nfn main():\n    print(text.pad_left({args}))\nmain()"
-        );
+        let src = format!("fn main():\n    print({recv}.pad_left({args}))\nmain()");
         assert_eq!(
             golden_entry(&src),
             format!("{want}\n"),
-            "free fn mismatch for `{args}`"
+            "mismatch for `{recv}.pad_left({args})`"
         );
     }
 }
 
-/// An empty `fill` LIVELOCKED the free fn's prepend loop (zero output, no diagnostic). It must now
-/// fault — with the same message as the native method —, EAGERLY: a `width` the
+/// An empty `fill` faults EAGERLY: a `width` the
 /// receiver already satisfies does not excuse it.
 #[test]
-fn std_str_pad_left_empty_fill_faults() {
-    for args in [r#""a", 5, """#, r#""abc", 1, """#] {
-        let src = format!(
-            "import std.string as text\nfn main():\n    print(text.pad_left({args}))\nmain()"
-        );
+fn str_pad_left_empty_fill_faults() {
+    for (recv, args) in [(r#""a""#, r#"5, """#), (r#""abc""#, r#"1, """#)] {
+        let src = format!("fn main():\n    print({recv}.pad_left({args}))\nmain()");
         let msg = golden_entry_fault(&src);
         assert!(
             msg.contains("pad_left: fill must not be empty"),
-            "unexpected fault for `{args}`: {msg}"
+            "unexpected fault for `{recv}.pad_left({args})`: {msg}"
         );
     }
 }

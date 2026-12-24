@@ -429,19 +429,27 @@ impl Vm {
                         return Ok(Value::bool(s.contains(sub.as_str())));
                     }
                     StrMethod::IndexOf => {
-                        self.arity_err("index_of", args, 1, span)?;
+                        self.arity_err("index_of", args, 2, span)?;
                         let sub = str_arg(self, 0)?;
-                        if sub.is_empty() {
-                            return Ok(Value::int(0));
-                        }
-                        return Ok(match s.find(sub.as_str()) {
-                            Some(byte) => Value::int(if s.ascii_bytes().is_some() {
-                                byte as i64
-                            } else {
-                                s[..byte].chars().count() as i64
-                            }),
-                            None => Value::int(-1),
+                        let start = self.int_arg("index_of", &args[1], span)?;
+                        let ascii = s.ascii_bytes().is_some();
+                        let chars = |t: &str| if ascii { t.len() } else { t.chars().count() };
+                        let start = if start < 0 {
+                            start.saturating_add(chars(s) as i64).max(0)
+                        } else {
+                            start
+                        } as usize;
+                        // The byte offset of codepoint `start`; past the end is a miss.
+                        let from = if ascii {
+                            Some(start).filter(|&b| b <= s.len())
+                        } else {
+                            s.char_indices().map(|(b, _)| b).chain([s.len()]).nth(start)
+                        };
+                        let hit = from.and_then(|b| {
+                            let at = s[b..].find(sub.as_str())?;
+                            Some((start + chars(&s[b..b + at])) as i64)
                         });
+                        return Ok(Value::int(hit.unwrap_or(-1)));
                     }
                     StrMethod::Upper
                     | StrMethod::Lower
@@ -460,7 +468,6 @@ impl Vm {
                     | StrMethod::StripPrefix
                     | StrMethod::StripSuffix
                     | StrMethod::SplitLines
-                    | StrMethod::Strip
                     | StrMethod::ToInt
                     | StrMethod::ToFloat => {}
                 }
@@ -498,15 +505,19 @@ impl Vm {
                         Ok(out)
                     }
                     StrMethod::Split => {
-                        self.arity_err("split", args, 1, span)?;
+                        self.arity_err("split", args, 2, span)?;
                         let sep = str_arg(self, 0)?;
-                        // std.string.split faults on an empty sep (Python model); the native
-                        // method must too — Rust's `split("")` leaks empty edges. Recoverable.
+                        let maxsplit = self.int_arg("split", &args[1], span)?;
+                        // An empty sep faults (Python model): Rust's `split("")` leaks empty edges.
+                        // Recoverable.
                         if sep.is_empty() {
                             return Err(self.err("split: sep must not be empty".to_string(), span));
                         }
+                        // A negative `maxsplit` is unlimited.
+                        let pieces =
+                            usize::try_from(maxsplit).map_or(usize::MAX, |m| m.saturating_add(1));
                         let parts: Vec<Value> = s
-                            .split(sep.as_str())
+                            .splitn(pieces, sep.as_str())
                             .map(|p| self.alloc_str(p.to_string()))
                             .collect();
                         Ok(Value::obj(self.heap.alloc(Obj::List(parts.into()))))
@@ -588,9 +599,6 @@ impl Vm {
                         }
                         Ok(self.alloc_str(out))
                     }
-                    // gap #1 (minimal subset): receiver methods forwarding to the `std.string` free
-                    // fns. Pure native Rust, byte-identical to the std.string codepoint-loop oracle
-                    // (see std/string.chz).
                     StrMethod::Replace => {
                         self.arity_err("replace", args, 2, span)?;
                         let old = str_arg(self, 0)?;
@@ -604,7 +612,7 @@ impl Vm {
                     StrMethod::Repeat => {
                         self.arity_err("repeat", args, 1, span)?;
                         let n = self.int_arg("repeat", &args[0], span)?;
-                        // std.string: n <= 0 yields "".
+                        // n <= 0 yields "".
                         if n <= 0 {
                             Ok(self.alloc_str(String::new()))
                         } else {
@@ -662,7 +670,7 @@ impl Vm {
                         if fill.is_empty() {
                             return Err(self.err(format!("{name}: fill must not be empty"), span));
                         }
-                        // std.string: pad to `width` CODEPOINTS; never shrinks (a `width` at or below
+                        // Pad to `width` CODEPOINTS; never shrinks (a `width` at or below
                         // the current length — including `i64::MIN` — returns `s` unchanged). The
                         // early-out comes BEFORE the subtraction, so `need` can never overflow i64
                         // (a `width - len` on a negative `width` would panic in debug and wrap in
@@ -714,7 +722,7 @@ impl Vm {
                     StrMethod::Count => {
                         self.arity_err("count", args, 1, span)?;
                         let sub = str_arg(self, 0)?;
-                        // std.string / Python / Go: empty -> codepoint-len + 1; otherwise
+                        // Python / Go: empty -> codepoint-len + 1; otherwise
                         // non-overlapping count.
                         if sub.is_empty() {
                             Ok(Value::int(s.chars().count() as i64 + 1))
@@ -764,11 +772,6 @@ impl Vm {
                         let parts: Vec<Value> =
                             lines.into_iter().map(|p| self.alloc_str(p)).collect();
                         Ok(Value::obj(self.heap.alloc(Obj::List(parts.into()))))
-                    }
-                    // `strip` is a trim alias.
-                    StrMethod::Strip => {
-                        self.arity_err("strip", args, 0, span)?;
-                        Ok(self.alloc_str(s.trim_matches(py_blank).to_string()))
                     }
                     // `to_int() -> int!` / `to_float() -> float!` (trims like Python `int()` /
                     // `float()`): the error starts with the method name and names the cause.

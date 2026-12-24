@@ -20,7 +20,6 @@
 # negative epochs route through the floor-division helpers below.
 
 import std.time as time
-import std.string as s
 import std.io as io
 import std.os as os
 
@@ -338,7 +337,7 @@ struct Zoned(Stringable):
     fn to_iso8601(self) -> str:
         frac := ""
         if self.dt.milli != 0:
-            frac = "." + s.pad_left("{self.dt.milli}", 3, "0")
+            frac = "." + "{self.dt.milli}".pad_left(3, "0")
         return to_date_string(self.dt) + "T" + to_time_string(self.dt) + frac + _offset_text(self.offset, true)
 
     # `to_string` shape plus the abbreviation: "2026-07-01 08:00:00 EDT" (Stringable).
@@ -365,7 +364,7 @@ fn zone(name: str) -> Zone!:
 # A zone name is a relative path under _ZONEINFO: ASCII letters/digits plus `/ _ - + .`, non-empty,
 # not absolute, with no `..` component.
 fn _zone_name_ok(name: str) -> bool:
-    if name.len() == 0 or name.starts_with("/") or s.index_of(name, "..") >= 0:
+    if name.len() == 0 or name.starts_with("/") or name.index_of("..") >= 0:
         return false
     for c in name:
         ok := (c >= "a" and c <= "z") or (c >= "A" and c <= "Z") or (c >= "0" and c <= "9")
@@ -738,9 +737,9 @@ fn _offset_text(off: int, colon: bool) -> str:
     sep := ""
     if colon:
         sep = ":"
-    text := sign + s.pad_left("{hh}", 2, "0") + sep + s.pad_left("{mm}", 2, "0")
+    text := sign + "{hh}".pad_left(2, "0") + sep + "{mm}".pad_left(2, "0")
     if ss != 0:
-        text = text + sep + s.pad_left("{ss}", 2, "0")
+        text = text + sep + "{ss}".pad_left(2, "0")
     return text
 
 # ---- fixed formatters (the strftime pattern formatter lives below) ----
@@ -750,28 +749,28 @@ fn _offset_text(off: int, colon: bool) -> str:
 fn to_iso8601(dt: DateTime) -> str:
     frac := ""
     if dt.milli != 0:
-        frac = "." + s.pad_left("{dt.milli}", 3, "0")
+        frac = "." + "{dt.milli}".pad_left(3, "0")
     return to_date_string(dt) + "T" + to_time_string(dt) + frac + "Z"
 
 # Zero-pad a year to at least 4 digits, keeping the sign in front for negative (BCE) years:
 # 2024 -> "2024", 999 -> "0999", 0 -> "0000", -44 -> "-0044".
 fn pad_year(y: int) -> str:
     if y < 0:
-        return "-" + s.pad_left("{-y}", 4, "0")
-    return s.pad_left("{y}", 4, "0")
+        return "-" + "{-y}".pad_left(4, "0")
+    return "{y}".pad_left(4, "0")
 
 # Date only: "YYYY-MM-DD".
 fn to_date_string(dt: DateTime) -> str:
     yr := pad_year(dt.year)
-    mo := s.pad_left("{dt.month}", 2, "0")
-    dy := s.pad_left("{dt.day}", 2, "0")
+    mo := "{dt.month}".pad_left(2, "0")
+    dy := "{dt.day}".pad_left(2, "0")
     return yr + "-" + mo + "-" + dy
 
 # Time only: "HH:MM:SS".
 fn to_time_string(dt: DateTime) -> str:
-    hh := s.pad_left("{dt.hour}", 2, "0")
-    mm := s.pad_left("{dt.minute}", 2, "0")
-    ss := s.pad_left("{dt.second}", 2, "0")
+    hh := "{dt.hour}".pad_left(2, "0")
+    mm := "{dt.minute}".pad_left(2, "0")
+    ss := "{dt.second}".pad_left(2, "0")
     return hh + ":" + mm + ":" + ss
 
 # std.time.format style: "YYYY-MM-DD HH:MM:SS".
@@ -821,20 +820,20 @@ fn _strftime(dt: DateTime, fmt: str, off: int, abbr: str) -> str:
         if d == "Y":
             out = out + pad_year(dt.year)
         elif d == "y":
-            out = out + s.pad_left("{fmod(dt.year, 100)}", 2, "0")
+            out = out + "{fmod(dt.year, 100)}".pad_left(2, "0")
         elif d == "m":
-            out = out + s.pad_left("{dt.month}", 2, "0")
+            out = out + "{dt.month}".pad_left(2, "0")
         elif d == "d":
-            out = out + s.pad_left("{dt.day}", 2, "0")
+            out = out + "{dt.day}".pad_left(2, "0")
         elif d == "H":
-            out = out + s.pad_left("{dt.hour}", 2, "0")
+            out = out + "{dt.hour}".pad_left(2, "0")
         elif d == "M":
-            out = out + s.pad_left("{dt.minute}", 2, "0")
+            out = out + "{dt.minute}".pad_left(2, "0")
         elif d == "S":
-            out = out + s.pad_left("{dt.second}", 2, "0")
+            out = out + "{dt.second}".pad_left(2, "0")
         elif d == "j":
             doy := days_from_civil(dt.year, dt.month, dt.day) - days_from_civil(dt.year, 1, 1) + 1
-            out = out + s.pad_left("{doy}", 3, "0")
+            out = out + "{doy}".pad_left(3, "0")
         elif d == "a":
             out = out + weekday_name(dt.weekday)[0..3]
         elif d == "A":
@@ -852,7 +851,7 @@ fn _strftime(dt: DateTime, fmt: str, off: int, abbr: str) -> str:
             h := dt.hour % 12
             if h == 0:
                 h = 12
-            out = out + s.pad_left("{h}", 2, "0")
+            out = out + "{h}".pad_left(2, "0")
         elif d == "s":
             out = out + "{to_epoch(dt) - off}"
         elif d == "z":
@@ -1070,10 +1069,10 @@ fn parse_iso8601(input: str) -> DateTime!:
         if tp.ends_with("Z"):
             tp = tp[0..tp.len() - 1]
         else:
-            pi := s.index_of(tp, "+")
+            pi := tp.index_of("+")
             sign := 1
             if pi < 0:
-                pi = s.index_of(tp, "-")
+                pi = tp.index_of("-")
                 sign = -1
             if pi >= 0:
                 otxt := tp[pi + 1..]

@@ -210,6 +210,35 @@ fn native_fs_mutation_wrong_arity_rejected() {
     );
 }
 
+/// The free functions that became `str` and `List` methods, and the renamed `std.iter` adapters, have
+/// no alias left (2026-12-24).
+#[test]
+fn removed_string_and_iter_functions_are_rejected() {
+    for (module, name) in [
+        ("string", "reverse"),
+        ("string", "split"),
+        ("iter", "imap"),
+        ("iter", "ifilter"),
+        ("iter", "islice"),
+        ("iter", "sum"),
+        ("iter", "tee"),
+    ] {
+        entry_rejects(
+            &format!("import std.{module}\nf := {module}.{name}\n"),
+            &format!("has no member '{name}'"),
+        );
+    }
+}
+
+/// `List.sorted` needs an ordered element type.
+#[test]
+fn list_sorted_needs_a_comparable_element() {
+    entry_rejects(
+        "struct P:\n    n: int\nprint([P(1)].sorted().len())\n",
+        "Comparable",
+    );
+}
+
 #[test]
 fn native_fs_unknown_member_rejected() {
     entry_rejects(

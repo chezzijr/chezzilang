@@ -1,77 +1,76 @@
-# std.string additive helpers demo: ends_with / index_of / count / replace / strip_prefix /
+# `str` search, split and case methods demo: ends_with / index_of / count / replace / strip_prefix /
 # strip_suffix, each with a normal case plus the total/edge cases (absent, empty arg, no match).
 
-import std.string as text
 
 fn main():
     # ends_with: hit, miss, empty suffix (always true), suffix longer than s (false).
-    print(text.ends_with("report.txt", ".txt"))
-    print(text.ends_with("report.txt", ".csv"))
-    print(text.ends_with("hi", ""))
-    print(text.ends_with("hi", "hello"))
+    print("report.txt".ends_with(".txt"))
+    print("report.txt".ends_with(".csv"))
+    print("hi".ends_with(""))
+    print("hi".ends_with("hello"))
 
     # index_of: first occurrence, absent (-1), empty substring (0).
-    print(text.index_of("abcabc", "bc"))
-    print(text.index_of("abcabc", "zz"))
-    print(text.index_of("abc", ""))
+    print("abcabc".index_of("bc"))
+    print("abcabc".index_of("zz"))
+    print("abc".index_of(""))
 
     # count: non-overlapping ("aaa","aa" -> 1), none, empty substring (len+1, Python/Go parity).
-    print(text.count("aaa", "aa"))
-    print(text.count("a.b.c.d", "."))
-    print(text.count("abc", "z"))
-    print(text.count("abc", ""))
+    print("aaa".count("aa"))
+    print("a.b.c.d".count("."))
+    print("abc".count("z"))
+    print("abc".count(""))
 
     # replace: all occurrences, no-op when absent, empty old is inserted between every codepoint.
-    print(text.replace("a.b.c", ".", "-"))
-    print(text.replace("aaaa", "aa", "b"))
-    print(text.replace("hello", "z", "Z"))
-    print(text.replace("keep", "", "X"))
+    print("a.b.c".replace(".", "-"))
+    print("aaaa".replace("aa", "b"))
+    print("hello".replace("z", "Z"))
+    print("keep".replace("", "X"))
 
     # strip_prefix / strip_suffix: present -> stripped, absent -> unchanged.
-    print(text.strip_prefix("unhappy", "un"))
-    print(text.strip_prefix("happy", "un"))
-    print(text.strip_suffix("file.tmp", ".tmp"))
-    print(text.strip_suffix("file.txt", ".tmp"))
+    print("unhappy".strip_prefix("un"))
+    print("happy".strip_prefix("un"))
+    print("file.tmp".strip_suffix(".tmp"))
+    print("file.txt".strip_suffix(".tmp"))
 
     # capitalize: first upper + rest lower, empty unchanged, safe-accent unicode.
-    print(text.capitalize("hello WORLD"))
-    print(text.capitalize(""))
-    print(text.capitalize("éMIGRÉ"))
+    print("hello WORLD".capitalize())
+    print("".capitalize())
+    print("éMIGRÉ".capitalize())
 
     # title: word-per-cap, apostrophe is a boundary, empty unchanged.
-    print(text.title("hello world"))
-    print(text.title("they're"))
-    print(text.title(""))
+    print("hello world".title())
+    print("they're".title())
+    print("".title())
 
     # swapcase: flip each cased char, digits unchanged, empty unchanged.
-    print(text.swapcase("Hello"))
-    print(text.swapcase("aB3c"))
-    print(text.swapcase(""))
+    print("Hello".swapcase())
+    print("aB3c".swapcase())
+    print("".swapcase())
 
-    # find: from an index, past-end -> -1, empty sub at/after end, negative clamps, unicode.
-    print(text.find("abcabc", "bc", 1))
-    print(text.find("abcabc", "bc", 5))
-    print(text.find("abc", "", 3))
-    print(text.find("abc", "", 4))
-    print(text.find("abcabc", "a", -2))
-    print(text.find("abcabc", "bc", -3))
-    print(text.find("日本語", "本", 0))
+    # index_of: from an index, past-end -> -1, empty sub at/after end, negative clamps, unicode.
+    print("abcabc".index_of("bc", 1))
+    print("abcabc".index_of("bc", 5))
+    print("abc".index_of("", 3))
+    print("abc".index_of("", 4))
+    print("abcabc".index_of("a", -2))
+    print("abcabc".index_of("bc", -3))
+    print("日本語".index_of("本", 0))
 
     # split with maxsplit (piped for visibility): limited, 0, unlimited, over-cap.
-    print("|".join(text.split("a.b.c.d", ".", 2)))
-    print("|".join(text.split("a.b.c", ".", 0)))
-    print("|".join(text.split("a.b.c", ".")))
-    print("|".join(text.split("a.b", ".", 5)))
+    print("|".join("a.b.c.d".split(".", 2)))
+    print("|".join("a.b.c".split(".", 0)))
+    print("|".join("a.b.c".split(".")))
+    print("|".join("a.b".split(".", 5)))
 
     # rsplit: from the right, 2, 0, unlimited.
-    print("|".join(text.rsplit("a.b.c.d", ".", 1)))
-    print("|".join(text.rsplit("a.b.c.d", ".", 2)))
-    print("|".join(text.rsplit("a.b.c", ".", 0)))
-    print("|".join(text.rsplit("a.b.c", ".")))
+    print("|".join("a.b.c.d".rsplit(".", 1)))
+    print("|".join("a.b.c.d".rsplit(".", 2)))
+    print("|".join("a.b.c".rsplit(".", 0)))
+    print("|".join("a.b.c".rsplit(".")))
 
     # split_whitespace: runs collapse + empties dropped, empty -> [], mixed blanks.
-    print("|".join(text.split_whitespace("  a  b ")))
-    print(text.split_whitespace("").len())
-    print("|".join(text.split_whitespace("one\ttwo\nthree")))
+    print("|".join("  a  b ".split_whitespace()))
+    print("".split_whitespace().len())
+    print("|".join("one\ttwo\nthree".split_whitespace()))
 
 main()

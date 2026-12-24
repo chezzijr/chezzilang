@@ -137,7 +137,7 @@ Sibling types that differed with no stated reason:
 | tuple of `Hashable` as a map key; a struct or enum with `hash` and `eq` | zero-field struct, enum or struct without both hooks, `int?` | Rust: `Hash + Eq` derive; CPython: enum members and `None` are keys (U15; `T?` owner note 2026-10-21) |
 | `false < true` (2026-11-03) | `int? < int?` (`cannot compare int? and int?`, since TICKET-265), `int!str < int!str` | Rust orders both |
 | a declared `copy` (landed 2026-11-14, wave 24 F4) | an undeclared struct or enum `copy` | Rust: `Clone` is opt-in on both |
-| `iter.islice({1, 2}, 1)`, `[1.5].sum()` | `iter.enumerate({1, 2})`, `iter.sum([1.5])`, `{1, 2}.map(f)`, `xs.extend({2})`, `",".join({"a"})` | CPython works |
+| `iter.take({1, 2}, 1)`, `iter.enumerate({1, 2})` (2026-12-24), `[1.5].sum()` | `{1, 2}.map(f)`, `xs.extend({2})`, `",".join({"a"})` | CPython works |
 | `bytearray()`, `bytes()`, `bytearray.zeroed(2)`, `bytes.zeroed(2)`, `bytes.from_iter({1, 2})` (2026-11-03) | — | CPython works |
 | `match` literal patterns for int, float (2026-11-03), str, bool, tuple | bytes | CPython `case 1.5:` |
 

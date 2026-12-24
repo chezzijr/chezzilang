@@ -38,8 +38,7 @@ fn shift_left_overflow_is_recoverable_fault() {
 
 /// `pad_left` with an EMPTY `fill` used to LIVELOCK (the pad loop never grew the string), producing
 /// zero output and no diagnostic. It must now raise a RECOVERABLE fault EAGERLY — before the
-/// `width <= len` early-out, so the fault is not input-dependent —, for both the
-/// native method and the `std.string` free fn.
+/// `width <= len` early-out, so the fault is not input-dependent —.
 #[test]
 fn pad_left_empty_fill_is_recoverable_fault() {
     const MSG: &str = "pad_left: fill must not be empty";
@@ -58,9 +57,6 @@ fn pad_left_empty_fill_is_recoverable_fault() {
             "mismatch for `{src}`"
         );
     }
-
-    // (The `std.string` free fn's identical fault needs the module-graph runner — it is asserted in
-    // `golden_tests::std_str_pad_left_empty_fill_faults`.)
 
     // The fault is CATCHABLE by `recover:` (a recoverable fault, not a host panic).
     let rec = "fn main():\n\
@@ -94,9 +90,6 @@ fn pad_left_multi_char_fill_is_exactly_width() {
     ] {
         assert_eq!(run_capture(src).expect("run"), want, "mismatch for `{src}`");
     }
-
-    // (The `std.string` free fn is a byte-identical alias — asserted in
-    // `golden_tests::std_str_pad_left_matches_native_method`.)
 }
 
 /// Padding counts CODEPOINTS, not bytes — a non-ASCII fill char counts as 1 and no mid-char slice
@@ -118,8 +111,7 @@ fn pad_left_codepoints_not_bytes() {
 }
 
 /// A huge `width` routes through the same capacity guard as `repeat`: a recoverable fault, not an
-/// OOM/abort. (Native only — the `std.string` free fn cannot probe the allocator; that is a documented
-/// divergence, generated `std.string` docs.)
+/// OOM/abort.
 #[test]
 fn pad_left_huge_width_is_recoverable_fault() {
     for src in [
