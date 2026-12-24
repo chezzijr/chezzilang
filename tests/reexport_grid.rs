@@ -139,7 +139,7 @@ const KINDS: &[Kind] = &[
         "ok",
     ),
     std_kind("std.math", "divmod", "print({X}(7, 2))\n", "(3, 1)"),
-    std_kind("std.string", "capitalize", "print({X}(\"ab\"))\n", "Ab"),
+    std_kind("std.csv", "quote_field", "print({X}(\"a,b\"))\n", "\"a,b\""),
     std_kind(
         "std.collections",
         "Counter",
